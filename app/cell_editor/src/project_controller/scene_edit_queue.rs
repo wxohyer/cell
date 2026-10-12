@@ -15,6 +15,9 @@ pub(super) struct QueuedSceneEdit {
 impl ProjectController {
     /// Presentation capability, not authorization. Preparation rechecks live permissions.
     pub(crate) fn scene_write_access(&self) -> bool {
+        if self.background_read_in_flight() {
+            return self.project_write_access_for_presentation();
+        }
         self.session.as_ref().is_some_and(|session| {
             presentation_write_access(
                 session.access_mode(),

@@ -534,7 +534,7 @@ fn blueprint_pan_performance() {
             app.project_controller.history_state_for_test(),
             before_history
         );
-        let report = json!({"format_generation": "cell-baseline-1", "schema_id": "cell.report.blueprint-pan", "schema_version": 1, "benchmark": "whole_cell_editor_blueprint_pan", "profile": if cfg!(debug_assertions) {"debug"} else {"optimized"}, "adapter": format!("{info:?}"), "nodes": 200, "connections": 199, "window_logical_px": [WIDTH, HEIGHT], "scale_factor": 1, "measurement": "offscreen serialized nonblocking poll/yield completion; includes driver scheduling; excludes display/vsync; not GPU timestamp duration", "author_context_document_revision_graph_and_history_projection_unchanged": true, "scenarios": scenarios});
+        let report = json!({"schema_id": "cell.report.blueprint-pan", "schema_version": 1, "benchmark": "whole_cell_editor_blueprint_pan", "profile": if cfg!(debug_assertions) {"debug"} else {"optimized"}, "adapter": format!("{info:?}"), "nodes": 200, "connections": 199, "window_logical_px": [WIDTH, HEIGHT], "scale_factor": 1, "measurement": "offscreen serialized nonblocking poll/yield completion; includes driver scheduling; excludes display/vsync; not GPU timestamp duration", "author_context_document_revision_graph_and_history_projection_unchanged": true, "scenarios": scenarios});
         let mut report = report;
         report["gpu_diagnostics"] = json!(diagnostics);
         if diagnostics {

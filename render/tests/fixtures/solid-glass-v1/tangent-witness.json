@@ -1,0 +1,17 @@
+{
+  "scope": "Exact binary32 input witness from fixed oblique camera, seed3 pixel1914 sample48; closed cube [-1,1]^3. Top entry and back exit have identical rational ray t, so the ray touches an edge without entering volume.",
+  "origin_f32_bits": [
+    1081049399,
+    1077818420,
+    1077700712
+  ],
+  "direction_f32_bits": [
+    3205406001,
+    3200132843,
+    3208521451
+  ],
+  "equal_t_rational": [
+    66167200,
+    12461803
+  ]
+}

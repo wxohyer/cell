@@ -1,0 +1,9 @@
+{
+  "linear": "MSE and RMSE of premultiplied HDR RGBA, plus RGB and coverage separately; no unbounded-HDR PSNR normalization",
+  "display": "PNG RGBA normalized0..1; PSNR peak1; per-channel and mean Gaussian11x11 sigma1.5 SSIM, valid interior, C1=.01\u00b2 C2=.03\u00b2",
+  "edge_roi": "1024SPP reference PNG: max horizontal/vertical Rec709 luma or alpha difference>.10, dilated twice with8-neighbours; same fixed ROI across all seeds/SPP/ABI",
+  "firefly": "Count pixels with finite premultiplied linear Rec709 luminance>10*max(reference luminance q99,1e-6); bright-tail diagnostic, not universal firefly proof",
+  "variance": "8seed mean image and sample variance; 1024SPP seed999 is selfreference diagnostic, not independent or noise-free ground truth",
+  "acceptance": "No invented score threshold/adoption claim; raw repetition/ABI equality, finite/invalid/sample/identity gates separate; unsupported/reference missing remain incomplete",
+  "historical_metric_comparability": "Current Gaussian11 RGBA diagnostics are separate from historical7x7/grey-composite metrics; never substitute or compare as the same registered metric"
+}

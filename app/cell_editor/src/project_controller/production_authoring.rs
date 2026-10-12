@@ -533,8 +533,7 @@ impl ProjectController {
 
     pub(super) fn apply_session_history(
         &mut self,
-        project: ProjectId,
-        session: ProjectSessionHandle,
+        origin: (ProjectId, ProjectSessionHandle),
         label: String,
         result: Result<cell_project::ProjectSessionEditResult, ProjectSessionPortError>,
         blueprint: Option<
@@ -543,6 +542,7 @@ impl ProjectController {
         scene_selection: Option<SceneRequestKey>,
         effects: CommandCompletionEffects,
     ) -> ProjectControllerOutcome {
+        let (project, session) = origin;
         let accepted = match result {
             Ok(accepted)
                 if accepted.status == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
@@ -585,6 +585,13 @@ impl ProjectController {
         if !current {
             return outcome("原项目历史操作已被接受");
         }
+        // These projections freeze the whole author cursor. Undo/Redo can
+        // change their body without advancing Published, so a PR-only check
+        // cannot qualify the retained Material/Recipe snapshot after a receipt.
+        // Retain wanted intent; the existing author lanes reload on the next poll.
+        self.invalidate_material_author_projection();
+        self.invalidate_render_recipe_author_projection();
+        self.invalidate_saved_material_preview_key();
         if let Some(key) = scene_selection
             && self.scene_request_is_current(key)
         {
@@ -616,10 +623,9 @@ impl ProjectController {
                     .current_versions
                     .keys()
                     .any(|asset| changed.contains(asset))
-        }) {
-            if incremental_host.is_none() {
-                self.invalidate_scene_snapshot_only();
-            }
+        }) && incremental_host.is_none()
+        {
+            self.invalidate_scene_snapshot_only();
         }
         self.scene.cached_snapshots.retain(|asset, snapshot| {
             !changed.contains(asset)
@@ -794,7 +800,13 @@ impl ProjectController {
         self.rebase_session_ui_publication(&saved);
         self.rebase_session_scene_publication(&saved);
         self.document_revision = Some(saved.command.revision);
-        // Catalog/browser metadata only: no document reader, decode, or projection invalidation.
+        // Material/Recipe also carry saved-version and dirty metadata. Retire
+        // those projections now and let the existing lanes reload them; do not
+        // relabel their previous author bytes as a freshly published source.
+        self.invalidate_material_author_projection();
+        self.invalidate_render_recipe_author_projection();
+        self.invalidate_saved_material_preview_key();
+        // Refresh Catalog/browser metadata without synchronously reading bodies.
         self.refresh();
         ProjectControllerOutcome {
             status: label,
@@ -977,7 +989,18 @@ impl ProjectController {
             && !self.recovery_pending
             && !self.tasks.is_pending()
             && !self.session_save_pending()
+            && !self.session_recovery.has_pending_io()
             && !self.background_read_in_flight()
+    }
+
+    pub(super) fn authoring_activation_retry_scheduled(&self) -> bool {
+        self.activation_binding_matches()
+            && self
+                .scene
+                .authoring_error
+                .as_ref()
+                .is_some_and(|error| error.code() == ProjectSessionErrorCode::Busy)
+            && self.authoring_activation_retry.next_probe.is_some()
     }
 
     pub(super) fn authoring_activation_retry_pending(&self) -> bool {
@@ -987,12 +1010,7 @@ impl ProjectController {
                 && self.authoring_activation_retry.deferred_open.is_some())
                 || (self.scene.authoring_error.is_some()
                     && (!self.activation_binding_matches()
-                        || (self
-                            .scene
-                            .authoring_error
-                            .as_ref()
-                            .is_some_and(|error| error.code() == ProjectSessionErrorCode::Busy)
-                            && self.authoring_activation_retry.next_probe.is_some()))))
+                        || self.authoring_activation_retry_scheduled())))
     }
 
     pub(super) fn poll_authoring_activation_retry(&mut self) -> Option<ProjectControllerOutcome> {

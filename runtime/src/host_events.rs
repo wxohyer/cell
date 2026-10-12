@@ -194,9 +194,11 @@ impl RunSession {
                 instance,
                 event,
                 payload,
-                self.limits.queued_events,
-                self.limits.event_bytes,
-                live_limit,
+                crate::events::EventQueueLimits {
+                    count: self.limits.queued_events,
+                    event_bytes: self.limits.event_bytes,
+                    live_bytes: live_limit,
+                },
                 Some(filter),
             )?);
         }

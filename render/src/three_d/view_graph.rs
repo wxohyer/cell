@@ -8,6 +8,9 @@ pub(super) enum Stage {
     Background,
     Opaque,
     Grid,
+    OpaqueSnapshot,
+    TransmissionBackface(usize),
+    Transmission(usize),
     Transparent,
     LinearOverlay,
     SelectionMask,
@@ -23,6 +26,7 @@ pub(super) struct Features {
     pub background: bool,
     pub opaque: bool,
     pub grid: bool,
+    pub transmission_count: usize,
     pub transparent: bool,
     pub linear: bool,
     pub selection: bool,
@@ -33,6 +37,7 @@ pub(super) struct ViewGraph {
     pub compiled: CompiledGraph,
     stages: Vec<Stage>,
     shadow_resource: Option<usize>,
+    transmission_resources: Vec<usize>,
 }
 impl ViewGraph {
     pub fn stages(&self) -> impl Iterator<Item = Stage> + '_ {
@@ -42,8 +47,8 @@ impl ViewGraph {
             .map(|p| self.stages[p.id.index()])
     }
     /// Exact allocation groups consumed by the view target adapter. Only compiled slots count.
-    pub fn target_bytes(&self) -> [u64; 3] {
-        let mut bytes = [0; 3];
+    pub fn target_bytes(&self) -> [u64; 4] {
+        let mut bytes = [0; 4];
         for slot in &self.compiled.transient_slots {
             if self
                 .shadow_resource
@@ -54,13 +59,24 @@ impl ViewGraph {
             let ResourceDescriptor::Texture(d) = &slot.descriptor else {
                 unreachable!("view targets are textures")
             };
-            let (group, pixel_bytes) = match d.format {
+            let (mut group, pixel_bytes) = match d.format {
                 TextureFormat::Rgba16Float => (0, 8),
                 TextureFormat::Depth32Float => (1, 4),
                 TextureFormat::Rgba8Unorm => (2, 4),
                 _ => unreachable!("unsupported view target"),
             };
-            bytes[group] += u64::from(d.extent.width) * u64::from(d.extent.height) * pixel_bytes;
+            if slot
+                .resources
+                .iter()
+                .any(|r| self.transmission_resources.contains(r))
+            {
+                group = 3;
+            }
+            for mip in 0..d.mip_levels {
+                bytes[group] += u64::from((d.extent.width >> mip).max(1))
+                    * u64::from((d.extent.height >> mip).max(1))
+                    * pixel_bytes;
+            }
         }
         bytes
     }
@@ -98,7 +114,7 @@ impl ViewGraph {
         );
         let depth_desc = descriptor(
             TextureFormat::Depth32Float,
-            &[TextureUsage::DepthAttachment],
+            &[TextureUsage::DepthAttachment, TextureUsage::CopySource],
         );
         let out_desc = descriptor(
             TextureFormat::Rgba8UnormSrgb,
@@ -139,21 +155,103 @@ impl ViewGraph {
             depth_desc.binding(TextureUsage::DepthAttachment),
             WriteMode::Discard,
         )?;
+        let mut transmission_resources = vec![];
         for (enabled, stage, writes_depth) in [
             (features.background, Stage::Background, false),
             (features.opaque, Stage::Opaque, true),
             (features.grid, Stage::Grid, false),
+            (
+                features.transmission_count > 0,
+                Stage::Transmission(0),
+                true,
+            ),
             (features.transparent, Stage::Transparent, false),
             (features.linear, Stage::LinearOverlay, false),
         ] {
             if !enabled {
                 continue;
             }
-            let p = pass(&mut graph, &mut stages, stage)?;
-            if matches!(stage, Stage::Opaque | Stage::Transparent) {
-                if let Some((h, d)) = &shadow {
-                    graph.read_texture(p, *h, d.binding(TextureUsage::Sampled))?;
+            if matches!(stage, Stage::Transmission(_)) {
+                let mut color_desc = hdr_desc.clone();
+                color_desc.mip_levels = 32 - features.size.0.max(features.size.1).leading_zeros();
+                color_desc.usages.insert(TextureUsage::CopyDestination);
+                let mut copied_depth_desc = depth_desc.clone();
+                copied_depth_desc
+                    .usages
+                    .insert(TextureUsage::CopyDestination);
+                copied_depth_desc.usages.insert(TextureUsage::Sampled);
+                let color =
+                    graph.texture(color_desc.clone(), ResourceLifetime::Transient, false)?;
+                let copied_depth = graph.texture(
+                    copied_depth_desc.clone(),
+                    ResourceLifetime::Transient,
+                    false,
+                )?;
+                let mut back_depth = graph.texture(
+                    copied_depth_desc.clone(),
+                    ResourceLifetime::Transient,
+                    false,
+                )?;
+                transmission_resources.extend([
+                    color.resource_index(),
+                    copied_depth.resource_index(),
+                    back_depth.resource_index(),
+                ]);
+                let copy = pass(&mut graph, &mut stages, Stage::OpaqueSnapshot)?;
+                graph.read_texture(copy, hdr, hdr_desc.binding(TextureUsage::CopySource))?;
+                graph.read_texture(copy, depth, depth_desc.binding(TextureUsage::CopySource))?;
+                let color = graph.write_texture(
+                    copy,
+                    color,
+                    color_desc.binding(TextureUsage::CopyDestination),
+                    WriteMode::Discard,
+                )?;
+                let copied_depth = graph.write_texture(
+                    copy,
+                    copied_depth,
+                    copied_depth_desc.binding(TextureUsage::CopyDestination),
+                    WriteMode::Discard,
+                )?;
+                for index in 0..features.transmission_count {
+                    let p = pass(&mut graph, &mut stages, Stage::TransmissionBackface(index))?;
+                    back_depth = graph.write_texture(
+                        p,
+                        back_depth,
+                        copied_depth_desc.binding(TextureUsage::DepthAttachment),
+                        WriteMode::Discard,
+                    )?;
+                    let p = pass(&mut graph, &mut stages, Stage::Transmission(index))?;
+                    graph.read_texture(p, color, color_desc.binding(TextureUsage::Sampled))?;
+                    graph.read_texture(
+                        p,
+                        copied_depth,
+                        copied_depth_desc.binding(TextureUsage::Sampled),
+                    )?;
+                    graph.read_texture(
+                        p,
+                        back_depth,
+                        copied_depth_desc.binding(TextureUsage::Sampled),
+                    )?;
+                    hdr = graph.write_texture(
+                        p,
+                        hdr,
+                        hdr_desc.binding(TextureUsage::ColorAttachment),
+                        WriteMode::Preserve,
+                    )?;
+                    depth = graph.write_texture(
+                        p,
+                        depth,
+                        depth_desc.binding(TextureUsage::DepthAttachment),
+                        WriteMode::Preserve,
+                    )?;
                 }
+                continue;
+            }
+            let p = pass(&mut graph, &mut stages, stage)?;
+            if matches!(stage, Stage::Opaque | Stage::Transparent)
+                && let Some((h, d)) = &shadow
+            {
+                graph.read_texture(p, *h, d.binding(TextureUsage::Sampled))?;
             }
             hdr = graph.write_texture(
                 p,
@@ -232,6 +330,7 @@ impl ViewGraph {
             compiled: graph.compile()?,
             stages,
             shadow_resource: shadow.map(|(h, _)| h.resource_index()),
+            transmission_resources,
         })
     }
 }
@@ -245,6 +344,7 @@ mod tests {
             background: false,
             opaque: false,
             grid: false,
+            transmission_count: 0,
             transparent: false,
             linear: false,
             selection: false,
@@ -290,6 +390,35 @@ mod tests {
             ]
         );
         assert_eq!(g.compiled.transient_slots.len(), 4);
+    }
+    #[test]
+    fn transmission_captures_opaque_layer_and_accounts_every_mip() {
+        let g = ViewGraph::compile(Features {
+            size: (5, 3),
+            opaque: true,
+            transmission_count: 1,
+            transparent: true,
+            ..features()
+        })
+        .unwrap();
+        assert_eq!(
+            g.stages().collect::<Vec<_>>(),
+            [
+                Stage::Clear,
+                Stage::Opaque,
+                Stage::OpaqueSnapshot,
+                Stage::TransmissionBackface(0),
+                Stage::Transmission(0),
+                Stage::Transparent,
+                Stage::Display
+            ]
+        );
+        // 5x3 + 2x1 + 1x1 half-float color, plus two full-size f32 depth targets.
+        assert_eq!(
+            g.target_bytes(),
+            [5 * 3 * 8, 5 * 3 * 4, 0, (5 * 3 + 2 + 1) * 8 + 5 * 3 * 4 * 2]
+        );
+        assert_eq!(g.transmission_resources.len(), 3);
     }
     #[test]
     fn time_and_camera_are_not_graph_inputs() {

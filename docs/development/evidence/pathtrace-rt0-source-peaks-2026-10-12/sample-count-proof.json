@@ -1,0 +1,86 @@
+[
+  {
+    "source": "cornell",
+    "mode": "v03b",
+    "pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "cornell",
+    "mode": "v03c",
+    "pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "cornell",
+    "mode": "v03c-off",
+    "pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "cornell-extended8",
+    "mode": "v03b",
+    "pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "cornell-extended8",
+    "mode": "v03c",
+    "pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "materials",
+    "mode": "v03b",
+    "pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "materials",
+    "mode": "v03c",
+    "pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "rover",
+    "mode": "v03b",
+    "pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "rover",
+    "mode": "v03c",
+    "pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "rover",
+    "mode": "v03c-cold",
+    "pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "rover",
+    "mode": "v03c-warm",
+    "pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "cornell",
+    "mode": "v03c-timed",
+    "pixels": 65536,
+    "min_spp": 1,
+    "max_spp": 1
+  }
+]

@@ -134,6 +134,7 @@ fn material(reference: Option<AssetRef>) -> AssetDocument {
             emissive: [0.; 3],
             normal_scale: 1.,
             occlusion_strength: 1.,
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
         },
         alpha: AlphaMode::Opaque,
         double_sided: false,
@@ -533,6 +534,139 @@ fn canonical_resource_graph_imports_undoes_redoes_and_reopens() {
     });
 }
 
+#[test]
+fn pbr_author_edit_save_and_reopen_preserve_the_exact_texture_pin_and_pixels() {
+    use cell_semantics::{SemanticActionRequest, SemanticValue};
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let (_, seal, mut graph) = f.staged_graph(&triangle()).await;
+        graph
+            .assets
+            .iter_mut()
+            .find(|a| a.kind == AssetKind::Material)
+            .unwrap()
+            .bindings
+            .insert(
+                "base-color".into(),
+                ImportAssetTarget::Candidate {
+                    key: key("texture"),
+                    pinned: true,
+                },
+            );
+        let prepared = f.prepare(seal, graph).await.unwrap();
+        let asset = prepared.imported_assets()[&key("material")].asset;
+        let texture = prepared.imported_assets()[&key("texture")];
+        assert_eq!(
+            f.session.apply_prepared(prepared).await.status,
+            ProjectCommandStatus::Applied
+        );
+        let original = f.session.state().working_copies[&asset].bytes.clone();
+        let original_doc = AssetDocument::decode(&original).unwrap();
+        let action = SemanticActionRequest {
+            request_id: f.ids.generate(),
+            target: ThreeDResourceAdapter::material_root_ref(asset),
+            operation: "material.pbr_parameters_set".parse().unwrap(),
+            expected_revision: Some(f.session.state().working_copies[&asset].revision),
+            dry_run: false,
+            arguments: BTreeMap::from([(
+                "material.parameters".parse().unwrap(),
+                SemanticValue::Object(BTreeMap::from([
+                    (
+                        "material.base_color".parse().unwrap(),
+                        SemanticValue::List(
+                            [1., 0.5, 0.25, 1.].map(SemanticValue::Number).to_vec(),
+                        ),
+                    ),
+                    (
+                        "material.metallic".parse().unwrap(),
+                        SemanticValue::Number(0.42),
+                    ),
+                    (
+                        "material.roughness".parse().unwrap(),
+                        SemanticValue::Number(0.5),
+                    ),
+                    (
+                        "material.emissive".parse().unwrap(),
+                        SemanticValue::List([0.; 3].map(SemanticValue::Number).to_vec()),
+                    ),
+                    (
+                        "material.normal_scale".parse().unwrap(),
+                        SemanticValue::Number(1.),
+                    ),
+                    (
+                        "material.occlusion_strength".parse().unwrap(),
+                        SemanticValue::Number(1.),
+                    ),
+                ])),
+            )]),
+        };
+        let request = f.request(ProjectCommand::ApplySemanticAction {
+            asset,
+            request: action,
+        });
+        let result = f.session.execute(&request).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+        let edited = f.session.state().working_copies[&asset].bytes.clone();
+        let edited_doc = AssetDocument::decode(&edited).unwrap();
+        let (AssetData::Material(before), AssetData::Material(after)) =
+            (&original_doc.data, &edited_doc.data)
+        else {
+            panic!()
+        };
+        assert_eq!(before.textures, after.textures);
+        assert_eq!(
+            after.textures[0].texture,
+            AssetRef {
+                asset: texture.asset,
+                revision: texture.revision
+            }
+        );
+        assert!(texture.revision.is_some());
+        let refs = ThreeDResourceAdapter::new()
+            .referenced_assets(&edited)
+            .unwrap();
+        for (command, expected) in [
+            (ProjectCommand::Undo, original),
+            (ProjectCommand::Redo, edited.clone()),
+        ] {
+            let request = f.request(command);
+            assert_eq!(
+                f.session.execute(&request).await.status,
+                ProjectCommandStatus::Applied
+            );
+            assert_eq!(f.session.state().working_copies[&asset].bytes, expected);
+        }
+        let request = f.request(ProjectCommand::CommitWorkingCopy {
+            asset,
+            message: "Save textured PBR".into(),
+        });
+        assert_eq!(
+            f.session.execute(&request).await.status,
+            ProjectCommandStatus::Applied
+        );
+        let expected = f.session.state().clone();
+        let reopened = ProjectResourceSession::open(
+            f.session.into_storage(),
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(970_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(*reopened.state(), expected);
+        let saved = &reopened.state().working_copies[&asset];
+        assert!(!saved.dirty);
+        assert_eq!(saved.bytes, edited);
+        assert_eq!(
+            ThreeDResourceAdapter::new()
+                .referenced_assets(&saved.bytes)
+                .unwrap(),
+            refs
+        );
+        assert_resource_bytes(&reopened);
+    });
+}
+
 async fn assert_graph_rejected(scenario: &str, expected: &str) {
     let mut f = Fixture::new().await;
     let mut bytes = triangle();
@@ -832,7 +966,7 @@ fn plain_material_import_records_a_typed_pinned_texture_dependency() {
             )
             .await
             .unwrap();
-        let texture = prepared.imported_assets()[&key("texture")].clone();
+        let texture = prepared.imported_assets()[&key("texture")];
         assert_eq!(
             f.session.apply_prepared(prepared).await.status,
             ProjectCommandStatus::Applied
@@ -1000,7 +1134,22 @@ fn readonly_resource_discovery_uses_authorized_paged_project_queries_without_wri
             query.query.cursor = cursor;
             let view = f.session.query_domain(&f.principal, &query).await.unwrap();
             assert_eq!(view.schema.domain.as_str(), "cell.resource3d");
-            assert!(view.schema.operations.is_empty());
+            assert_eq!(
+                view.schema
+                    .operations
+                    .iter()
+                    .map(|operation| operation.action.operation.as_str())
+                    .collect::<std::collections::BTreeSet<_>>(),
+                std::collections::BTreeSet::from([
+                    "material.definition_set",
+                    "material.pbr_anisotropy_set",
+                    "material.pbr_extensions_set",
+                    "material.pbr_parameters_set",
+                    "material.texture_binding_add",
+                    "material.texture_binding_set",
+                    "material.texture_binding_remove",
+                ])
+            );
             assert_eq!(view.snapshot.nodes.len(), 1);
             nodes.extend(view.snapshot.nodes);
             cursor = view.snapshot.next_cursor;

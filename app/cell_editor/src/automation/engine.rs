@@ -104,9 +104,9 @@ impl SourceLease {
 enum PreparedPlan {
     Durable(ProjectPreparedCommand),
     #[cfg(feature = "memory-authoring-test")]
-    Author(cell_project::ProjectPreparedSessionEdit),
+    Author(Box<cell_project::ProjectPreparedSessionEdit>),
     #[cfg(feature = "memory-authoring-test")]
-    Save(cell_project::ProjectPreparedSessionSave),
+    Save(Box<cell_project::ProjectPreparedSessionSave>),
 }
 impl PreparedPlan {
     fn preview(&self) -> &cell_project::ProjectCommandPreview {
@@ -161,11 +161,11 @@ impl PreparedPlan {
                 .map(CompletedProjectOutcome::Command)
                 .map_err(Into::into),
             #[cfg(feature = "memory-authoring-test")]
-            Self::Author(plan) => pollster::block_on(session.apply_prepared_session_edit(plan))
+            Self::Author(plan) => pollster::block_on(session.apply_prepared_session_edit(*plan))
                 .map(CompletedProjectOutcome::SessionEdit)
                 .map_err(Into::into),
             #[cfg(feature = "memory-authoring-test")]
-            Self::Save(plan) => pollster::block_on(session.apply_prepared_session_save(plan))
+            Self::Save(plan) => pollster::block_on(session.apply_prepared_session_save(*plan))
                 .map(CompletedProjectOutcome::SessionSave)
                 .map_err(Into::into),
         }
@@ -188,7 +188,7 @@ enum Finished {
         expected_revision: cell_project::ProjectRevision,
         check: Result<(), BridgeError>,
     },
-    ImportPrepared(Result<scene_editor::PreparedGltfImport, BridgeError>),
+    ImportPrepared(Box<Result<scene_editor::PreparedGltfImport, BridgeError>>),
     ImportCleaned {
         handle: String,
         result: Result<(), BridgeError>,
@@ -412,7 +412,7 @@ impl Automation {
                     unreachable!("private reads never replace original receipts")
                 }
                 Finished::ImportPrepared(result) => {
-                    self.complete_import(&completion.id, completion.generation, result, &ctx)
+                    self.complete_import(&completion.id, completion.generation, *result, &ctx)
                 }
                 Finished::ImportCleaned { .. } => {
                     unreachable!("cleanup completions use their dedicated receipt identity")
@@ -461,7 +461,7 @@ impl Automation {
                     }
                     view(ViewIntent::Runtime {
                         operation: completion.id.clone(),
-                        control: intent,
+                        control: Box::new(intent),
                     })
                 })),
                 Finished::Value(result) => terminal(result),
@@ -666,16 +666,13 @@ impl Automation {
                 }
                 state => state,
             };
-            if let OperationState::Completed { result } = &state {
-                if let Some(header) = self.private_debug_receipts.get_mut(&completion.id) {
-                    if let Some(stamp) = result.get("private_debug_context") {
-                        if stamp["run"] == json!(header.run)
-                            && stamp["session_generation"] == json!(header.generation)
-                        {
-                            header.host_generation = stamp["host_generation"].as_u64();
-                        }
-                    }
-                }
+            if let OperationState::Completed { result } = &state
+                && let Some(header) = self.private_debug_receipts.get_mut(&completion.id)
+                && let Some(stamp) = result.get("private_debug_context")
+                && stamp["run"] == json!(header.run)
+                && stamp["session_generation"] == json!(header.generation)
+            {
+                header.host_generation = stamp["host_generation"].as_u64();
             }
             if let Some(receipt) = self.receipts.get_mut(&completion.id) {
                 receipt.bytes = serde_json::to_vec(&state).map_or(MAX_RESULT_BYTES, |v| v.len());
@@ -1334,20 +1331,19 @@ fn validate_command(command: &cell_project::ProjectCommand) -> Result<(), Bridge
                     "Blueprint business bindings are outside this implementation",
                 ));
             }
-            if operation == "ui.property_set" {
-                if let Some(cell_semantics::SemanticValue::Text(property)) =
+            if operation == "ui.property_set"
+                && let Some(cell_semantics::SemanticValue::Text(property)) =
                     request.arguments.get(&"ui.property_name".parse().unwrap())
+            {
+                let property = property.to_ascii_lowercase();
+                let attribute = property.strip_prefix("attribute.").unwrap_or(&property);
+                if attribute.starts_with("bind")
+                    || attribute.starts_with("on")
+                    || attribute.starts_with("command")
                 {
-                    let property = property.to_ascii_lowercase();
-                    let attribute = property.strip_prefix("attribute.").unwrap_or(&property);
-                    if attribute.starts_with("bind")
-                        || attribute.starts_with("on")
-                        || attribute.starts_with("command")
-                    {
-                        return Err(BridgeError::unsupported(
-                            "behavior attributes are excluded from this bridge",
-                        ));
-                    }
+                    return Err(BridgeError::unsupported(
+                        "behavior attributes are excluded from this bridge",
+                    ));
                 }
             }
             if operation == "ui.widget_paste"
@@ -1435,7 +1431,7 @@ fn prepare_plan(
                     "reconcile the original save; do not submit a new write",
                 ));
             }
-            return Ok(PreparedPlan::Save(plan));
+            return Ok(PreparedPlan::Save(Box::new(plan)));
         }
         let plan = pollster::block_on(session.prepare_session_edit(
             cell_id::SystemIdGenerator.generate(),
@@ -1454,7 +1450,7 @@ fn prepare_plan(
                 "provider returned a foreign author plan",
             ));
         }
-        return Ok(PreparedPlan::Author(plan));
+        return Ok(PreparedPlan::Author(Box::new(plan)));
     }
     if source.author_cursor.is_some() {
         return Err(BridgeError::unsupported(
@@ -1605,7 +1601,6 @@ mod tests {
     }
     fn dispatch(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -> Reply {
         let envelope = Envelope {
-            format_generation: db::CELL_FORMAT_GENERATION.into(),
             schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: uuid::Uuid::new_v4().to_string(),
@@ -1754,12 +1749,11 @@ mod tests {
         assert_eq!(unknown["retry_safe"], false);
     }
     #[test]
-    fn obsolete_request_baseline_is_rejected_before_preparation_or_author_mutation() {
+    fn unknown_request_schema_is_rejected_before_preparation_or_author_mutation() {
         let (_temp, session, mut app) = fixture();
         let before = revision(&session);
         let envelope = Envelope {
-            format_generation: "old".into(),
-            schema_id: REQUEST_SCHEMA_ID.into(),
+            schema_id: "unknown.request".into(),
             version: PROTOCOL_VERSION,
             request_id: uuid::Uuid::new_v4().to_string(),
             instance: app.instance().instance.clone(),
@@ -2144,7 +2138,6 @@ mod tests {
             ..context(&session, 0)
         };
         let envelope = Envelope {
-            format_generation: db::CELL_FORMAT_GENERATION.into(),
             schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: uuid::Uuid::new_v4().to_string(),
@@ -2169,7 +2162,6 @@ mod tests {
             ..context(&session, 0)
         };
         let envelope = Envelope {
-            format_generation: db::CELL_FORMAT_GENERATION.into(),
             schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: uuid::Uuid::new_v4().to_string(),
@@ -2184,7 +2176,6 @@ mod tests {
             "busy"
         );
         let envelope = Envelope {
-            format_generation: db::CELL_FORMAT_GENERATION.into(),
             schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: uuid::Uuid::new_v4().to_string(),
@@ -2369,9 +2360,7 @@ mod tests {
                 .unwrap();
         let root = ui_editor::UiProjectAdapter::initial_root(asset);
         let edit = cell_semantics::SemanticActionRequest {
-            request_id: cell_id::IdGeneratorExt::generate(
-                &mut cell_id::SystemIdGenerator::default(),
-            ),
+            request_id: cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator),
             target: cell_semantics::SemanticRef::document_path(
                 "ui.widget".parse().unwrap(),
                 asset.into_raw(),
@@ -2537,7 +2526,6 @@ mod failure_tests {
         );
         let id = uuid::Uuid::new_v4().to_string();
         let envelope = Envelope {
-            format_generation: db::CELL_FORMAT_GENERATION.into(),
             schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: id.clone(),
@@ -2592,7 +2580,6 @@ mod failure_tests {
             if result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession)
         );
         let repeat = Envelope {
-            format_generation: db::CELL_FORMAT_GENERATION.into(),
             schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: id.clone(),
@@ -2747,7 +2734,6 @@ mod acknowledgement_tests {
     }
     fn dispatch(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -> Reply {
         let envelope = Envelope {
-            format_generation: db::CELL_FORMAT_GENERATION.into(),
             schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             instance: app.instance().instance.clone(),
@@ -2974,7 +2960,6 @@ mod acknowledgement_tests {
             );
             assert_eq!(app.acknowledge(&id, 0).unwrap_err().code, "not_terminal");
             let envelope = Envelope {
-                format_generation: db::CELL_FORMAT_GENERATION.into(),
                 schema_id: REQUEST_SCHEMA_ID.into(),
                 version: PROTOCOL_VERSION,
                 instance: app.instance().instance.clone(),
@@ -3027,7 +3012,6 @@ mod acknowledgement_tests {
             },
         ] {
             let envelope = Envelope {
-                format_generation: db::CELL_FORMAT_GENERATION.into(),
                 schema_id: crate::automation::protocol::REQUEST_SCHEMA_ID.into(),
                 version: PROTOCOL_VERSION,
                 instance: app.instance().instance.clone(),
@@ -3042,7 +3026,6 @@ mod acknowledgement_tests {
             assert!(!error.message.contains("hidden"));
         }
         let envelope = Envelope {
-            format_generation: db::CELL_FORMAT_GENERATION.into(),
             schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             instance: app.instance().instance.clone(),
@@ -3107,7 +3090,6 @@ mod acknowledgement_tests {
         ack(&mut app, &session, &id);
         assert!(encode_bounded(&app.tombstones[&id].summary, MAX_TOMBSTONE_SUMMARY_BYTES).is_ok());
         let envelope = Envelope {
-            format_generation: db::CELL_FORMAT_GENERATION.into(),
             schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             instance: app.instance().instance.clone(),

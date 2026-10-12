@@ -320,10 +320,9 @@ mod tests {
         .unwrap();
         let mut starts = 0;
         drain(&mut app, &session, 0, None, &mut |intent| match intent {
-            ViewIntent::Runtime {
-                control: RuntimeIntent::Start { .. },
-                ..
-            } => {
+            ViewIntent::Runtime { control, .. }
+                if matches!(*control, RuntimeIntent::Start { .. }) =>
+            {
                 starts += 1;
                 Ok(json!({"runtime_pending":true,"sequence":7}))
             }

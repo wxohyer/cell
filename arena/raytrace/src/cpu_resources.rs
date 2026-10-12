@@ -2,10 +2,7 @@
 //! are separate working sets; these counters do not describe process RSS.
 use crate::{cpu_budget::CpuReservation, cpu_scene::geometry_bytes, input::TraceResult};
 use cell_3d::{asset::*, projection::*};
-use std::{
-    mem::{align_of, size_of},
-    sync::Arc,
-};
+use std::{mem::size_of, sync::Arc};
 
 pub(crate) const ARC_HEADER: usize = 2 * size_of::<usize>();
 pub(crate) fn add(a: usize, b: usize) -> TraceResult<usize> {
@@ -20,23 +17,10 @@ fn vector<T>(v: &Vec<T>) -> TraceResult<usize> {
 /// Conservative node bound for the locked Rust B=6 BTree implementation. Includes
 /// inline keys/values and alignment, excludes nested allocations in live entries.
 pub(crate) fn tree_node<K, V>() -> TraceResult<usize> {
-    let align = align_of::<K>()
-        .max(align_of::<V>())
-        .max(align_of::<usize>());
-    add(
-        add(
-            multiply(11, add(size_of::<K>(), size_of::<V>())?)?,
-            13 * size_of::<usize>() + 4,
-        )?,
-        8 * align,
-    )
+    render::pathtrace::input_layout::tree_node_bytes::<K, V>()
 }
 pub(crate) fn tree<K, V>(len: usize) -> TraceResult<usize> {
-    if len == 0 {
-        Ok(0)
-    } else {
-        multiply(add(len, 1)?, tree_node::<K, V>()?)
-    }
+    render::pathtrace::input_layout::tree_layout_bytes::<K, V>(len)
 }
 pub(crate) fn inserted_node<K, V>(previous: usize) -> TraceResult<usize> {
     multiply(if previous == 0 { 2 } else { 1 }, tree_node::<K, V>()?)
@@ -275,7 +259,7 @@ pub(crate) fn register_mips(
     for mip in p.iter() {
         let bytes = add(
             size_of::<DecodedTextureMip>() + ARC_HEADER,
-            mip.rgba8.capacity(),
+            mip.capacity_bytes() as usize,
         )?;
         phase.bind_arc(mip, bytes).map_err(|e| e.to_string())?;
     }

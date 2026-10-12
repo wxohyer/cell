@@ -156,7 +156,7 @@ fn vm(program: CompiledProgram, entry: EntryKey) -> ProgramInvocation {
 fn paused(vm: &mut ProgramInvocation, host: &mut HostProbe) -> DebugPause {
     for _ in 0..10000 {
         match vm.step(host, 1).state {
-            InvocationState::DebugPaused(pause) => return pause,
+            InvocationState::DebugPaused(pause) => return *pause,
             InvocationState::Ready | InvocationState::Yielded => {}
             state => panic!("expected pause, got {state:?}"),
         }

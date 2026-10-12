@@ -13,7 +13,7 @@ fn event_once_active_elapsed(
         return pause.saturating_duration_since(*started);
     }
     if let Some(pause) = pause_started.take() {
-        *started = *started + now.saturating_duration_since(pause);
+        *started += now.saturating_duration_since(pause);
     }
     now.saturating_duration_since(*started)
 }
@@ -125,10 +125,10 @@ impl CellEditor {
         } else {
             diagnostic
         };
-        if expired || exhausted {
-            if let Some(error) = &error {
-                self.run_output.push_error(run, error);
-            }
+        if (expired || exhausted)
+            && let Some(error) = &error
+        {
+            self.run_output.push_error(run, error);
         }
         self.stop_application_run();
         self.application_run_ui.status = error

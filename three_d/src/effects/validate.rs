@@ -293,8 +293,8 @@ impl Flipbook {
         require(
             self.columns > 0
                 && self.rows > 0
-                && width % self.columns == 0
-                && height % self.rows == 0
+                && width.is_multiple_of(self.columns)
+                && height.is_multiple_of(self.rows)
                 && width / self.columns > 2 * self.padding_pixels
                 && height / self.rows > 2 * self.padding_pixels,
             "effect atlas dimensions/padding",

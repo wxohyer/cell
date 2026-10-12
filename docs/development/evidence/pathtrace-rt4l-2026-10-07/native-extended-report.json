@@ -1,0 +1,1854 @@
+{
+  "schema_id": "cell.raytrace_navigation_diagnostics",
+  "schema_version": 1,
+  "default_enabled": false,
+  "session": 1,
+  "capacity": 256,
+  "profiler_layout": {
+    "record_slot_bytes": 1312,
+    "records_bytes": 335872,
+    "owner_and_arc_header_bytes": 216,
+    "path_capacity_bytes": 68,
+    "total_profiler_managed_bytes": 336156
+  },
+  "closed": true,
+  "complete": true,
+  "valid": true,
+  "clock_qualified": true,
+  "truncated": false,
+  "snapshot_relative_seconds": 270.140634791,
+  "closed_relative_seconds": 270.140634791,
+  "inconsistent_events": 0,
+  "stale_events": 0,
+  "duplicate_events": 0,
+  "late_events": 0,
+  "post_close_events": 0,
+  "latency_scope": "Host-observed publication and external-image registration; UI encoder Queue callback is not compositor/scanout/input latency. Raster publications are hidden trace work, registration/UI endpoints not applicable.",
+  "percentile_scope": "Exact nearest-rank pXX of this session's retained reached-stage samples, conditional on timely successful endpoints; failures/missing/dropped remain in separate denominators. No extrapolation beyond 256 retained requests.",
+  "complete_scope": "Closed diagnostic session with no pending visible requests/guards, no capacity truncation or inconsistent events; terminal failures may remain. Not render success or screen-presentation completeness. Snapshot is frozen before file publication; later callbacks do not rewrite it.",
+  "camera_bit_fields": [
+    "position_x",
+    "position_y",
+    "position_z",
+    "target_x",
+    "target_y",
+    "target_z",
+    "up_x",
+    "up_y",
+    "up_z",
+    "fov_y",
+    "projection_tag",
+    "orthographic_half_height",
+    "aspect_present",
+    "aspect_ratio",
+    "near",
+    "far_present",
+    "far"
+  ],
+  "settings_bit_fields": [
+    "mask_filter",
+    "normal_filter",
+    "sampling",
+    "shadow_present",
+    "shadow_height",
+    "grounded_present",
+    "capture_height",
+    "radius",
+    "ground_height",
+    "center_x",
+    "center_z",
+    "seed",
+    "max_bounces",
+    "diffuse_bounces",
+    "glossy_bounces",
+    "roulette_start",
+    "environment_rotation",
+    "environment_intensity",
+    "debug_mode",
+    "background_mode"
+  ],
+  "summary": {
+    "attempted": 6,
+    "accepted_retained": 6,
+    "visible_attempted": 6,
+    "visible_retained": 6,
+    "visible_successful": 6,
+    "dropped_capacity": 0,
+    "no_op_count": 0,
+    "ignored_closed": 0,
+    "success_rate_retained": 1.0,
+    "success_lower_bound_all_visible_attempts": 1.0,
+    "status_counts": {
+      "pending": 0,
+      "completed": 6,
+      "superseded": 0,
+      "cancelled": 0,
+      "abandoned": 0,
+      "no_op": 0,
+      "not_applicable": 0
+    },
+    "preview": {
+      "publication_eligible": 6,
+      "registration_eligible": 6,
+      "publication_reached": 6,
+      "registration_reached": 6,
+      "ui_encoder_done_reached": 6,
+      "publication_missing_rate": 0.0,
+      "registration_missing_rate": 0.0,
+      "ui_encoder_done_missing_rate": 0.0,
+      "abandoned_stages": 0,
+      "start_to_publication_observed": {
+        "retained_reached_samples": 6,
+        "min_seconds": 0.066363209,
+        "mean_seconds": 0.11560016666666667,
+        "max_seconds": 0.166599666,
+        "p50_seconds": 0.110755625,
+        "p95_seconds": 0.166599666,
+        "p99_seconds": 0.166599666
+      },
+      "start_to_registered": {
+        "retained_reached_samples": 6,
+        "min_seconds": 0.066473667,
+        "mean_seconds": 0.11575902083333334,
+        "max_seconds": 0.166807916,
+        "p50_seconds": 0.110983625,
+        "p95_seconds": 0.166807916,
+        "p99_seconds": 0.166807916
+      },
+      "start_to_ui_encoder_done": {
+        "retained_reached_samples": 6,
+        "min_seconds": 0.083201417,
+        "mean_seconds": 0.12617118766666666,
+        "max_seconds": 0.17564175,
+        "p50_seconds": 0.118352542,
+        "p95_seconds": 0.17564175,
+        "p99_seconds": 0.17564175
+      }
+    },
+    "full": {
+      "publication_eligible": 6,
+      "registration_eligible": 6,
+      "publication_reached": 6,
+      "registration_reached": 6,
+      "ui_encoder_done_reached": 6,
+      "publication_missing_rate": 0.0,
+      "registration_missing_rate": 0.0,
+      "ui_encoder_done_missing_rate": 0.0,
+      "abandoned_stages": 0,
+      "start_to_publication_observed": {
+        "retained_reached_samples": 6,
+        "min_seconds": 0.383295459,
+        "mean_seconds": 0.46303081949999997,
+        "max_seconds": 0.516460166,
+        "p50_seconds": 0.483653083,
+        "p95_seconds": 0.516460166,
+        "p99_seconds": 0.516460166
+      },
+      "start_to_registered": {
+        "retained_reached_samples": 6,
+        "min_seconds": 0.383399875,
+        "mean_seconds": 0.4631596043333334,
+        "max_seconds": 0.516663208,
+        "p50_seconds": 0.48375525,
+        "p95_seconds": 0.516663208,
+        "p99_seconds": 0.516663208
+      },
+      "start_to_ui_encoder_done": {
+        "retained_reached_samples": 6,
+        "min_seconds": 0.416545625,
+        "mean_seconds": 0.5126147085,
+        "max_seconds": 0.582522708,
+        "p50_seconds": 0.533112583,
+        "p95_seconds": 0.582522708,
+        "p99_seconds": 0.582522708
+      }
+    },
+    "equivalent": {
+      "publication_eligible": 0,
+      "registration_eligible": 0,
+      "publication_reached": 0,
+      "registration_reached": 0,
+      "ui_encoder_done_reached": 0,
+      "publication_missing_rate": null,
+      "registration_missing_rate": null,
+      "ui_encoder_done_missing_rate": null,
+      "abandoned_stages": 0,
+      "start_to_publication_observed": {
+        "retained_reached_samples": 0,
+        "min_seconds": null,
+        "mean_seconds": null,
+        "max_seconds": null,
+        "p50_seconds": null,
+        "p95_seconds": null,
+        "p99_seconds": null
+      },
+      "start_to_registered": {
+        "retained_reached_samples": 0,
+        "min_seconds": null,
+        "mean_seconds": null,
+        "max_seconds": null,
+        "p50_seconds": null,
+        "p95_seconds": null,
+        "p99_seconds": null
+      },
+      "start_to_ui_encoder_done": {
+        "retained_reached_samples": 0,
+        "min_seconds": null,
+        "mean_seconds": null,
+        "max_seconds": null,
+        "p50_seconds": null,
+        "p95_seconds": null,
+        "p99_seconds": null
+      }
+    },
+    "conditional_success_start_to_ui_encoder_done": {
+      "retained_reached_samples": 6,
+      "min_seconds": 0.416545625,
+      "mean_seconds": 0.5126147085,
+      "max_seconds": 0.582522708,
+      "p50_seconds": 0.533112583,
+      "p95_seconds": 0.582522708,
+      "p99_seconds": 0.582522708
+    }
+  },
+  "records": [
+    {
+      "token": {
+        "session": 1,
+        "sequence": 1,
+        "slot": 0,
+        "slot_generation": 1
+      },
+      "request": {
+        "kind": "orbit",
+        "scene": 2,
+        "job": 3,
+        "device": 1,
+        "material_tag": 2,
+        "epoch_fence": 1,
+        "buffer_abi": "extended8",
+        "render_mode": "trace",
+        "preview": {
+          "camera_bits": [
+            1079381121,
+            1074658037,
+            1088494301,
+            0,
+            855638016,
+            2962799299,
+            0,
+            1065353216,
+            0,
+            1109393408,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "settings_bits": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1073741824,
+            1101004800,
+            0,
+            0,
+            0,
+            1,
+            3,
+            3,
+            3,
+            3,
+            0,
+            1065353216,
+            0,
+            1
+          ],
+          "size": [
+            128,
+            128
+          ]
+        },
+        "full": {
+          "camera_bits": [
+            1079381121,
+            1074658037,
+            1088494301,
+            0,
+            855638016,
+            2962799299,
+            0,
+            1065353216,
+            0,
+            1109393408,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "settings_bits": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1073741824,
+            1101004800,
+            0,
+            0,
+            0,
+            1,
+            6,
+            4,
+            4,
+            3,
+            0,
+            1065353216,
+            0,
+            1
+          ],
+          "size": [
+            512,
+            512
+          ]
+        },
+        "requested_tile": 262144,
+        "target_spp": 16
+      },
+      "status": "completed",
+      "reason": null,
+      "start_relative_seconds": 158.157128875,
+      "superseded_relative_seconds": 173.606550916,
+      "cancelled_relative_seconds": null,
+      "preview": {
+        "expected": true,
+        "registration_applicable": true,
+        "observation": {
+          "phase": "preview",
+          "epoch": 2,
+          "view": {
+            "camera_bits": [
+              1079381121,
+              1074658037,
+              1088494301,
+              0,
+              855638016,
+              2962799299,
+              0,
+              1065353216,
+              0,
+              1109393408,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "settings_bits": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1073741824,
+              1101004800,
+              0,
+              0,
+              0,
+              1,
+              3,
+              3,
+              3,
+              3,
+              0,
+              1065353216,
+              0,
+              1
+            ],
+            "size": [
+              128,
+              128
+            ]
+          }
+        },
+        "registration": {
+          "sequence": 1,
+          "output_size": [
+            1860,
+            1356
+          ],
+          "render_mode": "trace",
+          "exposure_bits": 0,
+          "display_profile": "narkowicz-fit-srgb-v1"
+        },
+        "publication_observed_seconds": 0.166599666,
+        "registered_seconds": 0.166807916,
+        "ui_encoder_done_seconds": 0.17564175,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      },
+      "full": {
+        "expected": true,
+        "registration_applicable": true,
+        "observation": {
+          "phase": "full",
+          "epoch": 3,
+          "view": {
+            "camera_bits": [
+              1079381121,
+              1074658037,
+              1088494301,
+              0,
+              855638016,
+              2962799299,
+              0,
+              1065353216,
+              0,
+              1109393408,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "settings_bits": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1073741824,
+              1101004800,
+              0,
+              0,
+              0,
+              1,
+              6,
+              4,
+              4,
+              3,
+              0,
+              1065353216,
+              0,
+              1
+            ],
+            "size": [
+              512,
+              512
+            ]
+          }
+        },
+        "registration": {
+          "sequence": 2,
+          "output_size": [
+            1860,
+            1356
+          ],
+          "render_mode": "trace",
+          "exposure_bits": 0,
+          "display_profile": "narkowicz-fit-srgb-v1"
+        },
+        "publication_observed_seconds": 0.516460166,
+        "registered_seconds": 0.516663208,
+        "ui_encoder_done_seconds": 0.582522708,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      },
+      "equivalent": {
+        "expected": false,
+        "registration_applicable": false,
+        "observation": null,
+        "registration": null,
+        "publication_observed_seconds": null,
+        "registered_seconds": null,
+        "ui_encoder_done_seconds": null,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      }
+    },
+    {
+      "token": {
+        "session": 1,
+        "sequence": 2,
+        "slot": 1,
+        "slot_generation": 2
+      },
+      "request": {
+        "kind": "orbit",
+        "scene": 2,
+        "job": 3,
+        "device": 1,
+        "material_tag": 2,
+        "epoch_fence": 3,
+        "buffer_abi": "extended8",
+        "render_mode": "trace",
+        "preview": {
+          "camera_bits": [
+            1080368005,
+            1074265338,
+            1088310920,
+            0,
+            855638016,
+            2962799299,
+            0,
+            1065353216,
+            0,
+            1109393408,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "settings_bits": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1073741824,
+            1101004800,
+            0,
+            0,
+            0,
+            1,
+            3,
+            3,
+            3,
+            3,
+            0,
+            1065353216,
+            0,
+            1
+          ],
+          "size": [
+            128,
+            128
+          ]
+        },
+        "full": {
+          "camera_bits": [
+            1080368005,
+            1074265338,
+            1088310920,
+            0,
+            855638016,
+            2962799299,
+            0,
+            1065353216,
+            0,
+            1109393408,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "settings_bits": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1073741824,
+            1101004800,
+            0,
+            0,
+            0,
+            1,
+            6,
+            4,
+            4,
+            3,
+            0,
+            1065353216,
+            0,
+            1
+          ],
+          "size": [
+            512,
+            512
+          ]
+        },
+        "requested_tile": 262144,
+        "target_spp": 16
+      },
+      "status": "completed",
+      "reason": null,
+      "start_relative_seconds": 173.606517625,
+      "superseded_relative_seconds": 180.823339833,
+      "cancelled_relative_seconds": null,
+      "preview": {
+        "expected": true,
+        "registration_applicable": true,
+        "observation": {
+          "phase": "preview",
+          "epoch": 4,
+          "view": {
+            "camera_bits": [
+              1080368005,
+              1074265338,
+              1088310920,
+              0,
+              855638016,
+              2962799299,
+              0,
+              1065353216,
+              0,
+              1109393408,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "settings_bits": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1073741824,
+              1101004800,
+              0,
+              0,
+              0,
+              1,
+              3,
+              3,
+              3,
+              3,
+              0,
+              1065353216,
+              0,
+              1
+            ],
+            "size": [
+              128,
+              128
+            ]
+          }
+        },
+        "registration": {
+          "sequence": 3,
+          "output_size": [
+            1860,
+            1356
+          ],
+          "render_mode": "trace",
+          "exposure_bits": 0,
+          "display_profile": "narkowicz-fit-srgb-v1"
+        },
+        "publication_observed_seconds": 0.13333425,
+        "registered_seconds": 0.133474166,
+        "ui_encoder_done_seconds": 0.139515,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      },
+      "full": {
+        "expected": true,
+        "registration_applicable": true,
+        "observation": {
+          "phase": "full",
+          "epoch": 5,
+          "view": {
+            "camera_bits": [
+              1080368005,
+              1074265338,
+              1088310920,
+              0,
+              855638016,
+              2962799299,
+              0,
+              1065353216,
+              0,
+              1109393408,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "settings_bits": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1073741824,
+              1101004800,
+              0,
+              0,
+              0,
+              1,
+              6,
+              4,
+              4,
+              3,
+              0,
+              1065353216,
+              0,
+              1
+            ],
+            "size": [
+              512,
+              512
+            ]
+          }
+        },
+        "registration": {
+          "sequence": 4,
+          "output_size": [
+            1860,
+            1356
+          ],
+          "render_mode": "trace",
+          "exposure_bits": 0,
+          "display_profile": "narkowicz-fit-srgb-v1"
+        },
+        "publication_observed_seconds": 0.483653083,
+        "registered_seconds": 0.48375525,
+        "ui_encoder_done_seconds": 0.533112583,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      },
+      "equivalent": {
+        "expected": false,
+        "registration_applicable": false,
+        "observation": null,
+        "registration": null,
+        "publication_observed_seconds": null,
+        "registered_seconds": null,
+        "ui_encoder_done_seconds": null,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      }
+    },
+    {
+      "token": {
+        "session": 1,
+        "sequence": 3,
+        "slot": 2,
+        "slot_generation": 3
+      },
+      "request": {
+        "kind": "zoom",
+        "scene": 2,
+        "job": 3,
+        "device": 1,
+        "material_tag": 2,
+        "epoch_fence": 5,
+        "buffer_abi": "extended8",
+        "render_mode": "trace",
+        "preview": {
+          "camera_bits": [
+            1088756613,
+            1082653946,
+            1096699528,
+            0,
+            855638016,
+            2962799299,
+            0,
+            1065353216,
+            0,
+            1109393408,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "settings_bits": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1073741824,
+            1101004800,
+            0,
+            0,
+            0,
+            1,
+            3,
+            3,
+            3,
+            3,
+            0,
+            1065353216,
+            0,
+            1
+          ],
+          "size": [
+            128,
+            128
+          ]
+        },
+        "full": {
+          "camera_bits": [
+            1088756613,
+            1082653946,
+            1096699528,
+            0,
+            855638016,
+            2962799299,
+            0,
+            1065353216,
+            0,
+            1109393408,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "settings_bits": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1073741824,
+            1101004800,
+            0,
+            0,
+            0,
+            1,
+            6,
+            4,
+            4,
+            3,
+            0,
+            1065353216,
+            0,
+            1
+          ],
+          "size": [
+            512,
+            512
+          ]
+        },
+        "requested_tile": 262144,
+        "target_spp": 16
+      },
+      "status": "completed",
+      "reason": null,
+      "start_relative_seconds": 180.823303333,
+      "superseded_relative_seconds": 203.623223375,
+      "cancelled_relative_seconds": null,
+      "preview": {
+        "expected": true,
+        "registration_applicable": true,
+        "observation": {
+          "phase": "preview",
+          "epoch": 6,
+          "view": {
+            "camera_bits": [
+              1088756613,
+              1082653946,
+              1096699528,
+              0,
+              855638016,
+              2962799299,
+              0,
+              1065353216,
+              0,
+              1109393408,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "settings_bits": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1073741824,
+              1101004800,
+              0,
+              0,
+              0,
+              1,
+              3,
+              3,
+              3,
+              3,
+              0,
+              1065353216,
+              0,
+              1
+            ],
+            "size": [
+              128,
+              128
+            ]
+          }
+        },
+        "registration": {
+          "sequence": 5,
+          "output_size": [
+            1860,
+            1356
+          ],
+          "render_mode": "trace",
+          "exposure_bits": 0,
+          "display_profile": "narkowicz-fit-srgb-v1"
+        },
+        "publication_observed_seconds": 0.083105458,
+        "registered_seconds": 0.083242542,
+        "ui_encoder_done_seconds": 0.099467625,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      },
+      "full": {
+        "expected": true,
+        "registration_applicable": true,
+        "observation": {
+          "phase": "full",
+          "epoch": 7,
+          "view": {
+            "camera_bits": [
+              1088756613,
+              1082653946,
+              1096699528,
+              0,
+              855638016,
+              2962799299,
+              0,
+              1065353216,
+              0,
+              1109393408,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "settings_bits": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1073741824,
+              1101004800,
+              0,
+              0,
+              0,
+              1,
+              6,
+              4,
+              4,
+              3,
+              0,
+              1065353216,
+              0,
+              1
+            ],
+            "size": [
+              512,
+              512
+            ]
+          }
+        },
+        "registration": {
+          "sequence": 6,
+          "output_size": [
+            1860,
+            1356
+          ],
+          "render_mode": "trace",
+          "exposure_bits": 0,
+          "display_profile": "narkowicz-fit-srgb-v1"
+        },
+        "publication_observed_seconds": 0.399790833,
+        "registered_seconds": 0.399907875,
+        "ui_encoder_done_seconds": 0.432982667,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      },
+      "equivalent": {
+        "expected": false,
+        "registration_applicable": false,
+        "observation": null,
+        "registration": null,
+        "publication_observed_seconds": null,
+        "registered_seconds": null,
+        "ui_encoder_done_seconds": null,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      }
+    },
+    {
+      "token": {
+        "session": 1,
+        "sequence": 4,
+        "slot": 3,
+        "slot_generation": 4
+      },
+      "request": {
+        "kind": "orbit",
+        "scene": 2,
+        "job": 3,
+        "device": 1,
+        "material_tag": 2,
+        "epoch_fence": 7,
+        "buffer_abi": "extended8",
+        "render_mode": "trace",
+        "preview": {
+          "camera_bits": [
+            1087398984,
+            1083177251,
+            1096948991,
+            0,
+            855638016,
+            2962799299,
+            0,
+            1065353216,
+            0,
+            1109393408,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "settings_bits": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1073741824,
+            1101004800,
+            0,
+            0,
+            0,
+            1,
+            3,
+            3,
+            3,
+            3,
+            0,
+            1065353216,
+            0,
+            1
+          ],
+          "size": [
+            128,
+            128
+          ]
+        },
+        "full": {
+          "camera_bits": [
+            1087398984,
+            1083177251,
+            1096948991,
+            0,
+            855638016,
+            2962799299,
+            0,
+            1065353216,
+            0,
+            1109393408,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "settings_bits": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1073741824,
+            1101004800,
+            0,
+            0,
+            0,
+            1,
+            6,
+            4,
+            4,
+            3,
+            0,
+            1065353216,
+            0,
+            1
+          ],
+          "size": [
+            512,
+            512
+          ]
+        },
+        "requested_tile": 262144,
+        "target_spp": 16
+      },
+      "status": "completed",
+      "reason": null,
+      "start_relative_seconds": 203.623192166,
+      "superseded_relative_seconds": 221.428787791,
+      "cancelled_relative_seconds": null,
+      "preview": {
+        "expected": true,
+        "registration_applicable": true,
+        "observation": {
+          "phase": "preview",
+          "epoch": 8,
+          "view": {
+            "camera_bits": [
+              1087398984,
+              1083177251,
+              1096948991,
+              0,
+              855638016,
+              2962799299,
+              0,
+              1065353216,
+              0,
+              1109393408,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "settings_bits": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1073741824,
+              1101004800,
+              0,
+              0,
+              0,
+              1,
+              3,
+              3,
+              3,
+              3,
+              0,
+              1065353216,
+              0,
+              1
+            ],
+            "size": [
+              128,
+              128
+            ]
+          }
+        },
+        "registration": {
+          "sequence": 7,
+          "output_size": [
+            1860,
+            1356
+          ],
+          "render_mode": "trace",
+          "exposure_bits": 0,
+          "display_profile": "narkowicz-fit-srgb-v1"
+        },
+        "publication_observed_seconds": 0.133442792,
+        "registered_seconds": 0.133572209,
+        "ui_encoder_done_seconds": 0.140848792,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      },
+      "full": {
+        "expected": true,
+        "registration_applicable": true,
+        "observation": {
+          "phase": "full",
+          "epoch": 9,
+          "view": {
+            "camera_bits": [
+              1087398984,
+              1083177251,
+              1096948991,
+              0,
+              855638016,
+              2962799299,
+              0,
+              1065353216,
+              0,
+              1109393408,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "settings_bits": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1073741824,
+              1101004800,
+              0,
+              0,
+              0,
+              1,
+              6,
+              4,
+              4,
+              3,
+              0,
+              1065353216,
+              0,
+              1
+            ],
+            "size": [
+              512,
+              512
+            ]
+          }
+        },
+        "registration": {
+          "sequence": 8,
+          "output_size": [
+            1860,
+            1356
+          ],
+          "render_mode": "trace",
+          "exposure_bits": 0,
+          "display_profile": "narkowicz-fit-srgb-v1"
+        },
+        "publication_observed_seconds": 0.383295459,
+        "registered_seconds": 0.383399875,
+        "ui_encoder_done_seconds": 0.416545625,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      },
+      "equivalent": {
+        "expected": false,
+        "registration_applicable": false,
+        "observation": null,
+        "registration": null,
+        "publication_observed_seconds": null,
+        "registered_seconds": null,
+        "ui_encoder_done_seconds": null,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      }
+    },
+    {
+      "token": {
+        "session": 1,
+        "sequence": 5,
+        "slot": 4,
+        "slot_generation": 5
+      },
+      "request": {
+        "kind": "zoom",
+        "scene": 2,
+        "job": 3,
+        "device": 1,
+        "material_tag": 2,
+        "epoch_fence": 9,
+        "buffer_abi": "extended8",
+        "render_mode": "trace",
+        "preview": {
+          "camera_bits": [
+            1079010376,
+            1074788643,
+            1088560383,
+            0,
+            855638016,
+            2962799299,
+            0,
+            1065353216,
+            0,
+            1109393408,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "settings_bits": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1073741824,
+            1101004800,
+            0,
+            0,
+            0,
+            1,
+            3,
+            3,
+            3,
+            3,
+            0,
+            1065353216,
+            0,
+            1
+          ],
+          "size": [
+            128,
+            128
+          ]
+        },
+        "full": {
+          "camera_bits": [
+            1079010376,
+            1074788643,
+            1088560383,
+            0,
+            855638016,
+            2962799299,
+            0,
+            1065353216,
+            0,
+            1109393408,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "settings_bits": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1073741824,
+            1101004800,
+            0,
+            0,
+            0,
+            1,
+            6,
+            4,
+            4,
+            3,
+            0,
+            1065353216,
+            0,
+            1
+          ],
+          "size": [
+            512,
+            512
+          ]
+        },
+        "requested_tile": 262144,
+        "target_spp": 16
+      },
+      "status": "completed",
+      "reason": null,
+      "start_relative_seconds": 221.428720666,
+      "superseded_relative_seconds": 228.173164166,
+      "cancelled_relative_seconds": null,
+      "preview": {
+        "expected": true,
+        "registration_applicable": true,
+        "observation": {
+          "phase": "preview",
+          "epoch": 10,
+          "view": {
+            "camera_bits": [
+              1079010376,
+              1074788643,
+              1088560383,
+              0,
+              855638016,
+              2962799299,
+              0,
+              1065353216,
+              0,
+              1109393408,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "settings_bits": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1073741824,
+              1101004800,
+              0,
+              0,
+              0,
+              1,
+              3,
+              3,
+              3,
+              3,
+              0,
+              1065353216,
+              0,
+              1
+            ],
+            "size": [
+              128,
+              128
+            ]
+          }
+        },
+        "registration": {
+          "sequence": 9,
+          "output_size": [
+            1860,
+            1356
+          ],
+          "render_mode": "trace",
+          "exposure_bits": 0,
+          "display_profile": "narkowicz-fit-srgb-v1"
+        },
+        "publication_observed_seconds": 0.110755625,
+        "registered_seconds": 0.110983625,
+        "ui_encoder_done_seconds": 0.118352542,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      },
+      "full": {
+        "expected": true,
+        "registration_applicable": true,
+        "observation": {
+          "phase": "full",
+          "epoch": 11,
+          "view": {
+            "camera_bits": [
+              1079010376,
+              1074788643,
+              1088560383,
+              0,
+              855638016,
+              2962799299,
+              0,
+              1065353216,
+              0,
+              1109393408,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "settings_bits": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1073741824,
+              1101004800,
+              0,
+              0,
+              0,
+              1,
+              6,
+              4,
+              4,
+              3,
+              0,
+              1065353216,
+              0,
+              1
+            ],
+            "size": [
+              512,
+              512
+            ]
+          }
+        },
+        "registration": {
+          "sequence": 10,
+          "output_size": [
+            1860,
+            1356
+          ],
+          "render_mode": "trace",
+          "exposure_bits": 0,
+          "display_profile": "narkowicz-fit-srgb-v1"
+        },
+        "publication_observed_seconds": 0.494251542,
+        "registered_seconds": 0.494352334,
+        "ui_encoder_done_seconds": 0.560964334,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      },
+      "equivalent": {
+        "expected": false,
+        "registration_applicable": false,
+        "observation": null,
+        "registration": null,
+        "publication_observed_seconds": null,
+        "registered_seconds": null,
+        "ui_encoder_done_seconds": null,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      }
+    },
+    {
+      "token": {
+        "session": 1,
+        "sequence": 6,
+        "slot": 5,
+        "slot_generation": 6
+      },
+      "request": {
+        "kind": "orbit",
+        "scene": 2,
+        "job": 3,
+        "device": 1,
+        "material_tag": 2,
+        "epoch_fence": 11,
+        "buffer_abi": "extended8",
+        "render_mode": "trace",
+        "preview": {
+          "camera_bits": [
+            1080848986,
+            1074134150,
+            1088204538,
+            0,
+            855638016,
+            2962799299,
+            0,
+            1065353216,
+            0,
+            1109393408,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "settings_bits": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1073741824,
+            1101004800,
+            0,
+            0,
+            0,
+            1,
+            3,
+            3,
+            3,
+            3,
+            0,
+            1065353216,
+            0,
+            1
+          ],
+          "size": [
+            128,
+            128
+          ]
+        },
+        "full": {
+          "camera_bits": [
+            1080848986,
+            1074134150,
+            1088204538,
+            0,
+            855638016,
+            2962799299,
+            0,
+            1065353216,
+            0,
+            1109393408,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "settings_bits": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1073741824,
+            1101004800,
+            0,
+            0,
+            0,
+            1,
+            6,
+            4,
+            4,
+            3,
+            0,
+            1065353216,
+            0,
+            1
+          ],
+          "size": [
+            512,
+            512
+          ]
+        },
+        "requested_tile": 262144,
+        "target_spp": 16
+      },
+      "status": "completed",
+      "reason": null,
+      "start_relative_seconds": 228.173137541,
+      "superseded_relative_seconds": null,
+      "cancelled_relative_seconds": null,
+      "preview": {
+        "expected": true,
+        "registration_applicable": true,
+        "observation": {
+          "phase": "preview",
+          "epoch": 12,
+          "view": {
+            "camera_bits": [
+              1080848986,
+              1074134150,
+              1088204538,
+              0,
+              855638016,
+              2962799299,
+              0,
+              1065353216,
+              0,
+              1109393408,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "settings_bits": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1073741824,
+              1101004800,
+              0,
+              0,
+              0,
+              1,
+              3,
+              3,
+              3,
+              3,
+              0,
+              1065353216,
+              0,
+              1
+            ],
+            "size": [
+              128,
+              128
+            ]
+          }
+        },
+        "registration": {
+          "sequence": 11,
+          "output_size": [
+            1860,
+            1356
+          ],
+          "render_mode": "trace",
+          "exposure_bits": 0,
+          "display_profile": "narkowicz-fit-srgb-v1"
+        },
+        "publication_observed_seconds": 0.066363209,
+        "registered_seconds": 0.066473667,
+        "ui_encoder_done_seconds": 0.083201417,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      },
+      "full": {
+        "expected": true,
+        "registration_applicable": true,
+        "observation": {
+          "phase": "full",
+          "epoch": 13,
+          "view": {
+            "camera_bits": [
+              1080848986,
+              1074134150,
+              1088204538,
+              0,
+              855638016,
+              2962799299,
+              0,
+              1065353216,
+              0,
+              1109393408,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "settings_bits": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1073741824,
+              1101004800,
+              0,
+              0,
+              0,
+              1,
+              6,
+              4,
+              4,
+              3,
+              0,
+              1065353216,
+              0,
+              1
+            ],
+            "size": [
+              512,
+              512
+            ]
+          }
+        },
+        "registration": {
+          "sequence": 12,
+          "output_size": [
+            1860,
+            1356
+          ],
+          "render_mode": "trace",
+          "exposure_bits": 0,
+          "display_profile": "narkowicz-fit-srgb-v1"
+        },
+        "publication_observed_seconds": 0.500733834,
+        "registered_seconds": 0.500879084,
+        "ui_encoder_done_seconds": 0.549560334,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      },
+      "equivalent": {
+        "expected": false,
+        "registration_applicable": false,
+        "observation": null,
+        "registration": null,
+        "publication_observed_seconds": null,
+        "registered_seconds": null,
+        "ui_encoder_done_seconds": null,
+        "abandoned_seconds": null,
+        "guard_pending": false,
+        "late_ui_encoder_done": false
+      }
+    }
+  ]
+}

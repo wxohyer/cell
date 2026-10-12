@@ -1,0 +1,506 @@
+diff --git a/arena/raytrace/src/snapshot.rs b/arena/raytrace/src/snapshot.rs
+index 166d347a..68e151a3 100644
+--- a/arena/raytrace/src/snapshot.rs
++++ b/arena/raytrace/src/snapshot.rs
+@@ -28,7 +28,7 @@ use std::{
+ 
+ pub const SNAPSHOT_SCHEMA_ID: &str = "cell.render_job_snapshot";
+ pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
+-pub const RENDERER_PROFILE: &str = "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1";
++pub const RENDERER_PROFILE: &str = "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-hotcold-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1";
+ pub const MAX_SNAPSHOT_BYTES: usize = 256 * 1024;
+ /// Typed metadata + bounded writer Value/Vec overlap. Reader Value and scene
+ /// payloads have independent owners; neither is charged to this phase.
+@@ -1268,6 +1268,14 @@ mod tests {
+         }
+         let bytes = serde_json::to_string(&valid).unwrap();
+         for (key, old_profile) in [
++            (
++                "profile",
++                "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
++            ),
++            (
++                "prepared_input_profile",
++                "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
++            ),
+             (
+                 "profile",
+                 "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+diff --git a/render/src/pathtrace/prepare.rs b/render/src/pathtrace/prepare.rs
+index 0320dd40..67af9a6a 100644
+--- a/render/src/pathtrace/prepare.rs
++++ b/render/src/pathtrace/prepare.rs
+@@ -4,16 +4,17 @@ use bytemuck::{Pod, Zeroable};
+ use sha2::{Digest, Sha256};
+ 
+ /// Digest domain for exact base GPU inputs, before transient material patches.
+-pub const PREPARED_INPUT_PROFILE: &str =
+-    "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1";
++pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-hotcold-sah16-energy-power-input-v1";
+ /// Fixed rendering coefficients included in the texel binding and its budget.
+ pub const BSDF_ENERGY_TEXELS: usize = super::bsdf_energy_data::ENERGY_TABLE.len();
+ mod bvh;
+ #[cfg(all(test, not(target_arch = "wasm32")))]
+ mod bvh_gpu_tests;
++mod geometry;
+ mod lights;
+ pub use bvh::BvhBuildStatistics;
+ use bvh::build_bvh_with_stats;
++use geometry::GeometryStream;
+ mod memory;
+ #[cfg(test)]
+ mod source_identity_tests;
+@@ -93,7 +94,7 @@ pub(super) struct GpuLight {
+ pub struct PreparedScene {
+     pub(super) name: String,
+     pub(super) bvh_statistics: BvhBuildStatistics,
+-    pub(super) triangles: Vec<GpuTriangle>,
++    triangles: GeometryStream,
+     pub(super) nodes: Vec<GpuBvhNode>,
+     pub(super) instances: Vec<GpuInstance>,
+     pub(super) materials: Vec<GpuMaterial>,
+@@ -124,6 +125,9 @@ pub struct PreparedScene {
+ }
+ 
+ impl PreparedScene {
++    pub(super) fn geometry_bytes(&self) -> &[u8] {
++        self.triangles.as_bytes()
++    }
+     /// Managed CPU layout bytes, including spare Vec/String capacity and both GPU record copies.
+     /// Excludes allocator bookkeeping, stacks, source data and GPU residency.
+     pub fn retained_cpu_bytes(&self) -> TraceResult<usize> {
+@@ -152,7 +156,7 @@ impl PreparedScene {
+         }
+         let mut hash = Sha256::new();
+         hash.update(PREPARED_INPUT_PROFILE.as_bytes());
+-        words(&mut hash, bytemuck::cast_slice(&self.triangles));
++        words(&mut hash, self.triangles.as_bytes());
+         words(&mut hash, bytemuck::cast_slice(&self.records));
+         words(&mut hash, bytemuck::cast_slice(&self.texels));
+         for value in self.record_offsets.into_iter().chain([
+@@ -211,7 +215,7 @@ impl PreparedScene {
+         self.bvh_statistics
+     }
+     pub fn triangle_count(&self) -> usize {
+-        self.triangles.len()
++        self.triangles.count()
+     }
+     pub fn instance_count(&self) -> usize {
+         self.instances.len()
+@@ -286,7 +290,7 @@ pub fn prepare_with_cancel(
+     let mut out = PreparedScene {
+         name: scene.name.clone(),
+         bvh_statistics: BvhBuildStatistics::default(),
+-        triangles: memory::reserved(estimate.triangles)?,
++        triangles: GeometryStream::new(estimate.triangles, &check)?,
+         nodes: memory::reserved(estimate.bvh_nodes)?,
+         instances: memory::reserved(estimate.instances)?,
+         materials: memory::reserved(estimate.materials)?,
+@@ -427,6 +431,7 @@ pub fn prepare_with_cancel(
+     }
+     let mut mesh_ranges = memory::reserved(scene.meshes.len())?;
+     let mut degenerate_triangles = 0usize;
++    let mut written_triangles = 0usize;
+     for mesh in &scene.meshes {
+         check()?;
+         let g = &mesh.geometry;
+@@ -434,7 +439,7 @@ pub fn prepare_with_cancel(
+         if n == 0
+             || g.indices.is_empty()
+             || g.indices.len() % 3 != 0
+-            || g.indices.len() / 3 + out.triangles.len() > MAX_TRIANGLES
++            || g.indices.len() / 3 + written_triangles > MAX_TRIANGLES
+         {
+             return Err(format!(
+                 "empty, non-triangle or oversized mesh {}",
+@@ -482,7 +487,7 @@ pub fn prepare_with_cancel(
+         }) {
+             return Err("invalid authored tangent basis".into());
+         }
+-        let start = out.triangles.len();
++        let start = written_triangles;
+         let mut items = memory::reserved(g.indices.len() / 3)?;
+         let mut skipped_degenerate = 0usize;
+         for (i, ix) in g.indices.as_chunks::<3>().0.iter().enumerate() {
+@@ -568,9 +573,13 @@ pub fn prepare_with_cancel(
+             // Keep the source address before filtering/reordering. Gaps from
+             // zero-area source primitives must not renumber Alpha random keys.
+             tri.normals[0][3] = raw_ordinal as f32;
+-            out.triangles.push(tri);
++            out.triangles.set(written_triangles, &tri)?;
++            written_triangles += 1;
+         }
+-        mesh_ranges.push((root, start, out.triangles.len(), bounds));
++        mesh_ranges.push((root, start, written_triangles, bounds));
++    }
++    if written_triangles != estimate.triangles {
++        return Err("geometry count differs from admitted forecast".into());
+     }
+     if degenerate_triangles != 0 {
+         out.diagnostics.push(format!(
+@@ -693,7 +702,10 @@ pub fn prepare_with_cancel(
+             if out.lights.len() >= MAX_LIGHTS {
+                 return Err("emissive light budget exceeded".into());
+             }
+-            let tri = &out.triangles[tri_index];
++            let tri = out
++                .triangles
++                .get(tri_index)
++                .ok_or("emitter references missing geometry")?;
+             let p = tri
+                 .positions
+                 .map(|p| point_rows(instance.world, [p[0], p[1], p[2]]));
+@@ -740,7 +752,7 @@ pub fn prepare_with_cancel(
+         + out.instances.len() * std::mem::size_of::<GpuInstance>()
+         + out.materials.len() * std::mem::size_of::<GpuMaterial>()
+         + out.lights.len() * std::mem::size_of::<GpuLight>();
+-    let triangle_bytes = out.triangles.len() * std::mem::size_of::<GpuTriangle>();
++    let triangle_bytes = out.triangles.byte_len();
+     let bytes = triangle_bytes + records_bytes * 2 + out.texels.len() * 16;
+     if bytes > MAX_CPU_BYTES
+         || records_bytes > MAX_STORAGE_BYTES
+diff --git a/render/src/pathtrace/prepare/bvh_gpu_tests.rs b/render/src/pathtrace/prepare/bvh_gpu_tests.rs
+index bdbadb00..ec1b2164 100644
+--- a/render/src/pathtrace/prepare/bvh_gpu_tests.rs
++++ b/render/src/pathtrace/prepare/bvh_gpu_tests.rs
+@@ -417,7 +417,13 @@ impl Harness {
+             ranges.push((first, count));
+             first += count;
+         }
+-        assert_eq!(first, scene.triangles.len());
++        assert_eq!(first, scene.triangles.count());
++        let triangle_count = u32::try_from(scene.triangles.count()).unwrap();
++        let geometry_bytes = scene.triangles.as_bytes();
++        let header = [triangle_count, 1, 1 + 3 * triangle_count, 0x3130_4348];
++        assert_eq!(geometry_bytes.len(), 16 + first * 288);
++        assert_eq!(&geometry_bytes[..16], bytemuck::bytes_of(&header));
++        assert!(scene.triangles.capacity_bytes() >= geometry_bytes.len());
+         let mut data: Vec<[u32; 4]> = scene
+             .instances
+             .iter()
+@@ -478,9 +484,9 @@ impl Harness {
+             bytemuck::cast_slice(&parameters),
+             wgpu::BufferUsages::UNIFORM,
+         );
+-        let triangles = make(
+-            "actual prepared triangles",
+-            bytemuck::cast_slice(&scene.triangles),
++        let geometry = make(
++            "actual prepared hot/cold geometry stream",
++            geometry_bytes,
+             wgpu::BufferUsages::STORAGE,
+         );
+         let records = make(
+@@ -515,7 +521,7 @@ impl Harness {
+                 },
+                 wgpu::BindGroupEntry {
+                     binding: 1,
+-                    resource: triangles.as_entire_binding(),
++                    resource: geometry.as_entire_binding(),
+                 },
+                 wgpu::BindGroupEntry {
+                     binding: 2,
+@@ -817,7 +823,11 @@ struct SourceAlphaSignature {
+ }
+ 
+ fn source_triangle_ordinal(scene: &PreparedScene, triangle: u32) -> u32 {
+-    let value = scene.triangles[triangle as usize].normals[0][3];
++    let value = scene
++        .triangles
++        .get(triangle as usize)
++        .expect("hit references prepared geometry")
++        .normals[0][3];
+     let ordinal = value as u32;
+     assert!(value.is_finite() && value == ordinal as f32 && ordinal < 4);
+     ordinal
+@@ -859,7 +869,7 @@ fn source_alpha_signature(
+ fn blend_source_identity_survives_triangle_and_instance_payload_permutations() {
+     let source = source_alpha_identity_fixture();
+     let original = prepare(&source).unwrap();
+-    assert_eq!(original.triangles.len(), 4);
++    assert_eq!(original.triangles.count(), 4);
+     assert_eq!(original.instances.len(), 2);
+     let blas_root = original.instances[0].meta[0];
+     assert!(
+@@ -883,7 +893,8 @@ fn blend_source_identity_survives_triangle_and_instance_payload_permutations() {
+     let mut permuted = original.clone();
+     let triangle_order = [2usize, 0, 3, 1];
+     for (destination, source) in triangle_order.into_iter().enumerate() {
+-        permuted.triangles[destination] = original.triangles[source];
++        let triangle = original.triangles.get(source).unwrap();
++        permuted.triangles.set(destination, &triangle).unwrap();
+     }
+     permuted.instances.swap(0, 1);
+     // Single-leaf ranges still contain exactly the same payload sets. Do not
+diff --git a/render/src/pathtrace/prepare/light_gpu_tests.rs b/render/src/pathtrace/prepare/light_gpu_tests.rs
+index a473f453..86962337 100644
+--- a/render/src/pathtrace/prepare/light_gpu_tests.rs
++++ b/render/src/pathtrace/prepare/light_gpu_tests.rs
+@@ -28,7 +28,7 @@ const HARNESS: &str = r#"
+             var kind=2u;var normal=safe_normalize(cross(light.p1.xyz,light.p2.xyz));
+             var double_sided=false;
+             if light.header.x==4u {
+-                kind=1u;let tri=triangles[light.header.z];let inst=load_instance(light.header.y);
++                kind=1u;let tri=load_triangle(light.header.z);let inst=load_instance(light.header.y);
+                 normal=safe_normalize(vector(inst.normal,cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz)));
+                 double_sided=load_material(inst.header.y).flags.x!=0u;
+             }
+@@ -46,7 +46,7 @@ const HARNESS: &str = r#"
+     }
+     var probe=0.0;
+     if light.header.x==4u {
+-        let tri=triangles[light.header.z];let inst=load_instance(light.header.y);let m=load_material(inst.header.y);
++        let tri=load_triangle(light.header.z);let inst=load_instance(light.header.y);let m=load_material(inst.header.y);
+         // The sparse emitter has a real bright texel near UV(1.5/64,1.5/64).
+         probe=luminance(m.emission.xyz*texture_sample(m.maps[3],tri,vec2<f32>(1.5/64.0),TextureFootprint(vec2<f32>(0.0),vec2<f32>(0.0),false,false)).xyz);
+     }
+@@ -162,7 +162,7 @@ impl Harness {
+             ),
+         });
+         // The production pixels binding is unreachable from this entry, so only
+-        // triangles/records/texels plus measurements consume the four storage slots.
++        // geometry/records/texels plus measurements consume the four storage slots.
+         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+             label: Some("production light PDF harness"),
+             layout: None,
+@@ -231,9 +231,15 @@ impl Harness {
+             bytemuck::cast_slice(&parameters),
+             wgpu::BufferUsages::UNIFORM,
+         );
+-        let triangles = make(
+-            "real triangles",
+-            bytemuck::cast_slice(&scene.triangles),
++        let triangle_count = u32::try_from(scene.triangles.count()).unwrap();
++        let geometry_bytes = scene.triangles.as_bytes();
++        let header = [triangle_count, 1, 1 + 3 * triangle_count, 0x3130_4348];
++        assert_eq!(geometry_bytes.len(), 16 + scene.triangles.count() * 288);
++        assert_eq!(&geometry_bytes[..16], bytemuck::bytes_of(&header));
++        assert!(scene.triangles.capacity_bytes() >= geometry_bytes.len());
++        let geometry = make(
++            "real hot/cold geometry stream",
++            geometry_bytes,
+             wgpu::BufferUsages::STORAGE,
+         );
+         let records = make(
+@@ -269,7 +275,7 @@ impl Harness {
+                 },
+                 wgpu::BindGroupEntry {
+                     binding: 1,
+-                    resource: triangles.as_entire_binding(),
++                    resource: geometry.as_entire_binding(),
+                 },
+                 wgpu::BindGroupEntry {
+                     binding: 2,
+diff --git a/render/src/pathtrace/prepare/lights.rs b/render/src/pathtrace/prepare/lights.rs
+index 728c05ff..16d47200 100644
+--- a/render/src/pathtrace/prepare/lights.rs
++++ b/render/src/pathtrace/prepare/lights.rs
+@@ -84,7 +84,10 @@ fn emitter_mean(
+     light: &GpuLight,
+     check: &dyn Fn() -> TraceResult<()>,
+ ) -> TraceResult<f64> {
+-    let tri = &scene.triangles[light.meta[2] as usize];
++    let tri = scene
++        .triangles
++        .get(light.meta[2] as usize)
++        .ok_or("light references missing geometry")?;
+     let material = &scene.materials[scene.instances[light.meta[1] as usize].meta[1] as usize];
+     let mut mean = 0.;
+     // Fixed 4x4 area strata, no arrays allocated. A missed bright texel is still
+@@ -95,10 +98,10 @@ fn emitter_mean(
+             let r = ((x as f32 + 0.5) / 4.).sqrt();
+             let v = (y as f32 + 0.5) / 4.;
+             let bary = [r * (1. - v), 1. - r, v * r];
+-            let emission = sample(&scene.texels, material.maps[3], tri, bary);
++            let emission = sample(&scene.texels, material.maps[3], &tri, bary);
+             let mut coverage = 1.;
+             if material.factors[3] >= 0. || material.factors[3] == -2. {
+-                let base = sample(&scene.texels, material.maps[0], tri, bary);
++                let base = sample(&scene.texels, material.maps[0], &tri, bary);
+                 // Match GPU constant-preserving vertex interpolation and its
+                 // multiplication order at the exact alpha cutoff endpoints.
+                 let alphas = tri.colors.map(|color| color[3]);
+diff --git a/render/src/pathtrace/prepare/memory.rs b/render/src/pathtrace/prepare/memory.rs
+index 3301bd48..33301196 100644
+--- a/render/src/pathtrace/prepare/memory.rs
++++ b/render/src/pathtrace/prepare/memory.rs
+@@ -213,7 +213,7 @@ pub fn estimate_preparation_with_cancel(
+     if environment_texels == 0 || env.pixels.len() != environment_texels || texels > MAX_TEXELS {
+         return Err("invalid environment dimensions/intensity or budget".into());
+     }
+-    let triangle_bytes = mul(triangles, size_of::<GpuTriangle>())?;
++    let triangle_bytes = geometry::GeometryStream::planned_bytes(triangles)?;
+     let record_bytes = sum(&[
+         mul(nodes, size_of::<GpuBvhNode>())?,
+         mul(instances, size_of::<GpuInstance>())?,
+@@ -281,7 +281,7 @@ pub(super) fn retained_bytes(out: &PreparedScene) -> TraceResult<usize> {
+     sum(&[
+         size_of::<PreparedScene>(),
+         out.name.capacity(),
+-        mul(out.triangles.capacity(), size_of::<GpuTriangle>())?,
++        out.triangles.capacity_bytes(),
+         mul(out.nodes.capacity(), size_of::<GpuBvhNode>())?,
+         mul(out.instances.capacity(), size_of::<GpuInstance>())?,
+         mul(out.materials.capacity(), size_of::<GpuMaterial>())?,
+diff --git a/render/src/pathtrace/prepare/source_identity_tests.rs b/render/src/pathtrace/prepare/source_identity_tests.rs
+index dcfc6d70..0ba56b20 100644
+--- a/render/src/pathtrace/prepare/source_identity_tests.rs
++++ b/render/src/pathtrace/prepare/source_identity_tests.rs
+@@ -47,7 +47,7 @@ fn source_triangle_ordinals_keep_filtered_gaps_and_payload_through_bvh_ordering(
+     };
+     let prepared = prepare(&source).unwrap();
+     let mut ordinals = Vec::new();
+-    for triangle in &prepared.triangles {
++    for triangle in prepared.triangles.iter() {
+         let ordinal = triangle.normals[0][3] as usize;
+         assert_eq!(triangle.normals[0][3], ordinal as f32);
+         assert_ne!(ordinal, 2);
+diff --git a/render/src/pathtrace/prepare/work_item_tests.rs b/render/src/pathtrace/prepare/work_item_tests.rs
+index 7caa4c3e..44503d7f 100644
+--- a/render/src/pathtrace/prepare/work_item_tests.rs
++++ b/render/src/pathtrace/prepare/work_item_tests.rs
+@@ -205,7 +205,7 @@ fn compact_work_items_preserve_every_gpu_payload_byte_and_record_binding() {
+     assert_eq!(size_of::<GpuTriangle>(), 288);
+     assert_eq!(size_of::<(Bounds, u32)>(), 28);
+     assert_eq!(
+-        bytemuck::cast_slice::<GpuTriangle, u8>(&prepared.triangles),
++        bytemuck::cast_slice::<GpuTriangle, u8>(&prepared.triangles.iter().collect::<Vec<_>>()),
+         bytemuck::cast_slice::<GpuTriangle, u8>(&expected)
+     );
+     assert_eq!(
+@@ -242,7 +242,15 @@ fn compact_work_items_preserve_every_gpu_payload_byte_and_record_binding() {
+         assert_eq!(light.meta[0], 4);
+         let instance = &prepared.instances[light.meta[1] as usize];
+         assert_eq!(instance.meta[1], 1);
+-        assert!(![3., 9.].contains(&prepared.triangles[light.meta[2] as usize].normals[0][3]));
++        assert!(
++            ![3., 9.].contains(
++                &prepared
++                    .triangles
++                    .get(light.meta[2] as usize)
++                    .unwrap()
++                    .normals[0][3]
++            )
++        );
+     }
+     assert_eq!(prepared.records, packed_records(&prepared));
+     assert_eq!(prepared.records, repeated.records);
+@@ -281,8 +289,8 @@ fn missing_normals_preserve_scaled_f64_faces_for_tiny_nonzero_geometry() {
+         ..Default::default()
+     };
+     let prepared = prepare(&source).unwrap();
+-    assert_eq!(prepared.triangles.len(), 1);
+-    let triangle = &prepared.triangles[0];
++    assert_eq!(prepared.triangles.count(), 1);
++    let triangle = prepared.triangles.get(0).unwrap();
+     assert_eq!(triangle.positions.map(|p| [p[0], p[1], p[2]]), p);
+     assert_eq!(triangle.normals[0][3], 0.);
+     for n in triangle.normals {
+diff --git a/render/src/pathtrace/shaders/trace.wgsl b/render/src/pathtrace/shaders/trace.wgsl
+index f4e848bb..165cb778 100644
+--- a/render/src/pathtrace/shaders/trace.wgsl
++++ b/render/src/pathtrace/shaders/trace.wgsl
+@@ -17,12 +17,29 @@ struct Parameters {
+     sampling:vec4<u32>,
+ }
+ @group(0) @binding(0) var<uniform> p:Parameters;
+-@group(0) @binding(1) var<storage,read> triangles:array<Triangle>;
++@group(0) @binding(1) var<storage,read> geometry:array<vec4<u32>>;
+ @group(0) @binding(2) var<storage,read> records:array<vec4<u32>>;
+ @group(0) @binding(3) var<storage,read> texels:array<vec4<f32>>;
+ @group(0) @binding(4) var<storage,read_write> pixels:array<Pixel>;
+ // Four-storage-buffer ABI for the formal Host's downlevel device. CPU prepare packs
+ // exact 16-byte records; field offsets remain explicit and audited against prepare.rs.
++// HC01: header [count,hotBase,coldBase,tag], followed by positions
++// (three vec4 per triangle) and the original fifteen cold attribute vec4.
++fn triangle_position(index:u32,corner:u32)->vec4<f32> {
++    return bitcast<vec4<f32>>(geometry[1u+index*3u+corner]);
++}
++fn load_triangle(index:u32)->Triangle {
++    var value:Triangle;let cold=geometry[0].z+index*15u;
++    for(var i=0u;i<3u;i++) {
++        value.positions[i]=triangle_position(index,i);
++        value.normals[i]=bitcast<vec4<f32>>(geometry[cold+i]);
++        value.tangents[i]=bitcast<vec4<f32>>(geometry[cold+3u+i]);
++        value.uv01[i]=bitcast<vec4<f32>>(geometry[cold+6u+i]);
++        value.uv23[i]=bitcast<vec4<f32>>(geometry[cold+9u+i]);
++        value.colors[i]=bitcast<vec4<f32>>(geometry[cold+12u+i]);
++    }
++    return value;
++}
+ fn load_node(index:u32)->BvhNode {
+     let offset=p.record_offsets.x+index*3u;
+     return BvhNode(bitcast<vec4<f32>>(records[offset]),bitcast<vec4<f32>>(records[offset+1u]),records[offset+2u]);
+@@ -231,9 +248,9 @@ fn load_visibility_material(index:u32)->VisibilityMaterial {
+ }
+ fn triangle_hit(ray:Ray,triangle_index:u32,maximum:f32,double_sided:u32)->vec3<f32> {
+     // Opaque traversal never loads normals, tangents, UVs or vertex colors.
+-    let p0=triangles[triangle_index].positions[0].xyz;
+-    let e1=triangles[triangle_index].positions[1].xyz-p0;
+-    let e2=triangles[triangle_index].positions[2].xyz-p0;
++    let p0=triangle_position(triangle_index,0u).xyz;
++    let e1=triangle_position(triangle_index,1u).xyz-p0;
++    let e2=triangle_position(triangle_index,2u).xyz-p0;
+     let normal=cross(e1,e2);
+     if double_sided==0u && dot(normal,ray.direction)>=0.0 {return vec3<f32>(-1.0);}
+     let q=cross(ray.direction,e2);let determinant=dot(e1,q);
+@@ -252,7 +269,7 @@ fn accepted_triangle(ray:Ray,triangle_index:u32,material_index:u32,visibility:Vi
+     let candidate=triangle_hit(ray,triangle_index,maximum,visibility.double_sided);
+     if candidate.x>0.0 && (visibility.alpha_mode>=0.0 || visibility.alpha_mode==-2.0) {
+         // Defer the large value loads and texture sampling to confirmed Mask/Blend hits.
+-        let tri=triangles[triangle_index];let material=load_material(material_index);
++        let tri=load_triangle(triangle_index);let material=load_material(material_index);
+         let f=footprint(tri,ray,candidate.yz);
+         if visibility.alpha_mode>=0.0 {
+             if opacity(tri,material,candidate.yz,f)<visibility.alpha_mode {return vec3<f32>(-1.0);}
+@@ -359,7 +376,7 @@ fn shadow_scene(ray:Ray,maximum:f32)->bool {
+     return false;
+ }
+ fn surface(hit:Hit,ray:Ray)->Surface {
+-    let triangle=triangles[hit.triangle]; let inst=load_instance(hit.instance); let m=load_material(inst.header.y);
++    let triangle=load_triangle(hit.triangle); let inst=load_instance(hit.instance); let m=load_material(inst.header.y);
+     let w=vec3<f32>(1.0-hit.bary.x-hit.bary.y,hit.bary.x,hit.bary.y);
+     let f=footprint(triangle,local_ray(ray,inst),hit.bary);
+     let ng=safe_normalize(vector(inst.normal,cross(triangle.positions[1].xyz-triangle.positions[0].xyz,triangle.positions[2].xyz-triangle.positions[0].xyz)));
+@@ -456,7 +473,7 @@ fn sample_light(position:vec3<f32>,u:vec4<f32>)->LightSample {
+     else {
+         let root=sqrt(u.z);let bary=vec2<f32>(1.0-root,u.w*root);
+         light_position=light.p0.xyz*(1.0-bary.x-bary.y)+light.p1.xyz*bary.x+light.p2.xyz*bary.y;
+-        let tri=triangles[light.header.z];let inst=load_instance(light.header.y);let m=load_material(inst.header.y);
++        let tri=load_triangle(light.header.z);let inst=load_instance(light.header.y);let m=load_material(inst.header.y);
+         normal=safe_normalize(vector(inst.normal,cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz)));
+         double_sided=m.flags.x!=0u;emission=m.emission.xyz*texture_sample(m.maps[3],tri,bary,TextureFootprint(vec2<f32>(0.0),vec2<f32>(0.0),false,false)).xyz;
+         if m.factors.w>=0.0 && opacity(tri,m,bary,TextureFootprint(vec2<f32>(0.0),vec2<f32>(0.0),false,false))<m.factors.w {emission=vec3<f32>(0.0);}
+@@ -483,7 +500,7 @@ fn emissive_pdf(hit:Hit,ray:Ray)->f32 {
+         let light=load_light(index);
+             var normal:vec3<f32>;var double_sided=false;
+             if hit.kind==2u {normal=safe_normalize(cross(light.p1.xyz,light.p2.xyz));}
+-            else {let tri=triangles[hit.triangle];let inst=load_instance(hit.instance);normal=safe_normalize(vector(inst.normal,cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz)));double_sided=load_material(inst.header.y).flags.x!=0u;}
++            else {let tri=load_triangle(hit.triangle);let inst=load_instance(hit.instance);normal=safe_normalize(vector(inst.normal,cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz)));double_sided=load_material(inst.header.y).flags.x!=0u;}
+             var cosine=dot(normal,-ray.direction);if double_sided {cosine=abs(cosine);}
+             if cosine<=0.0 {return 0.0;}
+             return light_probability(index)*hit.distance*hit.distance/max(light.emission.w*cosine,1e-20);
+diff --git a/render/src/pathtrace/tracer.rs b/render/src/pathtrace/tracer.rs
+index 861bed01..eba93801 100644
+--- a/render/src/pathtrace/tracer.rs
++++ b/render/src/pathtrace/tracer.rs
+@@ -684,7 +684,9 @@ impl PathTracer {
+         let mut upload_total = 0;
+         for i in 0..3 {
+             let bytes = scene_bytes(&scene, i);
+-            let size = bytes.len().max([288, 16, 16][i]) as u64;
++            // HC01's smallest valid scene has one 16-byte header and one
++            // unchanged 288-byte logical triangle, stored in two regions.
++            let size = bytes.len().max([304, 16, 16][i]) as u64;
+             if size > limits.max_storage_buffer_binding_size || size > limits.max_buffer_size {
+                 return Err(format!("Scene buffer {i} exceeds device limits"));
+             }
+@@ -1874,7 +1876,7 @@ impl PathTracer {
+ }
+ fn scene_bytes(scene: &PreparedScene, index: usize) -> &[u8] {
+     match index {
+-        0 => bytemuck::cast_slice(&scene.triangles),
++        0 => scene.geometry_bytes(),
+         1 => bytemuck::cast_slice(&scene.records),
+         _ => bytemuck::cast_slice(&scene.texels),
+     }

@@ -80,7 +80,9 @@ impl Fixture {
         scene.entities.get_mut(&frozen_entity).unwrap().active = false;
         scene.attachment = Some(BehaviorAttachment {
             slot_id: ids.generate(),
-            source: BehaviorSource::Inline { definition },
+            source: BehaviorSource::Inline {
+                definition: Box::new(definition),
+            },
             slot: BehaviorSlot::default(),
         });
         let bytes = SceneProjectAdapter::new().encode(&scene).unwrap();

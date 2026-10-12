@@ -1,0 +1,279 @@
+{
+  "scope": "Final bounded C5 read-only artifact/source/runtime-receipt review; no execution or source editing",
+  "baseline": "5ba8932e",
+  "archive": {
+    "files": 32,
+    "all_match": true,
+    "rows": [
+      {
+        "path": "source-freeze-04.json",
+        "matches": true
+      },
+      {
+        "path": "final-checks.json",
+        "matches": true
+      },
+      {
+        "path": "mask-depth-gates.log",
+        "matches": true
+      },
+      {
+        "path": "optional-output-unset.log",
+        "matches": true
+      },
+      {
+        "path": "existing-complete.log",
+        "matches": true
+      },
+      {
+        "path": "pipeline-key.log",
+        "matches": true
+      },
+      {
+        "path": "fmt.log",
+        "matches": true
+      },
+      {
+        "path": "counts.txt",
+        "matches": true
+      },
+      {
+        "path": "cutout-sphere.png",
+        "matches": true
+      },
+      {
+        "path": "solution-review.md",
+        "matches": true
+      },
+      {
+        "path": "solution-review.json",
+        "matches": true
+      },
+      {
+        "path": "test-review.md",
+        "matches": true
+      },
+      {
+        "path": "test-review.json",
+        "matches": true
+      },
+      {
+        "path": "source-reuse-04.json",
+        "matches": true
+      },
+      {
+        "path": "native-runtime-04.json",
+        "matches": true
+      },
+      {
+        "path": "native-build-04.json",
+        "matches": true
+      },
+      {
+        "path": "native-project-delta-04.json",
+        "matches": true
+      },
+      {
+        "path": "native-raster-04.log",
+        "matches": true
+      },
+      {
+        "path": "native-trace-04.log",
+        "matches": true
+      },
+      {
+        "path": "native-mask-reopened.png",
+        "matches": true
+      },
+      {
+        "path": "web-runtime-04.json",
+        "matches": true
+      },
+      {
+        "path": "web-build-04.json",
+        "matches": true
+      },
+      {
+        "path": "web-mask-reopened.jpg",
+        "matches": true
+      },
+      {
+        "path": "candidate04-source-identity.json",
+        "matches": true
+      },
+      {
+        "path": "gpu-acceptance.json",
+        "matches": true
+      },
+      {
+        "path": "original-failure.log",
+        "matches": true
+      },
+      {
+        "path": "original-failure.png",
+        "matches": true
+      },
+      {
+        "path": "closeout-checks.json",
+        "matches": true
+      },
+      {
+        "path": "environment.log",
+        "matches": true
+      },
+      {
+        "path": "docs-final.log",
+        "matches": true
+      },
+      {
+        "path": "dependencies.log",
+        "matches": true
+      },
+      {
+        "path": "diff-final.log",
+        "matches": true
+      }
+    ]
+  },
+  "frozen_sources": [
+    {
+      "path": "render/src/three_d/scene.rs",
+      "current_match": true,
+      "native_match": true,
+      "web_match": true
+    },
+    {
+      "path": "render/src/three_d/view.rs",
+      "current_match": true,
+      "native_match": true,
+      "web_match": true
+    },
+    {
+      "path": "render/src/three_d/auxiliary.rs",
+      "current_match": true,
+      "native_match": true,
+      "web_match": true
+    },
+    {
+      "path": "render/src/three_d/static_preview.wgsl",
+      "current_match": true,
+      "native_match": true,
+      "web_match": true
+    },
+    {
+      "path": "frontend/asset_preview/src/material_preview/draft_gpu_tests.rs",
+      "current_match": true,
+      "native_match": true,
+      "web_match": true
+    }
+  ],
+  "native_build_input_manifest_match": true,
+  "native_binaries": [
+    {
+      "mode": "raster",
+      "binary_sha256": "28e0004f2ea8bcd6953de58e0f6cc802d3073165fe39b974c19289a619d4e950",
+      "matches": true
+    },
+    {
+      "mode": "trace",
+      "binary_sha256": "172b00976ab6bd00cf3f1dd3a5407a764715c40048afd7bb86d2baa576a0c142",
+      "matches": true
+    }
+  ],
+  "web_dist": [
+    {
+      "path": "app-icons/apple-touch-icon.png",
+      "matches": true
+    },
+    {
+      "path": "app-icons/favicon.png",
+      "matches": true
+    },
+    {
+      "path": "app-icons/favicon.svg",
+      "matches": true
+    },
+    {
+      "path": "cell_editor-8b212ff193b7466f.js",
+      "matches": true
+    },
+    {
+      "path": "cell_editor-8b212ff193b7466f_bg.wasm",
+      "matches": true
+    },
+    {
+      "path": "index.html",
+      "matches": true
+    },
+    {
+      "path": "web-splash-cosmic-ark-v7.png",
+      "matches": true
+    }
+  ],
+  "runtime_screenshot_hashes": [
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/raster/mask-imported-model.png",
+      "matches": true
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/raster/mask-sphere-settings.png",
+      "matches": true
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/raster/mask-sphere.png",
+      "matches": true
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/source-after-trace/untracked/docs/development/evidence/pathtrace-closeout-2026-10-12/mask/cutout-sphere.png",
+      "matches": true
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/trace/mask-reopened.png",
+      "matches": true
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-web/mask-imported-model-04.jpg",
+      "matches": true
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-web/mask-reopened-04.jpg",
+      "matches": true
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-web/mask-sphere-04.jpg",
+      "matches": true
+    }
+  ],
+  "screenshots_visually_inspected": [
+    "mask/native-mask-reopened.png",
+    "mask/web-mask-reopened.jpg"
+  ],
+  "visual_observation": "Both archived reopen screenshots show green Mask portions with holes, alpha cutoff .6; Native exact pin, Web floating Image1. No pixel identity claim.",
+  "open_findings": [],
+  "limited_release_boundaries": [
+    "C0-C5 optional Trace core plus Recipe output basic release only",
+    "Original RT0-RT9 remain open",
+    "Native04 feature-on reopen is Raster, no new Trace job",
+    "Web04 is IAB; no new Web texture-reference edit; Save no-change after persisted import accurately recorded",
+    "Native exact pin/UV.125 differs from Web floating/UV0; no cross-platform pixel identity",
+    "Physical device loss/live GUI revoke/completeCPU-RSS-SDK missing remain unverified",
+    "KHR optional untextured Sheen Approximate retained; no new import fidelity UI claim"
+  ],
+  "remaining_release_actions": [
+    "Root final docs/env/deps/diff receipt",
+    "Commit final bounded change; report actual clean tree only after commit"
+  ],
+  "reviewer_reran_tests": false,
+  "current_status_excerpt": "# RT0–RT9 当前总进度与剩余任务\n\n核对日期：2026-10-13。初始盘点基线：`e798fefc4b866b4710f1c7c0f03eef82f1f5e8d0`；整体审查生产基线：`f33f4c28`。\n状态：**整份RT0–RT9计划尚未完成；已批准的C0–C5有限基础版已完成收尾**。\n\n2026-10-12整体审查及建议发布范围见[收尾计划](path-tracing-closeout-plan-2026-10-12.md)。\nC0已在`e2fb532c`提交并收束V06a2.1，UI/能力说明与错误反馈由`5ba8932e`收束。\n最后的原cutout Mask视觉阻断由固定候选04修复，原素材与门限不变；Native/Web实际画面和保存重开通过。",
+  "result": "no_remaining_review_blockers_pending_root_final_gates_and_commit",
+  "native_after_build_sources": [
+    {
+      "stage": "source-after-raster",
+      "frozen5match": true
+    },
+    {
+      "stage": "source-after-trace",
+      "frozen5match": true
+    }
+  ]
+}

@@ -362,13 +362,13 @@ impl RunSession {
             match declaration {
                 CompiledBinding::Resource(resource) => {
                     self.validate_resource(*resource)?;
-                    if let Some(value) = bindings.get(id) {
-                        if value != &Value::Resource(*resource) {
-                            return Err(RuntimeError::new(
-                                RuntimeErrorKind::TypeMismatch,
-                                "frozen resource binding cannot be substituted",
-                            ));
-                        }
+                    if let Some(value) = bindings.get(id)
+                        && value != &Value::Resource(*resource)
+                    {
+                        return Err(RuntimeError::new(
+                            RuntimeErrorKind::TypeMismatch,
+                            "frozen resource binding cannot be substituted",
+                        ));
                     }
                     bindings.insert(*id, Value::Resource(*resource));
                 }
@@ -524,11 +524,14 @@ impl RunSession {
             instance,
             event,
             values,
-            self.limits.queued_events,
-            self.limits.event_bytes,
-            self.limits
-                .live_bytes
-                .saturating_sub(self.live_bytes() - self.events.bytes),
+            crate::events::EventQueueLimits {
+                count: self.limits.queued_events,
+                event_bytes: self.limits.event_bytes,
+                live_bytes: self
+                    .limits
+                    .live_bytes
+                    .saturating_sub(self.live_bytes() - self.events.bytes),
+            },
             None,
         )
     }

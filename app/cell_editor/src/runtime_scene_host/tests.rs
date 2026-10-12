@@ -24,18 +24,20 @@ fn combining_runtime_prefab_rejects_total_light_budget_before_mutating_projectio
     };
     use cell_id::IdGeneratorExt;
     let mut ids = SequenceIdGenerator::new(77);
-    let mut output = SceneProjection::default();
-    output.lights = (0..30)
-        .map(|_| ProjectedLight {
-            id: ProjectedLightId::Author(ProjectedComponentId::Author(ids.generate())),
-            light: PunctualLight::Point {
-                color_linear: [1.; 3],
-                intensity_candela: 1.,
-                range_meters: None,
-            },
-            world: math::core::Affine3d::IDENTITY,
-        })
-        .collect();
+    let mut output = SceneProjection {
+        lights: (0..30)
+            .map(|_| ProjectedLight {
+                id: ProjectedLightId::Author(ProjectedComponentId::Author(ids.generate())),
+                light: PunctualLight::Point {
+                    color_linear: [1.; 3],
+                    intensity_candela: 1.,
+                    range_meters: None,
+                },
+                world: math::core::Affine3d::IDENTITY,
+            })
+            .collect(),
+        ..Default::default()
+    };
     let source = SceneProjection {
         area_lights: (0..3)
             .map(|_| ProjectedAreaLight {
@@ -121,7 +123,7 @@ fn behavior(ids: &mut SequenceIdGenerator) -> SceneBehaviorAttachment {
     SceneBehaviorAttachment {
         slot_id: ids.generate(),
         source: blueprint_editor::BehaviorSource::Inline {
-            definition: blueprint_editor::BlueprintDefinition::new(ids.generate()),
+            definition: Box::new(blueprint_editor::BlueprintDefinition::new(ids.generate())),
         },
         slot: Default::default(),
     }
@@ -352,7 +354,7 @@ async fn fixture_impl(trial: bool) -> Fixture {
 fn host(f: &Fixture) -> ApplicationRuntimeHost {
     let ui = RuntimeUiHost::new(
         f.prepared.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::dark(),
@@ -1176,7 +1178,7 @@ fn explicit_prefab_graph_trial_renders_real_prefab_root_without_author_tab_or_sc
         let prepared = Arc::new(prepared);
         let ui = RuntimeUiHost::new(
             prepared.clone(),
-            Arc::new(eui::WidgetFactoryRegistry::default()),
+            eui::WidgetFactoryRegistry::default(),
             eui::FontAtlas::default_shared(),
             eui::UiTextureAtlas::default_shared(),
             eui::Theme::dark(),

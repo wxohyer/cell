@@ -1,0 +1,193 @@
+{
+  "schema": "cell.rt0-v05p-common-reference-predeclaration.v1",
+  "fixtures": [
+    "cornell",
+    "rover",
+    "instances",
+    "materials"
+  ],
+  "seeds": [
+    81,
+    82,
+    83,
+    84,
+    85,
+    86,
+    87,
+    88
+  ],
+  "spps": [
+    16,
+    64,
+    256
+  ],
+  "abis": [
+    "compact4",
+    "extended8"
+  ],
+  "candidate_validator_sha256": "cd37a80963a253ca76f78d4a88b5806d3654ae34f1a48b14852ca2b7e856b3f7",
+  "common_metrics_sha256": "c104af083f2d72703294e4a44d126ddaf931c17751fb85394e45dc8cbb6e3629",
+  "original_metrics": {
+    "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/metrics.py",
+    "sha256": "50ec40922470eb1ff4eab9ee510f03f5169902bdb193b3e508beab00571ee2e3"
+  },
+  "original_certificate": {
+    "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/postvalidation.json",
+    "sha256": "106756d0ad43b98c4db0269a7a937b3cf6a0fbbb800794682dc489ae4975b093"
+  },
+  "original_metric_definitions": {
+    "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/metric-definitions.json",
+    "sha256": "ea7b13bee1b4ab6f561c5fa0f3e884a5877bb1cedb081c8c7a7d5d4dc613b5e4"
+  },
+  "original_time_windows": {
+    "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/time-budgets.json",
+    "sha256": "3ede1f50427e8cbadb5465f1b9259c1383b28a6bd96a5172e337020ae9cb7d7c"
+  },
+  "references": {
+    "cornell": {
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-cornell-compact4-1024-999",
+      "sealed_files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-cornell-compact4-1024-999/image.png",
+          "sha256": "a6c9c0a7b60bad6aa49902a5826583fb37494f4a8b2f8ebf057ccd777d6d7404"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-cornell-compact4-1024-999/raw/beauty-rgba.npy",
+          "sha256": "b3723a8f6a0e304cc4010c6c997a33252efc4e63dc4d3fc2d2c057b8d85db64e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-cornell-compact4-1024-999/raw/albedo-rgb.npy",
+          "sha256": "a83848020eb8f8f0609a60386e6822a8770c53ec73f98ff58caf2ef9e4e03800"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-cornell-compact4-1024-999/raw/normal-rgb.npy",
+          "sha256": "07acb526d34a577372a852c2e8e586af38d14eb8abcea5761343cdc574caa69d"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-cornell-compact4-1024-999/raw/samples.npy",
+          "sha256": "3f6fab7c4a745b3eff6369c14cf780741634e903fa0dc07f5cc417fb7764bb9b"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-cornell-compact4-1024-999/raw/metadata.json",
+          "sha256": "f3fb639df12ff20b394fa9ffeab2f7a6e4ba23bb7d705c62455e1b087eb402e6"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-cornell-compact4-1024-999/raw/render-job-snapshot.json",
+          "sha256": "a3270c3c9c4854a242c27ff0a346d2617346239fefa66b70e325aaacc3abb5fa"
+        }
+      ],
+      "edge_roi_pixels": 10884,
+      "edge_roi_mask_sha256": "a52f455e98454f8c4364d935de5734d54352497e0911d1abd36618ef22addc64",
+      "bright_tail_threshold": 125.43556441316603
+    },
+    "rover": {
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-rover-compact4-1024-999",
+      "sealed_files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-rover-compact4-1024-999/image.png",
+          "sha256": "1236d9c2e6043ef640efdb776145b00d7b9e8df045afb64f252ed4e3706e7151"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-rover-compact4-1024-999/raw/beauty-rgba.npy",
+          "sha256": "00f61250273714949e56b8a4728c16dde49889f159786605af04c53fc502cfa6"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-rover-compact4-1024-999/raw/albedo-rgb.npy",
+          "sha256": "33386efe0c617379853634f653d723013eba2e1a006b74a1f7d671d927e275bd"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-rover-compact4-1024-999/raw/normal-rgb.npy",
+          "sha256": "e61d0292e1335b83471fff33188552937051b39ed698b0f1da95a4906d914c89"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-rover-compact4-1024-999/raw/samples.npy",
+          "sha256": "3f6fab7c4a745b3eff6369c14cf780741634e903fa0dc07f5cc417fb7764bb9b"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-rover-compact4-1024-999/raw/metadata.json",
+          "sha256": "7a2de91b56ffbc8cd2bc2cc762eb912cf1280cbc9a732fa2650b2f47f9e8911b"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-rover-compact4-1024-999/raw/render-job-snapshot.json",
+          "sha256": "3bafa553587db9a8203b5f5a6a22b810c04447f65e14fc1c37a31143b3851b46"
+        }
+      ],
+      "edge_roi_pixels": 10953,
+      "edge_roi_mask_sha256": "472d0734a5e9be53877fc17c56f0bf62bcc0c6034e3332d8d0553245b87f72ff",
+      "bright_tail_threshold": 13.204132031798393
+    },
+    "instances": {
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-instances-compact4-1024-999",
+      "sealed_files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-instances-compact4-1024-999/image.png",
+          "sha256": "7886a84304f4ebd53091b3fd4f940a0e3bb5993593fe300fc1b198a61f26ac4b"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-instances-compact4-1024-999/raw/beauty-rgba.npy",
+          "sha256": "523cfbbda59c8be4681190420eeb8e27332378c8095f47a5d8deb2b48ead9375"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-instances-compact4-1024-999/raw/albedo-rgb.npy",
+          "sha256": "acdefc9d782d0c1be46abe47de425b7f3c726972ac295ca2870024f059a59528"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-instances-compact4-1024-999/raw/normal-rgb.npy",
+          "sha256": "88e32f6ef0602ca36cd0323dff1c9f90a670f361b97381cd8f7d988e9eeb941b"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-instances-compact4-1024-999/raw/samples.npy",
+          "sha256": "3f6fab7c4a745b3eff6369c14cf780741634e903fa0dc07f5cc417fb7764bb9b"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-instances-compact4-1024-999/raw/metadata.json",
+          "sha256": "4f4053028e323bd9372e1532f926df5df415d5d4f584d7dd225348a86580a13e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-instances-compact4-1024-999/raw/render-job-snapshot.json",
+          "sha256": "0a6b04459ba49fbf0b7191555e668386d99b2da9bb6ba58d3c79628a4f4e3885"
+        }
+      ],
+      "edge_roi_pixels": 17959,
+      "edge_roi_mask_sha256": "0edd3692bb8146387b1a5ffab4a6de1f1203870ad2c973c2134ef2c89ee2690b",
+      "bright_tail_threshold": 19.155338156116017
+    },
+    "materials": {
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-materials-compact4-1024-999",
+      "sealed_files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-materials-compact4-1024-999/image.png",
+          "sha256": "735266739c62c19d385d6a4c880720a4cefed20320b6c09ca5a45880a6ce8486"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-materials-compact4-1024-999/raw/beauty-rgba.npy",
+          "sha256": "b4fa783e7bab066cf096dcb4578676af9b3e49cb48f2581777b3ba7b033ae049"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-materials-compact4-1024-999/raw/albedo-rgb.npy",
+          "sha256": "e36bf2246e307cdb2e345d7aa78d32ced73f67221150f04a87426cc94e93b9ba"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-materials-compact4-1024-999/raw/normal-rgb.npy",
+          "sha256": "6e6fa34c8147dad0fcfe1dd464255fdfc3b5bbf55c350beca3dcd7b53e64912a"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-materials-compact4-1024-999/raw/samples.npy",
+          "sha256": "3f6fab7c4a745b3eff6369c14cf780741634e903fa0dc07f5cc417fb7764bb9b"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-materials-compact4-1024-999/raw/metadata.json",
+          "sha256": "d483ce4a2b082de86e9892294f2fe08552972b8eed2619e281ea2382c4604ca1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/matrix/jobs/reference-materials-compact4-1024-999/raw/render-job-snapshot.json",
+          "sha256": "be7ff5427e9ec8cf1b9c659e1e024f7d0268a669da2beb30a06a68d1f02c772c"
+        }
+      ],
+      "edge_roi_pixels": 6694,
+      "edge_roi_mask_sha256": "f2213d6a981898a64f0eda7a9bfa3040d6aa42c86734fd6d65b7bbeb153182f3",
+      "bright_tail_threshold": 5.878618916851299
+    }
+  },
+  "scope": "Both archived original V04 and candidate use the identical original Compact4 1024SPP seed999 image, 2-pixel edge ROI and q99-derived bright threshold. Candidate own reference is separately labelled and excluded from before/after scores. Fixed seed/SPP and original sampling windows; report actual SPP and sampling+drain overshoot. Archived versions/environment timing drift remains. Finite noisy selfreference is not independent physics/bias truth. 11x11 Gaussian sigma1.5 PNG RGBA SSIM is distinct from historical7x7 grey metrics. No new threshold, speed, adoption or overall RT0 completion claim."
+}

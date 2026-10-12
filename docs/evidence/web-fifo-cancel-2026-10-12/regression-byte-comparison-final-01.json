@@ -1,0 +1,32 @@
+[
+  {
+    "case": "shared",
+    "recipe": "AnisotropicMetal",
+    "sha256": "1e673b5c603da417fed984817a7faf5a47ecf4e455c095cb6f25d0128cb15f30",
+    "exact_previous_accepted_bytes": true
+  },
+  {
+    "case": "shared",
+    "recipe": "ClothSheen",
+    "sha256": "c095edbf8a323c50980fda69c972bbc4bb098ba0acbd82291ebadc1c2ed9af00",
+    "exact_previous_accepted_bytes": true
+  },
+  {
+    "case": "queued",
+    "recipe": "AnisotropicMetal",
+    "sha256": "1e673b5c603da417fed984817a7faf5a47ecf4e455c095cb6f25d0128cb15f30",
+    "exact_previous_accepted_bytes": true
+  },
+  {
+    "case": "queued",
+    "recipe": "ClothSheen",
+    "sha256": "c095edbf8a323c50980fda69c972bbc4bb098ba0acbd82291ebadc1c2ed9af00",
+    "exact_previous_accepted_bytes": true
+  },
+  {
+    "case": "queued",
+    "recipe": "Subsurface",
+    "sha256": "d90713c9b4177906fabf7194fafc3d3526ae5c6e1cb977eeb22a90c44e1356d5",
+    "exact_previous_accepted_bytes": true
+  }
+]

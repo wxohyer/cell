@@ -4,7 +4,7 @@ use db::AssetKind;
 pub use editor_ui_shared::{EditorDescriptor, EditorKind};
 use editor_ui_shared::{EditorModuleRegistration, EditorSidebarContribution};
 
-const REGISTRATIONS: [EditorModuleRegistration; 8] = [
+const REGISTRATIONS: [EditorModuleRegistration; 9] = [
     blueprint_editor_frontend::REGISTRATION,
     ui_editor_frontend::REGISTRATION,
     scene_editor_frontend::REGISTRATION,
@@ -12,6 +12,7 @@ const REGISTRATIONS: [EditorModuleRegistration; 8] = [
     asset_preview::registration::MATERIAL,
     asset_preview::registration::MODEL,
     asset_preview::registration::EFFECT,
+    asset_preview::registration::RENDER_RECIPE,
     asset_preview::registration::ASSET,
 ];
 
@@ -90,6 +91,12 @@ mod tests {
     #[test]
     fn routes_domain_assets_without_reopening_the_project() {
         let registry = EditorRegistry::new();
+        assert_eq!(
+            registry
+                .route(&scene_editor::render_recipe_asset_kind())
+                .kind,
+            EditorKind::RenderRecipe
+        );
         assert_eq!(
             registry.route(&AssetKind::Blueprint).kind,
             EditorKind::Blueprint

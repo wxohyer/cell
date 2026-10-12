@@ -303,8 +303,7 @@ impl ControlRegistry {
         &mut self,
         snapshot: &SettingsSnapshot,
     ) -> Result<SettingsImportReport, ControlError> {
-        if snapshot.format_generation != "cell-baseline-1"
-            || snapshot.schema_id != "cell.control_settings"
+        if snapshot.schema_id != "cell.control_settings"
             || snapshot.schema_version != SETTINGS_SCHEMA_VERSION
         {
             return Err(ControlError::UnsupportedSchema {
@@ -450,13 +449,11 @@ mod tests {
                 value: ControlValue::Bool(false),
             }],
         );
-        let mut wrong_generation = current.clone();
-        wrong_generation.format_generation = "old".into();
         let mut wrong_family = current.clone();
         wrong_family.schema_id = "cell.performance_report".into();
         let mut wrong_version = current.clone();
         wrong_version.schema_version = 2;
-        for invalid in [wrong_generation, wrong_family, wrong_version] {
+        for invalid in [wrong_family, wrong_version] {
             assert!(registry.import_settings(&invalid).is_err());
             assert_eq!(registry.export_settings(Persistence::User).unwrap(), before);
         }

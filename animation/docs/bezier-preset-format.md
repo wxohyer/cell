@@ -1,7 +1,7 @@
 # 贝塞尔预设库 JSON
 
 `load_bezier_presets` / `save_bezier_presets` 保留 Preset 列表 API，独立文件使用唯一当前信封：
-`format_generation=cell-baseline-1`、`schema_id=cell.bezier_preset_library`、`schema_version=1`。
+`schema_id=cell.bezier_preset_library`、`schema_version=1`，不写入格式代际标记。
 三个字段必须显式存在；旧裸数组、其他格式身份、未知版本和未知字段明确拒绝。
 
 正文 `presets` 保存名称及 x1/y1/x2/y2；保持 CSS 贝塞尔参数语义，包括有限的 y 轴 overshoot。

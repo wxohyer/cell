@@ -151,17 +151,16 @@ pub(super) fn decorate(kind: &SceneComponentKind, node: &mut SemanticNode) {
         },
     );
     for action in &mut node.affordances {
-        if action.operation.as_str() == "scene.asset_reference_set" {
-            if let Some(parameter) = action
+        if action.operation.as_str() == "scene.asset_reference_set"
+            && let Some(parameter) = action
                 .parameters
                 .iter_mut()
                 .find(|p| p.name.as_str() == "scene.asset_slot")
-            {
-                parameter.schema.allowed = choices
-                    .iter()
-                    .map(|slot| SemanticValue::Text(slot.name().into()))
-                    .collect();
-            }
+        {
+            parameter.schema.allowed = choices
+                .iter()
+                .map(|slot| SemanticValue::Text(slot.name().into()))
+                .collect();
         }
     }
 }

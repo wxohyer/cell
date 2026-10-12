@@ -1,6 +1,6 @@
 # 当前受管项目状态格式
 
-当前合同为 `cell-baseline-1`、版本 1，完整身份与字段映射见
+当前合同使用版本 1，不写入格式代际标记，完整身份与字段映射见
 [格式基线](format-baseline.md)和[机器登记](format-baseline-registry.json)。
 实现入口：[publication.rs](../../project/src/publication.rs)、[managed.rs](../../project/src/managed.rs)、
 [session_refs.rs](../../project/src/session_refs.rs)。

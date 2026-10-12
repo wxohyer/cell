@@ -282,10 +282,10 @@ impl RunSession {
             }
         }
         self.debug.generation = generation;
-        if let Some(selected) = &mut self.debug.selected {
-            if let Some(task) = self.scheduler.tasks.get(&selected.scope.task) {
-                selected.core_pause = task.vm.debug_pause().map(|pause| pause.generation);
-            }
+        if let Some(selected) = &mut self.debug.selected
+            && let Some(task) = self.scheduler.tasks.get(&selected.scope.task)
+        {
+            selected.core_pause = task.vm.debug_pause().map(|pause| pause.generation);
         }
         Ok(())
     }

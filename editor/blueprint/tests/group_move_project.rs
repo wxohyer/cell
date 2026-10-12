@@ -6,7 +6,7 @@ use cell_project::*;
 use cell_semantics::*;
 use cell_storage::MemoryStorage;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},

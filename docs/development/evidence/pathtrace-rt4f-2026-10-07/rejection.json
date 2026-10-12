@@ -1,0 +1,17 @@
+{
+  "head": "fed3f34f4d63d486f7c01c014afceadbfcdbf4f1",
+  "reason": "No reliable Rover gain; Cornell sampling/readback +14.3%, instances +15.1%; exact PNG/4NPY equivalence passes; candidate not adopted",
+  "candidate_tracked_files": [
+    "arena/raytrace/src/snapshot.rs",
+    "render/src/pathtrace/prepare.rs",
+    "render/src/pathtrace/prepare/bvh_gpu_tests.rs",
+    "render/src/pathtrace/prepare/light_gpu_tests.rs",
+    "render/src/pathtrace/prepare/lights.rs",
+    "render/src/pathtrace/prepare/memory.rs",
+    "render/src/pathtrace/prepare/source_identity_tests.rs",
+    "render/src/pathtrace/prepare/work_item_tests.rs",
+    "render/src/pathtrace/shaders/trace.wgsl",
+    "render/src/pathtrace/tracer.rs"
+  ],
+  "geometry_file": "geometry-candidate.rs"
+}

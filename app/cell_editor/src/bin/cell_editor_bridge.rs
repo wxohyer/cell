@@ -7,7 +7,7 @@ fn print_json(value: &Value) {
     JSON_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
     println!(
         "{}",
-        json!({"format_generation":"cell-baseline-1","schema_id":"cell.automation_cli_reply","schema_version":1,"value":value})
+        json!({"schema_id":"cell.automation_cli_reply","schema_version":1,"value":value})
     );
 }
 fn main() {
@@ -99,7 +99,7 @@ fn run() -> Result<(), BridgeError> {
                         .map(|(name, ..)| name)
                         .ok_or_else(|| BridgeError::unsupported("unknown runtime command"))?;
                     value = serde_json::to_value(automation::runtime_protocol::tool_request(
-                        &name, value,
+                        name, value,
                     )?)
                     .map_err(|e| BridgeError::new("invalid_request", e.to_string()))?;
                 } else {

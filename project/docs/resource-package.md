@@ -1,7 +1,7 @@
 # 可移植资源包
 
 `.cellpack` 是资源交换格式，与完整 `.cell` 工程文件夹导入不同。包包含所选资源、所选目录
-内资源及其传递依赖；不包含编辑器设置、项目权限或 Undo 历史。cell-baseline-1 schema 1 保留源项目身份作为声明来源证明，
+内资源及其传递依赖；不包含编辑器设置、项目权限或 Undo 历史。当前 schema 1 保留源项目身份作为声明来源证明，
 不把它作为目的项目身份。空目录不单独打包。
 
 ## 统一入口
@@ -63,7 +63,7 @@ gzip 成员或尾随字节。路径使用 `AssetPath` 校验，从不作为宿�
 4 MiB 的正式暂存上限。读取声明长度、总量、摘要和源/目标版本均须验证；缺失依赖、重复
 身份/路径、未知 schema、损坏对象和不支持的领域会在发布前失败。
 
-cell-baseline-1 schema 1 的 manifest 增加 `source_project` 和每个资产的 `saved_images`：每个保存镜像
+当前 schema 1 的 manifest 包含 `source_project` 和每个资产的 `saved_images`：每个保存镜像
 记录原始 AssetRevisionId、正文摘要、完整引用和辅助块。当前作者正文独立保存，历史 pin
 经只读 `read_saved_author_document` 读取对应的确切 CAS 正文；该入口验证项目、资产、版本
 归属、asset.view 权限、固定 ProjectRevision、长度、摘要及领域保存规则。保存版本与当前
@@ -73,7 +73,7 @@ cell-baseline-1 schema 1 的 manifest 增加 `source_project` 和每个资产的
 Revision，保留模型来源记录的精确基线/动画关联。旧版本和不同作者正文继续分配独立
 Revision；不以主正文摘要相同代替辅助块证明，也不回退到任意历史版本。
 
-只读写新 magic CELLPKB1 与必填 cell-baseline-1 schema 1。所有包都携带源项目身份和完整保存镜像。
+只读写当前 magic CELLPKB1 与必填 schema 1，不写入格式代际标记。所有包都携带源项目身份和完整保存镜像。
 导出允许已确认未保存作者正文；固定引用指向有未保存修改的当前版本时仍要求先保存。
 历史 pin 与独立当前作者正文可以同时打包。旧 magic/信封在导入前明确拒绝。
 

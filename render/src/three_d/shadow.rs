@@ -201,16 +201,25 @@ fn unit(a: [f64; 3]) -> Option<[f64; 3]> {
     let l = dot(a, a).sqrt();
     (l.is_finite() && l > 1e-12).then(|| a.map(|v| v / l))
 }
+pub(super) struct ShadowLighting {
+    pub mode: ShadingMode,
+    pub scene_lights: bool,
+    pub studio_intensity: f32,
+}
+
 pub(super) fn prepare(
     renderer: &StaticSceneRenderer,
     lights: super::preview_lighting::LightSlice<'_>,
     camera: StaticCamera,
     settings: DirectionalShadowSettings,
-    mode: ShadingMode,
-    scene_lights: bool,
-    studio_intensity: f32,
+    lighting: ShadowLighting,
     transforms: Option<&BTreeMap<cell_3d::projection::DrawIdentity, math::core::Affine3d>>,
 ) -> Result<ShadowPlan, DirectionalShadowStatus> {
+    let ShadowLighting {
+        mode,
+        scene_lights,
+        studio_intensity,
+    } = lighting;
     if !matches!(mode, ShadingMode::Scene | ShadingMode::MaterialPreview) {
         return Err(DirectionalShadowStatus::Disabled);
     }

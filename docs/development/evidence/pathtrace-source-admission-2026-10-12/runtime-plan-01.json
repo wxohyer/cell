@@ -1,0 +1,15 @@
+{
+  "baseline_commit": "2c6190e3c7806b96f46492c52590a21d9c4ea5ae",
+  "status": "predeclared_not_executed",
+  "exclusive_gpu_owner": "Root",
+  "original_shader_changes_allowed": false,
+  "original_quality_gates": {
+    "mirror": {"size": [64,64], "spp": 64, "max_abs": 3e-7, "original_saved_project": "/Volumes/App/codex/Cell-raytrace-qa/cycles-reference-02-mirror/cell-mirror-01/project-identities.json", "abis": ["compact4","extended8"]},
+    "history": {"size": [16,16], "spp": 2, "seed": 137, "pairs": 8, "max_ulp": 0, "gate": "material30_v7_and_neutral_material32_job_full_pixel80_are_bitwise_equal"},
+    "formal_emissive_source": {"actual_job_count": 10, "expected_rgba_pixels": 2560, "max_ulp": 0},
+    "formal_pending_cancel": "cli_render_shared_job_gpu_png_two_abis_and_pending_cancel"
+  },
+  "cpu_compile_gates": ["managed_source_admission", "resource_cache", "render_recipe_input", "trace_recipe_input", "recipe_render_cli", "recipe_render_job_cli", "editor_resources wasm", "cell_editor wasm tests", "cell_editor feature off"],
+  "scope_limits": ["original512MiB", "original8MiB descriptors", "original64MiB payload", "original256KiB Recipe", "SourceLoader and remaining11Missing open", "Provider/catalog and escaped raw Arc incomplete"],
+  "noartificial_gpu_delays_or_recipe_overrides": true
+}

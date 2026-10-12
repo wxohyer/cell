@@ -347,7 +347,6 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
         >(asset.into_raw())
         .definition;
         library_document::encode_library(&BlueprintLibraryDocument {
-            format_generation: blueprint_definition::FORMAT_GENERATION.into(),
             schema_id: blueprint_definition::BLUEPRINT_LIBRARY_SCHEMA_ID.into(),
             schema_version: blueprint_definition::BLUEPRINT_LIBRARY_SCHEMA_VERSION,
             definition,
@@ -410,8 +409,8 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
                 "interfaces",
                 export.id,
             );
-            if let Some(node) = snapshot.nodes.iter_mut().find(|n| n.reference == reference) {
-                if let Ok(mut signature) = crate::public_interface_signature(
+            if let Some(node) = snapshot.nodes.iter_mut().find(|n| n.reference == reference)
+                && let Ok(mut signature) = crate::public_interface_signature(
                     &document.definition,
                     QualifiedInterface {
                         project: project.into_raw(),
@@ -419,22 +418,22 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
                         definition: document.definition.id,
                         export: export.id,
                     },
-                ) {
-                    signature.declaration_source = Some(DeclarationSource {
-                        project: project.into_raw(),
-                        asset: asset.into_raw(),
-                        definition: document.definition.id,
-                        pinned_revision: None,
-                    });
-                    node.properties.insert(
-                        "behavior.public_signature".parse().unwrap(),
-                        SemanticProperty {
-                            value: crate::public_interface::signature_value(&signature),
-                            mutable: false,
-                            sensitive: false,
-                        },
-                    );
-                }
+                )
+            {
+                signature.declaration_source = Some(DeclarationSource {
+                    project: project.into_raw(),
+                    asset: asset.into_raw(),
+                    definition: document.definition.id,
+                    pinned_revision: None,
+                });
+                node.properties.insert(
+                    "behavior.public_signature".parse().unwrap(),
+                    SemanticProperty {
+                        value: crate::public_interface::signature_value(&signature),
+                        mutable: false,
+                        sensitive: false,
+                    },
+                );
             }
         }
         if let Some(root) = snapshot

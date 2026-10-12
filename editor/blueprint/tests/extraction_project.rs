@@ -1,4 +1,7 @@
 //! Formal ProjectSession acceptance. Production code belongs to the main worker.
+#[path = "support/current.rs"]
+mod current;
+use current::fixture_source;
 mod support {
     #![allow(dead_code)]
     pub use blueprint_editor::*;
@@ -439,11 +442,12 @@ fn execute_program(f: &Fixture, doc: &BlueprintProgramDocument) -> Vec<String> {
         definition: body(doc).id,
     };
     let program = Arc::new(
-        compile_program(CompileProgramInput {
+        compile_definition(CompileDefinitionInput {
             owner,
             definition: body(doc),
-            initial_values: &doc.attachment.slot.initial_values,
-            bindings: &BTreeMap::new(),
+            source: fixture_source(owner),
+            imports: &BTreeMap::new(),
+            required_bindings: &BTreeMap::new(),
             host_specs: &builtin_operation_specs(),
             module: CompileModuleKind::Blueprint {
                 main_graph: doc.main_graph,

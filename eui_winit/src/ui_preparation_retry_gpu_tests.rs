@@ -427,3 +427,456 @@ fn preparation_failure_can_sleep_after_successful_old_frame() {
         );
     });
 }
+
+#[test]
+#[ignore = "requires a real GPU; verifies producer callbacks survive tracked-slot backpressure"]
+fn full_host_slots_defer_before_producer_encoding_and_resume_real_submission() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Same lifetime contract as an encoded producer receipt: dropping an
+    // unsubmitted command buffer drops its callback and marks abandonment.
+    // eui_winit does not require the optional pathtrace module; this regression
+    // checks the shared Host/encoder contract with actual submitted GPU work.
+    struct ProducerReceipt {
+        completed: bool,
+        abandoned: Arc<AtomicUsize>,
+        completions: Arc<AtomicUsize>,
+    }
+    impl ProducerReceipt {
+        fn complete(mut self) {
+            self.completed = true;
+            self.completions.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    impl Drop for ProducerReceipt {
+        fn drop(&mut self) {
+            if !self.completed {
+                self.abandoned.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    pollster::block_on(async {
+        let ctx = context().await;
+        let domain = ctx.device_resources();
+        let validation = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let scratch = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("host admission retained producer input"),
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        });
+        let requested_batch_pixels = 4096u32;
+        scratch
+            .slice(..)
+            .get_mapped_range_mut()
+            .unwrap()
+            .copy_from_slice(&requested_batch_pixels.to_le_bytes());
+        scratch.unmap();
+        let output = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("host admission producer readback"),
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut occupied = Vec::new();
+        for _ in 0..domain.budget().limits().max_inflight_frames {
+            // Use real submissions, retaining ledger receipts until a chosen
+            // retirement point to make the interleaving deterministic.
+            let receipt = domain.new_frame().unwrap().submit().unwrap();
+            let mut encoder = ctx.device().create_command_encoder(&Default::default());
+            encoder.clear_buffer(&output, 0, None);
+            ctx.queue().submit([encoder.finish()]);
+            occupied.push(receipt);
+        }
+        assert!(!domain.has_submission_capacity());
+        let abandoned = Arc::new(AtomicUsize::new(0));
+        let completions = Arc::new(AtomicUsize::new(0));
+        let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        encoder.clear_buffer(&output, 0, None);
+        let receipt = ProducerReceipt {
+            completed: false,
+            abandoned: abandoned.clone(),
+            completions: completions.clone(),
+        };
+        encoder.on_submitted_work_done(move || receipt.complete());
+        let rejected = domain.submit_tracked(encoder.finish(), domain.new_frame().unwrap());
+        assert!(matches!(
+            rejected,
+            Err(ResourceBudgetError::LimitExceeded(
+                "submitted frame count exceeded"
+            ))
+        ));
+        assert_eq!(abandoned.load(Ordering::SeqCst), 1);
+        assert_eq!(completions.load(Ordering::SeqCst), 0);
+
+        let mut producer_calls = 0;
+        let mut submission_deferred = false;
+        // Production admission must run before the application is called or
+        // any batch receipt exists. No completion is invented for deferral.
+        if super::host_surface_frame_admission(domain.budget()).is_ok() {
+            producer_calls += 1;
+        } else {
+            submission_deferred = domain.has_pending_frames();
+        }
+        assert_eq!(producer_calls, 0);
+        assert!(submission_deferred);
+        assert_eq!(abandoned.load(Ordering::SeqCst), 1);
+        assert_eq!(completions.load(Ordering::SeqCst), 0);
+        let mut scheduler = FrameScheduler::new(60);
+        scheduler.set_frame_policy(FramePolicy::Dirty);
+        scheduler.set_continuous_redraw(false);
+        assert!(matches!(
+            scheduler.control_flow(),
+            winit::event_loop::ControlFlow::Wait
+        ));
+
+        retire_gpu(&ctx);
+        // Queue work has really finished, but no callbacks for the deferred
+        // producer could have fired because the Host never encoded it.
+        assert_eq!(completions.load(Ordering::SeqCst), 0);
+        assert!(occupied.pop().unwrap().complete());
+        super::host_surface_frame_admission(domain.budget()).unwrap();
+        assert!(!super::host_has_upload_and_present_slots(
+            domain.budget().submitted_frame_count(),
+            domain.budget().limits().max_inflight_frames,
+        ));
+        // Exactly one free slot forbids the shared upload pump; the retained
+        // producer inputs can now be encoded and submitted without mutation.
+        assert_eq!(requested_batch_pixels, 4096);
+        let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        producer_calls += 1;
+        encoder.copy_buffer_to_buffer(&scratch, 0, &output, 0, 4);
+        let receipt = ProducerReceipt {
+            completed: false,
+            abandoned: abandoned.clone(),
+            completions: completions.clone(),
+        };
+        encoder.on_submitted_work_done(move || receipt.complete());
+        domain
+            .submit_tracked(encoder.finish(), domain.new_frame().unwrap())
+            .unwrap();
+        assert_eq!(
+            completions.load(Ordering::SeqCst),
+            0,
+            "CPU submit is not GPU completion"
+        );
+        retire_gpu(&ctx);
+        assert_eq!(producer_calls, 1);
+        assert_eq!(completions.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            abandoned.load(Ordering::SeqCst),
+            1,
+            "no additional abandoned batch after admission deferral"
+        );
+        let (send, receive) = std::sync::mpsc::channel();
+        output
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                send.send(result).unwrap()
+            });
+        retire_gpu(&ctx);
+        receive
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            &*output.slice(..).get_mapped_range().unwrap(),
+            &requested_batch_pixels.to_le_bytes()
+        );
+        output.unmap();
+        for receipt in occupied {
+            assert!(receipt.complete());
+        }
+        assert!(!domain.has_pending_frames());
+        submission_deferred = false;
+        assert!(!submission_deferred);
+        assert!(matches!(
+            scheduler.control_flow(),
+            winit::event_loop::ControlFlow::Wait
+        ));
+        assert!(validation.pop().await.is_none());
+    });
+}
+
+#[test]
+#[ignore = "requires a real GPU; verifies failed viewport uniforms recover after slot retirement without input"]
+fn viewport_preparation_retries_after_full_slots_without_input_or_mesh_changes() {
+    pollster::block_on(async {
+        let ctx = context().await;
+        let domain = ctx.device_resources();
+        let validation = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut renderer = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+        renderer.update_viewport(&ctx, WIDTH, HEIGHT);
+        let font = FontAtlas::default_shared();
+        let images = Rc::new(RefCell::new(UiTextureAtlas::new(1, 1)));
+        let mesh = {
+            let mut font = font.borrow_mut();
+            let mut paint = Renderer::new(&mut font, None);
+            paint.draw_rect(
+                Rect::from_min_max(Vec2::new(32., 0.), Vec2::new(64., 32.)),
+                Some(Color32::from_rgb(0, 0, 255)),
+                None,
+            );
+            paint.into_mesh()
+        };
+        renderer
+            .prepare_frame(&ctx, &font, &images, Some(&mesh))
+            .unwrap();
+        retire_gpu(&ctx);
+        let old = pixels(&ctx, &renderer, || {});
+        let pixel = |data: &[u8], x: usize| {
+            let offset = ((HEIGHT as usize / 2) * WIDTH as usize + x) * 4;
+            data[offset..offset + 4].to_vec()
+        };
+        assert_eq!(pixel(&old, 48), [0, 0, 255, 255]);
+        assert_eq!(pixel(&old, 24), [0, 0, 0, 255]);
+        let scratch = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("viewport retry occupied-slot work"),
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut occupied = Vec::new();
+        for _ in 0..domain.budget().limits().max_inflight_frames {
+            let mut pins = domain.new_frame().unwrap();
+            renderer.pin_frame(&mut pins).unwrap();
+            let receipt = pins.submit().unwrap();
+            let mut encoder = ctx.device().create_command_encoder(&Default::default());
+            encoder.clear_buffer(&scratch, 0, None);
+            ctx.queue().submit([encoder.finish()]);
+            occupied.push(receipt);
+        }
+        let mut viewport = super::HostViewportPreparation::default();
+        viewport.request(Vec2::new(128., 32.));
+        assert_eq!(
+            viewport.prepare(&ctx, &mut renderer),
+            Err(ResourceBudgetError::LimitExceeded(
+                "submitted frame count exceeded"
+            ))
+        );
+        assert!(viewport.pending());
+        assert_eq!(viewport.target, Some(Vec2::new(128., 32.)));
+        assert!(!viewport.take_ready(true, true, domain.has_pending_frames()));
+        // No second input or UI mesh is supplied. Only actual work retirement
+        // makes the retained screen uniform eligible for its one recovery wake.
+        retire_gpu(&ctx);
+        for receipt in occupied {
+            assert!(receipt.complete());
+        }
+        assert!(!viewport.take_ready(false, true, false));
+        assert!(viewport.take_ready(true, true, false));
+        assert!(!viewport.take_ready(true, true, false));
+        viewport.prepare(&ctx, &mut renderer).unwrap();
+        assert!(viewport.target.is_none());
+        assert!(!viewport.pending());
+        retire_gpu(&ctx);
+        let recovered = pixels(&ctx, &renderer, || {});
+        assert_eq!(pixel(&recovered, 24), [0, 0, 255, 255]);
+        assert_eq!(pixel(&recovered, 48), [0, 0, 0, 255]);
+        assert_eq!(
+            renderer.current_frame_stats(false).vertices,
+            mesh.vertices.len() as u64
+        );
+        assert!(!domain.has_pending_frames());
+        let mut scheduler = FrameScheduler::new(60);
+        scheduler.set_frame_policy(FramePolicy::Dirty);
+        scheduler.set_continuous_redraw(false);
+        assert!(matches!(
+            scheduler.control_flow(),
+            winit::event_loop::ControlFlow::Wait
+        ));
+        assert!(validation.pop().await.is_none());
+    });
+}
+
+#[test]
+#[ignore = "requires a real GPU; verifies deferred Web configuration keeps old bitmap until latest mesh and viewport are ready"]
+fn deferred_surface_configuration_preserves_old_pixels_when_new_mesh_is_rejected() {
+    fn texture(ctx: &RenderContext<'_>, width: u32) -> wgpu::Texture {
+        ctx.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("deferred configure bitmap"),
+            size: wgpu::Extent3d {
+                width,
+                height: HEIGHT,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        })
+    }
+    fn draw(ctx: &RenderContext<'_>, renderer: &UiMeshRenderer, target: &wgpu::Texture) {
+        let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        let mut pins = ctx.device_resources().new_frame().unwrap();
+        renderer.pin_frame(&mut pins).unwrap();
+        renderer.encode_to_view_with_grid(
+            &mut encoder,
+            &target.create_view(&Default::default()),
+            wgpu::Color::BLACK,
+            None,
+        );
+        ctx.device_resources()
+            .submit_tracked(encoder.finish(), pins)
+            .unwrap();
+        retire_gpu(ctx);
+    }
+    fn read(ctx: &RenderContext<'_>, target: &wgpu::Texture) -> Vec<u8> {
+        let row = target.width() * 4;
+        assert_eq!(row % wgpu::COPY_BYTES_PER_ROW_ALIGNMENT, 0);
+        let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("deferred configure observational readback"),
+            size: u64::from(row * HEIGHT),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: target,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(HEIGHT),
+                },
+            },
+            wgpu::Extent3d {
+                width: target.width(),
+                height: HEIGHT,
+                depth_or_array_layers: 1,
+            },
+        );
+        ctx.device_resources()
+            .submit_tracked(
+                encoder.finish(),
+                ctx.device_resources().new_frame().unwrap(),
+            )
+            .unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                send.send(result).unwrap()
+            });
+        retire_gpu(ctx);
+        receive
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap()
+            .unwrap();
+        let data = buffer.slice(..).get_mapped_range().unwrap().to_vec();
+        buffer.unmap();
+        data
+    }
+    pollster::block_on(async {
+        let ctx = context().await;
+        let domain = ctx.device_resources();
+        let validation = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut renderer = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+        renderer.update_viewport(&ctx, WIDTH, HEIGHT);
+        let font = FontAtlas::default_shared();
+        let images = Rc::new(RefCell::new(UiTextureAtlas::new(1, 1)));
+        let mesh = |width, color| {
+            let mut font = font.borrow_mut();
+            let mut paint = Renderer::new(&mut font, None);
+            paint.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(-4., -4.),
+                    Vec2::new(width + 4., HEIGHT as f32 + 4.),
+                ),
+                Some(color),
+                None,
+            );
+            paint.into_mesh()
+        };
+        let old_mesh = mesh(WIDTH as f32, Color32::from_rgb(0, 0, 255));
+        renderer
+            .prepare_frame(&ctx, &font, &images, Some(&old_mesh))
+            .unwrap();
+        retire_gpu(&ctx);
+        let old_bitmap = texture(&ctx, WIDTH);
+        draw(&ctx, &renderer, &old_bitmap);
+        let before = read(&ctx, &old_bitmap);
+        assert!(
+            before
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [0, 0, 255, 255])
+        );
+        let latest_mesh = mesh(128., Color32::from_rgb(255, 0, 0));
+        let mut pending = super::DeferredSurfaceConfiguration::default();
+        pending.request(
+            winit::dpi::PhysicalSize::new(WIDTH, HEIGHT),
+            winit::dpi::PhysicalSize::new(128, HEIGHT),
+            false,
+        );
+        let mut viewport = super::HostViewportPreparation::default();
+        viewport.request(Vec2::new(128., HEIGHT as f32));
+        let scratch = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut receipts = Vec::new();
+        for _ in 0..domain.budget().limits().max_inflight_frames {
+            let receipt = domain.new_frame().unwrap().submit().unwrap();
+            let mut encoder = ctx.device().create_command_encoder(&Default::default());
+            encoder.clear_buffer(&scratch, 0, None);
+            ctx.queue().submit([encoder.finish()]);
+            receipts.push(receipt);
+        }
+        assert!(
+            renderer
+                .prepare_frame(&ctx, &font, &images, Some(&latest_mesh))
+                .is_err()
+        );
+        assert!(viewport.prepare(&ctx, &mut renderer).is_err());
+        assert_eq!(pending.take_ready(false, false, false), None);
+        retire_gpu(&ctx);
+        for receipt in receipts {
+            assert!(receipt.complete());
+        }
+        // A slot is now free, but the old mesh is still incomplete for the new
+        // logical viewport. Merely retrying its screen uniform cannot clear canvas.
+        viewport.prepare(&ctx, &mut renderer).unwrap();
+        retire_gpu(&ctx);
+        assert_eq!(pending.take_ready(false, true, true), None);
+        assert_eq!(
+            read(&ctx, &old_bitmap),
+            before,
+            "no clear or mixed old-mesh/new-uniform draw while deferred"
+        );
+        // Reuse the already produced latest CPU mesh without another input.
+        renderer
+            .prepare_frame(&ctx, &font, &images, Some(&latest_mesh))
+            .unwrap();
+        super::host_surface_frame_admission(domain.budget()).unwrap();
+        let target = pending
+            .take_ready(true, viewport.target.is_none(), true)
+            .unwrap();
+        assert_eq!(target.width, 128);
+        let new_bitmap = texture(&ctx, target.width);
+        draw(&ctx, &renderer, &new_bitmap);
+        let recovered = read(&ctx, &new_bitmap);
+        assert!(
+            recovered
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [255, 0, 0, 255])
+        );
+        assert!(!pending.pending());
+        assert!(!domain.has_pending_frames());
+        assert!(validation.pop().await.is_none());
+    });
+}

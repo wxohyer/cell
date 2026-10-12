@@ -6,12 +6,15 @@ use cell_3d::document::{SceneComponentKind, SceneEntityId};
 use cell_project::ProjectEntryRef;
 use eui::UiAction;
 use eui_winit::PlatformKind;
-use input::{UiInputCollector, UiInputKey};
+use input::{UiInputCollector, UiInputCommand, UiInputKey};
 
 const SIZE: Vec2 = Vec2::new(1200., 800.);
 
 #[path = "scene_stability_tests.rs"]
 mod scene_stability;
+
+#[path = "scene_transform_lifecycle_tests.rs"]
+mod transform_lifecycle;
 
 #[path = "effect_binding_tests.rs"]
 mod effect_bindings;
@@ -330,6 +333,35 @@ fn queue_frame(app: &mut CellEditor, input: &eui::UiInputFrame, actions: Vec<UiA
     let mut frame = app.update(input, SIZE);
     frame.actions = actions;
     app.process_frame(frame, SIZE);
+}
+
+/// Preserve the real collector -> EUI -> Scene action route for authoring regressions.
+fn present_scene_input(app: &mut CellEditor, input: &mut UiInputCollector) -> Vec<UiAction> {
+    let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+    let actions = frame.actions.clone();
+    app.process_frame(frame, SIZE);
+    actions
+}
+
+fn focus_transform(app: &mut CellEditor, name: &str) -> WidgetId {
+    let id = app.declarative.output().id(name).unwrap();
+    app.declarative.runtime_mut().scene_mut().request_focus(id);
+    present_scene_input(app, &mut UiInputCollector::default());
+    assert_eq!(app.declarative.runtime().scene().focused_widget(), Some(id));
+    id
+}
+
+fn type_transform(app: &mut CellEditor, name: &str, value: f64) -> Vec<UiAction> {
+    focus_transform(app, name);
+    let mut input = UiInputCollector::default();
+    input.command(UiInputCommand::SelectAll);
+    input.insert_text(&value.to_string());
+    input.key_input(UiInputKey::Enter, true, false);
+    present_scene_input(app, &mut input)
+}
+
+fn transform_receipt(action: &UiAction, kind: UiActionKind) -> UiAction {
+    UiAction::new(action.source, kind).with_value(action.value.clone())
 }
 
 fn position(app: &CellEditor, axis: usize, value: f64) -> UiAction {
@@ -1194,12 +1226,7 @@ fn gui_scene_coordinate_uses_session_acceptance_before_save() {
     let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
     let published_before = snapshot.project_revision;
     let author_before = snapshot.author_revision;
-    let action = position(&fixture.app, 0, 3.5);
-    queue_frame(
-        &mut fixture.app,
-        &eui::UiInputFrame::default(),
-        vec![action],
-    );
+    type_transform(&mut fixture.app, "scene-position-x", 3.5);
     settle(&mut fixture.app, None);
     assert_eq!(translation(&fixture.app, fixture.first), [3.5, 0., 0.]);
     let accepted = fixture.app.project_controller.scene_snapshot().unwrap();
@@ -1469,12 +1496,19 @@ fn scene_basic_duplicate_bound_targets_are_disabled_with_reason_without_history(
 fn same_frame_selection_cannot_retarget_an_older_coordinate_commit() {
     let mut fixture = Fixture::new("SceneQueuedCoordinate");
     let before = revision(&fixture.app);
-    // Clicking B can enqueue its selection before A's input loses focus and commits 2.
+    let value = position(&fixture.app, 0, 2.);
+    queue_frame(
+        &mut fixture.app,
+        &Default::default(),
+        vec![transform_receipt(&value, UiActionKind::EditStarted)],
+    );
+    // B's selection may precede the already captured confirmation from A's input.
     let actions = vec![
         selection(&fixture.app, fixture.second),
-        position(&fixture.app, 0, 2.),
+        value.clone(),
+        transform_receipt(&value, UiActionKind::EditConfirmed),
     ];
-    queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), actions);
+    queue_frame(&mut fixture.app, &Default::default(), actions);
     settle(&mut fixture.app, None);
     assert_eq!(
         fixture.app.project_controller.scene_selected_entity(),
@@ -1486,27 +1520,27 @@ fn same_frame_selection_cannot_retarget_an_older_coordinate_commit() {
 }
 
 #[test]
-fn same_frame_axes_commit_together_and_undo_as_one_edit() {
-    let mut fixture = Fixture::new("SceneAxesTogether");
+fn separately_confirmed_axes_create_separate_undo_steps() {
+    let mut fixture = Fixture::new("SceneAxesConfirmed");
     let before = revision(&fixture.app);
-    let actions = vec![
-        position(&fixture.app, 0, 2.),
-        position(&fixture.app, 1, 3.),
-        position(&fixture.app, 2, 4.),
-    ];
-    queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), actions);
-    settle(&mut fixture.app, None);
+    for (axis, value) in [("x", 2.), ("y", 3.), ("z", 4.)] {
+        type_transform(&mut fixture.app, &format!("scene-position-{axis}"), value);
+        settle(&mut fixture.app, None);
+    }
     assert_eq!(translation(&fixture.app, fixture.first), [2., 3., 4.]);
     assert_eq!(translation(&fixture.app, fixture.second), [100., 0., 0.]);
-    assert_eq!(revision(&fixture.app), before + 1);
-
-    undo(&mut fixture.app);
-    assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
-    let redo = fixture
-        .app
-        .project_controller
-        .handle("project", ProjectExplorerAction::Redo);
-    settle(&mut fixture.app, Some(redo));
+    assert_eq!(revision(&fixture.app), before + 3);
+    for expected in [[2., 3., 0.], [2., 0., 0.], [1., 0., 0.]] {
+        undo(&mut fixture.app);
+        assert_eq!(translation(&fixture.app, fixture.first), expected);
+    }
+    for _ in 0..3 {
+        let redo = fixture
+            .app
+            .project_controller
+            .handle("project", ProjectExplorerAction::Redo);
+        settle(&mut fixture.app, Some(redo));
+    }
     assert_eq!(translation(&fixture.app, fixture.first), [2., 3., 4.]);
 }
 
@@ -1645,122 +1679,79 @@ fn display_secondary_panel_drag_commits_once_across_ordered_and_split_input_fram
 }
 
 #[test]
-fn dragging_coalesces_values_and_only_release_creates_one_undo_step() {
+fn dragging_coalesces_values_and_only_confirmation_creates_one_undo_step() {
     let mut fixture = Fixture::new("SceneDragRelease");
     let before = revision(&fixture.app);
-    let mut input = UiInputCollector::default();
-    input.primary_pressed();
+    let value = position(&fixture.app, 0, 1.);
+    queue_frame(
+        &mut fixture.app,
+        &Default::default(),
+        vec![transform_receipt(&value, UiActionKind::EditStarted)],
+    );
     for value in [2., 3., 7.] {
         let action = position(&fixture.app, 0, value);
-        let frame = input.next_frame_with_delta(None, 0.);
-        assert!(frame.pointer_down());
-        queue_frame(&mut fixture.app, &frame, vec![action]);
+        queue_frame(&mut fixture.app, &Default::default(), vec![action]);
         assert!(!fixture.app.project_controller.has_pending_operation());
         assert_eq!(revision(&fixture.app), before);
         assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
     }
-    input.primary_released();
-    queue_frame(
-        &mut fixture.app,
-        &input.next_frame_with_delta(None, 0.),
-        Vec::new(),
-    );
+    let value = position(&fixture.app, 0, 7.);
+    let confirm = transform_receipt(&value, UiActionKind::EditConfirmed);
+    queue_frame(&mut fixture.app, &Default::default(), vec![confirm.clone()]);
+    // A repeated receipt has no live lease and cannot create a second command.
+    queue_frame(&mut fixture.app, &Default::default(), vec![confirm]);
     settle(&mut fixture.app, None);
     assert_eq!(translation(&fixture.app, fixture.first), [7., 0., 0.]);
     assert_eq!(revision(&fixture.app), before + 1);
-    queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), Vec::new());
-    settle(&mut fixture.app, None);
-    assert_eq!(revision(&fixture.app), before + 1);
-
     undo(&mut fixture.app);
     assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
 }
 
 #[test]
-fn escape_and_selection_changes_discard_the_rest_of_a_coordinate_gesture() {
+fn cancellation_and_selection_changes_discard_the_rest_of_a_coordinate_gesture() {
     let mut fixture = Fixture::new("SceneGestureCancel");
     let before = revision(&fixture.app);
-    let mut input = UiInputCollector::default();
-    input.primary_pressed();
-    let action = position(&fixture.app, 0, 2.);
+    let value = position(&fixture.app, 0, 2.);
     queue_frame(
         &mut fixture.app,
-        &input.next_frame_with_delta(None, 0.),
-        vec![action],
+        &Default::default(),
+        vec![
+            transform_receipt(&value, UiActionKind::EditStarted),
+            value.clone(),
+            transform_receipt(&value, UiActionKind::EditCancelled),
+        ],
     );
-    input.key_input(UiInputKey::Escape, true, false);
-    let action = position(&fixture.app, 0, 3.);
-    queue_frame(
-        &mut fixture.app,
-        &input.next_frame_with_delta(None, 0.),
-        vec![action],
-    );
-    // Escape must not allow the still-held gesture to create a fresh draft next frame.
-    let action = position(&fixture.app, 0, 4.);
-    queue_frame(
-        &mut fixture.app,
-        &input.next_frame_with_delta(None, 0.),
-        vec![action],
-    );
-    input.primary_released();
-    let action = position(&fixture.app, 0, 5.);
-    queue_frame(
-        &mut fixture.app,
-        &input.next_frame_with_delta(None, 0.),
-        vec![action],
-    );
-    settle(&mut fixture.app, None);
+    for value in [3., 4., 5.] {
+        let action = position(&fixture.app, 0, value);
+        queue_frame(
+            &mut fixture.app,
+            &Default::default(),
+            vec![
+                action.clone(),
+                transform_receipt(&action, UiActionKind::EditConfirmed),
+            ],
+        );
+    }
     assert_eq!(revision(&fixture.app), before);
-    assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
-
-    input.primary_pressed();
-    let action = position(&fixture.app, 0, 6.);
+    let value = position(&fixture.app, 0, 6.);
     queue_frame(
         &mut fixture.app,
-        &input.next_frame_with_delta(None, 0.),
-        vec![action],
+        &Default::default(),
+        vec![transform_receipt(&value, UiActionKind::EditStarted), value],
     );
+    let value = position(&fixture.app, 0, 7.);
     let actions = vec![
         selection(&fixture.app, fixture.second),
-        position(&fixture.app, 0, 7.),
+        value.clone(),
+        transform_receipt(&value, UiActionKind::EditConfirmed),
     ];
-    queue_frame(
-        &mut fixture.app,
-        &input.next_frame_with_delta(None, 0.),
-        actions,
-    );
-    let action = position(&fixture.app, 0, 8.);
-    queue_frame(
-        &mut fixture.app,
-        &input.next_frame_with_delta(None, 0.),
-        vec![action],
-    );
-    input.primary_released();
-    let action = position(&fixture.app, 0, 9.);
-    queue_frame(
-        &mut fixture.app,
-        &input.next_frame_with_delta(None, 0.),
-        vec![action],
-    );
+    queue_frame(&mut fixture.app, &Default::default(), actions);
     settle(&mut fixture.app, None);
     assert_eq!(revision(&fixture.app), before);
     assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
     assert_eq!(translation(&fixture.app, fixture.second), [100., 0., 0.]);
-
-    // Cancellation releases on a fresh gesture; B can then be edited intentionally.
-    input.primary_pressed();
-    let action = position(&fixture.app, 0, 102.);
-    queue_frame(
-        &mut fixture.app,
-        &input.next_frame_with_delta(None, 0.),
-        vec![action],
-    );
-    input.primary_released();
-    queue_frame(
-        &mut fixture.app,
-        &input.next_frame_with_delta(None, 0.),
-        Vec::new(),
-    );
+    // Only an intentional new control edit can acquire B's fresh author baseline.
+    type_transform(&mut fixture.app, "scene-position-x", 102.);
     settle(&mut fixture.app, None);
     assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
     assert_eq!(translation(&fixture.app, fixture.second), [102., 0., 0.]);
@@ -1833,7 +1824,10 @@ fn preview_failure_cancels_captured_input_but_keeps_project_recovery_available()
     queue_frame(
         &mut fixture.app,
         &input.next_frame_with_delta(None, 0.),
-        vec![action],
+        vec![
+            transform_receipt(&action, UiActionKind::EditStarted),
+            action,
+        ],
     );
     assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
 
@@ -1923,12 +1917,7 @@ fn preview_failure_cancels_captured_input_but_keeps_project_recovery_available()
     assert!(coordinate_enabled(&fixture.app));
     assert!(button_enabled(&fixture.app, "scene-create-button"));
 
-    let action = position(&fixture.app, 0, 4.);
-    queue_frame(
-        &mut fixture.app,
-        &eui::UiInputFrame::default(),
-        vec![action],
-    );
+    type_transform(&mut fixture.app, "scene-position-x", 4.);
     settle(&mut fixture.app, None);
     assert_eq!(translation(&fixture.app, fixture.first), [4., 0., 0.]);
     assert_eq!(translation(&fixture.app, fixture.second), [100., 0., 0.]);
@@ -1990,7 +1979,7 @@ fn transform(app: &CellEditor, entity: SceneEntityId) -> cell_3d::document::Scen
         .unwrap()
 }
 #[test]
-fn full_trs_inspector_commits_mixed_fields_once_and_preserves_unedited_quaternion() {
+fn full_trs_inspector_preserves_unedited_quaternion_and_each_confirmed_history_step() {
     let mut fixture = Fixture::new("SceneFullTrs");
     let original = cell_3d::document::SceneTransform {
         translation: [1., 2., 3.],
@@ -2000,17 +1989,15 @@ fn full_trs_inspector_commits_mixed_fields_once_and_preserves_unedited_quaternio
     let outcome = fixture.app.project_controller.scene_set_transform(original);
     settle(&mut fixture.app, Some(outcome));
     let before = revision(&fixture.app);
-    let actions = vec![
-        position(&fixture.app, 1, 8.),
-        transform_value(&fixture.app, "scene-scale-z", -4.),
-    ];
-    queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), actions);
-    settle(&mut fixture.app, None);
+    for (name, value) in [("scene-position-y", 8.), ("scene-scale-z", -4.)] {
+        type_transform(&mut fixture.app, name, value);
+        settle(&mut fixture.app, None);
+    }
     let edited = transform(&fixture.app, fixture.first);
     assert_eq!(edited.rotation, original.rotation);
     assert_eq!(edited.translation, [1., 8., 3.]);
     assert_eq!(edited.scale, [-2., 3., -4.]);
-    assert_eq!(revision(&fixture.app), before + 1);
+    assert_eq!(revision(&fixture.app), before + 2);
     let before = revision(&fixture.app);
     let displayed = fixture
         .app
@@ -2032,52 +2019,48 @@ fn full_trs_inspector_commits_mixed_fields_once_and_preserves_unedited_quaternio
             },
         )
         .unwrap();
-    let action = transform_value(&fixture.app, "scene-rotation-y", displayed);
-    queue_frame(
-        &mut fixture.app,
-        &eui::UiInputFrame::default(),
-        vec![action],
-    );
+    type_transform(&mut fixture.app, "scene-rotation-y", displayed);
     settle(&mut fixture.app, None);
     assert_eq!(revision(&fixture.app), before);
     assert_eq!(transform(&fixture.app, fixture.first), edited);
-    let actions = vec![
-        position(&fixture.app, 0, -7.),
-        transform_value(&fixture.app, "scene-rotation-x", 30.),
-        transform_value(&fixture.app, "scene-rotation-y", 40.),
-        transform_value(&fixture.app, "scene-rotation-z", 50.),
-        transform_value(&fixture.app, "scene-scale-y", 0.25),
-    ];
-    queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), actions);
-    settle(&mut fixture.app, None);
-    assert_eq!(revision(&fixture.app), before + 1);
+    for (name, value) in [
+        ("scene-position-x", -7.),
+        ("scene-rotation-x", 30.),
+        ("scene-rotation-y", 40.),
+        ("scene-rotation-z", 50.),
+        ("scene-scale-y", 0.25),
+    ] {
+        type_transform(&mut fixture.app, name, value);
+        settle(&mut fixture.app, None);
+    }
+    assert_eq!(revision(&fixture.app), before + 5);
     let final_trs = transform(&fixture.app, fixture.first);
     assert_eq!(final_trs.translation, [-7., 8., 3.]);
     assert_eq!(final_trs.scale, [-2., 0.25, -4.]);
     let expected =
         math::core::quaternion_from_euler_xyz_f64([30., 40., 50.].map(f64::to_radians)).unwrap();
-    for i in 0..4 {
-        assert!((final_trs.rotation[i] - expected[i]).abs() < 1e-12);
+    for (i, expected) in expected.into_iter().enumerate() {
+        assert!((final_trs.rotation[i] - expected).abs() < 1e-12);
     }
-    undo(&mut fixture.app);
+    for _ in 0..5 {
+        undo(&mut fixture.app);
+    }
     assert_eq!(transform(&fixture.app, fixture.first), edited);
-    let outcome = fixture
-        .app
-        .project_controller
-        .handle("project", ProjectExplorerAction::Redo);
-    settle(&mut fixture.app, Some(outcome));
+    for _ in 0..5 {
+        let redo = fixture
+            .app
+            .project_controller
+            .handle("project", ProjectExplorerAction::Redo);
+        settle(&mut fixture.app, Some(redo));
+    }
     assert_eq!(transform(&fixture.app, fixture.first), final_trs);
     let before = revision(&fixture.app);
-    let invalid = transform_value(&fixture.app, "scene-scale-x", 0.);
-    queue_frame(
-        &mut fixture.app,
-        &eui::UiInputFrame::default(),
-        vec![invalid],
-    );
+    type_transform(&mut fixture.app, "scene-scale-x", 0.);
     settle(&mut fixture.app, None);
     assert_eq!(revision(&fixture.app), before);
     assert_eq!(transform(&fixture.app, fixture.first), final_trs);
 }
+
 #[test]
 fn rotation_and_scale_queued_input_cannot_retarget_on_selection_or_cancel() {
     for name in [
@@ -2091,9 +2074,16 @@ fn rotation_and_scale_queued_input_cannot_retarget_on_selection_or_cancel() {
         let mut fixture = Fixture::new(name);
         let before = revision(&fixture.app);
         let original = transform(&fixture.app, fixture.first);
+        let value = transform_value(&fixture.app, name, 35.);
+        queue_frame(
+            &mut fixture.app,
+            &Default::default(),
+            vec![transform_receipt(&value, UiActionKind::EditStarted)],
+        );
         let actions = vec![
             selection(&fixture.app, fixture.second),
-            transform_value(&fixture.app, name, 35.),
+            value.clone(),
+            transform_receipt(&value, UiActionKind::EditConfirmed),
         ];
         queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), actions);
         settle(&mut fixture.app, None);
@@ -2115,14 +2105,17 @@ fn rotation_and_scale_queued_input_cannot_retarget_on_selection_or_cancel() {
         queue_frame(
             &mut fixture.app,
             &input.next_frame_with_delta(None, 0.),
-            vec![action],
+            vec![
+                transform_receipt(&action, UiActionKind::EditStarted),
+                action.clone(),
+            ],
         );
         assert_eq!(revision(&fixture.app), before);
         input.key_input(UiInputKey::Escape, true, false);
         queue_frame(
             &mut fixture.app,
             &input.next_frame_with_delta(None, 0.),
-            vec![],
+            vec![transform_receipt(&action, UiActionKind::EditCancelled)],
         );
         input.primary_released();
         queue_frame(
@@ -2158,8 +2151,7 @@ fn linked_scale_and_transform_reset_use_one_transaction_and_undo() {
     );
     queue_frame(&mut fixture.app, &Default::default(), vec![link]);
     assert_eq!(revision(&fixture.app), before, "link is a view preference");
-    let value = transform_value(&fixture.app, "scene-scale-y", 6.);
-    queue_frame(&mut fixture.app, &Default::default(), vec![value]);
+    type_transform(&mut fixture.app, "scene-scale-y", 6.);
     settle(&mut fixture.app, None);
     assert_eq!(revision(&fixture.app), before + 1);
     assert_eq!(transform(&fixture.app, fixture.first).scale, [-4., 6., 8.]);

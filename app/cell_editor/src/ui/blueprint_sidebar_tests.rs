@@ -1152,13 +1152,16 @@ fn sidebar_memory_accepted_command_survives_failed_first_delivery_without_replay
         let mut saw_accepted_without_projection = false;
         while !saw_accepted_without_projection {
             if let Some(outcome) = app.project_controller.poll_async_without_publication() {
-                saw_accepted_without_projection =
-                    outcome.blueprint_submission.is_some_and(|receipt| {
+                saw_accepted_without_projection = outcome
+                    .blueprint_submission
+                    .as_deref()
+                    .is_some_and(|receipt| {
                         matches!(
                             receipt.result,
                             crate::project_controller::BlueprintSubmissionResult::Accepted { .. }
                         )
-                    }) && !outcome.model_changed;
+                    })
+                    && !outcome.model_changed;
                 assert!(outcome.error_code.is_none(), "{outcome:?}");
                 app.apply_project_outcome(outcome);
             }

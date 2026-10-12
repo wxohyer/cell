@@ -1,0 +1,71 @@
+{
+  "files": {
+    "shared-browser-result.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/shared-browser-result-01.json",
+      "sha256": "726ec8cafc2996caccf8e314756d8feb7fa8dc3f814f3a853d7d664aa68950c7"
+    },
+    "queued-browser-result.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/queued-browser-result-01.json",
+      "sha256": "30380ba1db64b08b08ffa5625b4e6d9075758114b3c76b62b7d284220e003a93"
+    },
+    "shared-linear-byte-comparison.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/shared-original-byte-comparison-01.json",
+      "sha256": "05842fffe377655f44f3b9c4ca4bb97e68e8f0f6fed3456e2b85f94ec284a94e"
+    },
+    "queued-linear-byte-comparison.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/queued-original-byte-comparison-01.json",
+      "sha256": "7dc67cc99b70a4925d59a8b9ccf9637346a3a1a95d41a8774db9738f5c897642"
+    },
+    "queued-sss-quality.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/queued-sss-quality-01.json",
+      "sha256": "ac3abae978b083265781701cb3c1197c6e15c8f0714d6e573b3a15c039e0e9de"
+    },
+    "fixture-proof.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/fixture-proof-01.json",
+      "sha256": "7a743de03ccfaa87bbd63b798a43a8e9cd7430504072d36baabd5ad22c2c04e9"
+    },
+    "fixture-manifest.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/fixture-manifest-01.json",
+      "sha256": "ca45348b289af36a9d2dc9f770918d1bbb464baf790c1889b2d12ce00add7298"
+    },
+    "dependency-version-proof.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/dependency-version-proof-01.json",
+      "sha256": "ae240a9d48ae1891a5670bc84b661bd256762f35adef80dc8e99b179b8c13929"
+    },
+    "normal-runtime-proof.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/runtime-final-proof-01.json",
+      "sha256": "1d39756f49668124bcb73d5ff6aa47a644d58dbe77f8d0377af2a4bd0c107ec6"
+    },
+    "normal-runtime-sss64.png": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/runtime-first64-01.png",
+      "sha256": "58567b5aa47b6cbc125c47705b615e8a7bd92805602c77e2e97237f84759d284"
+    },
+    "normal-runtime-console.log": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/playwright-output/console-2026-10-11T23-20-46-222Z.log",
+      "sha256": "cd818a9b368b373f45676440ae05272c9e4f7474514b0b9cc8226ae7026a77c8"
+    },
+    "wasm-test-artifact.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/wasm-test-artifact-01.json",
+      "sha256": "8c78b6c893cb8123fc6b1861b3c7d88f7e473f699b6c7fa334e1d2bc1a90da93"
+    },
+    "test-source-witness.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/harness-audit/source-stable-02.json",
+      "sha256": "ee15816216782c34c1e54f02b6383f1f7d78fc6555ebade9eb2ad55c2d75fc4f"
+    },
+    "final-source-and-gates.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/final-source-and-gates-01.json",
+      "sha256": "fc81982bdc01849e22781f20de8f84f5f84db7ac55216810541e687c1be6197e"
+    }
+  },
+  "generated_files": {
+    "browser-test-outputs.json": {
+      "source": "exact testOutput extracted from Root actualbrowserprogress logs",
+      "sha256": "2e344002dcd258fe971fb71739143e9021528f3b348f72df899068a24866e78d"
+    },
+    "summary.json": {
+      "source": "consolidated actual stage-specific receipts and normalruntime proof",
+      "sha256": "3d49c7a1e7a08ac5a646bb2f07813296ba266dff9c5d0162c67620f26e4c3b4a"
+    }
+  },
+  "raw_base64_or_binary_large_artifacts_copied": false
+}

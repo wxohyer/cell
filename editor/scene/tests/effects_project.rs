@@ -47,7 +47,7 @@ async fn author(s: &DesktopProjectSession, asset: AssetId) -> ProjectAuthorDocum
     .unwrap()
 }
 fn fx_json() -> Vec<u8> {
-    serde_json::to_vec(&json!({"format_generation":"cell-baseline-1","schema_id":"cell.effect","schema_version":1,"data":{"kind":"effect","value":{
+    serde_json::to_vec(&json!({"schema_id":"cell.effect","schema_version":1,"data":{"kind":"effect","value":{
 "name":"Intake","profile":"teaching_v1","tick_rate":120,"duration_ticks":120,"play_mode":"periodic","seed":1,
 "resources":[{"id":"smoke","kind":"texture","source":{"alias":"fx.smoke"}}],
 "anchors":[{"id":"root","preview_transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}],"paths":[],"emitters":[],
@@ -368,11 +368,13 @@ fn effects_candidate_scene_command_history_copy_and_reopen() {
         }
         let snapshot = SceneResourceSnapshot::load(
             &s,
-            project,
             scene,
-            s.revision(),
-            Default::default(),
-            context(),
+            scene_editor::SceneSnapshotRequest {
+                project,
+                revision: s.revision(),
+                limits: Default::default(),
+                context: context(),
+            },
             None,
         )
         .await
@@ -385,12 +387,14 @@ fn effects_candidate_scene_command_history_copy_and_reopen() {
         };
         let preview = AssetResourceSnapshot::load(
             &s,
-            project,
             version,
             effect_asset_kind(),
-            s.revision(),
-            Default::default(),
-            context(),
+            scene_editor::SceneSnapshotRequest {
+                project,
+                revision: s.revision(),
+                limits: Default::default(),
+                context: context(),
+            },
             None,
         )
         .await
@@ -457,11 +461,13 @@ fn effects_candidate_scene_command_history_copy_and_reopen() {
         register(&reopened);
         let snapshot = SceneResourceSnapshot::load(
             &reopened,
-            project,
             scene,
-            reopened.revision(),
-            Default::default(),
-            context(),
+            scene_editor::SceneSnapshotRequest {
+                project,
+                revision: reopened.revision(),
+                limits: Default::default(),
+                context: context(),
+            },
             None,
         )
         .await

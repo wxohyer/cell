@@ -20,7 +20,7 @@ fn all_mesh_defaults_have_expected_topology_and_ccw() {
         let mesh = generate_mesh(&kind.default_mesh()).unwrap();
         assert_eq!(mesh.positions().len(), vertices, "{kind:?}");
         assert_eq!(mesh.indices().len() / 3, triangles, "{kind:?}");
-        for tri in mesh.indices().chunks_exact(3) {
+        for tri in mesh.indices().as_chunks::<3>().0 {
             let p: [[f64; 3]; 3] =
                 std::array::from_fn(|j| mesh.positions()[tri[j] as usize].map(f64::from));
             let a = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
@@ -48,7 +48,7 @@ fn all_mesh_defaults_have_expected_topology_and_ccw() {
     }
 }
 #[test]
-fn schemas_roundtrip_all_presets_and_reject_old_writer() {
+fn schemas_roundtrip_all_presets_and_reject_unknown_writer() {
     let mut ids = ids();
     let mut scene = SceneDocument::new("Generators");
     for kind in ParametricMeshKind::ALL {
@@ -69,33 +69,41 @@ fn schemas_roundtrip_all_presets_and_reject_old_writer() {
     let decoded: SceneDocument = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(scene, decoded);
     decoded.validate().unwrap();
-    scene.schema_version = 1;
+    scene.schema_version = 2;
     assert_eq!(
         scene.validate(),
-        Err(SceneDocumentError::UnsupportedSchema(1))
+        Err(SceneDocumentError::UnsupportedSchema(2))
     );
 }
 #[test]
 fn invalid_products_and_float_collapse_rejected() {
-    let mut grid = GridMesh::default();
-    grid.x_segments = 512;
-    grid.z_segments = 512;
+    let grid = GridMesh {
+        x_segments: 512,
+        z_segments: 512,
+        ..Default::default()
+    };
     assert!(generate_mesh(&ParametricMesh::Grid(grid)).is_ok());
-    let mut torus = TorusMesh::default();
-    torus.major_segments = 512;
-    torus.minor_segments = 512;
-    torus.normal_mode = NormalMode::Flat;
+    let torus = TorusMesh {
+        major_segments: 512,
+        minor_segments: 512,
+        normal_mode: NormalMode::Flat,
+        ..Default::default()
+    };
     assert_eq!(
         generate_mesh(&ParametricMesh::Torus(torus)),
         Err(ParametricError::Budget)
     );
-    let mut plane = PlaneMesh::default();
-    plane.length = 100_000.;
-    plane.width = 0.0001;
+    let plane = PlaneMesh {
+        length: 100_000.,
+        width: 0.0001,
+        ..Default::default()
+    };
     assert!(generate_mesh(&ParametricMesh::Plane(plane)).is_ok());
-    let mut torus = TorusMesh::default();
-    torus.major_radius = 100_000.;
-    torus.minor_radius = 0.0001;
+    let torus = TorusMesh {
+        major_radius: 100_000.,
+        minor_radius: 0.0001,
+        ..Default::default()
+    };
     assert!(generate_mesh(&ParametricMesh::Torus(torus)).is_err());
 }
 #[test]
@@ -184,8 +192,10 @@ fn material_trs_and_persistent_ids_do_not_affect_geometry_fingerprint() {
     });
     mesh.surface_mut().cast_shadows = false;
     assert_eq!(generate_mesh(&mesh).unwrap().fingerprint(), before);
-    let mut cube = CubeMesh::default();
-    cube.length = 3.;
+    let cube = CubeMesh {
+        length: 3.,
+        ..Default::default()
+    };
     assert_ne!(
         generate_mesh(&ParametricMesh::Cube(cube))
             .unwrap()

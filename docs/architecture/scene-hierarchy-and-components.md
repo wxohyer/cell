@@ -125,7 +125,7 @@ TRS 编辑操作的是 Scene 内的实例放置根，不能理解成已经支持
 - [scene_execution_view.rs](../../frontend/scene/src/scene_execution_view.rs)：运行从显式主相机或内存后备相机生成 Mesh/FX/Gaussian 共用位姿。
 - [projection.rs](../../three_d/src/projection.rs)：直接 SkinnedMeshRenderer 归一化、Prefab 展开和绘制组件分支。
 
-当前 Scene/Prefab 仅接受 `cell-baseline-1` 与 schema 1 的完整当前格式。旧版本、转换与
+当前 Scene/Prefab 仅接受 schema 1 的完整当前格式。旧版本、转换与
 能力 epoch 门禁已删除，所有组件的具体字段、预算与运行限制继续由领域独立校验。
 
 ## 4. Prefab 与 Model 怎么组合

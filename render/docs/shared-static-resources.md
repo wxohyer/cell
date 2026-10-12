@@ -4,6 +4,8 @@
 和 MaterialPool。
 兼容键包含规范内容/布局指纹与GPU表示版本；作者版本或材质槽顺序变化但几何未变时，不重复解码/上传。
 GPU候选命中之前仍核对当前已授权descriptor。不得仅以文件名、AssetId、Arc地址代替内容身份。
+已有已提交资源可通过[材质局部更新](material-only-updates.md)显式继承封闭绑定；
+不透明token只证明renderer资源身份，调用方仍须提供当前授权闭包，不将缓存当权限。
 CPU与GPU命中计数分开；`shared_pool_stats`显示设备池累计创建/命中，StaticSceneStats表示本次成功更新。
 
 Scene视图通过scope弱注册表复用ConsumerLease，关闭后尚在途的同Scene重开仍使用原工作集。

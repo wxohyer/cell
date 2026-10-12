@@ -343,7 +343,9 @@ impl ModelDocument {
         else {
             return;
         };
-        if let Err(error) = self.playback.update(clip, f64::from(dt.max(0.).min(0.25))) {
+        // Preserve the existing NaN-to-zero and nonnegative normalization before clamping.
+        let dt = dt.max(0.);
+        if let Err(error) = self.playback.update(clip, f64::from(dt.clamp(0., 0.25))) {
             self.playback.pause();
             self.render_error = Some(error.to_string());
             self.feedback_pending = true;

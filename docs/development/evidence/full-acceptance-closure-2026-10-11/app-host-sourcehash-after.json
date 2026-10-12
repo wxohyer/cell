@@ -1,0 +1,221 @@
+{
+  "head": "02e70ec2952ec09717bcaa6570eca6faa5a02091",
+  "sourcefiles": [
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/editor/scene/src/lib.rs",
+      "sha256": "ce505eca615e7848f8166ed8535567e8cd009bbe2238abe5921f7a8b4d723262"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/eui_winit/README.md",
+      "sha256": "cd29263ada59f5f3a9003547361065fc59b06626d5b5c24a1a7bdefdb218a36c"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/eui_winit/src/lib.rs",
+      "sha256": "84587dac8290fa7201da5ae54a9400dcf80fe0a298e927846f5f7a00c0074096"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/eui_winit/src/ui_preparation_retry_gpu_tests.rs",
+      "sha256": "2eb78dce33d6c20ad3381c4deb14ae4412c5fc301422e3c8ae3693a722086050"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/anisotropy.wgsl",
+      "sha256": "6031a64f336f5228cfe4dd618cdadbce593cb57de2905b0f8d1b6f693ab2b24c"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/effects/effects.wgsl",
+      "sha256": "f379ba4ef920c968f1cbaee47713e832735b2905a6cf98525c76c4125961f31f"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/gaussian.wgsl",
+      "sha256": "08570da60e39dd8bfe01de4794d699991aeff4209ad2c7779e300839f173826e"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/gaussian_storage.wgsl",
+      "sha256": "9904d3b36020fcff25433ee41012797577633df26ff63817286ac995d9535934"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/mod.rs",
+      "sha256": "f252548e495349c0a377f3107bd056cee527bb0851f38a2b320a7006c95c9e11"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/bindings_compact4.wgsl",
+      "sha256": "ff2258efaee1a6e180db62f1cea001eaaef3e4c80ee1acc16fe420adcd6ebc7d"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/bindings_extended8.wgsl",
+      "sha256": "5ecb6df8e92eb331972f674ae48ea6a1d8ce478ee9332267c24f04eda35a272d"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/bsdf.wgsl",
+      "sha256": "2ae66792d746c6d960b54ba4c72b3ab80c0170d298fc7f98517ca58f8e1ee503"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/clearcoat_controlled_r1.wgsl",
+      "sha256": "b2231ee5ae5a233141684d78a5748fa0358c65bae581af690320fcddee2af42c"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/clearcoat_integrate.wgsl",
+      "sha256": "7070743f5e7518c4809de900bc8b772161c660119b848585489b41e623d92dba"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/clearcoat_lambert_rough.wgsl",
+      "sha256": "68c9b926b9c077f4263ddcb019955f305af55a3ff0131609850c313ddec95543"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/clearcoat_pbr_rough.wgsl",
+      "sha256": "64871b9a8713521b1e6967bd9f28df4548b64b5b4d75f02b023cf3d2796cf406"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/clearcoat_rough_dot.wgsl",
+      "sha256": "4dd71ff9e5c390b7bf76fcaa56e259c6d1d7085305234e38a6088ffc384898cc"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/clearcoat_rough_pair.wgsl",
+      "sha256": "496ced92691b45100b5e40cbb7e62b09aa0448640ecc71a52752ce1dca951115"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/clearcoat_smooth.wgsl",
+      "sha256": "4f6b800f1730b8e0fab34dd99d94f338eb06921e65aa84f019fec806a53aa4eb"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/normal_filter.wgsl",
+      "sha256": "a55e1b118a0c8abeace223abfd318cc3af9665eb2a64ccb6492c55125d9dfcd5"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/resolve.wgsl",
+      "sha256": "f88876d44c79424bdc47aa47933c6d7845ee55e1823bb2fe93fca869fe975cbe"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/sampling.wgsl",
+      "sha256": "6ddd10ce2e11e020e8f924333801e61fdc6bd808aa6106a61723255246d78fe0"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/sheen.wgsl",
+      "sha256": "2db9ad2d0878db5b7cb91dc98b12cb6d0e2dbe334258699c20d8c775a9ca55d9"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/solid_bsdf.wgsl",
+      "sha256": "695282f0c68efb22a04e747a8d4267ef2bce69fbbb86010e464ea2ef4ae21e2e"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/solid_integrate.wgsl",
+      "sha256": "1f9142d27df79073a7564e8ffea5e79ad259490a84e74fad285c80eebef0ad3d"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/solid_precision.wgsl",
+      "sha256": "18de37b08ff5b8bc7f37b0822ccf4740e3cbd4b7848040d159e9d434add54549"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/subsurface.wgsl",
+      "sha256": "081f7371e7b9ca367f25f48bd3e1d7ebd43a683bc0dfbafbcc271f845e42a28b"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/thin_bsdf.wgsl",
+      "sha256": "785dafd1df02bf49a9af9e5106726095b9a848c7cfe2f24dd76fad79f81d2921"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/thin_optical_paths.wgsl",
+      "sha256": "e08b73ca467a892675d68de44f595cd347708ac2ff01284c2111f0f4243e61cf"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/thin_transmission.wgsl",
+      "sha256": "404815c926eb9fc52af2cb554aac552ec44a7777009fe9202387cbe4e04feb1c"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/trace.wgsl",
+      "sha256": "6cf855def306a1b8944d99c474c714bdd76db338e6a0c4dc90ea746fcb5275c9"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/types.wgsl",
+      "sha256": "dc973b23a67cd53ccbb4f8d7da028b283e8f582eb2da76f02a51accddc68c6e6"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/shaders/display.wgsl",
+      "sha256": "c8b4a0bd994c5b3b77de1e7a83280eae447f64879b7140ab40d93d3c171dc54a"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/shaders/gradient.wgsl",
+      "sha256": "cc30de14dd9a742813abbbd07dc9853d05e466ed59d09bba9fe0a51778c9df75"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/shaders/sdf.wgsl",
+      "sha256": "c5485beda30b71bda5c5208126cf6d86862a792c8d026813fc05411c6a867821"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/shaders/ui.wgsl",
+      "sha256": "e4feb10119a903fb2b6c38aab4305b7ac2138ab03cae08bc69885bb25a69e0d7"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/shaders/ui_grid.wgsl",
+      "sha256": "0373d97c21304e72be71262c36f482537b8c219a33b4a8dd24d60b0b724d06a3"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/shaders/ui_wireframe.wgsl",
+      "sha256": "7e5b4dc7798550f0fdab9d93c76f4008a7a087a104ffdb3435583e811cc3105c"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/shaders/ui_wireframe_overlay.wgsl",
+      "sha256": "f1ba85c63a8d5885ff31bc8591ca463a7eedcf6ea89f9896e9824ad97185eeec"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/shaders/vector.wgsl",
+      "sha256": "3b980ab9c64da47dc1a3a7a3b498f50c035e38c2412d2d147ae54f76e754e465"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/sheen/ltc.wgsl",
+      "sha256": "41ad7706888aa090381b596d39acda5df47766754a84a260ca0e15b290f81e12"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/sheen/ltc_table.wgsl",
+      "sha256": "9ab8a280d3d3e1f5e3bee11560a503a5c96a6031973d40ebe4259bce4fb0f440"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/three_d/environment.wgsl",
+      "sha256": "8ec160ea8b50801cf564e1c5443840f9880439f45d1d9da16afdcf9fb6750f38"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/three_d/gizmo.wgsl",
+      "sha256": "446dc01b97bbd25eec7ef4c46982c64143a114340151aa4c8be5c9d4987a8a4e"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/three_d/grounded_background.wgsl",
+      "sha256": "5390b08af14b7338f030be4e2836f330f751e76ebe729c1e0c7815fad478cc02"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/three_d/outline.wgsl",
+      "sha256": "d81c50ec89b030b3c413aa234bd234632ea93fa831490a33a96719c6d37ebfd4"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/three_d/shadow_sample.wgsl",
+      "sha256": "19f3762ca93bdad3ef0af6e1b5599d10892aba7eab949f5fad380f77b386e752"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/three_d/sheen.wgsl",
+      "sha256": "97f55252554bda4c3d59c222fe430a7af07cbe1a36c3bd3a30f1655ade443ca1"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/three_d/static_preview.wgsl",
+      "sha256": "c623f00648ccbb9ae3ec05ecd48e81f1ca3846bc563277de60d6db94602184fb"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/three_d/studio_environment.wgsl",
+      "sha256": "eec4f7b743691d4d0542359696ec044df2751a66ec87af967d77ae27b4296309"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/three_d/tonemap.wgsl",
+      "sha256": "939e85c534b990e0b3fd3840f738e40a1247f6a8f0f23fd1f161026278cbf751"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/three_d/transmission.wgsl",
+      "sha256": "7204adf289d0229510033fb3fa3fb08f8268676cedaad1666c8403d26d58af2e"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/three_d/transmission_mip.wgsl",
+      "sha256": "2ec03a579fe7f1a199af6210ce9ad3ef26818d3d4adcb8c768416b8d1e9a5494"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/three_d/view_types.wgsl",
+      "sha256": "bc7e435a1ebde03334df4400837c7cb6f8539e8caef4b62ecc2b65e2f4408434"
+    }
+  ]
+}

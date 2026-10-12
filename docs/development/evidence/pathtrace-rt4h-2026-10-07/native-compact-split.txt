@@ -1,0 +1,65 @@
+Window: "Cell · Raytrace", App: Cell Raytrace ABI.
+0 standard window Cell · Raytrace, Secondary Actions: Raise
+	1 container
+		2 text (settable) Cell · 光追实验室
+		3 button 打开 GLB
+		4 button 暂停
+		5 button 重置
+		6 button 取消
+		7 button 导出 PNG
+		8 text (settable) 渲染完成 · 可导出 PNG
+		9 text (settable) 资源目录：22 模型 · 70 环境 · 77 不可选
+		10 tab group (settable) 输出
+			11 tab (settable, boolean) 对象, Value: off
+			12 tab (settable, boolean) 场景, Value: off
+			13 tab (settable, boolean) 输出, Value: on
+			14 container
+				15 text (settable) 目标采样
+				16 pop up button (settable) 64 SPP · 快速
+				17 text (settable) 分辨率
+				18 pop up button (settable) 768 × 768
+				19 text (settable) 纹理质量
+				20 pop up button (settable) 512 · 预览
+				21 text (settable) 反弹次数
+				22 stepper (settable) 6
+				23 text (settable) 批次预算
+				24 pop up button (settable) 262,144 · 均衡
+				25 text (settable) 采样方式
+				26 pop up button (settable) 独立随机
+				27 text (settable) 存储布局
+				28 pop up button (settable) Compact4 · 默认
+				29 text (settable) 作业 compact4；设备已启用 8 个存储绑定
+				30 text (settable) 输出曲线
+				31 pop up button (settable) 高光压缩
+				32 text (settable) 光追法线高光滤波
+				33 pop up button (settable) 原有滤波
+				34 text (settable) 实验可用 0/0 个法线绑定；其余回退
+				35 text (settable) 光追Mask滤波
+				36 pop up button (settable) 原有 mip
+				37 text (settable) 仅光追Mask；可能增加颗粒，不恢复缩图信息
+				38 checkbox (settable, boolean) OIDN 降噪 · 停止操作后, Value: off
+				39 checkbox (disabled, settable, boolean) 预滤波辅助图 · 增加耗时, Value: off
+				40 text (settable) 显示模式
+				41 pop up button (settable) 完整渲染
+				42 text (settable) 已完成
+				43 text (settable) 64 / 64 SPP
+				44 text (settable) 768 × 768 · 采样 20.2 秒
+			45 text (settable) 曝光 EV
+			46 slider (settable) 0
+			47 text (settable) 显示曝光
+			48 text (settable) 0 EV
+			49 text (settable) PNG 为显示变换后的直通 Alpha；当前不保存到项目。
+			50 button 导出配方快照
+			51 text (settable) 冻结当前参数供 CLI 回放；回放会核对来源文件，不保存到项目。
+		52 text (settable) 材质球 · Metallic / roughness
+		53 pop up button (settable) 同镜头分屏
+		54 text (settable) 左：光栅近似 · 右：光追；同一已发布来源／材质／镜头／灯组／环境
+		55 text (settable) 左键旋转 · 右键平移 · 滚轮缩放 · 曝光调整保留采样
+	56 close button
+	57 full screen button Help: this button also has an action to zoom the window, Secondary Actions: zoom the window
+	58 minimize button
+	59 text Cell · Raytrace
+60 menu bar
+	61 Cell Raytrace ABI
+
+The focused UI element is 28 pop up button (settable) Compact4 · 默认

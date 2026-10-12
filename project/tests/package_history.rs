@@ -16,9 +16,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+type SourceObservation = (ProjectId, AssetId, Option<AssetRevisionId>, BlobId);
+
 #[derive(Default)]
 struct ExactAdapter {
-    observations: Mutex<Vec<(ProjectId, AssetId, Option<AssetRevisionId>, BlobId)>>,
+    observations: Mutex<Vec<SourceObservation>>,
 }
 fn invalid(message: impl ToString) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message.to_string())
@@ -509,22 +511,23 @@ fn old_pin_and_current_author_have_distinct_exact_images_after_one_import_undo_a
             3,
             "active author, exact old pin and saved baseline"
         );
-        let observed = adapter.observations.lock().unwrap();
-        assert!(observed.iter().any(|row| *row
-            == (
-                source_before.project_id,
-                child,
-                Some(first),
-                BlobId::for_bytes(&first_bytes)
-            )));
-        assert!(observed.iter().any(|row| *row
-            == (
-                source_before.project_id,
-                child,
-                None,
-                BlobId::for_bytes(&draft.document.bytes)
-            )));
-        drop(observed);
+        {
+            let observed = adapter.observations.lock().unwrap();
+            assert!(observed.iter().any(|row| *row
+                == (
+                    source_before.project_id,
+                    child,
+                    Some(first),
+                    BlobId::for_bytes(&first_bytes)
+                )));
+            assert!(observed.iter().any(|row| *row
+                == (
+                    source_before.project_id,
+                    child,
+                    None,
+                    BlobId::for_bytes(&draft.document.bytes)
+                )));
+        }
         assert_ne!(
             BlobId::for_bytes(&first_bytes),
             BlobId::for_bytes(&second_bytes)

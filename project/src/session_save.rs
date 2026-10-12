@@ -230,6 +230,8 @@ impl FrozenSessionSave {
                 domain_adapters: author.adapters,
                 last_publication: None,
                 imports: Default::default(),
+                prepared_outcomes: Default::default(),
+                prepared_publication_fault: None,
             };
             match snapshot
                 .prepare_session_save_candidate(&request, author.history_policy)
@@ -269,14 +271,15 @@ impl FrozenSessionSave {
             let seq = self.flight.lock().expect("save flight lock").cursor.seq;
             match crate::session_refs::persist_retained(
                 storage,
-                &prepared.candidate,
-                &author,
-                prepared.next_revision,
-                session,
-                seq,
-                prepared.saved_through,
-                &prepared.history,
-                &prepared.accepted_ids,
+                crate::session_refs::RetainedAuthorInput {
+                    published: &prepared.candidate,
+                    author: &author,
+                    revision: prepared.next_revision,
+                    cursor: ProjectEditCursor { session, seq },
+                    saved_through: prepared.saved_through,
+                    history: &prepared.history,
+                    accepted_ids: &prepared.accepted_ids,
+                },
                 |hash| {
                     self.flight
                         .lock()
@@ -388,8 +391,10 @@ impl FrozenSessionSave {
                 if head.generation != prepared.next_revision.value() {
                     return Err(ProjectCommandError::new(ProjectErrorCode::RevisionConflict, "Head changed after recovery"));
                 }
-                let mut receipt = crate::ProjectPublicationReceipt::default();
-                receipt.head_storage_image = Some(db::BlobId::for_bytes(&image));
+                let mut receipt = crate::ProjectPublicationReceipt {
+                    head_storage_image: Some(db::BlobId::for_bytes(&image)),
+                    ..Default::default()
+                };
                 receipt.paths.insert(crate::publication::PROJECT_HEAD_PATH.into(),
                     Some(db::BlobId::for_bytes(&serde_json::to_vec(&head).map_err(|e|
                         ProjectCommandError::new(ProjectErrorCode::OperationFailed, e.to_string()))?)));
@@ -618,7 +623,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &mut self,
         request: &ProjectCommandRequest,
         expected: ProjectEditCursor,
-    ) -> Result<Option<FrozenSessionSave>, ProjectSessionSaveResult> {
+    ) -> Result<Option<FrozenSessionSave>, Box<ProjectSessionSaveResult>> {
         self.freeze_session_save_with_history(
             request,
             expected,
@@ -631,8 +636,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         request: &ProjectCommandRequest,
         expected: ProjectEditCursor,
         history_policy: crate::ProjectSessionSaveHistory,
-    ) -> Result<Option<FrozenSessionSave>, ProjectSessionSaveResult> {
-        let fail = |session: &Self, error| session.save_failure(request, error);
+    ) -> Result<Option<FrozenSessionSave>, Box<ProjectSessionSaveResult>> {
+        let fail = |session: &Self, error| Box::new(session.save_failure(request, error));
         if history_policy == crate::ProjectSessionSaveHistory::Preserve
             && !matches!(request.command, ProjectCommand::SaveAll)
         {
@@ -726,24 +731,24 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .get(&asset)
                 .is_none_or(|copy| !copy.dirty)
             {
-                return Err(ProjectSessionSaveResult {
+                return Err(Box::new(ProjectSessionSaveResult {
                     command: self.validated(request),
                     saved_through: ProjectEditCursor {
                         session: self.edit_session,
                         seq: self.saved_through_seq,
                     },
-                });
+                }));
             }
         }
         if self.published_state.is_none() {
             if history_policy == crate::ProjectSessionSaveHistory::Preserve {
-                return Err(ProjectSessionSaveResult {
+                return Err(Box::new(ProjectSessionSaveResult {
                     command: self.validated(request),
                     saved_through: ProjectEditCursor {
                         session: self.edit_session,
                         seq: self.saved_through_seq,
                     },
-                });
+                }));
             }
             return Ok(None);
         }
@@ -880,8 +885,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let before = super::settings::current_settings(&published);
         let after = super::settings::current_settings(&candidate);
         let mut forward = vec![ProjectChange::ProjectSettingsChanged {
-            before: before.clone(),
-            after: after.clone(),
+            before: Box::new(before.clone()),
+            after: Box::new(after.clone()),
         }];
         if before.main != after.main {
             forward.push(ProjectChange::EntrypointChanged {
@@ -954,7 +959,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         expected: ProjectEditCursor,
     ) -> ProjectSessionSaveResult {
         let frozen = match self.freeze_session_save(request, expected) {
-            Err(result) => return result,
+            Err(result) => return *result,
             Ok(Some(frozen)) => frozen,
             Ok(None) => {
                 return ProjectSessionSaveResult {
@@ -1102,7 +1107,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             Ok(pending) if !pending.is_empty() => {
                 use crate::session_recovery::{RecoveryHeader, RecoveryLog};
                 self.recovery_log = Some(RecoveryLog::new(RecoveryHeader {
-                    format_generation: db::CELL_FORMAT_GENERATION.into(),
                     schema_version: 1,
                     project: self.state.catalog.project_id,
                     session: cursor.session,
@@ -1321,10 +1325,8 @@ fn tail_change(edit: &SavedTailEdit, state: &ProjectResourceState) -> ProjectCha
                 let unchanged_version = before.as_ref().map(|a| a.current_revision)
                     == after.as_ref().map(|a| a.current_revision);
                 *before = state.catalog.assets.get(id).cloned().map(Box::new);
-                if unchanged_version {
-                    if let Some(after) = after {
-                        after.current_revision = before.as_ref().and_then(|a| a.current_revision);
-                    }
+                if unchanged_version && let Some(after) = after {
+                    after.current_revision = before.as_ref().and_then(|a| a.current_revision);
                 }
             }
             crate::ProjectResourceOperation::SetRetiredAsset { id, before, after } => {
@@ -1344,10 +1346,10 @@ fn tail_change(edit: &SavedTailEdit, state: &ProjectResourceState) -> ProjectCha
         (&mut record.reverse_changes, &before_dirty),
     ] {
         for change in changes {
-            if let ProjectChange::WorkingCopyChanged { asset, dirty } = change {
-                if let Some(flag) = flags.get(asset) {
-                    *dirty = *flag;
-                }
+            if let ProjectChange::WorkingCopyChanged { asset, dirty } = change
+                && let Some(flag) = flags.get(asset)
+            {
+                *dirty = *flag;
             }
         }
     }

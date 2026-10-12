@@ -184,7 +184,7 @@ fn texture(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Trac
         mips: vec![DecodedTextureMip {
             width,
             height,
-            rgba8,
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(rgba8),
         }],
     }
 }

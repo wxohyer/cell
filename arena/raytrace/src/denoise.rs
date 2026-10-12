@@ -21,12 +21,13 @@ fn backend_api() -> Result<&'static OidnBackend, String> {
         let candidates = if let Some(path) = std::env::var_os("RAYTRACE_OIDN_LIBRARY") {
             vec![PathBuf::from(path)]
         } else {
-            let mut paths = Vec::new();
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            paths.push(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("target/oidn/oidn-2.5.1.arm64.macos/lib/libOpenImageDenoise.dylib"));
-            #[cfg(target_os = "macos")]
-            paths.push(PathBuf::from("/Applications/Blender.app/Contents/Resources/lib/libOpenImageDenoise.dylib"));
+            let paths: Vec<PathBuf> = vec![
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("target/oidn/oidn-2.5.1.arm64.macos/lib/libOpenImageDenoise.dylib"),
+                #[cfg(target_os = "macos")]
+                PathBuf::from("/Applications/Blender.app/Contents/Resources/lib/libOpenImageDenoise.dylib"),
+            ];
             let mut failures = Vec::new();
             for path in paths {
                 match OidnBackend::load(&path) {
@@ -152,6 +153,7 @@ mod tests {
                 normals: guided.then(|| vec![[0., 0., 0.5]; count]),
                 samples: vec![4; count],
                 invalid_samples: 0,
+                diagnostics: Default::default(),
                 debug_mode: 0,
                 background_mode: 4,
             };

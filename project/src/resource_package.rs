@@ -28,7 +28,6 @@ pub fn validate_resource_package(bytes: &[u8]) -> Result<(), ProjectSessionPortE
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Package {
-    format_generation: String,
     schema: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_project: Option<db::ProjectId>,
@@ -429,8 +428,8 @@ pub async fn export_resource_package(
                 .assets
                 .get(&reference.asset)
                 .ok_or_else(|| invalid("package references an absent resource"))?;
-            if reference.pinned_revision.is_some() {
-                needed_saved.insert((reference.asset, reference.pinned_revision.unwrap()));
+            if let Some(revision) = reference.pinned_revision {
+                needed_saved.insert((reference.asset, revision));
                 if reference.pinned_revision == target.current_revision {
                     pinned_targets.insert(reference.asset);
                 }
@@ -519,7 +518,6 @@ pub async fn export_resource_package(
         ));
     }
     let package = Package {
-        format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
         schema: 1,
         source_project: Some(snapshot.project_id),
         assets: assets.into_values().collect(),
@@ -566,10 +564,7 @@ fn encode(
 }
 
 fn validate(package: &Package) -> Result<(), ProjectSessionPortError> {
-    if package.schema != 1
-        || package.format_generation != db::CELL_FORMAT_GENERATION
-        || package.source_project.is_none()
-    {
+    if package.schema != 1 || package.source_project.is_none() {
         return Err(invalid("unsupported resource package version"));
     }
     if package.assets.is_empty()
@@ -866,8 +861,10 @@ pub async fn prepare_resource_package_import(
                     .await?,
             );
         }
-        let mut graph = ImportCandidateGraph::default();
-        graph.package_project = package.source_project;
+        let mut graph = ImportCandidateGraph {
+            package_project: package.source_project,
+            ..Default::default()
+        };
         for asset in package.assets {
             let key = CandidateAssetKey::new(asset.source.asset.to_string()).map_err(convert)?;
             graph.package_sources.insert(key.clone(), asset.source);
@@ -881,15 +878,15 @@ pub async fn prepare_resource_package_import(
                         reference.asset,
                         reference.pinned_revision.is_some()
                     ),
-                    if reference.pinned_revision.is_some() {
+                    if let Some(revision) = reference.pinned_revision {
                         ImportAssetTarget::CandidateRevision {
                             key: target,
-                            source_revision: reference.pinned_revision.unwrap(),
+                            source_revision: revision,
                         }
                     } else {
                         ImportAssetTarget::Candidate {
                             key: target,
-                            pinned: reference.pinned_revision.is_some(),
+                            pinned: false,
                         }
                     },
                 );
@@ -986,7 +983,6 @@ mod tests {
         let revision_id = ids.generate();
         (
             Package {
-                format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                 schema: 1,
                 source_project: Some(ids.generate()),
                 assets: vec![PackageAsset {

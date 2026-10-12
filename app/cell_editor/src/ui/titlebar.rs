@@ -620,19 +620,19 @@ impl CellEditor {
 
     pub(super) fn sync_editor_titlebar(&mut self) -> bool {
         let model = self.editor_titlebar_model();
-        if let (Some(model), Some((id, owner))) = (&model, &self.editor_titlebar) {
-            if &model.owner == owner {
-                let changed = self
-                    .declarative
-                    .runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut_preserving_structure(*id, |w| {
-                        let toolbar = w.as_any_mut().downcast_mut::<TitlebarToolbar>().unwrap();
-                        toolbar.sync(model.clone())
-                    })
-                    .unwrap_or(false);
-                return changed;
-            }
+        if let (Some(model), Some((id, owner))) = (&model, &self.editor_titlebar)
+            && &model.owner == owner
+        {
+            let changed = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(*id, |w| {
+                    let toolbar = w.as_any_mut().downcast_mut::<TitlebarToolbar>().unwrap();
+                    toolbar.sync(model.clone())
+                })
+                .unwrap_or(false);
+            return changed;
         }
         if model.is_none() && self.editor_titlebar.is_none() {
             return false;

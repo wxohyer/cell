@@ -25,6 +25,119 @@ function readHeader(bytes) {
   requireValue(length <= 8 * 1024 * 1024 && length + 20 <= bytes.length && bytes.readUInt32LE(16) === 0x4e4f534a, 'Invalid or oversized GLB JSON chunk.');
   return JSON.parse(bytes.toString('utf8', 20, 20 + length));
 }
+const IOR = 'KHR_materials_ior', SPECULAR = 'KHR_materials_specular', TRANSFORM = 'KHR_texture_transform';
+const EMISSIVE_STRENGTH = 'KHR_materials_emissive_strength';
+function strictObject(value, fields, extensionNames, label) {
+  requireValue(value && typeof value === 'object' && !Array.isArray(value), `${label} must be an object.`);
+  for (const key of Object.keys(value)) requireValue(fields.includes(key) || key === 'extras' || key === 'extensions', `Unsupported unrepresented ${label} field ${key}.`);
+  if (Object.hasOwn(value, 'extensions')) {
+    requireValue(value.extensions && typeof value.extensions === 'object' && !Array.isArray(value.extensions), `${label} extensions must be an object.`);
+    for (const key of Object.keys(value.extensions)) requireValue(extensionNames.includes(key), `Unsupported ${label} extension ${key}; refusing to discard it.`);
+  }
+  return value;
+}
+function finite(value, label) { requireValue(typeof value === 'number' && Number.isFinite(value), `${label} must be finite.`); return value; }
+function finiteVector(value, count, label) {
+  requireValue(Array.isArray(value) && value.length === count, `${label} must have ${count} values.`);
+  value.forEach(v => finite(v,label)); return value;
+}
+function uvIndex(value, label) { requireValue(Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff, `${label} is outside the UV index range.`); return value; }
+function validateRawPbrExtensions(json) {
+  requireValue(json.materials === undefined || Array.isArray(json.materials), 'materials must be an array.');
+  const used = new Set(json.extensionsUsed ?? []), textureCount = json.textures?.length ?? 0;
+  for (const [index, material] of (json.materials ?? []).entries()) {
+    if (material.extensions === undefined) continue;
+    requireValue(material.extensions && typeof material.extensions === 'object' && !Array.isArray(material.extensions), `material ${index} extensions must be an object.`);
+    const extensions = material.extensions;
+    if (Object.hasOwn(extensions,EMISSIVE_STRENGTH)) {
+      requireValue(used.has(EMISSIVE_STRENGTH), `${EMISSIVE_STRENGTH} must be declared in extensionsUsed.`);
+      requireValue(!Object.hasOwn(extensions,'KHR_materials_unlit'), 'Emissive strength extension is incompatible with unlit.');
+      const value = strictObject(extensions[EMISSIVE_STRENGTH], ['emissiveStrength'], [], EMISSIVE_STRENGTH);
+      const strength = Object.hasOwn(value,'emissiveStrength') ? finite(value.emissiveStrength,'emissiveStrength') : 1;
+      requireValue(strength >= 0, 'emissiveStrength must be nonnegative.');
+      const factor = Object.hasOwn(material,'emissiveFactor') ? finiteVector(material.emissiveFactor,3,'emissiveFactor') : [0,0,0];
+      requireValue(factor.every(v=>v>=0), 'emissiveFactor must be nonnegative.');
+      requireValue(factor.every(v=>Number.isFinite(v*strength)), 'Emissive factor and strength product overflow.');
+      requireValue(factor.every(v=>v===0 || strength===0 || v*strength!==0), 'Emissive factor and strength positive product underflow.');
+    }
+    if (!Object.hasOwn(extensions,IOR) && !Object.hasOwn(extensions,SPECULAR)) continue;
+    requireValue(!Object.hasOwn(extensions,'KHR_materials_unlit') && !Object.hasOwn(extensions,'KHR_materials_pbrSpecularGlossiness'), 'IOR/specular are incompatible with unlit or specular-glossiness.');
+    if (Object.hasOwn(extensions,IOR)) {
+      requireValue(used.has(IOR), `${IOR} must be declared in extensionsUsed.`);
+      const value = strictObject(extensions[IOR], ['ior'], [], IOR);
+      const ior = Object.hasOwn(value,'ior') ? finite(value.ior,IOR) : 1.5;
+      requireValue(ior === 0 || ior >= 1, 'IOR must be zero or at least one.');
+    }
+    if (Object.hasOwn(extensions,SPECULAR)) {
+      requireValue(used.has(SPECULAR), `${SPECULAR} must be declared in extensionsUsed.`);
+      const value = strictObject(extensions[SPECULAR], ['specularFactor','specularColorFactor','specularTexture','specularColorTexture'], [], SPECULAR);
+      if (Object.hasOwn(value,'specularFactor')) {const weight=finite(value.specularFactor,'specularFactor');requireValue(weight >= 0 && weight <= 1,'specularFactor is outside 0..1.');}
+      if (Object.hasOwn(value,'specularColorFactor')) requireValue(finiteVector(value.specularColorFactor,3,'specularColorFactor').every(v=>v>=0),'specularColorFactor must be nonnegative.');
+      for (const slot of ['specularTexture','specularColorTexture']) if (Object.hasOwn(value,slot)) {
+        const info = strictObject(value[slot], ['index','texCoord'], [TRANSFORM], slot);
+        requireValue(Number.isSafeInteger(info.index) && info.index>=0 && info.index<textureCount, `${slot} texture index is out of bounds.`);
+        let uv = Object.hasOwn(info,'texCoord') ? uvIndex(info.texCoord,slot) : 0;
+        if (info.extensions?.[TRANSFORM] !== undefined) {
+          requireValue(used.has(TRANSFORM), `${TRANSFORM} must be declared in extensionsUsed.`);
+          const tr=strictObject(info.extensions[TRANSFORM],['offset','scale','rotation','texCoord'],[],`${slot} transform`);
+          if (Object.hasOwn(tr,'offset')) finiteVector(tr.offset,2,`${slot} offset`);
+          if (Object.hasOwn(tr,'scale')) finiteVector(tr.scale,2,`${slot} scale`);
+          if (Object.hasOwn(tr,'rotation')) finite(tr.rotation,`${slot} rotation`);
+          if (Object.hasOwn(tr,'texCoord')) uv=uvIndex(tr.texCoord,`${slot} transform`);
+        }
+        requireValue(uv < 4, `${slot} effective UV is outside the static profile.`);
+      }
+    }
+  }
+}
+function exactJson(value) {
+  return JSON.stringify(value, (_key, item) => {
+    if (!Object.is(item,-0)) return item;
+    requireValue(typeof JSON.rawJSON === 'function', 'This Node runtime cannot preserve signed-zero source numbers.');
+    return JSON.rawJSON('-0');
+  });
+}
+function restoreRawPbrNumbers(bytes, source, originalMaterials, currentMaterials) {
+  requireValue(currentMaterials.length===originalMaterials.length && currentMaterials.every((value,i)=>value===originalMaterials[i]), 'Material object order changed; refusing an ambiguous numeric restore.');
+  const buffer=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength), output=readHeader(buffer);
+  requireValue((output.materials?.length ?? 0)===(source.materials?.length ?? 0), 'Material indices changed; refusing an ambiguous numeric restore.');
+  for (const [index, material] of (source.materials ?? []).entries()) {
+    for (const name of [IOR,SPECULAR,EMISSIVE_STRENGTH]) {
+      const original=material.extensions?.[name]; if (original===undefined) continue;
+      const derived=output.materials[index];derived.extensions ??= {};derived.extensions[name] ??= {};
+      const payload=derived.extensions[name];
+      const fields = name===IOR ? ['ior'] : name===SPECULAR ? ['specularFactor','specularColorFactor'] : ['emissiveStrength'];
+      for (const field of fields) if (Object.hasOwn(original,field)) payload[field]=structuredClone(original[field]);
+      if (name===EMISSIVE_STRENGTH) {
+        // Keep the source components separate: the canonical importer folds
+        // strength exactly once into its existing HDR emissive value.
+        if (Object.hasOwn(material,'emissiveFactor')) derived.emissiveFactor=structuredClone(material.emissiveFactor);
+        // SDK writers may omit neutral extension data. Presence and required
+        // semantics must still survive; no other extension is promoted here.
+        output.extensionsUsed ??= [];
+        if (!output.extensionsUsed.includes(name)) output.extensionsUsed.push(name);
+        if (source.extensionsRequired?.includes(name)) {
+          output.extensionsRequired ??= [];
+          if (!output.extensionsRequired.includes(name)) output.extensionsRequired.push(name);
+        }
+      }
+      if (name===SPECULAR) for (const slot of ['specularTexture','specularColorTexture']) if (Object.hasOwn(original,slot)) {
+        const derivedIndex=payload[slot]?.index;
+        requireValue(Number.isSafeInteger(derivedIndex) && derivedIndex>=0 && derivedIndex<(output.textures?.length ?? 0), `${slot} derived texture index was lost.`);
+        // Preserve exact authored TextureInfo numbers, but keep the SDK's new
+        // texture index after purpose splitting. Never restore the source index.
+        payload[slot]={...structuredClone(original[slot]),index:derivedIndex};
+      }
+      requireValue(output.extensionsUsed?.includes(name), `${name} declaration was lost.`);
+    }
+  }
+  const encoded=Buffer.from(exactJson(output)), padded=Math.ceil(encoded.length/4)*4;
+  requireValue(padded<=8*1024*1024,'Restored GLB JSON exceeds 8 MiB.');
+  const tail=buffer.subarray(20+buffer.readUInt32LE(12)), length=20+padded+tail.length;
+  requireValue(length<=OUTPUT_LIMIT,'Restored GLB exceeds 64 MiB.');
+  const result=Buffer.alloc(length,0x20);buffer.copy(result,0,0,12);result.writeUInt32LE(length,8);result.writeUInt32LE(padded,12);result.writeUInt32LE(0x4e4f534a,16);encoded.copy(result,20);tail.copy(result,20+padded);
+  return result;
+}
 // Area box in the material's sample space. Alpha is linear, unassociated glTF alpha.
 // Signed normal vectors are averaged without normalization; the tracer normalizes
 // on consumption. This does not compensate normal variance or Mask coverage.
@@ -88,6 +201,7 @@ async function main() {
   }
   requireValue(!(json.animations?.length || json.skins?.length), 'Animated/skinned models are outside static preview scope.');
   requireValue((json.nodes?.length ?? 0) <= 65536 && (json.materials?.length ?? 0) <= 4096 && (json.images?.length ?? 0) <= 256, 'Node/material/image count exceeds preview budget.');
+  validateRawPbrExtensions(json);
   let accessorBytes = 0;
   for (const accessor of json.accessors ?? []) {
     requireValue(Number.isSafeInteger(accessor.count) && accessor.count >= 0 && accessor.count <= 2_000_000, 'Invalid or oversized accessor.');
@@ -112,6 +226,8 @@ async function main() {
   await MeshoptDecoder.ready;
   const document = await io.readBinary(bytes);
   const root = document.getRoot();
+  const originalMaterials=[...root.listMaterials()];
+  requireValue(originalMaterials.length===(json.materials?.length ?? 0),'Material count changed during NodeIO read.');
   for (const extension of root.listExtensionsUsed()) {
     if (['KHR_draco_mesh_compression', 'EXT_meshopt_compression'].includes(extension.extensionName)) {
       note(`Decoded ${extension.extensionName} to ordinary glTF accessors.`);
@@ -142,6 +258,17 @@ async function main() {
     ['BaseColor', 'color'], ['Emissive', 'color'], ['Normal', 'normal'],
     ['MetallicRoughness', 'data'], ['Occlusion', 'data'],
   ];
+  // Track the owner of each TextureInfo so extension bindings retain their
+  // UV/sampler/transform metadata when a source is split by sampling purpose.
+  const bindings = [];
+  for (const material of root.listMaterials()) {
+    for (const [slot, role] of slots) bindings.push({owner:material,slot,role});
+    const specular = material.getExtension('KHR_materials_specular');
+    if (specular) {
+      bindings.push({owner:specular,slot:'Specular',role:'data'});
+      bindings.push({owner:specular,slot:'SpecularColor',role:'color'});
+    }
+  }
   const textures = [...root.listTextures()];
   let plannedTexels = 0, decodedTexels = 0, variants = 0, resized = 0, webp = 0;
   for (const texture of textures) {
@@ -152,11 +279,12 @@ async function main() {
     const scale = maxEdge ? Math.min(1, maxEdge / Math.max(metadata.width, metadata.height)) : 1;
     const width = Math.max(1, Math.floor(metadata.width * scale)), height = Math.max(1, Math.floor(metadata.height * scale));
     requireValue(width <= 16384 && height <= 16384, "Texture dimensions exceed canonical 16384 limit.");
+    if (scale<1 || mime==='image/webp') requireValue(metadata.depth==='uchar' && (!metadata.bitsPerSample || metadata.bitsPerSample===8), 'Non-8-bit texture conversion requires an explicit precision policy; original bytes are retained.');
     requireValue(width * height * 4 <= 16 * 1024 * 1024, 'Texture base exceeds the canonical 16 MiB decoded image limit.');
     const uses = new Map();
-    for (const material of root.listMaterials()) for (const [slot, role] of slots) {
-      if (material[`get${slot}Texture`]() !== texture) continue;
-      const info = material[`get${slot}TextureInfo`]();
+    for (const {owner,slot,role} of bindings) {
+      if (owner[`get${slot}Texture`]() !== texture) continue;
+      const info = owner[`get${slot}TextureInfo`]();
       const min = info.getMinFilter();
       // Canonical importer default: absent minFilter is linear, mip=None.
       const mip = min !== null && min >= 9984;
@@ -164,11 +292,11 @@ async function main() {
       // has both consumers, while retaining a single encoded source image.
       let use = uses.get(role);
       if (!use) uses.set(role, use = {mips:new Set(), bindings:[]});
-      if (slot !== 'Occlusion') use.mips.add(mip); use.bindings.push([material, slot]);
+      if (slot !== 'Occlusion') use.mips.add(mip); use.bindings.push([owner, slot]);
     }
     const unknown = texture.getGraph().listParentEdges(texture).filter(e => e.getParent() !== root
-      && !slots.some(([slot]) => e.getName() === slot[0].toLowerCase()+slot.slice(1)+'Texture'
-        && root.listMaterials().includes(e.getParent())));
+      && !bindings.some(({owner,slot}) => e.getName() === slot[0].toLowerCase()+slot.slice(1)+'Texture'
+        && owner === e.getParent()));
     requireValue(!unknown.length || scale === 1, 'Resizing an extension texture requires an explicit usage adapter.');
     if (!uses.size || unknown.length) uses.set('original', {mips:new Set([false]), bindings:[]});
     for (const [role, use] of uses) {
@@ -215,7 +343,8 @@ async function main() {
   const decoded = root.listAccessors().reduce((sum, accessor) => sum + (accessor.getArray()?.byteLength ?? 0), 0);
   requireValue(decoded <= DECODED_LIMIT, 'Decoded accessor budget exceeded.');
   await document.transform(unpartition());
-  const result = await io.writeBinary(document);
+  const encoded = await io.writeBinary(document);
+  const result = restoreRawPbrNumbers(encoded,json,originalMaterials,root.listMaterials());
   requireValue(result.length <= OUTPUT_LIMIT, 'Derived GLB exceeds 64 MiB.');
   note(`Prepared ${triangles} triangles, ${root.listMaterials().length} materials, ${result.length} GLB bytes.`);
   await writeFile(`${output}.tmp`, result, {flag:'wx'});

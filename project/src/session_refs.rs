@@ -32,7 +32,6 @@ struct Retired {
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Record {
-    format_generation: String,
     schema_version: u32,
     revision: ProjectRevision,
     folders: BTreeSet<AssetPath>,
@@ -81,7 +80,6 @@ fn references(copies: &BTreeMap<AssetId, ProjectWorkingCopy>) -> BTreeMap<AssetI
 }
 fn record(state: &ProjectResourceState, revision: ProjectRevision) -> Record {
     Record {
-        format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
         schema_version: 1,
         revision,
         retained_author: None,
@@ -144,18 +142,31 @@ async fn persist_with_encoding<S: AsyncStorage>(
 }
 
 #[cfg(feature = "memory-first-authoring")]
+pub(crate) struct RetainedAuthorInput<'a> {
+    pub(crate) published: &'a ProjectResourceState,
+    pub(crate) author: &'a ProjectResourceState,
+    pub(crate) revision: ProjectRevision,
+    pub(crate) cursor: crate::ProjectEditCursor,
+    pub(crate) saved_through: u64,
+    pub(crate) history: &'a db::OperationHistory<crate::ProjectChangeSet>,
+    pub(crate) accepted_ids: &'a BTreeSet<crate::ProjectCommandId>,
+}
+
+#[cfg(feature = "memory-first-authoring")]
 pub(crate) async fn persist_retained<S: AsyncStorage, F: FnOnce(BlobId)>(
     storage: &S,
-    published: &ProjectResourceState,
-    author: &ProjectResourceState,
-    revision: ProjectRevision,
-    session: crate::ProjectEditSessionId,
-    seq: u64,
-    saved_through: u64,
-    history: &db::OperationHistory<crate::ProjectChangeSet>,
-    accepted_ids: &BTreeSet<crate::ProjectCommandId>,
+    input: RetainedAuthorInput<'_>,
     root_before_store: F,
 ) -> Result<Vec<u8>, ProjectCommitError> {
+    let RetainedAuthorInput {
+        published,
+        author,
+        revision,
+        cursor: crate::ProjectEditCursor { session, seq },
+        saved_through,
+        history,
+        accepted_ids,
+    } = input;
     persist_readable(storage, author, revision).await?;
     let (undo, redo) = history.entries_for_backup();
     let retained = RetainedAuthor {
@@ -221,10 +232,7 @@ pub(crate) async fn decode<S: AsyncStorage>(
 ) -> Result<crate::history::StoredProjectResourceState, ProjectCommitError> {
     let mut record: Record = serde_json::from_slice(session)?;
     let retained_hash = record.retained_author.take();
-    if record.schema_version != 1
-        || record.format_generation != db::CELL_FORMAT_GENERATION
-        || record.revision.value() != generation
-    {
+    if record.schema_version != 1 || record.revision.value() != generation {
         return Err(error("unsupported Session or generation mismatch"));
     }
     let publisher = ProjectPublisher::new(BorrowedStorage(storage));
@@ -285,7 +293,6 @@ pub(crate) async fn decode<S: AsyncStorage>(
         (state, None, None)
     };
     Ok(crate::history::StoredProjectResourceState {
-        schema_version: 1,
         revision: record.revision,
         state,
         published_state,
@@ -469,7 +476,7 @@ mod retained_reader_tests {
                 "wrong-seq",
                 "wrong-generation",
                 "unknown-inner-version",
-                "foreign-inner-generation",
+                "missing-inner-version",
                 "saved-prefix",
                 "chained",
             ] {
@@ -494,8 +501,11 @@ mod retained_reader_tests {
                                 .unwrap()
                     }
                     "unknown-inner-version" => value["record"]["schema_version"] = 2.into(),
-                    "foreign-inner-generation" => {
-                        value["record"]["format_generation"] = "foreign".into()
+                    "missing-inner-version" => {
+                        value["record"]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("schema_version");
                     }
                     "saved-prefix" => value["saved_through"] = 3.into(),
                     "chained" => {
@@ -515,7 +525,7 @@ mod retained_reader_tests {
                 "length",
                 "unknown-field",
                 "malformed",
-                "missing-generation",
+                "missing-version",
                 "unknown-version",
             ] {
                 let mut value: serde_json::Value = serde_json::from_slice(&good).unwrap();
@@ -524,8 +534,8 @@ mod retained_reader_tests {
                     "length" => value["retained_author"]["len"] = 1.into(),
                     "unknown-field" => value["retained_author"]["extra"] = true.into(),
                     "malformed" => value["retained_author"]["blob"] = "asset:not-a-blob".into(),
-                    "missing-generation" => {
-                        value.as_object_mut().unwrap().remove("format_generation");
+                    "missing-version" => {
+                        value.as_object_mut().unwrap().remove("schema_version");
                     }
                     "unknown-version" => value["schema_version"] = 2.into(),
                     _ => unreachable!(),

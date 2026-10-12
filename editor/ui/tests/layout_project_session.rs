@@ -1235,7 +1235,7 @@ fn current_handler_creation_undo_conflict_save_reopen_preserves_single_authority
         f.execute(create).await;
         let before = f.session.state().working_copies[&f.asset].bytes.clone();
         let document = adapter.decode_layout(&before).unwrap();
-        assert_eq!(document.schema_version, 2);
+        assert_eq!(document.schema_version, 1);
         let button = document.nodes[&root].children[0].child;
         let author_revision = f.session.state().working_copies[&f.asset].revision;
         let owner = blueprint_editor::behavior::behavior_owner_ref(f.asset.into_raw());

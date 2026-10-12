@@ -708,20 +708,23 @@ fn summary(samples: &[Sample]) -> serde_json::Value {
     serde_json::json!(rows)
 }
 
+fn optimized_build() -> bool {
+    !cfg!(debug_assertions)
+}
+
 #[test]
 #[ignore = "explicit release run: five 10,000-accepted-operation batches per node count"]
 fn warm_edit_acceptance_distributions() {
     assert!(
-        !cfg!(debug_assertions),
+        optimized_build(),
         "use --release or a release-derived profile"
     );
     let batches = setting("BLUEPRINT_PERF_BATCHES", 5);
     let operations = setting("BLUEPRINT_PERF_OPERATIONS", 10_000);
     assert!(
         (1..=5).contains(&batches)
-            && operations >= 100
-            && operations <= 10_000
-            && operations % 5 == 0
+            && (100..=10_000).contains(&operations)
+            && operations.is_multiple_of(5)
     );
     pollster::block_on(async {
         let mut combined = Vec::new();
@@ -777,7 +780,7 @@ fn warm_edit_acceptance_distributions() {
 #[test]
 #[ignore = "one explicit native sampling-profiler run, isolated from latency distributions"]
 fn profile_warm_4096_scalar_once() {
-    assert!(!cfg!(debug_assertions), "profile the optimized binary");
+    assert!(optimized_build(), "profile the optimized binary");
     pollster::block_on(async {
         let mut fixture = Fixture::new(4096).await;
         fixture.warm().await;

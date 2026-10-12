@@ -35,6 +35,9 @@ impl ValidatedAssetDocument<'_> {
         if let Some(uses) = &self.model_uses {
             uses.validate_blob(role, bytes)?;
         }
+        if let AssetData::Texture(texture) = &self.document.data {
+            texture.validate_blob_contents(role, bytes)?;
+        }
         Ok(())
     }
 }
@@ -129,6 +132,9 @@ impl ValidatedAssetDocument<'_> {
         }
         if let Some(uses) = &self.model_uses {
             uses.validate_blob(role, &proof.bytes)?;
+        }
+        if let AssetData::Texture(texture) = &self.document.data {
+            texture.validate_blob_contents(role, &proof.bytes)?;
         }
         Ok(())
     }

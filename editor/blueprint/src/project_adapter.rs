@@ -387,7 +387,6 @@ pub fn apply_semantic_request_for_graph(
         graph: crate::GraphTarget,
     ) -> Result<(), ProjectCommandError> {
         let scope = crate::parse_graph_target(reference)
-            .map(|(owner, target)| (owner, target))
             .or_else(|| {
                 crate::parse_node_target(reference).map(|(owner, target, _)| (owner, target))
             })

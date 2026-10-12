@@ -1,0 +1,88 @@
+[
+  {
+    "name": "rough-pbr-fault-fixed-02",
+    "args": [
+      "cargo",
+      "test",
+      "--locked",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_rough_pbr_shader",
+      "rough_pbr_actual_gpu_fault_payloads",
+      "--",
+      "--ignored",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "exit": 0
+  },
+  {
+    "name": "rough-pbr-positive-fixed-01",
+    "args": [
+      "cargo",
+      "test",
+      "--locked",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_rough_pbr_shader",
+      "rough_pbr_actual_gpu_capture",
+      "--",
+      "--ignored",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "exit": 0
+  },
+  {
+    "name": "rough-pbr-cpu-fixed-01",
+    "args": [
+      "cargo",
+      "test",
+      "--locked",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_rough_pbr_shader"
+    ],
+    "exit": 0
+  },
+  {
+    "name": "render-lib-fixed-01",
+    "args": [
+      "cargo",
+      "test",
+      "--locked",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--lib"
+    ],
+    "exit": 0
+  },
+  {
+    "name": "bsdf194-fixed-01",
+    "args": [
+      "cargo",
+      "test",
+      "--locked",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_bsdf",
+      "--",
+      "--test-threads=1"
+    ],
+    "exit": 0
+  }
+]

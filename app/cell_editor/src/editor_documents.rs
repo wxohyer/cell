@@ -26,6 +26,9 @@ use std::{collections::BTreeMap, sync::Arc};
 #[path = "editor_document_clock_tests.rs"]
 mod clock_tests;
 
+#[cfg(test)]
+type SceneHighlightState = (Option<SceneEntityId>, Option<(Vec2, math::Rect)>);
+
 struct Record {
     asset: AssetId,
     root: WidgetId,
@@ -37,10 +40,25 @@ struct Record {
 pub use scene_editor_frontend::scene_document_view::SceneCanvasIds;
 
 enum Surface {
-    Preview(asset_preview::document::PreviewDocument),
-    Scene(SceneDocumentView),
-    Ui(crate::ui_editor_document::UiEditorDocument),
-    Blueprint(blueprint_editor_frontend::document::BlueprintDocument),
+    Preview(Box<asset_preview::document::PreviewDocument>),
+    Scene(Box<SceneDocumentView>),
+    Ui(Box<crate::ui_editor_document::UiEditorDocument>),
+    Blueprint(Box<blueprint_editor_frontend::document::BlueprintDocument>),
+}
+impl Surface {
+    fn scene(&self) -> Option<&SceneDocumentView> {
+        match self {
+            Self::Scene(document) => Some(document),
+            _ => None,
+        }
+    }
+
+    fn scene_mut(&mut self) -> Option<&mut SceneDocumentView> {
+        match self {
+            Self::Scene(document) => Some(document),
+            _ => None,
+        }
+    }
 }
 impl Record {
     fn spatial_logic_active(&self) -> bool {
@@ -61,6 +79,8 @@ pub struct EditorDocuments {
     material_images: std::collections::BTreeSet<ExternalImageId>,
     scene_camera_inertia_active: bool,
     effect_bindings: Option<crate::effect_binding_dialog::EffectBindingDialog>,
+    #[cfg(feature = "pathtrace")]
+    recipe_trace_waker: Option<eui_winit::HostWaker>,
 }
 impl EditorDocuments {
     pub(crate) fn blueprint_navigation_ids(
@@ -145,6 +165,8 @@ impl EditorDocuments {
             material_images: Default::default(),
             scene_camera_inertia_active: false,
             effect_bindings: None,
+            #[cfg(feature = "pathtrace")]
+            recipe_trace_waker: None,
         }
     }
 
@@ -167,6 +189,11 @@ impl EditorDocuments {
         controller: &mut ProjectController,
         preview_blocked: bool,
     ) {
+        #[cfg(feature = "pathtrace")]
+        {
+            self.sync_recipe_trace_peer_cpu_budget();
+            controller.set_trace_recipe_external_cpu_bytes(self.recipe_trace_cpu_upper_bytes());
+        }
         if let Some(dialog) = &mut self.effect_bindings {
             dialog.sync(ui, controller);
         }
@@ -286,15 +313,16 @@ impl EditorDocuments {
                     | EditorKind::Effect
                     | EditorKind::Model
                     | EditorKind::Material
+                    | EditorKind::RenderRecipe
                     | EditorKind::Prefab => {
                         let (content, document) =
                             asset_preview::document::PreviewDocument::create(kind)
                                 .expect("registered resource preview");
-                        (content, Surface::Preview(document))
+                        (content, Surface::Preview(Box::new(document)))
                     }
                     EditorKind::Scene => {
                         let (root, document) = SceneDocumentView::new_with_theme(&ui.theme());
-                        (root, Surface::Scene(document))
+                        (root, Surface::Scene(Box::new(document)))
                     }
                     EditorKind::Ui => {
                         let (content, document) =
@@ -303,7 +331,7 @@ impl EditorDocuments {
                                 ui.runtime().scene().font_atlas(),
                                 ui.runtime().scene().image_atlas(),
                             );
-                        (content, Surface::Ui(document))
+                        (content, Surface::Ui(Box::new(document)))
                     }
                     EditorKind::Blueprint => {
                         let (content, document) =
@@ -314,10 +342,12 @@ impl EditorDocuments {
                             crate::blueprint_navigation_view::BlueprintNavigationView::wrap(
                                 content,
                             ),
-                            Surface::Blueprint(document),
+                            Surface::Blueprint(Box::new(document)),
                         )
                     }
                 };
+                #[cfg(feature = "pathtrace")]
+                let mut surface = surface;
                 let (content, spatial) = if matches!(kind, EditorKind::Scene | EditorKind::Prefab) {
                     let (root, spatial) = crate::spatial_author_document::SpatialAuthorView::wrap(
                         content,
@@ -340,6 +370,7 @@ impl EditorDocuments {
                     EditorKind::Asset => cell_icons::builtin::resources::PROJECT_IDENTITY_THUMBNAIL,
                     EditorKind::Material => cell_icons::builtin::resources::MATERIAL,
                     EditorKind::Model => cell_icons::builtin::resources::MODEL,
+                    EditorKind::RenderRecipe => cell_icons::builtin::resources::SCENE_3D,
                     _ => cell_icons::builtin::resources::SCENE_3D,
                 };
                 let inserted = ui
@@ -367,6 +398,14 @@ impl EditorDocuments {
                     })
                     .unwrap_or(false);
                 if inserted {
+                    #[cfg(feature = "pathtrace")]
+                    if let (Some(wake), Surface::Preview(document)) =
+                        (&self.recipe_trace_waker, &mut surface)
+                        && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
+                            document.as_mut()
+                    {
+                        view.set_host_waker(wake.clone());
+                    }
                     self.records.insert(
                         key.clone(),
                         Record {
@@ -413,7 +452,7 @@ impl EditorDocuments {
         // Only an actual domain activation changes Grid focus; synchronization must not undo dragging.
         self.active = active_key.clone();
         let preview_image = self.preview_image.clone();
-        let theme = ui.runtime().scene().theme().clone();
+        let theme = ui.runtime().scene().theme();
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut(self.tabs, |widget| {
@@ -421,17 +460,15 @@ impl EditorDocuments {
                     .as_any_mut()
                     .downcast_mut::<WorkbenchViewGrid>()
                     .unwrap();
-                if changed_active {
-                    if let Some(key) = &active_key {
-                        if let Some(group) = grid
-                            .snapshot()
-                            .groups
-                            .iter()
-                            .find(|g| g.view_order.contains(key))
-                        {
-                            grid.set_active_view(&group.key, key);
-                        }
-                    }
+                if changed_active
+                    && let Some(key) = &active_key
+                    && let Some(group) = grid
+                        .snapshot()
+                        .groups
+                        .iter()
+                        .find(|g| g.view_order.contains(key))
+                {
+                    grid.set_active_view(&group.key, key);
                 }
                 grid.visit_all_children_mut(&mut |child| {
                     if let Some(tabs) = child.as_any_mut().downcast_mut::<TabView>() {
@@ -459,7 +496,7 @@ impl EditorDocuments {
                     }
                 });
             });
-        let writable = controller.has_project_write_access();
+        let writable = controller.project_write_access_for_presentation();
         let busy = controller.has_pending_operation();
         if !active.is_some_and(|(_, kind)| kind == EditorKind::Material) {
             controller.clear_material_preview();
@@ -802,11 +839,11 @@ impl EditorDocuments {
         }
         for record in self.records.values_mut() {
             if record.asset == lease.asset
-                && let Surface::Scene(SceneDocumentView {
+                && let Some(SceneDocumentView {
                     preview,
                     snapshot: Some(snapshot),
                     ..
-                }) = &mut record.surface
+                }) = record.surface.scene_mut()
                 && crate::scene_interaction::Lease::new(snapshot, lease.entity) == lease
                 && snapshot.scene.entities.contains_key(&lease.entity)
             {
@@ -825,9 +862,9 @@ impl EditorDocuments {
         }
         for record in self.records.values_mut() {
             if record.asset == current.scene_asset
-                && let Surface::Scene(SceneDocumentView {
+                && let Some(SceneDocumentView {
                     preview, snapshot, ..
-                }) = &mut record.surface
+                }) = record.surface.scene_mut()
                 && snapshot.as_ref().is_some_and(|old| {
                     old.project_revision == current.project_revision
                         && old.author_revision == current.author_revision
@@ -1034,7 +1071,7 @@ impl EditorDocuments {
     #[cfg(test)]
     pub(crate) fn active_scene_observer(&self) -> Option<render::three_d::OrbitCamera> {
         match &self.records.get(self.active.as_ref()?)?.surface {
-            Surface::Scene(SceneDocumentView { preview, .. }) => Some(preview.orbit),
+            Surface::Scene(document) => Some(document.preview.orbit),
             _ => None,
         }
     }
@@ -1048,19 +1085,14 @@ impl EditorDocuments {
             .ok_or("场景视图已关闭")?
             .surface
         {
-            Surface::Scene(SceneDocumentView { preview, .. }) => {
-                preview.capture_editor_view_for(source)
-            }
+            Surface::Scene(document) => document.preview.capture_editor_view_for(source),
             _ => Err("当前没有场景视图".into()),
         }
     }
     /// View preference only. The caller forwards returned demand to the disposable resource loader.
     pub(crate) fn active_scene_display_demand(&self) -> Option<cell_3d::display::ResourceDemand> {
-        let Surface::Scene(SceneDocumentView { preview, .. }) =
-            &self.records.get(self.active.as_ref()?)?.surface
-        else {
-            return None;
-        };
+        let SceneDocumentView { preview, .. } =
+            self.records.get(self.active.as_ref()?)?.surface.scene()?;
         preview.resolved_display_plan().ok().map(|plan| plan.demand)
     }
 
@@ -1068,11 +1100,11 @@ impl EditorDocuments {
         &mut self,
         preset: cell_3d::display::DisplayPreset,
     ) -> Option<cell_3d::display::ResourceDemand> {
-        let Surface::Scene(SceneDocumentView { preview, .. }) =
-            &mut self.records.get_mut(self.active.as_ref()?)?.surface
-        else {
-            return None;
-        };
+        let SceneDocumentView { preview, .. } = self
+            .records
+            .get_mut(self.active.as_ref()?)?
+            .surface
+            .scene_mut()?;
         preview
             .set_display_request(cell_3d::display::DisplayRequest::preset(
                 preset,
@@ -1089,14 +1121,11 @@ impl EditorDocuments {
         action: &UiAction,
     ) -> Option<Result<cell_3d::display::ResourceDemand, String>> {
         let record = self.records.get_mut(self.active.as_ref()?)?;
-        let Surface::Scene(SceneDocumentView {
+        let SceneDocumentView {
             preview,
             display_controls,
             ..
-        }) = &mut record.surface
-        else {
-            return None;
-        };
+        } = record.surface.scene_mut()?;
         let intent = display_controls.action(action)?;
         let result = intent
             .and_then(|intent| intent.apply(preview.display_request()))
@@ -1109,11 +1138,11 @@ impl EditorDocuments {
     }
     pub(crate) fn sync_scene_display_widgets(&self, ui: &mut DeclarativeUi) {
         for record in self.records.values() {
-            if let Surface::Scene(SceneDocumentView {
+            if let Some(SceneDocumentView {
                 preview,
                 display_controls,
                 ..
-            }) = &record.surface
+            }) = record.surface.scene()
             {
                 display_controls.sync(
                     ui,
@@ -1126,23 +1155,17 @@ impl EditorDocuments {
     }
     #[cfg(test)]
     pub(crate) fn scene_display_ids_for_test(&self) -> Option<BTreeMap<&'static str, WidgetId>> {
-        let Surface::Scene(SceneDocumentView {
+        let SceneDocumentView {
             display_controls, ..
-        }) = &self.records.get(self.active.as_ref()?)?.surface
-        else {
-            return None;
-        };
+        } = self.records.get(self.active.as_ref()?)?.surface.scene()?;
         Some(display_controls.test_ids().into_iter().collect())
     }
     #[cfg(test)]
     pub(crate) fn scene_display_request_for_test(
         &self,
     ) -> Option<cell_3d::display::DisplayRequest> {
-        let Surface::Scene(SceneDocumentView { preview, .. }) =
-            &self.records.get(self.active.as_ref()?)?.surface
-        else {
-            return None;
-        };
+        let SceneDocumentView { preview, .. } =
+            self.records.get(self.active.as_ref()?)?.surface.scene()?;
         Some(preview.display_request())
     }
     pub fn active_scene_ids(&self) -> Option<SceneCanvasIds> {
@@ -1152,7 +1175,7 @@ impl EditorDocuments {
             return None;
         }
         match &self.records.get(self.active.as_ref()?)?.surface {
-            Surface::Scene(SceneDocumentView { ids, .. }) => Some(*ids),
+            Surface::Scene(document) => Some(document.ids),
             _ => None,
         }
     }
@@ -1271,9 +1294,6 @@ impl EditorDocuments {
                 Surface::Scene(document) => document
                     .command_for(action)
                     .map(|command| (record.asset, command)),
-                Surface::Blueprint(document) => document
-                    .command_for(action)
-                    .map(|command| (record.asset, command)),
                 Surface::Preview(document) => document
                     .external_command(action)
                     .map(|command| (record.asset, command)),
@@ -1281,10 +1301,172 @@ impl EditorDocuments {
             })
     }
 
+    pub(crate) fn render_recipe_view_identity(&self, asset: AssetId) -> Option<WidgetId> {
+        self.records.values().find(|record|record.asset==asset&&matches!(&record.surface,Surface::Preview(document) if matches!(document.as_ref(),asset_preview::document::PreviewDocument::RenderRecipe(_)))).map(|record|record.root)
+    }
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn set_recipe_trace_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        for record in self.records.values_mut() {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
+                    document.as_mut()
+            {
+                view.set_host_waker(wake.clone());
+            }
+        }
+        self.recipe_trace_waker = Some(wake);
+    }
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn recipe_trace_cpu_upper_bytes(&self) -> u64 {
+        self.records
+            .values()
+            .try_fold(0u64, |sum, record| {
+                let extra = match &record.surface {
+                    Surface::Preview(document) => match document.as_ref() {
+                        asset_preview::document::PreviewDocument::RenderRecipe(view) => {
+                            view.trace_external_cpu_upper_bytes()
+                        }
+                        _ => 0,
+                    },
+                    _ => 0,
+                };
+                sum.checked_add(extra)
+            })
+            .unwrap_or(u64::MAX)
+    }
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn retire_recipe_trace_receipts(&mut self) -> bool {
+        self.sync_recipe_trace_peer_cpu_budget();
+        let mut changed = false;
+        for record in self.records.values_mut() {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
+                    document.as_mut()
+            {
+                changed |= view.retire_trace_after_host_poll().unwrap_or(true);
+            }
+        }
+        changed
+    }
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn withdraw_recipe_trace_surface_work(&mut self) {
+        for record in self.records.values_mut() {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
+                    document.as_mut()
+            {
+                view.suspend_gpu_preparation();
+            }
+        }
+    }
+    #[cfg(feature = "pathtrace")]
+    fn sync_recipe_trace_peer_cpu_budget(&mut self) {
+        let total = self.recipe_trace_cpu_upper_bytes();
+        for record in self.records.values_mut() {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
+                    document.as_mut()
+            {
+                let peers = total
+                    .checked_sub(view.trace_external_cpu_upper_bytes())
+                    .unwrap_or(u64::MAX);
+                view.set_trace_other_document_cpu_upper_bytes(peers);
+            }
+        }
+    }
+    pub(crate) fn set_recipe_candidate(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        asset: AssetId,
+        candidate: &asset_preview::render_recipe_inspector::RecipePreviewCandidate<'_>,
+    ) {
+        for record in self.records.values_mut().filter(|r| r.asset == asset) {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
+                    document.as_mut()
+            {
+                view.set_candidate(ui, candidate);
+            }
+        }
+    }
+    pub(crate) fn material_view_identity(&self, asset: AssetId) -> Option<WidgetId> {
+        self.records.values().find(|record| record.asset == asset && matches!(&record.surface, Surface::Preview(document) if matches!(document.as_ref(), asset_preview::document::PreviewDocument::Material(_)))).map(|record| record.root)
+    }
+    pub(crate) fn retire_material_overlays(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        lease: asset_preview::material_overlay::MaterialPreviewLease,
+    ) {
+        for record in self.records.values_mut() {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::Material(view) = document.as_mut()
+            {
+                view.set_material_overlay(lease, Err("材质预览视图来源已退休".into()));
+                view.refresh_source_message(ui);
+            }
+        }
+    }
+    pub(crate) fn set_material_overlay(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        asset: AssetId,
+        lease: asset_preview::material_overlay::MaterialPreviewLease,
+        overlay: Result<Option<asset_preview::material_overlay::MaterialPreviewOverlay>, String>,
+    ) {
+        for record in self
+            .records
+            .values_mut()
+            .filter(|record| record.asset == asset)
+        {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::Material(view) = document.as_mut()
+            {
+                view.set_material_overlay(lease, overlay.clone());
+                view.refresh_source_message(ui);
+            }
+        }
+    }
+    pub(crate) fn set_material_source(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        asset: AssetId,
+        lease: asset_preview::material_overlay::MaterialPreviewLease,
+        source: Result<asset_preview::material_data::MaterialPreviewInput, String>,
+    ) {
+        for record in self
+            .records
+            .values_mut()
+            .filter(|record| record.asset == asset)
+        {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::Material(view) = document.as_mut()
+            {
+                view.set_material_source(lease, source.clone());
+                view.refresh_source_message(ui);
+            }
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn material_preview_source_status(
+        &self,
+        asset: AssetId,
+    ) -> Option<asset_preview::material_overlay::MaterialPreviewSourceStatus> {
+        self.records.values().find_map(|record| {
+            if record.asset == asset
+                && let Surface::Preview(document) = &record.surface
+                && let asset_preview::document::PreviewDocument::Material(view) = document.as_ref()
+            {
+                Some(view.preview_source_status())
+            } else {
+                None
+            }
+        })
+    }
+
     pub fn material_feedback_pending(&self) -> bool {
         self.records.values().any(|record| match &record.surface {
             Surface::Preview(document) => document.feedback_pending(),
-            Surface::Scene(SceneDocumentView { preview, .. }) => preview.feedback_pending(),
+            Surface::Scene(document) => document.preview.feedback_pending(),
             _ => false,
         })
     }
@@ -1325,7 +1507,7 @@ impl EditorDocuments {
 
     pub fn flush_material_feedback(&mut self, ui: &mut DeclarativeUi) {
         for record in self.records.values_mut() {
-            if let Surface::Scene(SceneDocumentView { preview, .. }) = &mut record.surface {
+            if let Some(SceneDocumentView { preview, .. }) = record.surface.scene_mut() {
                 preview.acknowledge_feedback();
             }
             if let Surface::Preview(document) = &mut record.surface {
@@ -1341,10 +1523,10 @@ impl EditorDocuments {
         controller: &mut ProjectController,
         action: &UiAction,
     ) -> bool {
-        if let Some(dialog) = &mut self.effect_bindings {
-            if dialog.action(ui, controller, action) {
-                return true;
-            }
+        if let Some(dialog) = &mut self.effect_bindings
+            && dialog.action(ui, controller, action)
+        {
+            return true;
         }
         let Some(record) = self
             .active
@@ -1423,6 +1605,29 @@ impl EditorDocuments {
                 .flatten()
         })
     }
+    /// Submitted Recipe maps must drain even when their tab or editor area is hidden.
+    /// This contributes only readback polling, never hidden sampling/preparation.
+    pub(crate) fn recipe_trace_readback_demand(&self) -> eui_winit::FrameDemand {
+        #[cfg(not(feature = "pathtrace"))]
+        let demand = eui_winit::FrameDemand::default();
+        #[cfg(feature = "pathtrace")]
+        let mut demand = eui_winit::FrameDemand::default();
+        #[cfg(feature = "pathtrace")]
+        for record in self.records.values() {
+            if let Surface::Preview(document) = &record.surface
+                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
+                    document.as_ref()
+            {
+                let view = view.gpu_frame_demand();
+                demand.merge(eui_winit::FrameDemand {
+                    gpu_readback_pending: view.gpu_readback_pending,
+                    gpu_readback_generation: view.gpu_readback_generation,
+                    ..Default::default()
+                });
+            }
+        }
+        demand
+    }
     pub(crate) fn scene_gpu_frame_demand(&self, ui: &DeclarativeUi) -> eui_winit::FrameDemand {
         let mut demand = eui_winit::FrameDemand::default();
         for key in self.visible_keys(ui) {
@@ -1433,17 +1638,17 @@ impl EditorDocuments {
                 continue;
             }
             let view = match &record.surface {
-                Surface::Scene(SceneDocumentView { preview, ids, .. }) => {
+                Surface::Scene(document) => {
                     let drawable = ui
                         .runtime()
                         .scene()
-                        .with_widget(ids.viewport, |widget| {
+                        .with_widget(document.ids.viewport, |widget| {
                             let bounds = widget.bounds();
                             bounds.width() > 0. && bounds.height() > 0.
                         })
                         .unwrap_or(false);
                     if drawable {
-                        preview.gpu_frame_demand()
+                        document.preview.gpu_frame_demand()
                     } else {
                         Default::default()
                     }
@@ -1451,8 +1656,7 @@ impl EditorDocuments {
                 Surface::Preview(document) => document.gpu_frame_demand(),
                 _ => Default::default(),
             };
-            demand.cpu_preparation_pending |= view.cpu_preparation_pending;
-            demand.budget_deferred |= view.budget_deferred;
+            demand.merge(view);
         }
         demand
     }
@@ -1478,7 +1682,7 @@ impl EditorDocuments {
         let visible = self.visible_keys(ui);
         for (key, record) in &mut self.records {
             let layout_active = !record.spatial_logic_active();
-            let Surface::Scene(SceneDocumentView { preview, ids, .. }) = &mut record.surface else {
+            let Some(SceneDocumentView { preview, ids, .. }) = record.surface.scene_mut() else {
                 continue;
             };
             let probe = point
@@ -1524,12 +1728,10 @@ impl EditorDocuments {
     }
 
     #[cfg(test)]
-    pub(crate) fn scene_highlight_for_test(
-        &self,
-    ) -> Option<(Option<SceneEntityId>, Option<(Vec2, math::Rect)>)> {
+    pub(crate) fn scene_highlight_for_test(&self) -> Option<SceneHighlightState> {
         match &self.records.get(self.active.as_ref()?)?.surface {
-            Surface::Scene(SceneDocumentView { preview, .. }) => {
-                Some((preview.selected, preview.hover_probe))
+            Surface::Scene(document) => {
+                Some((document.preview.selected, document.preview.hover_probe))
             }
             _ => None,
         }
@@ -1537,22 +1739,20 @@ impl EditorDocuments {
     #[cfg(test)]
     pub(crate) fn scene_hovered_for_test(&self) -> Option<SceneEntityId> {
         match &self.records.get(self.active.as_ref()?)?.surface {
-            Surface::Scene(SceneDocumentView { preview, .. }) => preview.hovered_for_test(),
+            Surface::Scene(document) => document.preview.hovered_for_test(),
             _ => None,
         }
     }
     #[cfg(test)]
     pub(crate) fn scene_demand_for_test(&self) -> Option<cell_3d::display::ResourceDemand> {
         match &self.records.get(self.active.as_ref()?)?.surface {
-            Surface::Scene(SceneDocumentView { snapshot, .. }) => {
-                snapshot.as_ref().map(|s| s.demand)
-            }
+            Surface::Scene(document) => document.snapshot.as_ref().map(|s| s.demand),
             _ => None,
         }
     }
     pub fn begin_scene_input(&mut self) {
         for record in self.records.values_mut() {
-            if let Surface::Scene(SceneDocumentView { preview, .. }) = &mut record.surface {
+            if let Some(SceneDocumentView { preview, .. }) = record.surface.scene_mut() {
                 preview.interaction.begin_frame();
             }
         }
@@ -1564,7 +1764,7 @@ impl EditorDocuments {
             if record.spatial_logic_active() {
                 continue;
             }
-            let Surface::Scene(SceneDocumentView { preview, ids, .. }) = &mut record.surface else {
+            let Some(SceneDocumentView { preview, ids, .. }) = record.surface.scene_mut() else {
                 continue;
             };
             let size = ui
@@ -1588,7 +1788,7 @@ impl EditorDocuments {
     }
     pub fn cancel_scene_gestures(&mut self) {
         for record in self.records.values_mut() {
-            if let Surface::Scene(SceneDocumentView { preview, .. }) = &mut record.surface {
+            if let Some(SceneDocumentView { preview, .. }) = record.surface.scene_mut() {
                 preview.interaction.cancel();
                 preview.orbit.cancel_pan_inertia();
             }
@@ -1596,7 +1796,7 @@ impl EditorDocuments {
     }
     pub fn scene_interaction_active(&self) -> bool {
         self.active.as_ref().and_then(|key| self.records.get(key)).is_some_and(|record| {
-            matches!(&record.surface, Surface::Scene(SceneDocumentView { preview, .. }) if preview.interaction.has_active_gesture())
+            matches!(record.surface.scene(), Some(SceneDocumentView { preview, .. }) if preview.interaction.has_active_gesture())
         })
     }
     pub fn set_scene_tool(&mut self, tool: crate::scene_gizmo::Tool) {
@@ -1604,15 +1804,14 @@ impl EditorDocuments {
             .active
             .as_ref()
             .and_then(|key| self.records.get_mut(key))
+            && let Some(SceneDocumentView { preview, .. }) = record.surface.scene_mut()
         {
-            if let Surface::Scene(SceneDocumentView { preview, .. }) = &mut record.surface {
-                preview.interaction.set_tool(tool);
-            }
+            preview.interaction.set_tool(tool);
         }
     }
     pub fn scene_gizmo_hint(&self) -> Option<String> {
         let record = self.records.get(self.active.as_ref()?)?;
-        if let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface {
+        if let Some(SceneDocumentView { preview, .. }) = record.surface.scene() {
             preview.interaction.hint()
         } else {
             None
@@ -1620,7 +1819,7 @@ impl EditorDocuments {
     }
     pub fn scene_draft(&self) -> Option<cell_3d::document::SceneTransform> {
         let record = self.records.get(self.active.as_ref()?)?;
-        if let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface {
+        if let Some(SceneDocumentView { preview, .. }) = record.surface.scene() {
             preview.interaction.draft()
         } else {
             None
@@ -1628,7 +1827,7 @@ impl EditorDocuments {
     }
     pub fn scene_visual_transform(&self) -> Option<cell_3d::document::SceneTransform> {
         let record = self.records.get(self.active.as_ref()?)?;
-        if let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface {
+        if let Some(SceneDocumentView { preview, .. }) = record.surface.scene() {
             preview.interaction.visual_transform()
         } else {
             None
@@ -1641,7 +1840,7 @@ impl EditorDocuments {
         cell_3d::document::SceneComponentKind,
     )> {
         let record = self.records.get(self.active.as_ref()?)?;
-        if let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface {
+        if let Some(SceneDocumentView { preview, .. }) = record.surface.scene() {
             preview.interaction.visual_component_edit()
         } else {
             None
@@ -1654,7 +1853,7 @@ impl EditorDocuments {
         cell_3d::parametric::CurvePointId,
     )> {
         let record = self.records.get(self.active.as_ref()?)?;
-        if let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface {
+        if let Some(SceneDocumentView { preview, .. }) = record.surface.scene() {
             preview.interaction.selected_curve_control_point()
         } else {
             None
@@ -1662,7 +1861,7 @@ impl EditorDocuments {
     }
     pub fn scene_curve_control_mode(&self) -> Option<cell_3d::document::SceneComponentId> {
         let record = self.records.get(self.active.as_ref()?)?;
-        if let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface {
+        if let Some(SceneDocumentView { preview, .. }) = record.surface.scene() {
             preview.interaction.curve_control_mode()
         } else {
             None
@@ -1677,12 +1876,11 @@ impl EditorDocuments {
             .active
             .as_ref()
             .and_then(|key| self.records.get_mut(key))
+            && let Some(SceneDocumentView { preview, .. }) = record.surface.scene_mut()
         {
-            if let Surface::Scene(SceneDocumentView { preview, .. }) = &mut record.surface {
-                preview
-                    .interaction
-                    .set_curve_control_mode(component, enabled);
-            }
+            preview
+                .interaction
+                .set_curve_control_mode(component, enabled);
         }
     }
     pub fn escape_scene_curve_controls(&mut self) {
@@ -1690,11 +1888,10 @@ impl EditorDocuments {
             .active
             .as_ref()
             .and_then(|key| self.records.get_mut(key))
+            && let Some(SceneDocumentView { preview, .. }) = record.surface.scene_mut()
         {
-            if let Surface::Scene(SceneDocumentView { preview, .. }) = &mut record.surface {
-                preview.interaction.escape_curve_controls();
-                preview.orbit.cancel_pan_inertia();
-            }
+            preview.interaction.escape_curve_controls();
+            preview.orbit.cancel_pan_inertia();
         }
     }
     pub fn select_scene_curve_control_point(
@@ -1711,8 +1908,8 @@ impl EditorDocuments {
         else {
             return;
         };
-        if let (Surface::Scene(SceneDocumentView { preview, .. }), Some((component, point))) =
-            (&mut record.surface, selected)
+        if let (Some(SceneDocumentView { preview, .. }), Some((component, point))) =
+            (record.surface.scene_mut(), selected)
         {
             preview
                 .interaction
@@ -1726,9 +1923,7 @@ impl EditorDocuments {
             }
 
             match &mut record.surface {
-                Surface::Scene(SceneDocumentView { preview, .. }) => {
-                    preview.interaction.reject_submission()
-                }
+                Surface::Scene(document) => document.preview.interaction.reject_submission(),
                 Surface::Blueprint(document) => document.views.reject_submitted_move(),
                 Surface::Ui(_) | Surface::Preview(_) => {}
             }
@@ -1742,12 +1937,12 @@ impl EditorDocuments {
     ) {
         let busy = controller.has_pending_author_operation();
         for record in self.records.values_mut() {
-            if let Surface::Scene(SceneDocumentView {
+            if let Some(SceneDocumentView {
                 preview,
                 ids,
                 snapshot,
                 ..
-            }) = &mut record.surface
+            }) = record.surface.scene_mut()
             {
                 let current = controller.scene_snapshot().filter(|s| {
                     Some(s.project) == self.project
@@ -1756,16 +1951,16 @@ impl EditorDocuments {
                 });
                 // Install the new render base before retiring its submitted override.
                 // Otherwise input validation can clear the pose one frame before sync().
-                if let Some(current) = current {
-                    if snapshot.as_ref().is_none_or(|old| {
+                if let Some(current) = current
+                    && snapshot.as_ref().is_none_or(|old| {
                         old.project_revision != current.project_revision
                             || old.author_revision != current.author_revision
                             || old.demand != current.demand
                             || old.residency_generation != current.residency_generation
-                    }) {
-                        preview.accept_snapshot(current);
-                        *snapshot = Some(Arc::new(current.clone()));
-                    }
+                    })
+                {
+                    preview.accept_snapshot(current);
+                    *snapshot = Some(Arc::new(current.clone()));
                 }
                 let owner = if !blocked
                     && controller.scene_write_access()
@@ -1807,58 +2002,55 @@ impl EditorDocuments {
             if record.spatial_logic_active() {
                 continue;
             }
-            if let Surface::Scene(SceneDocumentView { preview, ids, .. }) = &mut record.surface {
-                if let Some(gesture) =
+            if let Some(SceneDocumentView { preview, ids, .. }) = record.surface.scene_mut()
+                && let Some(gesture) =
                     eui_components::ImageViewportGestureAction::from_ui(action, ids.viewport)
-                {
-                    return Some(match preview.interaction.gesture(gesture) {
-                        Ok(Some((lease, value))) if preview.interaction.owner == Some(lease) => {
-                            let outcome = controller.scene_set_transform(value);
+            {
+                return Some(match preview.interaction.gesture(gesture) {
+                    Ok(Some((lease, value))) if preview.interaction.owner == Some(lease) => {
+                        let outcome = controller.scene_set_transform(value);
+                        if outcome.error_code.is_some() || !controller.has_pending_operation() {
+                            preview.interaction.reject_submission();
+                        }
+                        outcome
+                    }
+                    Ok(_) => {
+                        if let Some((lease, component, kind)) =
+                            preview.interaction.take_parameter_commit()
+                        {
+                            if preview.interaction.owner != Some(lease) {
+                                preview.interaction.reject_submission();
+                                return Some(crate::scene_ui::status(
+                                    "参数手柄目标已变化，修改未提交",
+                                ));
+                            }
+                            let request = if let Some(mesh) =
+                                cell_3d::parametric::ParametricMesh::from_component(&kind)
+                            {
+                                scene_editor::SceneEditRequest::SetParametricMesh {
+                                    component,
+                                    mesh,
+                                }
+                            } else if let Some(curve) =
+                                cell_3d::parametric::ParametricCurve::from_component(&kind)
+                            {
+                                scene_editor::SceneEditRequest::SetCurve { component, curve }
+                            } else {
+                                preview.interaction.reject_submission();
+                                return Some(crate::scene_ui::status("此组件没有参数手柄"));
+                            };
+                            let outcome =
+                                controller.scene_submit_edit(request, "修改几何参数", false);
                             if outcome.error_code.is_some() || !controller.has_pending_operation() {
                                 preview.interaction.reject_submission();
                             }
                             outcome
+                        } else {
+                            ProjectControllerOutcome::default()
                         }
-                        Ok(_) => {
-                            if let Some((lease, component, kind)) =
-                                preview.interaction.take_parameter_commit()
-                            {
-                                if preview.interaction.owner != Some(lease) {
-                                    preview.interaction.reject_submission();
-                                    return Some(crate::scene_ui::status(
-                                        "参数手柄目标已变化，修改未提交",
-                                    ));
-                                }
-                                let request = if let Some(mesh) =
-                                    cell_3d::parametric::ParametricMesh::from_component(&kind)
-                                {
-                                    scene_editor::SceneEditRequest::SetParametricMesh {
-                                        component,
-                                        mesh,
-                                    }
-                                } else if let Some(curve) =
-                                    cell_3d::parametric::ParametricCurve::from_component(&kind)
-                                {
-                                    scene_editor::SceneEditRequest::SetCurve { component, curve }
-                                } else {
-                                    preview.interaction.reject_submission();
-                                    return Some(crate::scene_ui::status("此组件没有参数手柄"));
-                                };
-                                let outcome =
-                                    controller.scene_submit_edit(request, "修改几何参数", false);
-                                if outcome.error_code.is_some()
-                                    || !controller.has_pending_operation()
-                                {
-                                    preview.interaction.reject_submission();
-                                }
-                                outcome
-                            } else {
-                                ProjectControllerOutcome::default()
-                            }
-                        }
-                        Err(error) => crate::scene_ui::status(error),
-                    });
-                }
+                    }
+                    Err(error) => crate::scene_ui::status(error),
+                });
             }
         }
         None
@@ -1867,12 +2059,12 @@ impl EditorDocuments {
     #[cfg(test)]
     pub(crate) fn prepare_gizmo_for_test(&mut self, ui: &DeclarativeUi) -> Vec2 {
         let record = self.records.get_mut(self.active.as_ref().unwrap()).unwrap();
-        let Surface::Scene(SceneDocumentView {
+        let Some(SceneDocumentView {
             preview,
             ids,
             snapshot,
             ..
-        }) = &mut record.surface
+        }) = record.surface.scene_mut()
         else {
             panic!("Scene")
         };
@@ -1899,7 +2091,7 @@ impl EditorDocuments {
     ) -> Vec2 {
         self.prepare_gizmo_for_test(ui);
         let record = self.records.get(self.active.as_ref().unwrap()).unwrap();
-        let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface else {
+        let Some(SceneDocumentView { preview, .. }) = record.surface.scene() else {
             panic!("Scene");
         };
         preview
@@ -1915,7 +2107,7 @@ impl EditorDocuments {
     ) -> Vec2 {
         self.prepare_gizmo_for_test(ui);
         let record = self.records.get(self.active.as_ref().unwrap()).unwrap();
-        let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface else {
+        let Some(SceneDocumentView { preview, .. }) = record.surface.scene() else {
             panic!("Scene")
         };
         preview
@@ -1926,7 +2118,7 @@ impl EditorDocuments {
     #[cfg(test)]
     pub(crate) fn presented_gizmo_point_for_test(&self) -> Option<Vec2> {
         let record = self.records.get(self.active.as_ref()?)?;
-        if let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface {
+        if let Some(SceneDocumentView { preview, .. }) = record.surface.scene() {
             preview.interaction.test_axis_point()
         } else {
             None
@@ -1935,10 +2127,10 @@ impl EditorDocuments {
     #[cfg(test)]
     pub(crate) fn scene_camera_for_test(&self) -> render::three_d::OrbitCamera {
         let record = self.records.get(self.active.as_ref().unwrap()).unwrap();
-        let Surface::Scene(SceneDocumentView { preview, .. }) = &record.surface else {
+        let Some(SceneDocumentView { preview, .. }) = record.surface.scene() else {
             panic!("Scene")
         };
-        preview.orbit.clone()
+        preview.orbit
     }
 
     pub fn camera_action(
@@ -1952,7 +2144,7 @@ impl EditorDocuments {
             if record.spatial_logic_active() {
                 continue;
             }
-            if let Surface::Scene(SceneDocumentView { preview, ids, .. }) = &mut record.surface {
+            if let Some(SceneDocumentView { preview, ids, .. }) = record.surface.scene_mut() {
                 let navigation = ui
                     .runtime()
                     .scene()
@@ -2021,12 +2213,12 @@ impl EditorDocuments {
             if record.spatial_logic_active() {
                 continue;
             }
-            let Surface::Scene(SceneDocumentView {
+            let Some(SceneDocumentView {
                 preview,
                 snapshot,
                 ids,
                 ..
-            }) = &mut record.surface
+            }) = record.surface.scene_mut()
             else {
                 continue;
             };
@@ -2041,9 +2233,7 @@ impl EditorDocuments {
             {
                 return None;
             }
-            let Some(snapshot) = snapshot.as_ref() else {
-                return None;
-            };
+            let snapshot = snapshot.as_ref()?;
             let size = ui
                 .runtime()
                 .scene()
@@ -2066,15 +2256,12 @@ impl EditorDocuments {
                 match entity {
                     ProjectedEntityId::Author(id) => return Some(Ok(Some(id))),
                     ProjectedEntityId::Prefab { .. } => {
-                        let Some(parent) = snapshot
+                        let parent = snapshot
                             .projection
                             .entities
                             .iter()
                             .find(|candidate| candidate.id == entity)
-                            .and_then(|candidate| candidate.parent)
-                        else {
-                            return None;
-                        };
+                            .and_then(|candidate| candidate.parent)?;
                         entity = parent;
                     }
                 }
@@ -2087,11 +2274,10 @@ impl EditorDocuments {
             .active
             .as_ref()
             .and_then(|key| self.records.get_mut(key))
+            && let Some(SceneDocumentView { preview, .. }) = record.surface.scene_mut()
         {
-            if let Surface::Scene(SceneDocumentView { preview, .. }) = &mut record.surface {
-                preview.interaction.cancel();
-                preview.fit_requested = true;
-            }
+            preview.interaction.cancel();
+            preview.fit_requested = true;
         }
     }
     pub fn open_effect_bindings(
@@ -2112,9 +2298,9 @@ impl EditorDocuments {
         else {
             return Err("没有打开的 Scene".into());
         };
-        let Surface::Scene(SceneDocumentView {
+        let Some(SceneDocumentView {
             preview, snapshot, ..
-        }) = &mut record.surface
+        }) = record.surface.scene_mut()
         else {
             return Err("当前文档不是 Scene".into());
         };
@@ -2127,7 +2313,7 @@ impl EditorDocuments {
         self.active
             .as_ref()
             .and_then(|key| self.records.get(key))
-            .is_some_and(|record| !record.spatial_logic_active() && matches!(&record.surface, Surface::Scene(SceneDocumentView { preview, .. }) if preview.is_animation_playing()))
+            .is_some_and(|record| !record.spatial_logic_active() && matches!(record.surface.scene(), Some(SceneDocumentView { preview, .. }) if preview.is_animation_playing()))
     }
     /// Advance the active Scene once per input frame, independently of GPU redraw count.
     pub fn tick_scene_animation(&mut self, delta_seconds: f32) -> Result<(), String> {
@@ -2141,11 +2327,11 @@ impl EditorDocuments {
         if record.spatial_logic_active() {
             return Ok(());
         }
-        if let Surface::Scene(SceneDocumentView {
+        if let Some(SceneDocumentView {
             preview,
             snapshot: Some(snapshot),
             ..
-        }) = &mut record.surface
+        }) = record.surface.scene_mut()
         {
             preview.update_animation(snapshot, f64::from(delta_seconds.max(0.)))?;
         }
@@ -2159,9 +2345,9 @@ impl EditorDocuments {
         else {
             return Err("没有打开的 Scene".into());
         };
-        let Surface::Scene(SceneDocumentView {
+        let Some(SceneDocumentView {
             preview, snapshot, ..
-        }) = &mut record.surface
+        }) = record.surface.scene_mut()
         else {
             return Err("当前文档不是 Scene".into());
         };
@@ -2170,7 +2356,7 @@ impl EditorDocuments {
     }
     pub fn sync_scene_playback_widgets(&mut self, ui: &mut DeclarativeUi) {
         for record in self.records.values() {
-            if let Surface::Scene(SceneDocumentView { preview, ids, .. }) = &record.surface {
+            if let Some(SceneDocumentView { preview, ids, .. }) = record.surface.scene() {
                 let (time, duration) = preview.playback_position();
                 ui.runtime_mut()
                     .scene_mut()
@@ -2211,12 +2397,12 @@ impl EditorDocuments {
         if record.spatial_logic_active() {
             return None;
         }
-        let Surface::Scene(SceneDocumentView {
+        let Some(SceneDocumentView {
             preview,
             ids,
             snapshot: Some(snapshot),
             ..
-        }) = &mut record.surface
+        }) = record.surface.scene_mut()
         else {
             return None;
         };
@@ -2260,7 +2446,7 @@ impl EditorDocuments {
             .records
             .get_mut(self.active.as_ref().ok_or("没有打开的Scene")?)
             .ok_or("没有打开的Scene")?;
-        let Surface::Scene(SceneDocumentView { preview, .. }) = &mut record.surface else {
+        let Some(SceneDocumentView { preview, .. }) = record.surface.scene_mut() else {
             return Err("当前文档不是Scene".into());
         };
         preview.stop_animation();
@@ -2271,11 +2457,11 @@ impl EditorDocuments {
             .records
             .get_mut(self.active.as_ref().ok_or("没有打开的Scene")?)
             .ok_or("没有打开的Scene")?;
-        let Surface::Scene(SceneDocumentView {
+        let Some(SceneDocumentView {
             preview,
             snapshot: Some(snapshot),
             ..
-        }) = &mut record.surface
+        }) = record.surface.scene_mut()
         else {
             return Err("Scene尚未就绪".into());
         };
@@ -2290,7 +2476,7 @@ impl EditorDocuments {
         else {
             return Err("没有打开的 Scene".into());
         };
-        let Surface::Scene(SceneDocumentView { preview, .. }) = &mut record.surface else {
+        let Some(SceneDocumentView { preview, .. }) = record.surface.scene_mut() else {
             return Err("当前文档不是 Scene".into());
         };
         preview.pause_animation();
@@ -2304,9 +2490,9 @@ impl EditorDocuments {
         else {
             return Err("没有打开的 Scene".into());
         };
-        let Surface::Scene(SceneDocumentView {
+        let Some(SceneDocumentView {
             preview, snapshot, ..
-        }) = &mut record.surface
+        }) = record.surface.scene_mut()
         else {
             return Err("当前文档不是 Scene".into());
         };
@@ -2325,7 +2511,7 @@ impl EditorDocuments {
                 continue;
             }
             let toolbar = match &record.surface {
-                Surface::Scene(SceneDocumentView { toolbar, .. }) => *toolbar,
+                Surface::Scene(document) => document.toolbar,
                 Surface::Blueprint(_) => continue,
                 Surface::Preview(document) => document.toolbar(),
                 _ => continue,
@@ -2335,7 +2521,7 @@ impl EditorDocuments {
                 .scene()
                 .with_widget(record.root, |w| w.bounds().width())
                 .unwrap_or(0.);
-            let available = if matches!(&record.surface, Surface::Scene(SceneDocumentView { .. })) {
+            let available = if matches!(&record.surface, Surface::Scene(_)) {
                 // Leave room for the right-top view navigation region.
                 width - 142.
             } else {
@@ -2348,12 +2534,12 @@ impl EditorDocuments {
                         .as_any_mut()
                         .downcast_mut::<eui_components::EditToolbar>()
                         .unwrap()
-                        .set_width(available.max(0.).min(720.));
+                        .set_width(available.max(0.).clamp(0., 720.));
                 });
             if let Surface::Preview(document) = &record.surface {
                 changed |= document.reflow(ui);
             }
-            if let Surface::Scene(SceneDocumentView { ids, .. }) = &record.surface {
+            if let Some(SceneDocumentView { ids, .. }) = record.surface.scene() {
                 let toolbar_height = ui
                     .runtime()
                     .scene()
@@ -2405,6 +2591,8 @@ impl EditorDocuments {
         frame: &mut eui_winit::UiGpuFrame<'_>,
     ) -> Result<bool, String> {
         self.release_unused_material_images(frame);
+        #[cfg(feature = "pathtrace")]
+        self.retire_recipe_trace_receipts();
         let mut encoded = false;
         for key in self.visible_keys(ui) {
             if let Some(record) = self.records.get_mut(&key) {
@@ -2421,26 +2609,25 @@ impl EditorDocuments {
                 if let Surface::Preview(document) = &mut record.surface {
                     document.encode(ui, frame);
                 }
-                if let Surface::Ui(document) = &record.surface {
-                    if document.views.surface()
+                if let Surface::Ui(document) = &record.surface
+                    && document.views.surface()
                         == ui_editor_frontend::author_view::UiAuthorSurface::Logic
-                    {
-                        encoded |= document
-                            .logic
-                            .views
-                            .encode_grid(ui.runtime().scene(), frame)?;
-                    }
+                {
+                    encoded |= document
+                        .logic
+                        .views
+                        .encode_grid(ui.runtime().scene(), frame)?;
                 }
                 if let Surface::Blueprint(document) = &record.surface {
                     encoded |= document.views.encode_grid(ui.runtime().scene(), frame)?;
                 }
-                if let Surface::Scene(SceneDocumentView {
+                if let Some(SceneDocumentView {
                     image,
                     preview,
                     snapshot,
                     ids,
                     ..
-                }) = &mut record.surface
+                }) = record.surface.scene_mut()
                 {
                     let bounds = ui
                         .runtime()
@@ -2614,10 +2801,10 @@ impl EditorDocuments {
                     }
                     let mut valid = false;
                     w.visit_all_children(&mut |child| {
-                        if child.id() == action.source {
-                            if let Some(tabs) = child.as_any().downcast_ref::<TabView>() {
-                                valid = tabs.pages().iter().any(|p| p.key() == Some(key.as_str()));
-                            }
+                        if child.id() == action.source
+                            && let Some(tabs) = child.as_any().downcast_ref::<TabView>()
+                        {
+                            valid = tabs.pages().iter().any(|p| p.key() == Some(key.as_str()));
                         }
                     });
                     valid

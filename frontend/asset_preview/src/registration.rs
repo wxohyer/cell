@@ -24,7 +24,10 @@ pub const MATERIAL: EditorModuleRegistration = EditorModuleRegistration {
         summary: "球体、圆柱与项目模型的灯光材质预览",
     },
     accepts: |kind, _| matches!(kind, AssetKind::Material),
-    inspector: None,
+    inspector: Some(editor_ui_shared::EditorInspectorContribution {
+        xml: crate::material_inspector::DEFINITION_INSPECTOR_TEMPLATE,
+        css: crate::material_inspector::INSPECTOR_STYLES,
+    }),
     sidebar: None,
 };
 pub const MODEL: EditorModuleRegistration = EditorModuleRegistration {
@@ -49,6 +52,19 @@ pub const EFFECT: EditorModuleRegistration = EditorModuleRegistration {
     },
     accepts: |kind, _| matches!(kind,AssetKind::Custom(value) if value == "cell.effect"),
     inspector: None,
+    sidebar: None,
+};
+pub const RENDER_RECIPE: EditorModuleRegistration = EditorModuleRegistration {
+    descriptor: EditorDescriptor {
+        kind: EditorKind::RenderRecipe,
+        title: "渲染配方",
+        summary: "模型、环境、固定相机、展示与输出参数",
+    },
+    accepts: |kind, _| matches!(kind, AssetKind::Custom(value) if value == cell_3d::render_recipe::RENDER_RECIPE_SCHEMA),
+    inspector: Some(editor_ui_shared::EditorInspectorContribution {
+        xml: crate::render_recipe_inspector::INSPECTOR_TEMPLATE,
+        css: crate::render_recipe_inspector::INSPECTOR_STYLES,
+    }),
     sidebar: None,
 };
 pub const ASSET: EditorModuleRegistration = EditorModuleRegistration {

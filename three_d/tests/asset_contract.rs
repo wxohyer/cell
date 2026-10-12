@@ -47,11 +47,7 @@ fn canonical_v1_fixtures_roundtrip_and_validate_real_blocks() {
             fixture[..fixture.len() - 1]
         );
         let bytes = doc.encode().unwrap();
-        assert!(
-            bytes.starts_with(
-                b"{\n  \"format_generation\": \"cell-baseline-1\",\n  \"schema_id\": "
-            )
-        );
+        assert!(bytes.starts_with(b"{\n  \"schema_id\": "));
         assert_eq!(bytes.last(), Some(&b'}'));
         assert_eq!(bytes, serde_json::to_vec_pretty(&doc).unwrap());
         let reopened = AssetDocument::decode(&bytes).unwrap();
@@ -90,11 +86,7 @@ fn resource_import_drafts_read_compact_and_emit_stable_pretty_json() {
         let decoded = ResourceImportDraft::decode(&compact).unwrap();
         assert_eq!(decoded, draft);
         let bytes = decoded.encode().unwrap();
-        assert!(
-            bytes.starts_with(
-                b"{\n  \"format_generation\": \"cell-baseline-1\",\n  \"schema_id\": "
-            )
-        );
+        assert!(bytes.starts_with(b"{\n  \"schema_id\": "));
         assert_eq!(bytes.last(), Some(&b'}'));
         assert_eq!(bytes, serde_json::to_vec_pretty(&draft).unwrap());
         let reopened = ResourceImportDraft::decode(&bytes).unwrap();
@@ -475,10 +467,11 @@ fn typed_bindings_remap_only_known_assets_and_preserve_external_pins() {
 }
 
 #[test]
-fn all_current_asset_envelopes_and_import_drafts_require_explicit_baseline_identity() {
+fn all_current_asset_envelopes_and_import_drafts_require_explicit_schema_identity() {
     for bytes in [MODEL, MATERIAL, TEXTURE] {
         let original: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-        for field in ["format_generation", "schema_id"] {
+        {
+            let field = "schema_id";
             let mut missing = original.clone();
             missing.as_object_mut().unwrap().remove(field);
             assert!(AssetDocument::decode(&serde_json::to_vec(&missing).unwrap()).is_err());
@@ -499,6 +492,6 @@ fn all_current_asset_envelopes_and_import_drafts_require_explicit_baseline_ident
         assert!(ResourceImportDraft::decode(&serde_json::to_vec(&invalid).unwrap()).is_err());
     }
     let mut old = original;
-    old.as_object_mut().unwrap().remove("format_generation");
+    old.as_object_mut().unwrap().remove("schema_id");
     assert!(ResourceImportDraft::decode(&serde_json::to_vec(&old).unwrap()).is_err());
 }

@@ -22,8 +22,7 @@ impl ProjectDomainAdapter for CurrentLibraryCodec {
     }
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
         let value: serde_json::Value = serde_json::from_slice(bytes).map_err(invalid)?;
-        if value["format_generation"] != db::CELL_FORMAT_GENERATION
-            || value["schema_id"] != "cell.blueprint_library"
+        if value["schema_id"] != "cell.blueprint_library"
             || value["schema_version"] != 1
             || !value["definition"]["graphs"].is_array()
         {
@@ -45,7 +44,7 @@ fn invalid(value: impl std::fmt::Display) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, value.to_string())
 }
 fn current_library() -> Vec<u8> {
-    serde_json::to_vec(&serde_json::json!({"format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.blueprint_library","schema_version":1,"definition":{"graphs":[]}})).unwrap()
+    serde_json::to_vec(&serde_json::json!({"schema_id":"cell.blueprint_library","schema_version":1,"definition":{"graphs":[]}})).unwrap()
 }
 type Session = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
 async fn fixture(register: bool) -> (Session, PrincipalContext, SequenceIdGenerator) {
@@ -229,7 +228,7 @@ fn old_or_unknown_library_headers_reject_the_whole_batch_before_publication() {
             let mut value: serde_json::Value = serde_json::from_slice(&current_library()).unwrap();
             match case {
                 0 => {
-                    value.as_object_mut().unwrap().remove("format_generation");
+                    value.as_object_mut().unwrap().remove("schema_version");
                 }
                 1 => value["schema_version"] = 4.into(),
                 2 => value["schema_id"] = "cell.blueprint".into(),

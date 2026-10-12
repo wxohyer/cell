@@ -28,6 +28,11 @@ name = "cell_editor_bridge"
 path = "src/bin/cell_editor_bridge.rs"
 
 [[bin]]
+name = "cell_render_recipe"
+path = "src/bin/cell_render_recipe.rs"
+required-features = ["pathtrace"]
+
+[[bin]]
 name = "cell_3d_acceptance"
 path = "src/bin/three_d_acceptance.rs"
 required-features = ["three-d-acceptance"]
@@ -48,6 +53,7 @@ log = { workspace = true }
 blueprint = { path = "../../blueprint" }
 eui_project = { workspace = true }
 anyhow = { workspace = true }
+crc32fast = { workspace = true }
 cell_icons = { workspace = true, features = ["builtin"] }
 cell_project = { workspace = true }
 cell_runtime = { workspace = true }
@@ -74,13 +80,11 @@ asset_preview = { path = "../../frontend/asset_preview" }
 resource_browser = { path = "../../frontend/resource_browser" }
 input = { path = "../../input" }
 image = { workspace = true, features = ["png", "jpeg", "bmp", "tga", "webp", "gif", "tiff", "hdr", "exr"] }
-bcdec_rs = { workspace = true }
-texture2ddecoder = { workspace = true }
-astc-decode = { workspace = true }
 uuid = { workspace = true, features = ["v4", "js"] }
 math = { path = "../../math" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 web-time = { workspace = true }
 scene_editor = { path = "../../editor/scene" }
 scene_editor_frontend = { path = "../../frontend/scene" }
@@ -104,3 +108,6 @@ js-sys = { workspace = true }
 asset_preview = { path = "../../frontend/asset_preview", features = ["gpu-acceptance"] }
 tempfile = { workspace = true }
 winit = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }

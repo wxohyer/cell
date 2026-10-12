@@ -1,0 +1,44 @@
+{
+  "root_fmt": {
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03a/root-fmt-01.log"
+  },
+  "arena_fmt": {
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03a/arena-fmt-01.log"
+  },
+  "workspace_dependencies": {
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03a/dependencies-01.log"
+  },
+  "docs": {
+    "exit_code": 0,
+    "markdown_files": 566,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03a/docs-01.log"
+  },
+  "diff_check": {
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03a/diff-01.log"
+  },
+  "tracker": {
+    "unique_original_ids": 128,
+    "original_plan_sha_unchanged": true
+  },
+  "arena_lib_tests": {
+    "passed": 166,
+    "failed": 0,
+    "ignored": 15,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03a/arena-lib-tests-02.log"
+  },
+  "render_lib_tests": {
+    "passed": 443,
+    "failed": 0,
+    "ignored": 32,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03a/render-lib-tests-01.log"
+  },
+  "headless_tests": {
+    "passed": 6,
+    "failed": 0,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03a/headless-tests-03.log"
+  }
+}

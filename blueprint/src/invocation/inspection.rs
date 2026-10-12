@@ -443,14 +443,13 @@ impl ProgramInvocation {
         {
             return Some(pause.cursor.source.clone());
         }
-        if self.frames.last().is_some_and(|top| top.id == frame.id) {
-            if let Some(source) = self
+        if self.frames.last().is_some_and(|top| top.id == frame.id)
+            && let Some(source) = self
                 .last_source
                 .as_ref()
                 .filter(|source| source.graph == frame.graph_id)
-            {
-                return Some(source.clone());
-            }
+        {
+            return Some(source.clone());
         }
         let pending = self.frames.iter().enumerate().find_map(|(index, child)| {
             (index > 0 && self.frames[index - 1].id == frame.id)
@@ -584,31 +583,29 @@ impl ProgramInvocation {
             if let Some(pause) = self
                 .debug_pause()
                 .filter(|pause| pause.cursor.frame == frame.id)
-            {
-                if let Some(effect) = frame
+                && let Some(effect) = frame
                     .effects
                     .get(&pause.cursor.runtime_node)
                     .filter(|effect| effect.ordinal == pause.cursor.ordinal)
-                {
-                    for (name, value) in &effect.values {
-                        // Check prefix+name cost before allocating the display label.
-                        if budget.rows >= budget.limits.values
-                            || std::mem::size_of::<DebugValueSnapshot>() + name.len() + 7
-                                > budget.limits.bytes.saturating_sub(budget.bytes)
-                        {
-                            budget.truncated = true;
-                            truncated = true;
-                            break;
-                        }
-                        if let Some(row) = budget.value(
-                            &format!("output.{name}"),
-                            None,
-                            value.value_type(),
-                            Some(value),
-                        ) {
-                            truncated |= row.truncated;
-                            temporaries.push(row);
-                        }
+            {
+                for (name, value) in &effect.values {
+                    // Check prefix+name cost before allocating the display label.
+                    if budget.rows >= budget.limits.values
+                        || std::mem::size_of::<DebugValueSnapshot>() + name.len() + 7
+                            > budget.limits.bytes.saturating_sub(budget.bytes)
+                    {
+                        budget.truncated = true;
+                        truncated = true;
+                        break;
+                    }
+                    if let Some(row) = budget.value(
+                        &format!("output.{name}"),
+                        None,
+                        value.value_type(),
+                        Some(value),
+                    ) {
+                        truncated |= row.truncated;
+                        temporaries.push(row);
                     }
                 }
             }

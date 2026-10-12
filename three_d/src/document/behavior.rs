@@ -35,12 +35,11 @@ impl SceneDocument {
                     .map_err(|e| SceneDocumentError::InvalidBehavior(e.to_string()))?;
             } else if let blueprint_definition::BehaviorSource::Shared { resource, .. } =
                 &attachment.source
+                && resource.kind != AssetKind::Custom("blueprint_library".into())
             {
-                if resource.kind != AssetKind::Custom("blueprint_library".into()) {
-                    return Err(SceneDocumentError::InvalidBehavior(
-                        "Shared source requires Blueprint Library kind".into(),
-                    ));
-                }
+                return Err(SceneDocumentError::InvalidBehavior(
+                    "Shared source requires Blueprint Library kind".into(),
+                ));
             }
             let budget = blueprint_definition::DefinitionLimits::default();
             if attachment
@@ -81,17 +80,16 @@ impl SceneDocument {
         let owner = self.entities.get(&entity).ok_or_else(|| {
             SceneDocumentError::InvalidBehavior("behavior target entity is absent".into())
         })?;
-        if let Some(id) = component {
-            if !owner.components.contains(&id)
+        if let Some(id) = component
+            && (!owner.components.contains(&id)
                 || self
                     .components
                     .get(&id)
-                    .is_none_or(|value| value.entity != entity)
-            {
-                return Err(SceneDocumentError::InvalidBehavior(
-                    "behavior target component owner mismatch".into(),
-                ));
-            }
+                    .is_none_or(|value| value.entity != entity))
+        {
+            return Err(SceneDocumentError::InvalidBehavior(
+                "behavior target component owner mismatch".into(),
+            ));
         }
         Ok(())
     }

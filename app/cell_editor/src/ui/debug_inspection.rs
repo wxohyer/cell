@@ -262,6 +262,18 @@ fn frozen_caption(
         }
     }
 }
+type CallChoiceIdentity = (
+    InvocationScope,
+    InvocationScope,
+    ::blueprint::HostTaskHandle,
+    Option<::blueprint::EffectCallId>,
+    blueprint_editor::InterfaceKind,
+    Option<DefinitionSourceKey>,
+    Option<DefinitionSourceKey>,
+    Option<::blueprint::FrozenResourceRef>,
+    Option<::blueprint::FrozenResourceRef>,
+);
+
 #[derive(Clone, PartialEq, Eq)]
 struct ChoiceStamp {
     proof: DebugHostProof,
@@ -272,17 +284,7 @@ struct ChoiceStamp {
     pins: Vec<(SourceLocation, bool)>,
     watches: Vec<(InvocationScope, FrameId, SourceLocation)>,
     trace: Vec<u64>,
-    calls: Vec<(
-        InvocationScope,
-        InvocationScope,
-        ::blueprint::HostTaskHandle,
-        Option<::blueprint::EffectCallId>,
-        blueprint_editor::InterfaceKind,
-        Option<DefinitionSourceKey>,
-        Option<DefinitionSourceKey>,
-        Option<::blueprint::FrozenResourceRef>,
-        Option<::blueprint::FrozenResourceRef>,
-    )>,
+    calls: Vec<CallChoiceIdentity>,
     selected_call: Option<usize>,
     wait_source: Option<SourceLocation>,
 }
@@ -345,8 +347,7 @@ fn value_rows(
     rows: &mut Vec<DebugValueRow>,
     group: &str,
     name: &str,
-    ty: ValueType,
-    value: Option<&Value>,
+    (ty, value): (ValueType, Option<&Value>),
     omitted: bool,
     table: &::blueprint::TypeTable,
     depth: usize,
@@ -394,8 +395,7 @@ fn value_rows(
                     rows,
                     group,
                     &format!("{name}[{index}]"),
-                    item.value_type(),
-                    Some(item),
+                    (item.value_type(), Some(item)),
                     false,
                     table,
                     depth + 1,
@@ -415,8 +415,7 @@ fn value_rows(
                     rows,
                     group,
                     &format!("{name}.{field}"),
-                    item.value_type(),
-                    Some(item),
+                    (item.value_type(), Some(item)),
                     false,
                     table,
                     depth + 1,
@@ -685,15 +684,15 @@ impl CellEditor {
                     .find(|program| program.definition_source == Some(source))
                 {
                     state.types = program.types.clone();
-                    if let Some(site) = program.debug_sites().first() {
-                        if let Ok(definition) = super::blueprint_navigation::frozen_pause_definition(
+                    if let Some(site) = program.debug_sites().first()
+                        && let Ok(definition) = super::blueprint_navigation::frozen_pause_definition(
                             live.run.prepared_input(),
                             source,
                             &site.source,
                             &site.runtime_node,
-                        ) {
-                            state.names = SourceNames::from_definition(definition);
-                        }
+                        )
+                    {
+                        state.names = SourceNames::from_definition(definition);
                     }
                 }
                 state.names_key = Some(key);
@@ -802,8 +801,7 @@ impl CellEditor {
                         &mut model.frame_values,
                         group,
                         &name,
-                        value.ty,
-                        value.value.as_ref(),
+                        (value.ty, value.value.as_ref()),
                         value.truncated,
                         &state.types,
                         0,
@@ -815,8 +813,7 @@ impl CellEditor {
                     &mut model.frame_values,
                     "locals",
                     &value.name,
-                    value.ty,
-                    value.value.as_ref(),
+                    (value.ty, value.value.as_ref()),
                     value.truncated,
                     &state.types,
                     0,
@@ -875,8 +872,7 @@ impl CellEditor {
                 &mut model.instance_values,
                 "instance",
                 &name,
-                variable.ty,
-                variable.value.as_ref(),
+                (variable.ty, variable.value.as_ref()),
                 variable.truncated,
                 &state.types,
                 0,
@@ -1025,12 +1021,8 @@ impl CellEditor {
         let stamp = ChoiceStamp {
             proof,
             pause: state.pause.clone(),
-            selected_history: state.selected_history.clone(),
-            histories: state
-                .history
-                .iter()
-                .map(|entry| entry.lease.clone())
-                .collect(),
+            selected_history: state.selected_history,
+            histories: state.history.iter().map(|entry| entry.lease).collect(),
             frames: state.frames.iter().map(|frame| frame.frame).collect(),
             pins: state
                 .pins
@@ -1090,10 +1082,10 @@ impl CellEditor {
         {
             let views = view.views.clone();
             let node = view.node;
-            if views.focus_node(self.declarative.runtime_mut().scene_mut(), node) {
-                if let Some(view) = self.debugger_ui.inspection.source_view.as_mut() {
-                    view.pending_focus = false;
-                }
+            if views.focus_node(self.declarative.runtime_mut().scene_mut(), node)
+                && let Some(view) = self.debugger_ui.inspection.source_view.as_mut()
+            {
+                view.pending_focus = false;
             }
         }
         model
@@ -1266,14 +1258,8 @@ impl CellEditor {
                 }
                 DebuggerIntent::SelectHistory(index) => {
                     state.reveal_trace = false;
-                    state.selected_history = Some(
-                        state
-                            .history
-                            .get(index)
-                            .ok_or("保留现场已退休")?
-                            .lease
-                            .clone(),
-                    );
+                    state.selected_history =
+                        Some(state.history.get(index).ok_or("保留现场已退休")?.lease);
                     state.selected_frame = None;
                     state.selected_trace = None;
                     state.selected_pin = None;
@@ -1351,7 +1337,7 @@ impl CellEditor {
             return false;
         }
         let _ = self.debug_inspection_model();
-        self.debugger_ui.inspection.surfaced_fault = Some(fault.lease.clone());
+        self.debugger_ui.inspection.surfaced_fault = Some(fault.lease);
         self.debugger_ui.inspection.selected_history = Some(fault.lease);
         self.debugger_ui.proof = Some(proof);
         self.show_runtime_debugger_panel();
@@ -1481,7 +1467,7 @@ impl CellEditor {
         self.shared_event_navigation.views = Some(document.views.clone());
         self.debugger_ui.inspection.source_view = Some(SourceView {
             proof,
-            history: self.debugger_ui.inspection.selected_history.clone(),
+            history: self.debugger_ui.inspection.selected_history,
             pause: self
                 .debugger_ui
                 .inspection
@@ -1495,11 +1481,11 @@ impl CellEditor {
             pending_focus: true,
         });
         // Focus is applied after the retained view has an actual layout.
-        if let Some(view) = &self.debugger_ui.inspection.source_view {
-            if let Some(node) = canonical.node {
-                view.views
-                    .focus_node(self.declarative.runtime_mut().scene_mut(), node);
-            }
+        if let Some(view) = &self.debugger_ui.inspection.source_view
+            && let Some(node) = canonical.node
+        {
+            view.views
+                .focus_node(self.declarative.runtime_mut().scene_mut(), node);
         }
         Ok(())
     }

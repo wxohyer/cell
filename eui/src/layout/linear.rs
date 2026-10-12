@@ -798,18 +798,17 @@ impl LinearPanel {
             // the child's available width. Using the full panel width here can
             // under-measure wrapped text, then arrange it into a narrower rect.
             let pref = child.measure(LayoutConstraints::loose(content_max));
-            let child_origin;
-            let child_max;
-            match self.orientation {
-                Orientation::Vertical => {
-                    child_origin = Vec2::new(content_origin.x, cursor.y);
-                    child_max = Vec2::new(available_cross, pref.y);
-                }
-                Orientation::Horizontal => {
-                    child_origin = Vec2::new(cursor.x, content_origin.y);
-                    child_max = Vec2::new(pref.x, available_cross);
-                }
-            }
+
+            let (child_origin, child_max) = match self.orientation {
+                Orientation::Vertical => (
+                    Vec2::new(content_origin.x, cursor.y),
+                    Vec2::new(available_cross, pref.y),
+                ),
+                Orientation::Horizontal => (
+                    Vec2::new(cursor.x, content_origin.y),
+                    Vec2::new(pref.x, available_cross),
+                ),
+            };
 
             child.arrange(Rect::from_min_max(child_origin, child_origin + child_max));
             let bounds = child.bounds();

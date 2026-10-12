@@ -11,7 +11,7 @@ use serde_json::Value;
 
 fn assert_readable(bytes: &[u8]) {
     let text = std::str::from_utf8(bytes).unwrap();
-    assert!(text.starts_with("{\n  \"format_generation\": "));
+    assert!(text.starts_with("{\n  \"schema_id\": "));
     assert!(!text.ends_with('\n'));
     assert!(text.lines().nth(1).unwrap().starts_with("  \""));
     serde_json::from_slice::<Value>(bytes).unwrap();

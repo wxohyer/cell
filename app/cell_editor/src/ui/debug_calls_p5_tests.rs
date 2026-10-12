@@ -1331,11 +1331,10 @@ fn p5_public_task_keeps_independent_origin_across_delay_and_real_host_creation()
         if let Some(call) = calls
             .into_iter()
             .find(|call| call.kind == InterfaceKind::Task)
+            && run.observe().waiting >= 2
         {
-            if run.observe().waiting >= 2 {
-                accepted = Some(call);
-                break;
-            }
+            accepted = Some(call);
+            break;
         }
     }
     let origin = accepted.expect("caller HostTask and callee Delay must both be real waits");

@@ -7,7 +7,7 @@
 
 共享源文件位于 [Cell 图标包](packs/cell/manifest.json)，由应用启用 `builtin` feature 并显式注册。
 EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调提供。
-包头仅接受 `cell-baseline-1 / cell.icon_pack / 1`；缺失或错误的 generation、身份、版本在任何来源读取前拒绝。
+包头仅接受 `schema_id = cell.icon_pack` 和版本 1；缺失或错误的身份、版本在任何来源读取前拒绝。
 Orbit、PlanarMove、Fly 三个 Camera Controller 使用自有 SVG，均包含 24 与 16 逻辑像素版本。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标

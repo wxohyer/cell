@@ -87,8 +87,6 @@ pub struct CommandReportSummary {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct CommandPerformanceReport {
-    #[serde(deserialize_with = "baseline_generation")]
-    pub format_generation: String,
     #[serde(deserialize_with = "commandperformancereport_schema")]
     pub schema_id: String,
     #[serde(deserialize_with = "baseline_version")]
@@ -134,7 +132,6 @@ impl CommandPerformanceReport {
                 .map(|sample| sample.timings.legacy_transaction_wall_us / 1_000.0),
         );
         Self {
-            format_generation: "cell-baseline-1".into(),
             schema_id: "cell.command_performance_report".into(),
             schema: COMMAND_REPORT_SCHEMA_VERSION,
             scenario: scenario.into(),
@@ -243,8 +240,6 @@ pub struct ReportSummary {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct PerformanceReport {
-    #[serde(deserialize_with = "baseline_generation")]
-    pub format_generation: String,
     #[serde(deserialize_with = "performancereport_schema")]
     pub schema_id: String,
     #[serde(deserialize_with = "baseline_version")]
@@ -315,7 +310,6 @@ impl PerformanceReport {
         let interval_over_120hz_percent = (!interval_values.is_empty())
             .then(|| over_budget_percent(&interval_values, 1_000.0 / 120.0));
         Some(Self {
-            format_generation: "cell-baseline-1".into(),
             schema_id: "cell.performance_report".into(),
             schema: REPORT_SCHEMA_VERSION,
             scenario: scenario.into(),
@@ -619,16 +613,6 @@ fn commandperformancereport_schema<'de, D: serde::Deserializer<'de>>(
     Ok(value)
 }
 
-fn baseline_generation<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
-    let value = <String as serde::Deserialize>::deserialize(de)?;
-    if value != "cell-baseline-1" {
-        return Err(serde::de::Error::custom(
-            "unsupported Cell format generation",
-        ));
-    }
-    Ok(value)
-}
-
 fn performancereport_schema<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
     let value = <String as serde::Deserialize>::deserialize(de)?;
     if value != "cell.performance_report" {
@@ -675,7 +659,7 @@ mod baseline_codec_tests {
             serde_json::from_value::<PerformanceReport>(frame_json.clone()).unwrap(),
             frame
         );
-        for field in ["format_generation", "schema_id", "schema"] {
+        for field in ["schema_id", "schema"] {
             let mut invalid = command_json.clone();
             invalid.as_object_mut().unwrap().remove(field);
             assert!(serde_json::from_value::<CommandPerformanceReport>(invalid).is_err());
@@ -683,10 +667,8 @@ mod baseline_codec_tests {
             invalid.as_object_mut().unwrap().remove(field);
             assert!(serde_json::from_value::<PerformanceReport>(invalid).is_err());
         }
-        for (field, value) in [
-            ("format_generation", serde_json::json!("old")),
-            ("schema", serde_json::json!(2)),
-        ] {
+        {
+            let (field, value) = ("schema", serde_json::json!(2));
             let mut invalid = command_json.clone();
             invalid[field] = value.clone();
             assert!(serde_json::from_value::<CommandPerformanceReport>(invalid).is_err());

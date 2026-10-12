@@ -1,0 +1,292 @@
+//! Stable recipe author contract, composed into the caller's existing ProjectSession.
+use cell_3d::{
+    asset::{AssetData, AssetDocument, AssetError, PixelFormat, PixelOrigin},
+    render_recipe::*,
+};
+use cell_project::*;
+use cell_semantics::*;
+use db::{AssetId, AssetKind};
+
+#[path = "render_recipe_actions.rs"]
+mod actions;
+
+#[derive(Default)]
+pub struct RenderRecipeProjectAdapter;
+pub fn render_recipe_asset_kind() -> AssetKind {
+    AssetKind::Custom(RENDER_RECIPE_SCHEMA.into())
+}
+pub fn render_recipe_root_ref(asset: AssetId) -> SemanticRef {
+    actions::root_ref(asset)
+}
+pub(super) fn invalid(e: impl std::fmt::Display) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, e.to_string())
+}
+pub(super) fn recipe_error(e: AssetError) -> ProjectCommandError {
+    let code = match e {
+        AssetError::Budget => ProjectErrorCode::BudgetExceeded,
+        AssetError::Unsupported => ProjectErrorCode::Unsupported,
+        _ => ProjectErrorCode::InvalidRequest,
+    };
+    ProjectCommandError::new(code, e.to_string())
+}
+impl RenderRecipeProjectAdapter {
+    pub const NO_CHANGE_MESSAGE: &'static str = actions::NO_CHANGE;
+    pub fn new() -> Self {
+        Self
+    }
+    pub fn decode(&self, bytes: &[u8]) -> Result<RenderRecipeAsset, ProjectCommandError> {
+        RenderRecipeAsset::decode(bytes).map_err(recipe_error)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub async fn prepare_render_recipe_action(
+        port: &dyn ProjectSessionPort,
+        project: db::ProjectId,
+        asset: AssetId,
+        expected_project_revision: ProjectRevision,
+        request: SemanticActionRequest,
+        label: String,
+        context: cell_storage::OperationContext,
+    ) -> Result<Option<ProjectPreparedCommand>, ProjectSessionPortError> {
+        actions::prepare(
+            port,
+            project,
+            asset,
+            expected_project_revision,
+            request,
+            label,
+            context,
+        )
+        .await
+    }
+}
+fn refs(document: &RenderRecipeAsset) -> Vec<ProjectDomainAssetReference> {
+    document
+        .references()
+        .into_iter()
+        .map(|(r, kind)| ProjectDomainAssetReference {
+            asset: r.asset,
+            expected_kind: Some(kind),
+            pinned_revision: r.revision,
+        })
+        .collect()
+}
+fn relations(
+    document: &RenderRecipeAsset,
+    descriptors: &ProjectDomainDescriptors,
+) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
+    let mut missing = vec![];
+    for (r, kind) in document.references() {
+        let Some(d) = descriptors.get(r.asset, r.revision) else {
+            missing.push(ProjectDomainAssetReference {
+                asset: r.asset,
+                expected_kind: Some(kind),
+                pinned_revision: r.revision,
+            });
+            continue;
+        };
+        if d.asset != r.asset || r.revision.is_some_and(|rev| rev != d.revision) || d.kind != kind {
+            return Err(invalid("render recipe dependency identity/kind mismatch"));
+        }
+        let body = AssetDocument::decode(&d.bytes).map_err(recipe_error)?;
+        if body.kind() != kind {
+            return Err(invalid("render recipe dependency descriptor kind mismatch"));
+        }
+        // Pixel nonnegative/finite proof and render budgets belong to the
+        // authorized environment loader, not descriptor-only author I/O.
+        if let AssetData::Texture(texture) = body.data
+            && (texture.format != PixelFormat::Rgba16Float
+                || texture.origin != PixelOrigin::TopLeft)
+        {
+            return Err(invalid(
+                "render recipe environment requires linear RGBA16F TopLeft radiance texture",
+            ));
+        }
+    }
+    Ok(if missing.is_empty() {
+        ProjectDomainRelationCheck::Complete
+    } else {
+        ProjectDomainRelationCheck::Require(missing)
+    })
+}
+impl ProjectDomainAdapter for RenderRecipeProjectAdapter {
+    fn domain(&self) -> SemanticName {
+        actions::n(RENDER_RECIPE_SCHEMA)
+    }
+    fn supports(&self, kind: &AssetKind) -> bool {
+        *kind == render_recipe_asset_kind()
+    }
+    fn operation_schema(&self) -> Result<ProjectDomainSchema, ProjectCommandError> {
+        Ok(actions::schema())
+    }
+    fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        RenderRecipeAsset::new().encode().map_err(recipe_error)
+    }
+    fn query_snapshot_with_project(
+        &self,
+        _: db::ProjectId,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        actions::snapshot(asset, bytes, revision)
+    }
+    fn referenced_assets(
+        &self,
+        bytes: &[u8],
+    ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
+        Ok(refs(&self.decode(bytes)?))
+    }
+    fn validates_relations(&self) -> bool {
+        true
+    }
+    fn validate_relations(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+        descriptors: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
+        relations(&self.decode(bytes)?, descriptors)
+    }
+    fn action_source_requirements(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        request: &SemanticActionRequest,
+        descriptors: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
+        relations(&actions::candidate(asset, bytes, request)?, descriptors)
+    }
+    fn apply_action(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        actions::apply(asset, bytes, revision, request)
+    }
+    fn apply_action_with_sources(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        descriptors: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        let document = actions::candidate(asset, bytes, request)?;
+        if !matches!(
+            relations(&document, descriptors)?,
+            ProjectDomainRelationCheck::Complete
+        ) {
+            return Err(invalid("render recipe source reads are incomplete"));
+        }
+        self.apply_action(asset, bytes, revision, request)
+    }
+    fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+        self.decode(bytes).map(|_| ())
+    }
+    fn prepare_import_document(
+        &self,
+        bytes: &[u8],
+        context: &ImportDocumentContext<'_>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if !self.supports(context.kind) || !context.blobs.is_empty() || !context.bindings.is_empty()
+        {
+            return Err(invalid(
+                "render recipe import requires its kind and no blob or alias bindings",
+            ));
+        }
+        self.decode(bytes)?.encode().map_err(recipe_error)
+    }
+    fn validate_content_only_commit(
+        &self,
+        kind: &AssetKind,
+        bytes: &[u8],
+    ) -> Result<(), ProjectCommandError> {
+        if !self.supports(kind) {
+            return Err(invalid("render recipe content kind mismatch"));
+        }
+        self.validate_document(bytes)
+    }
+    fn duplicate_document_with_identities(
+        &self,
+        _: AssetId,
+        _: AssetId,
+        bytes: &[u8],
+        identities: &ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut document = self.decode(bytes)?;
+        crate::package_remap::render_recipe_exact_resources(&mut document, identities)?;
+        document.encode().map_err(recipe_error)
+    }
+    fn prepare_package_document_with_identities(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &ImportDocumentContext<'_>,
+        identities: &ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if !self.supports(context.kind) || !context.blobs.is_empty() {
+            return Err(invalid(
+                "render recipe package requires its kind and no data blocks",
+            ));
+        }
+        let references = self.decode(bytes)?.references();
+        if references
+            .iter()
+            .any(|(r, _)| !identities.assets.contains_key(&r.asset))
+        {
+            return Err(invalid(
+                "render recipe package is missing a referenced asset",
+            ));
+        }
+        // Project's current and historical package paths carry different slot
+        // names. Neither is an author alias: each must match the exact mapped
+        // identity of the real, typed source/environment reference. Their Model
+        // and Texture kinds remain in the rewritten body for Project relations.
+        let mapped = references
+            .iter()
+            .map(|(r, kind)| {
+                Ok((
+                    r,
+                    kind,
+                    identities.remap(ImportAssetIdentity {
+                        asset: r.asset,
+                        revision: r.revision,
+                    })?,
+                ))
+            })
+            .collect::<Result<Vec<_>, ProjectCommandError>>()?;
+        let matches = |index: usize,
+                       r: &cell_3d::asset::AssetRef,
+                       expected: &ImportAssetIdentity,
+                       slot: &str,
+                       target: &ImportAssetIdentity| {
+            (slot == format!("{}:{}", r.asset, r.revision.is_some())
+                || slot == format!("source.{index}"))
+                && target == expected
+        };
+        if !context.bindings.is_empty()
+            && (context.bindings.len() != mapped.len()
+                || context.bindings.iter().any(|(slot, target)| {
+                    !mapped
+                        .iter()
+                        .enumerate()
+                        .any(|(index, (r, _, expected))| matches(index, r, expected, slot, target))
+                })
+                || mapped.iter().enumerate().any(|(index, (r, _, expected))| {
+                    context
+                        .bindings
+                        .iter()
+                        .filter(|(slot, target)| matches(index, r, expected, slot, target))
+                        .count()
+                        != 1
+                }))
+        {
+            return Err(invalid(
+                "render recipe package binding is not an exact mapped typed reference",
+            ));
+        }
+        self.duplicate_document_with_identities(source, source, bytes, identities)
+    }
+}

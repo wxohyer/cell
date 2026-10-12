@@ -244,8 +244,10 @@ impl ProjectChangeSet {
         reverse_requirements.extend(record.reverse_requirements);
         reverse_requirements.sort();
         reverse_requirements.dedup();
-        let mut relation_evidence = crate::domain_relations::ProjectRelationEvidence::default();
-        relation_evidence.objects = record.objects.clone();
+        let relation_evidence = crate::domain_relations::ProjectRelationEvidence {
+            objects: record.objects.clone(),
+            ..Default::default()
+        };
         Self {
             id: record.id,
             label: record.label,

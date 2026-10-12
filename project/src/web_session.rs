@@ -39,6 +39,58 @@ pub struct WebProjectRecord {
 }
 
 impl ProjectSessionQueryPort for WebProjectSession {
+    fn prepared_command_outcome<'a>(
+        &'a self,
+        ticket: &'a crate::ProjectPreparedOutcomeTicket,
+    ) -> ProjectSessionFuture<'a, crate::ProjectPreparedCommandOutcome> {
+        Box::pin(async move {
+            let resource = self.resource.try_borrow().map_err(|_| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "prepared command outcome",
+                    "another operation owns the project session",
+                )
+            })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "prepared command outcome",
+                    "external project generation changed",
+                ));
+            }
+            resource
+                .prepared_command_outcome(&self.principal, ticket)
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(
+                        "prepared command outcome",
+                        error.code,
+                        error.message,
+                    )
+                })
+        })
+    }
+    fn has_unsaved_author_changes(&self) -> Result<bool, ProjectSessionPortError> {
+        let resource = self.resource.try_borrow().map_err(|_| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "query unsaved author changes",
+                "another operation owns the project session",
+            )
+        })?;
+        if self.generation.has_external_generation(resource.revision()) {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::RevisionConflict,
+                "query unsaved author changes",
+                "external project generation changed",
+            ));
+        }
+        Ok(resource
+            .state()
+            .working_copies
+            .values()
+            .any(|copy| copy.dirty))
+    }
+
     fn query_project_settings(
         &self,
         query: crate::ProjectSettingsQuery,
@@ -697,7 +749,7 @@ impl ProjectSessionCommandPort for WebProjectSession {
                 })?;
             let frozen = match resource.freeze_prepared_session_save(plan) {
                 Ok(frozen) => frozen,
-                Err(result) => return Ok(result),
+                Err(result) => return Ok(*result),
             };
             drop(resource);
             let storage = WebHybridStorage::open(&self.database)
@@ -783,7 +835,7 @@ impl ProjectSessionCommandPort for WebProjectSession {
             }
             let frozen =
                 match resource.freeze_session_save_with_history(&request, expected_edit, history) {
-                    Err(result) => return Ok(result),
+                    Err(result) => return Ok(*result),
                     Ok(None) => {
                         resource.begin_write();
                         let mut result =
@@ -876,7 +928,7 @@ impl ProjectSessionCommandPort for WebProjectSession {
                 ));
             }
             let frozen = match resource.freeze_session_save(&request, expected_edit) {
-                Err(result) => return Ok(result),
+                Err(result) => return Ok(*result),
                 Ok(None) => {
                     resource.begin_write();
                     let mut result = resource.save_all_in_session(&request, expected_edit).await;
@@ -1038,6 +1090,20 @@ impl ProjectSessionCommandPort for WebProjectSession {
                 .map_err(|e| web_port_error("cancel import", e.into()))
         })
     }
+    fn retire_import_if_not_published<'a>(
+        &'a self,
+        run: &'a crate::ImportRun,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, bool> {
+        Box::pin(async move {
+            let mut resource = self.import_resource("retire import if not published", true)?;
+            resource
+                .retire_import_if_not_published(run, &self.principal, &context)
+                .await
+                .map_err(|e| web_port_error("retire import if not published", e.into()))
+        })
+    }
+
     fn prepare_import_graph(
         &self,
         seal: crate::SealedImport,
@@ -1183,6 +1249,34 @@ impl ProjectSessionExternalPort for WebProjectSession {
                 .map_err(|error| web_port_error("reload external changes", error))
         })
     }
+
+    fn recover_failed_publication_and_reset_history(
+        &self,
+        expected_revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ()> {
+        Box::pin(async move {
+            let mut resource = self.resource.take().map_err(|error| {
+                web_port_error("recover failed publication and reset history", error)
+            })?;
+            resource.begin_write();
+            let result = resource
+                .recover_failed_publication_and_reset_history(expected_revision)
+                .await;
+            let recovered_revision = resource.revision();
+            resource.finish();
+            result.map_err(|error| {
+                web_port_error("recover failed publication and reset history", error.into())
+            })?;
+            if let Err(error) = self.generation.publish(recovered_revision) {
+                // Recovery has already installed a durable, validated Head. A
+                // best-effort notification failure must not invite write replay.
+                eprintln!(
+                    "publication recovery completed at {recovered_revision:?}; cross-tab notification failed: {error:?}"
+                );
+            }
+            Ok(())
+        })
+    }
 }
 
 fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSessionPortError {
@@ -1206,6 +1300,13 @@ fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSes
             | ProjectResourceSessionError::Commit(crate::ProjectCommitError::Storage(error)) => {
                 return crate::session_port::storage_port_error(operation, error);
             }
+            ProjectResourceSessionError::Commit(crate::ProjectCommitError::ReadAdmission(
+                crate::ProjectReadAdmissionError::BudgetExceeded
+                | crate::ProjectReadAdmissionError::Overflow,
+            )) => ProjectSessionErrorCode::BudgetExceeded,
+            ProjectResourceSessionError::Commit(crate::ProjectCommitError::ReadAdmission(
+                crate::ProjectReadAdmissionError::Unavailable,
+            )) => ProjectSessionErrorCode::Unsupported,
             ProjectResourceSessionError::DirtyExternalReload => {
                 ProjectSessionErrorCode::ExternalConflict
             }
@@ -1215,13 +1316,7 @@ fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSes
             }
             ProjectResourceSessionError::Json(_)
             | ProjectResourceSessionError::Operation(_)
-            | ProjectResourceSessionError::Commit(_)
-            | ProjectResourceSessionError::DeltaJournalProtocol(_) => {
-                ProjectSessionErrorCode::Internal
-            }
-            ProjectResourceSessionError::DeltaJournal(_) => {
-                ProjectSessionErrorCode::StorageUnavailable
-            }
+            | ProjectResourceSessionError::Commit(_) => ProjectSessionErrorCode::Internal,
         },
         WebProjectError::Lease(WebProjectLeaseError::Busy(_)) => ProjectSessionErrorCode::LeaseBusy,
         WebProjectError::Lease(WebProjectLeaseError::Unsupported) => {
@@ -1258,7 +1353,6 @@ fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSes
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 struct StoredWebProjectIndex {
-    format_generation: String,
     schema_version: u32,
     projects: BTreeMap<ProjectId, WebProjectRecord>,
     /// Imported projects are staged in a separate database before index publication.
@@ -1326,9 +1420,7 @@ impl WebProjectIndex {
         {
             Ok(bytes) => {
                 let index: StoredWebProjectIndex = serde_json::from_slice(&bytes)?;
-                if index.format_generation != db::CELL_FORMAT_GENERATION
-                    || index.schema_version != INDEX_SCHEMA_VERSION
-                {
+                if index.schema_version != INDEX_SCHEMA_VERSION {
                     return Err(WebProjectError::UnsupportedIndexSchema {
                         expected: INDEX_SCHEMA_VERSION,
                         actual: index.schema_version,
@@ -1337,7 +1429,6 @@ impl WebProjectIndex {
                 Ok(index)
             }
             Err(StorageError::NotFound(_)) => Ok(StoredWebProjectIndex {
-                format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                 schema_version: INDEX_SCHEMA_VERSION,
                 projects: BTreeMap::new(),
                 databases: BTreeMap::new(),
@@ -2006,3 +2097,7 @@ pub enum WebProjectError {
         dirty: bool,
     },
 }
+
+#[cfg(test)]
+#[path = "prepared_outcome_web_tests.rs"]
+mod prepared_outcome_web_tests;

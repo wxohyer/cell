@@ -80,8 +80,7 @@ fn pick_primitive(
         .map(|values| Arc::<[[f32; 3]]>::from(values.clone().into_boxed_slice()));
     let texcoords = decoded
         .texcoords
-        .iter()
-        .next()
+        .first()
         .map(|values| Arc::<[[f32; 2]]>::from(values.clone().into_boxed_slice()));
     PickPrimitive::new_with_budget(positions, indices, normals, texcoords, max_bytes).map(Arc::new)
 }

@@ -12,7 +12,7 @@
   Shared 只保留资源指针及 DefinitionId，解析和权限由正式宿主负责。
 - `EmbeddedBehavior` 是内部 Definition/Slot 组合及校验 helper，不是独立持久文件格式。
 - `BlueprintLibraryDocument` 保存当前代码、受控类型和抽象绑定要求。必填
-  `format_generation=cell-baseline-1`、`schema_id=cell.blueprint_library`、`schema_version=2`。
+  `schema_id=cell.blueprint_library`、`schema_version=1`，不写入格式代际标记。
   缺失或未知身份/版本明确拒绝。
 
 结构校验允许未完成的作者图。检查累计图/节点/连接/文本预算、跨图身份唯一、有限值、

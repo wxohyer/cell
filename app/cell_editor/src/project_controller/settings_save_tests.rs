@@ -1,5 +1,5 @@
 use super::*;
-use cell_project::{ProjectAccessMode, ProjectSessionQueryPort};
+use cell_project::ProjectAccessMode;
 use std::time::{Duration, Instant};
 
 fn fixture(name: &str) -> (tempfile::TempDir, ProjectController) {

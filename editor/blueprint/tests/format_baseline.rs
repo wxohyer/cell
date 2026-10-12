@@ -4,7 +4,7 @@ use cell_project::{ProjectDocumentIdentityMap, ProjectDomainAdapter};
 use serde_json::Value;
 
 #[test]
-fn program_and_library_require_exact_schema_two_and_explicit_baseline_identity() {
+fn program_and_library_require_exact_schema_one_and_explicit_schema_identity() {
     let mut ids = SequenceIdGenerator::new(4_980_000);
     let asset = ids.generate();
     let program = BlueprintProjectAdapter::new()
@@ -15,8 +15,7 @@ fn program_and_library_require_exact_schema_two_and_explicit_baseline_identity()
         .unwrap();
     for bytes in [&program, &library] {
         let original: Value = serde_json::from_slice(bytes).unwrap();
-        assert_eq!(original["format_generation"], "cell-baseline-1");
-        assert_eq!(original["schema_version"], 2);
+        assert_eq!(original["schema_version"], 1);
         let accepted = |candidate: &Value| {
             let raw = serde_json::to_vec(candidate).unwrap();
             if original["schema_id"] == "cell.blueprint_program" {
@@ -26,13 +25,22 @@ fn program_and_library_require_exact_schema_two_and_explicit_baseline_identity()
             }
         };
         assert!(accepted(&original));
-        for field in ["format_generation", "schema_id", "schema_version"] {
+        for field in ["schema_id", "schema_version"] {
             let mut missing = original.clone();
             missing.as_object_mut().unwrap().remove(field);
             assert!(!accepted(&missing), "missing {field}");
         }
+        let required_body = if original["schema_id"] == "cell.blueprint_program" {
+            ["attachment", "main_graph"]
+        } else {
+            ["definition", "requirements"]
+        };
+        for field in required_body {
+            let mut missing = original.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(!accepted(&missing), "missing current body field {field}");
+        }
         for (field, bad) in [
-            ("format_generation", serde_json::json!("old")),
             ("schema_id", serde_json::json!("cell.ui")),
             ("schema_version", serde_json::json!(3)),
         ] {
@@ -40,7 +48,7 @@ fn program_and_library_require_exact_schema_two_and_explicit_baseline_identity()
             invalid[field] = bad;
             assert!(!accepted(&invalid), "invalid {field}");
         }
-        for version in [0, 1, 3, u32::MAX] {
+        for version in [0, 2, 3, u32::MAX] {
             let mut invalid = original.clone();
             invalid["schema_version"] = version.into();
             assert!(!accepted(&invalid), "unsupported version {version}");
@@ -66,7 +74,6 @@ fn program_and_library_require_exact_schema_two_and_explicit_baseline_identity()
         }
         let mut old = original.clone();
         old["schema_version"] = 1.into();
-        old.as_object_mut().unwrap().remove("format_generation");
         old.as_object_mut().unwrap().remove("schema_id");
         assert_eq!(old["schema_version"], 1);
         assert!(!accepted(&old));
@@ -76,7 +83,7 @@ fn program_and_library_require_exact_schema_two_and_explicit_baseline_identity()
 }
 
 #[test]
-fn explicit_schema_one_migration_preserves_source_and_returns_current_program_and_library() {
+fn retired_node_layout_is_rejected_even_with_the_current_version_and_identity() {
     let mut ids = SequenceIdGenerator::new(4_984_000);
     let asset = ids.generate();
     let program = BlueprintProjectAdapter::new()
@@ -102,7 +109,7 @@ fn explicit_schema_one_migration_preserves_source_and_returns_current_program_an
     editor.add_node(NodeTemplate::Float, math::Vec2::new(17., 29.));
     library.definition.graphs.push(GraphDefinition {
         id: ids.generate(),
-        name: "Migration fixture".into(),
+        name: "Retired layout fixture".into(),
         locals: vec![],
         data: editor.to_graph_data().unwrap(),
     });
@@ -127,55 +134,14 @@ fn explicit_schema_one_migration_preserves_source_and_returns_current_program_an
         }
         let original = serde_json::to_vec(&old).unwrap();
         let backup = original.clone();
-        let candidate = presentation_migration::migrate_node_presentation(&original).unwrap();
-        assert_eq!(original, backup);
-        assert_eq!(
-            serde_json::from_slice::<Value>(
-                &presentation_migration::migrate_node_presentation(current).unwrap()
-            )
-            .unwrap(),
-            serde_json::from_slice::<Value>(current).unwrap()
-        );
-        assert_eq!(
-            serde_json::from_slice::<Value>(&candidate).unwrap()["schema_version"],
-            2
-        );
         if old["schema_id"] == "cell.blueprint_program" {
             assert!(decode_program(&original).is_err());
-            assert_eq!(
-                decode_program(&candidate).unwrap(),
-                decode_program(current).unwrap()
-            );
+            assert!(decode_program(current).is_ok());
         } else {
             assert!(library_document::decode_library(&original).is_err());
-            assert_eq!(
-                library_document::decode_library(&candidate).unwrap(),
-                library_document::decode_library(current).unwrap()
-            );
+            assert!(library_document::decode_library(current).is_ok());
         }
-    }
-}
-
-#[test]
-fn explicit_schema_one_migration_advances_scene_and_both_prefab_envelopes() {
-    for (old, current) in [
-        (
-            include_str!("../../../three_d/tests/fixtures/scene-v1.json"),
-            include_str!("../../../three_d/tests/fixtures/scene-v2.json"),
-        ),
-        (
-            include_str!("../../../three_d/tests/fixtures/prefab-v1.json"),
-            include_str!("../../../three_d/tests/fixtures/prefab-v2.json"),
-        ),
-    ] {
-        let original = old.as_bytes().to_vec();
-        let backup = original.clone();
-        let candidate = presentation_migration::migrate_node_presentation(&original).unwrap();
         assert_eq!(original, backup);
-        assert_eq!(
-            serde_json::from_slice::<Value>(&candidate).unwrap(),
-            serde_json::from_str::<Value>(current).unwrap()
-        );
     }
 }
 

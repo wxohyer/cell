@@ -48,6 +48,7 @@
 - [Cell 3D 资源、场景与运行体系（详细设计提案）](architecture/three-d-asset-system.md)
 - [现代三维渲染、材质与高斯泼溅（详细设计提案）](architecture/three-d-rendering-system.md)
 - [可选光追与渲染工作台升级设计（实施中）](architecture/path-tracing-upgrade-design.md)
+- [光追历史引用与 GPU 资源退休（未来约束）](architecture/path-tracing-temporal-resource-lifetime.md)
 - [课件特效系统精简架构（已实施）](architecture/courseware-effects-system.md)
 - [Effect v1 文件与第三方交换规格（草案）](architecture/courseware-effect-format-v1.md)
 - [课件特效、气流、火焰与流体系统（早期总体提案，后续参考）](architecture/three-d-effects-system.md)
@@ -65,6 +66,8 @@
 
 ## 开发
 
+- [RT0–RT9 当前总进度与剩余任务](development/path-tracing-current-status.md)
+- [光栅／可选光追／材质整体审查与收尾计划（2026-10-12）](development/path-tracing-closeout-plan-2026-10-12.md)
 - [光追升级实施记录](development/path-tracing-implementation-progress-2026-10-05.md)
 - [光追升级编码实施计划（实施中，2026-10-05）](development/path-tracing-implementation-plan-2026-10-05.md)
 - [场景参数化 Mesh 与 Curve 实施计划（待评审）](development/scene-parametric-modeling-implementation-plan-2026-10-03.md)
@@ -86,6 +89,12 @@
 
 - [构建与测试](development/build-and-test.md)
 - [验证矩阵与平台验收入口](development/validation-matrix.md)
+- [完整应用与真实 Web 光追验收收尾（2026-10-11）](development/evidence/full-acceptance-closure-2026-10-11/README.md)
+- [Web resize／首次管线准备验收（2026-10-12）](development/evidence/web-resize-cold-closure-2026-10-12/README.md)
+- [Web三材质首用与Preparing取消／切换验收（2026-10-12）](development/evidence/web-material-lifecycle-2026-10-12/README.md)
+- [真实Browser同Promise共享与单项FIFO验收（2026-10-12）](evidence/web-shared-promise-queue-2026-10-12/README.md)
+- [真实Browser四原key／三个等待项FIFO验收（2026-10-12）](evidence/web-multi-fifo-2026-10-12/README.md)
+- [真实Browser多等待FIFO取消／重启验收（2026-10-12）](evidence/web-fifo-cancel-2026-10-12/README.md)
 - [Editor 边界收敛记录与待办里程碑](development/editor-boundary-adoption.md)
 - [编辑器平移惯性与缓动](development/editor-pan-inertia.md)
 - [2026-09-07 项目结构与可靠性审查（问题与建议，非修复完成声明）](development/cell-project-review-2026-09-07.md)

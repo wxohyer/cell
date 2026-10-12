@@ -762,6 +762,47 @@ fn real_head_gate_accepts_later_edits_and_retains_undo_redo_and_id_frontier() {
 }
 
 #[test]
+fn reconciliation_review_releases_save_flight_lock_before_head_read() {
+    let mut f = Fixture::new(false, true);
+    f.edit(1);
+    let request = f.request(ProjectCommand::SaveAll);
+    let cursor = f.session.edit_cursor();
+    let plan = pollster::block_on(f.session.prepare_session_save(&request, cursor)).unwrap();
+    f.storage.0.fail_after_head.store(true, Ordering::SeqCst);
+    let failed = pollster::block_on(f.session.apply_prepared_session_save(plan));
+    assert_ne!(failed.command.status, ProjectCommandStatus::Applied);
+    assert!(f.session.recovery_required());
+    let flight = saves()
+        .lock()
+        .unwrap()
+        .get(&cursor.session)
+        .unwrap()
+        .clone();
+    let storage = f.storage.clone();
+    storage.arm(GateAt::HeadRead);
+    let worker = std::thread::spawn(move || {
+        let review = pollster::block_on(f.session.prepare_session_save(&request, cursor));
+        (f, review)
+    });
+    storage.entered();
+    let lock_available = flight.try_lock().is_ok();
+    storage.release();
+    let (mut f, review) = worker.join().unwrap();
+    assert!(
+        lock_available,
+        "storage I/O must not retain the save flight mutex"
+    );
+    let plan = review.unwrap();
+    assert!(plan.is_reconciliation());
+    let head = storage.head();
+    let result = pollster::block_on(f.session.apply_prepared_session_save(plan));
+    assert_eq!(result.command.status, ProjectCommandStatus::Applied);
+    assert_eq!(result.saved_through, cursor);
+    assert_eq!(storage.head(), head);
+    assert!(!f.session.recovery_required());
+}
+
+#[test]
 fn undo_during_save_retains_redo_and_branch_does_not_become_falsely_clean() {
     let mut f = Fixture::new(true, true);
     f.edit(1);

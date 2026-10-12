@@ -1,0 +1,46 @@
+{
+  "mode": "async",
+  "stage": "complete",
+  "events": [
+    {
+      "stage": "request-adapter",
+      "time": 17
+    },
+    {
+      "stage": "request-device",
+      "time": 1172.1000000014901
+    },
+    {
+      "stage": "shader-module-start",
+      "time": 1201.3999999985099
+    },
+    {
+      "stage": "shader-module-return",
+      "time": 1202
+    },
+    {
+      "stage": "pipeline-start",
+      "time": 1202
+    },
+    {
+      "stage": "pipeline-return",
+      "time": 93011.60000000149,
+      "elapsed": 91809.60000000149
+    },
+    {
+      "stage": "wait-scopes",
+      "time": 93011.60000000149
+    },
+    {
+      "stage": "complete",
+      "time": 93013.5
+    }
+  ],
+  "losses": [],
+  "errors": [],
+  "scopes": [
+    null,
+    null,
+    null
+  ]
+}

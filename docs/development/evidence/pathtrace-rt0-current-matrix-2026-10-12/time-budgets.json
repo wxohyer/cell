@@ -1,0 +1,34 @@
+{
+  "cornell": {
+    "seconds": 2.003403708,
+    "warm_n5_medians": {
+      "compact4": 2.003403708,
+      "extended8": 1.176252458
+    },
+    "rule": "Per fixture, max of the two ABI warm n5 medians of sampling_to_target_and_final_readback at16SPP; freeze after performance before quality/time phase"
+  },
+  "rover": {
+    "seconds": 0.578396333,
+    "warm_n5_medians": {
+      "compact4": 0.578396333,
+      "extended8": 0.468291917
+    },
+    "rule": "Per fixture, max of the two ABI warm n5 medians of sampling_to_target_and_final_readback at16SPP; freeze after performance before quality/time phase"
+  },
+  "instances": {
+    "seconds": 0.232807042,
+    "warm_n5_medians": {
+      "compact4": 0.232807042,
+      "extended8": 0.198362167
+    },
+    "rule": "Per fixture, max of the two ABI warm n5 medians of sampling_to_target_and_final_readback at16SPP; freeze after performance before quality/time phase"
+  },
+  "materials": {
+    "seconds": 0.459837792,
+    "warm_n5_medians": {
+      "compact4": 0.459837792,
+      "extended8": 0.296806
+    },
+    "rule": "Per fixture, max of the two ABI warm n5 medians of sampling_to_target_and_final_readback at16SPP; freeze after performance before quality/time phase"
+  }
+}

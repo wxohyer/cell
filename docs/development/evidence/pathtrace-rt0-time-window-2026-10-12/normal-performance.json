@@ -1,0 +1,345 @@
+{
+  "actual_output": {
+    "height": 256,
+    "invalid_samples": 0,
+    "max_spp": 16,
+    "mean_spp": 16.0,
+    "min_spp": 16,
+    "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v02/normal/image.png",
+    "target_complete": true,
+    "target_spp": 16,
+    "width": 256
+  },
+  "adapter": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "name": "Apple M4",
+    "vendor": 0
+  },
+  "argv": [
+    "--recipe",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v01/cornell-source/recipe.json",
+    "--out",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v02/normal/image.png",
+    "--capture-npy",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v02/normal/raw",
+    "--performance-report",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v02/normal/performance.json"
+  ],
+  "batch_policy": {
+    "effective_tile_pixel_limit": 131072,
+    "priority": "background",
+    "priority_pixel_quantum": 131072,
+    "requested_tile_pixels": 262144,
+    "tail_tiles": "Also limited to the remaining pixels of the current complete-image sweep"
+  },
+  "buffer_layout": {
+    "device_max_storage_buffers_per_shader_stage": 8,
+    "request_source": "strict-recipe",
+    "requested": "compact4",
+    "resolved": "compact4",
+    "scene_buffer_count": 3,
+    "scene_buffers": [
+      {
+        "binding": 1,
+        "buffer_descriptor_bytes": 639360,
+        "payload_bytes": 639360
+      },
+      {
+        "binding": 2,
+        "buffer_descriptor_bytes": 71040,
+        "payload_bytes": 71040
+      },
+      {
+        "binding": 3,
+        "buffer_descriptor_bytes": 266272,
+        "payload_bytes": 266272
+      }
+    ],
+    "storage_buffer_count": 4
+  },
+  "comparison": null,
+  "complete": true,
+  "complete_scope": "Performance report and diagnostic artifacts successfully published; frozen target completion is actual_output.target_complete",
+  "frozen_parameters": {
+    "camera": {
+      "aspect_ratio": null,
+      "far": null,
+      "fov_y_degrees": 40.0,
+      "near": 0.0,
+      "origin_f64_bits": [
+        "0000000000000000",
+        "3ff0000000000000",
+        "0000000000000000"
+      ],
+      "position": [
+        0.0,
+        0.0,
+        3.4000000953674316
+      ],
+      "projection": {
+        "kind": "perspective"
+      },
+      "target": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "lighting": {
+      "kind": "source"
+    },
+    "material_overrides": [],
+    "output": {
+      "batch_pixels": 262144,
+      "denoise": "off",
+      "display_profile": "narkowicz-fit-srgb-v1",
+      "exposure_ev": 0.0,
+      "samples_per_pixel": 16,
+      "size": [
+        256,
+        256
+      ]
+    },
+    "stage": {
+      "kind": "none"
+    },
+    "trace": {
+      "background": "transparent",
+      "diagnostic": "beauty",
+      "diffuse_bounces": 6,
+      "environment_intensity": 1.0,
+      "environment_rotation_radians": 0.0,
+      "glossy_bounces": 6,
+      "grounded_background": null,
+      "mask_filter": "mip-threshold-v1",
+      "max_bounces": 6,
+      "normal_filter": "renormalize-v1",
+      "roulette_start": 3,
+      "sampling": "counter-hash-v1",
+      "seed": 7,
+      "shadow_catcher": null
+    }
+  },
+  "geometry": {
+    "bvh": {
+      "leaves": 697,
+      "maximum_depth": 11,
+      "median_fallback_items": 0,
+      "median_fallbacks": 0,
+      "median_sorted_items": 0,
+      "nodes": 1386,
+      "sah_splits": 689
+    },
+    "instances": 8,
+    "referenced_blas": 7,
+    "retained_cpu_layout_bytes": 1049546,
+    "triangles": 2220
+  },
+  "host_batch_scope": {
+    "callback_to_observed": "callback entry to Host collector observation, normally immediately after poll; getter/fallback can also drain completion; not image decode/presentation completion or GUI input latency",
+    "encode_and_finish": "Host Instant before encoder/pins/budget setup through encode_next and encoder.finish; recorded only for successfully submitted Some guards",
+    "non_sampling": "Some guards with no sample dispatch: may contain scene uploads, patch/readback/publication/denoise or no sampling work; not classified as upload-only",
+    "percentiles": "Inclusive upper ceilings from fixed 256-bin log2 nanoseconds / four subdivisions per exponent; final bucket capped by Duration::MAX; not exact sorted percentiles",
+    "sampling": "Core sampling_tile Some proves a real sample dispatch and freezes its actual pixel interval; a sampling batch can also publish a frame",
+    "storage": "Two fixed classes, five histograms per class and one pending scalar mailbox; CPU owner remains alive with callback clones; no per-batch growing Vec",
+    "submit_call": "Host Instant around DeviceResources::submit_tracked; CPU call wall time, not GPU execution",
+    "submit_to_callback": "submit-call start to entry of the existing Queue completion callback; includes submit CPU work, queue work and software callback dispatch/poll delay; queue watermark can include other producer work",
+    "submit_to_observed": "submit-call start to Host observation of that callback stamp; includes existing pending sleeps/poll cadence"
+  },
+  "host_batches": {
+    "completed": 19,
+    "fallback_observations": 0,
+    "inconsistent_events": 0,
+    "max_tile": 65536,
+    "non_sampling": {
+      "callback_to_observed": {
+        "count": 3,
+        "max_seconds": 6.67e-7,
+        "mean_seconds": 4.723333333333333e-7,
+        "min_seconds": 3.33e-7,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 4.470000000000001e-7,
+        "p95_upper_seconds": 7.670000000000002e-7,
+        "p99_upper_seconds": 7.670000000000002e-7
+      },
+      "completed": 3,
+      "encode_and_finish": {
+        "count": 3,
+        "max_seconds": 0.000318958,
+        "mean_seconds": 0.00015119433333333335,
+        "min_seconds": 0.000066125,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.00008191900000000003,
+        "p95_upper_seconds": 0.0003276790000000001,
+        "p99_upper_seconds": 0.0003276790000000001
+      },
+      "max_tile": 0,
+      "observed": 3,
+      "sample_pixels": 0,
+      "submit_call": {
+        "count": 3,
+        "max_seconds": 0.000078583,
+        "mean_seconds": 0.000045986,
+        "min_seconds": 0.000026708,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.000032767000000000013,
+        "p95_upper_seconds": 0.00008191900000000003,
+        "p99_upper_seconds": 0.00008191900000000003
+      },
+      "submit_to_callback": {
+        "count": 3,
+        "max_seconds": 0.002775,
+        "mean_seconds": 0.0018021110000000001,
+        "min_seconds": 0.001291208,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.0015728630000000005,
+        "p95_upper_seconds": 0.003145727000000001,
+        "p99_upper_seconds": 0.003145727000000001
+      },
+      "submit_to_observed": {
+        "count": 3,
+        "max_seconds": 0.002775667,
+        "mean_seconds": 0.0018025833333333333,
+        "min_seconds": 0.001291541,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.0015728630000000005,
+        "p95_upper_seconds": 0.003145727000000001,
+        "p99_upper_seconds": 0.003145727000000001
+      },
+      "submitted": 3
+    },
+    "observed": 19,
+    "pending_count": 0,
+    "sample_pixels": 1048576,
+    "sampling": {
+      "callback_to_observed": {
+        "count": 16,
+        "max_seconds": 0.000015209,
+        "mean_seconds": 2.2136875e-6,
+        "min_seconds": 9.58e-7,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 1.2790000000000004e-6,
+        "p95_upper_seconds": 0.000016383000000000006,
+        "p99_upper_seconds": 0.000016383000000000006
+      },
+      "completed": 16,
+      "encode_and_finish": {
+        "count": 16,
+        "max_seconds": 0.000257958,
+        "mean_seconds": 0.0001765415625,
+        "min_seconds": 0.000101709,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.00016383900000000004,
+        "p95_upper_seconds": 0.0002621430000000001,
+        "p99_upper_seconds": 0.0002621430000000001
+      },
+      "max_tile": 65536,
+      "observed": 16,
+      "sample_pixels": 1048576,
+      "submit_call": {
+        "count": 16,
+        "max_seconds": 0.000068375,
+        "mean_seconds": 0.0000314946875,
+        "min_seconds": 0.000017875,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.000028671000000000007,
+        "p95_upper_seconds": 0.00008191900000000003,
+        "p99_upper_seconds": 0.00008191900000000003
+      },
+      "submit_to_callback": {
+        "count": 16,
+        "max_seconds": 0.07586375,
+        "mean_seconds": 0.05156273425,
+        "min_seconds": 0.0481205,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.050331647000000014,
+        "p95_upper_seconds": 0.08388607900000003,
+        "p99_upper_seconds": 0.08388607900000003
+      },
+      "submit_to_observed": {
+        "count": 16,
+        "max_seconds": 0.075864917,
+        "mean_seconds": 0.0515649479375,
+        "min_seconds": 0.048122833,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.050331647000000014,
+        "p95_upper_seconds": 0.08388607900000003,
+        "p99_upper_seconds": 0.08388607900000003
+      },
+      "submitted": 16
+    },
+    "submitted": 19,
+    "valid": true
+  },
+  "identity": {
+    "base_prepared_input_sha256": "5978066d27bf267bfe8ce5feeec8b89c9ceafceb6da25fe4208bbb67b7328993",
+    "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v02/bin/headless",
+    "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+    "frozen_recipe_sha256": "ebef4fc6ceccbe6949decb9eac6c65a5454de62b7f6c4612dbb8677c3697458b",
+    "input_recipe_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v01/cornell-source/recipe.json",
+    "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+    "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8",
+    "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+    "trace_shader_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+  },
+  "limitations": [
+    "All values are host Instant wall durations, not CPU utilization, GPU timestamps, pure traversal time or pure BVH time",
+    "Run total begins at async run entry and ends after PNG publication; excludes process startup and performance report serialization/publication",
+    "Reporting freezes a strict snapshot when one was not otherwise requested; that overhead is recorded separately",
+    "Normal report-only runs preserve algorithm, seed, batch policy, readback schedule and NPY payload; explicit timed comparisons pause and request one additional whole-sweep snapshot, preserving the frozen target",
+    "Optional batch diagnostics add fixed CPU collectors and Host clock/lock observations; submit-to-callback includes CPU submission, prior queue work and callback dispatch/poll delay, not pure GPU execution or GUI input p95",
+    "Driver/pipeline/cache warmness and other system work are not controlled; compare repeated qualified runs",
+    "This report identifies compiled shader/profile content, not a cryptographic attestation of the executable file"
+  ],
+  "managed_cpu_budget": {
+    "limit_bytes": 2147483648,
+    "peak_bytes": 23771706,
+    "scope": "Host admitted owned layouts and reservations only; includes reporting phase; not process RSS or a complete loader/backend lifetime proof",
+    "used_bytes": 21678674
+  },
+  "profile": "wall-clock-stages-v1",
+  "report_limits": {
+    "argv_count": 128,
+    "argv_utf8_bytes": 65536,
+    "cpu_phase_bytes": 16777216,
+    "host_batch_collector_managed_bytes": 21520,
+    "output_bytes": 393216
+  },
+  "schema_id": "cell.raytrace_headless_performance",
+  "schema_version": 1,
+  "stage_scope": {
+    "oidn": "Whole denoise_with_options call including library/backend setup, auxiliary preparation/filtering and returned image work; diagnostics may bypass filtering; null when disabled",
+    "png_encode_and_publish": "PNG encoder plus write_artifact_new staging, file sync and no-overwrite publication; excludes separately timed display/RGBA conversion",
+    "render_job_new_host_call": "Whole RenderJob::new_with_priority_and_abi call: GPU allocation and device pipeline cache acquire/creation; initial scene copy encoding/submission occurs later in advance, not here",
+    "sampling_to_target_and_final_readback": "Normal advance/is_complete pump only: CPU encode/poll/admission, queued uploads, GPU execution, progressive and required final readback, progress logging and 1ms pending sleeps; null for a paused comparison",
+    "source_load_and_prepare": "Whole loader::load or strict recipe.load: source IO/import/conversion, composition, CPU BVH/texture/light preparation and replay validation; not pure BVH build time"
+  },
+  "wall_seconds": {
+    "adapter_device_setup": 0.015573875,
+    "completion_validation_wait": 1.375e-6,
+    "display_transform_and_rgba8": 0.001476125,
+    "filtered_npy_capture": null,
+    "final_readback_separate": null,
+    "instance_pose_cpu_prepare": 0.000445333,
+    "oidn": null,
+    "other_setup_and_bookkeeping": 0.002180876000000165,
+    "pipeline_validation_wait": 1.208e-6,
+    "png_encode_and_publish": 0.008667792,
+    "raw_npy_capture": 0.1889065,
+    "render_job_new_host_call": 0.036476375,
+    "run_entry_to_png_publication": 1.112735542,
+    "sampling_to_comparison_and_final_readback": null,
+    "sampling_to_target_and_final_readback": 0.835495792,
+    "snapshot_freeze_and_optional_recipe_write": 0.000686333,
+    "source_load_and_prepare": 0.022823958
+  }
+}

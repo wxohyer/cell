@@ -51,11 +51,24 @@ fn compile(
     graph: GraphId,
     owner: SourceOwner,
 ) -> Result<CompiledProgram, ProgramCompileError> {
-    crate::compile_program(CompileProgramInput {
+    crate::compile_definition(CompileDefinitionInput {
         owner,
         definition,
-        initial_values: &BTreeMap::new(),
-        bindings: &BTreeMap::new(),
+        source: blueprint::DefinitionSourceKey {
+            resource: blueprint::FrozenResourceRef {
+                project: owner.project,
+                resource: owner.resource,
+                kind: blueprint::ResourceKind::Blueprint,
+                version: blueprint::ResourceVersion::Author {
+                    project_revision: 1,
+                    document_revision: 1,
+                    fingerprint: [7; 32],
+                },
+            },
+            definition: owner.definition,
+        },
+        imports: &BTreeMap::new(),
+        required_bindings: &BTreeMap::new(),
         host_specs: &[],
         module: CompileModuleKind::Blueprint { main_graph: graph },
     })

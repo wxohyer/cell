@@ -99,6 +99,20 @@ impl ProjectSessionPortError {
 
 /// Read-only project session queries.
 pub trait ProjectSessionQueryPort {
+    /// Observe bounded evidence for one preparation in its original session.
+    /// Unknown is never permission to retry an unknown write.
+    fn prepared_command_outcome<'a>(
+        &'a self,
+        _ticket: &'a crate::ProjectPreparedOutcomeTicket,
+    ) -> ProjectSessionFuture<'a, crate::ProjectPreparedCommandOutcome> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "prepared command outcome",
+                "provider has no prepared outcome evidence",
+            ))
+        })
+    }
     /// Synchronous authorization against the bound Principal and current session state.
     /// No storage reads, author materialization or publication. External Head observation
     /// remains a separate provider responsibility.
@@ -118,6 +132,17 @@ pub trait ProjectSessionQueryPort {
     /// memory-first providers bind complete author reads to their session cursor.
     fn author_cursor(&self) -> Result<Option<crate::ProjectEditCursor>, ProjectSessionPortError> {
         Ok(None)
+    }
+
+    /// Query the bound session's authoritative unsaved author state without
+    /// materializing bodies. Undo availability and Explorer display state are
+    /// not dirty-state proofs. Providers without this query must fail closed.
+    fn has_unsaved_author_changes(&self) -> Result<bool, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "query unsaved author changes",
+            "provider has no authoritative unsaved author query",
+        ))
     }
 
     #[cfg(feature = "memory-first-authoring")]
@@ -667,6 +692,15 @@ pub trait ProjectSessionCommandPort {
     ) -> ProjectSessionFuture<'a, ()> {
         unsupported_import("cancel import")
     }
+    /// Original-session, full-Head and settled-intent proof; false remains unknown.
+    fn retire_import_if_not_published<'a>(
+        &'a self,
+        _run: &'a crate::ImportRun,
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'a, bool> {
+        unsupported_import("retire import if not published")
+    }
+
     fn prepare_import_graph(
         &self,
         _seal: crate::SealedImport,
@@ -692,9 +726,7 @@ pub trait ProjectSessionCommandPort {
             ))
         })
     }
-    /// Explicit format barrier with backup and history archive, separate from normal Undo.
-    /// The returned plan is bound to this provider/session and is consumed once on apply.
-
+    /// Revalidates and consumes a reviewed plan bound to this provider/session.
     fn apply_prepared(
         &self,
         _plan: crate::ProjectPreparedCommand,
@@ -788,6 +820,22 @@ pub trait ProjectSessionExternalPort {
                 ProjectSessionErrorCode::Unsupported,
                 "apply external changes",
                 "this backend does not expose external author files",
+            ))
+        })
+    }
+
+    /// Explicit original-writer publication recovery, with a frozen baseline.
+    /// Success resets saved Undo/Redo. Providers must reject dirty author data,
+    /// healthy sessions and missing writer authority; no author command is replayed.
+    fn recover_failed_publication_and_reset_history(
+        &self,
+        _expected_revision: crate::ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ()> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "recover failed publication and reset history",
+                "provider has no explicit original-writer publication recovery",
             ))
         })
     }

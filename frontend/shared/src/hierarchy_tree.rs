@@ -36,6 +36,14 @@ pub struct HierarchyContext {
     pub project_revision: ProjectRevision,
     pub document_revision: u64,
 }
+/// Disposable tree presentation and author affordances supplied by the Host.
+pub struct HierarchyFrame {
+    pub kind: HierarchyKind,
+    pub context: Option<HierarchyContext>,
+    pub roots: Vec<TreeNode>,
+    pub writable: bool,
+    pub paste_targets: BTreeSet<String>,
+}
 /// Disposable destination geometry, supplied by the composition root.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HierarchyReferenceTarget {
@@ -260,40 +268,30 @@ impl HierarchyViews {
     pub fn sync(
         &self,
         scene: &mut eui::UiScene,
-        kind: HierarchyKind,
-        context: Option<HierarchyContext>,
-        roots: Vec<TreeNode>,
+        frame: HierarchyFrame,
         selected_key: Option<&str>,
-        writable: bool,
-        paste_targets: BTreeSet<String>,
     ) {
         let keys = selected_key
             .into_iter()
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        self.sync_selection(
-            scene,
-            kind,
-            context,
-            roots,
-            &keys,
-            selected_key,
-            writable,
-            paste_targets,
-        );
+        self.sync_selection(scene, frame, &keys, selected_key);
     }
 
     pub fn sync_selection(
         &self,
         scene: &mut eui::UiScene,
-        kind: HierarchyKind,
-        context: Option<HierarchyContext>,
-        roots: Vec<TreeNode>,
+        frame: HierarchyFrame,
         selected_keys: &[String],
         primary: Option<&str>,
-        writable: bool,
-        paste_targets: BTreeSet<String>,
     ) {
+        let HierarchyFrame {
+            kind,
+            context,
+            roots,
+            writable,
+            paste_targets,
+        } = frame;
         let ids: Vec<_> = self
             .shared
             .borrow()
@@ -836,13 +834,13 @@ impl Hierarchy {
         }
         #[cfg(test)]
         {
-            return matches!(
+            matches!(
                 event.kind,
                 eui::UiEventKind::Key(eui::UiKeyEvent {
                     key: eui::UiKey::Escape,
                     ..
                 })
-            );
+            )
         }
         #[cfg(not(test))]
         {
@@ -1136,26 +1134,24 @@ impl Hierarchy {
                     ctx.stop_propagation();
                     return;
                 }
-                if self.context.is_some()
+                if let Some(context) = self.context
                     && (self.writable || self.kind == HierarchyKind::Blueprint)
                     && contains(self.scroll.viewport_rect(), point)
-                {
-                    if let Some(key) = self
+                    && let Some(key) = self
                         .tree()
                         .key_at(self.tree_point(point))
                         .map(str::to_owned)
-                    {
-                        let reference_target = self
-                            .control_reference_target
-                            .filter(|_| self.control_reference_capabilities.contains_key(&key));
-                        self.drag = Some(Drag {
-                            context: self.context.unwrap(),
-                            key,
-                            start: point,
-                            active: false,
-                            reference_target,
-                        });
-                    }
+                {
+                    let reference_target = self
+                        .control_reference_target
+                        .filter(|_| self.control_reference_capabilities.contains_key(&key));
+                    self.drag = Some(Drag {
+                        context,
+                        key,
+                        start: point,
+                        active: false,
+                        reference_target,
+                    });
                 }
             }
             editor_input::PointerPhase::Update => {
@@ -1219,20 +1215,20 @@ impl Hierarchy {
                                     operation: UiControlReferenceOperation::Reference,
                                 },
                             );
-                        } else if self.writable {
-                            if let Some(target) = self.target_at(point, &drag.key) {
-                                self.shared
-                                    .borrow_mut()
-                                    .actions
-                                    .push(HierarchyAction::TreeDrop {
-                                        kind: self.kind,
-                                        context: drag.context,
-                                        source: drag.key,
-                                        target: target.key,
-                                        placement: target.placement,
-                                        point,
-                                    });
-                            }
+                        } else if self.writable
+                            && let Some(target) = self.target_at(point, &drag.key)
+                        {
+                            self.shared
+                                .borrow_mut()
+                                .actions
+                                .push(HierarchyAction::TreeDrop {
+                                    kind: self.kind,
+                                    context: drag.context,
+                                    source: drag.key,
+                                    target: target.key,
+                                    placement: target.placement,
+                                    point,
+                                });
                         }
                     }
                     self.tree_mut().cancel_pointer_interaction();
@@ -1396,10 +1392,8 @@ impl Widget for Hierarchy {
         }
         if let Some(pointer) = editor_input::pointer(event) {
             self.pointer(ctx, pointer);
-        } else if editor_input::is_key_event(event) && self.cancel_requested(event) {
-            self.cancel();
-            ctx.release_pointer();
-        } else if editor_input::is_focus_out(event) && self.drag.as_ref().is_some_and(|d| d.active)
+        } else if (editor_input::is_key_event(event) && self.cancel_requested(event))
+            || (editor_input::is_focus_out(event) && self.drag.as_ref().is_some_and(|d| d.active))
         {
             self.cancel();
             ctx.release_pointer();
@@ -1610,15 +1604,17 @@ mod tests {
         );
         views.sync(
             &mut scene,
-            HierarchyKind::Scene,
-            Some(HierarchyContext {
-                document_revision: 2,
-                ..context
-            }),
-            roots(),
+            HierarchyFrame {
+                kind: HierarchyKind::Scene,
+                context: Some(HierarchyContext {
+                    document_revision: 2,
+                    ..context
+                }),
+                roots: roots(),
+                writable: true,
+                paste_targets: Default::default(),
+            },
             Some("a"),
-            true,
-            Default::default(),
         );
         open_menu(&views, &mut scene, "a");
         let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
@@ -1746,13 +1742,15 @@ mod tests {
         let keys = vec!["child".into(), "b".into()];
         views.sync_selection(
             &mut scene,
-            HierarchyKind::Ui,
-            Some(context),
-            roots(),
+            HierarchyFrame {
+                kind: HierarchyKind::Ui,
+                context: Some(context),
+                roots: roots(),
+                writable: true,
+                paste_targets: Default::default(),
+            },
             &keys,
             Some("b"),
-            true,
-            Default::default(),
         );
         let tree_id = views.tree_id(HierarchyKind::Ui).unwrap();
         scene.with_widget_mut_preserving_structure(tree_id, |widget| {
@@ -1763,13 +1761,15 @@ mod tests {
         scene.update(Vec2::new(240., 280.), Default::default());
         views.sync_selection(
             &mut scene,
-            HierarchyKind::Ui,
-            Some(context),
-            roots(),
+            HierarchyFrame {
+                kind: HierarchyKind::Ui,
+                context: Some(context),
+                roots: roots(),
+                writable: true,
+                paste_targets: Default::default(),
+            },
             &keys,
             Some("b"),
-            true,
-            Default::default(),
         );
         let frame = scene.update(Vec2::new(240., 280.), Default::default());
         assert_eq!(frame.timings.layout_passes, 0);
@@ -1809,12 +1809,14 @@ mod tests {
         next.document_revision += 1;
         views.sync(
             &mut scene,
-            HierarchyKind::Blueprint,
-            Some(next),
-            roots(),
+            HierarchyFrame {
+                kind: HierarchyKind::Blueprint,
+                context: Some(next),
+                roots: roots(),
+                writable: true,
+                paste_targets: Default::default(),
+            },
             Some("a"),
-            true,
-            Default::default(),
         );
         views.handle_action(&action, &scene);
         assert!(views.take_actions().is_empty());
@@ -1830,12 +1832,14 @@ mod tests {
             let (views, mut scene, context) = fixture(kind);
             views.sync(
                 &mut scene,
-                kind,
-                Some(context),
-                roots(),
+                HierarchyFrame {
+                    kind,
+                    context: Some(context),
+                    roots: roots(),
+                    writable: false,
+                    paste_targets: ["b".into()].into_iter().collect(),
+                },
                 Some("b"),
-                false,
-                ["b".into()].into_iter().collect(),
             );
             open_menu(&views, &mut scene, "b");
             let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
@@ -1987,12 +1991,14 @@ mod tests {
         let (views, mut scene, context) = fixture(HierarchyKind::Ui);
         views.sync(
             &mut scene,
-            HierarchyKind::Ui,
-            Some(context),
-            roots(),
+            HierarchyFrame {
+                kind: HierarchyKind::Ui,
+                context: Some(context),
+                roots: roots(),
+                writable: true,
+                paste_targets: ["b".to_owned()].into_iter().collect(),
+            },
             None,
-            true,
-            ["b".to_owned()].into_iter().collect(),
         );
         let open = |scene: &mut eui::UiScene, key: &str| {
             let position = point(scene, key, 0.5);
@@ -2059,12 +2065,14 @@ mod tests {
         pointer(&views, &mut scene, p, true, false);
         views.sync(
             &mut scene,
-            HierarchyKind::Ui,
-            Some(context),
-            roots(),
+            HierarchyFrame {
+                kind: HierarchyKind::Ui,
+                context: Some(context),
+                roots: roots(),
+                writable: true,
+                paste_targets: Default::default(),
+            },
             None,
-            true,
-            Default::default(),
         );
         pointer(&views, &mut scene, p, false, true);
         assert!(
@@ -2081,12 +2089,14 @@ mod tests {
         });
         views.sync(
             &mut scene,
-            HierarchyKind::Ui,
-            Some(context),
-            roots(),
+            HierarchyFrame {
+                kind: HierarchyKind::Ui,
+                context: Some(context),
+                roots: roots(),
+                writable: true,
+                paste_targets: Default::default(),
+            },
             Some("b"),
-            true,
-            Default::default(),
         );
         let w = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
         assert_eq!(w.tree().id(), tree_id);
@@ -2155,12 +2165,14 @@ mod tests {
         context.document_revision += 1;
         views.sync(
             &mut scene,
-            HierarchyKind::Ui,
-            Some(context),
-            roots(),
+            HierarchyFrame {
+                kind: HierarchyKind::Ui,
+                context: Some(context),
+                roots: roots(),
+                writable: false,
+                paste_targets: Default::default(),
+            },
             Some("b"),
-            false,
-            Default::default(),
         );
         pointer(&views, &mut scene, target, false, true);
         assert!(views.take_actions().iter().all(|a| !matches!(

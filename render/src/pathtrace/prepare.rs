@@ -4,18 +4,92 @@ use bytemuck::{Pod, Zeroable};
 use sha2::{Digest, Sha256};
 
 /// Digest domain for exact base GPU inputs, before transient material patches.
-pub const PREPARED_INPUT_PROFILE: &str =
-    "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1";
+pub const SUBSURFACE_PREPARED_INPUT_PROFILE: &str =
+    "cell-pathtrace-material32-subsurface-homogeneous-random-walk-v1";
+pub const SOLID_PREPARED_INPUT_PROFILE: &str =
+    "cell-pathtrace-material32-solid-closed-ggx-radiance-absorption-v1";
+pub const SHEEN_PREPARED_INPUT_PROFILE: &str =
+    "cell-pathtrace-material32-microfiber-ltc-volume32-directional-layer-v1";
+pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3";
+pub const THIN_PREPARED_INPUT_PROFILE: &str =
+    "cell-pathtrace-material32-smooth-thin-flat-axis-finite-depth-u24-input-v1";
+pub const ANISOTROPY_PREPARED_INPUT_PROFILE: &str = "cell-anisotropic-metal-directional-energy-v1";
+/// Multiple independent surface closure families in one immutable scene.
+pub const COMPOSITE_SURFACE_PREPARED_INPUT_PROFILE: &str =
+    "cell-pathtrace-material32-composite-surface-anisotropy-sheen-v1";
+/// Multiple closure families sharing the checked closed-medium transport.
+pub const COMPOSITE_CLOSED_PREPARED_INPUT_PROFILE: &str =
+    "cell-pathtrace-material32-composite-closed-anisotropy-sheen-subsurface-v1";
+const MODEL_ANISOTROPY: u8 = 1;
+const MODEL_SHEEN: u8 = 2;
+const MODEL_SUBSURFACE: u8 = 4;
+const MODEL_GLASS: u8 = 8;
+const MODEL_COAT: u8 = 16;
 /// Fixed rendering coefficients included in the texel binding and its budget.
+pub const COAT_PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-smooth-coat-same-point-reciprocal-u24-ms-horizon95-source-alpha-sah16-input-v4";
+pub const ROUGH_LAMBERT_PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-normalized-lambert-node-loss-eb-bounded-normal-r1-u24-input-v2";
+pub const ROUGH_PBR_PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-reciprocal-joint-diffuse-correlated-base-exact-coat-pbr-u24-input-v5";
+pub const LAYER_DIFFUSE_ENERGY_TEXELS: usize =
+    super::bsdf_layer_diffuse_energy_data::ENERGY_TABLE.len();
 pub const BSDF_ENERGY_TEXELS: usize = super::bsdf_energy_data::ENERGY_TABLE.len();
+pub const COAT_FRESNEL_ENERGY_TEXELS: usize =
+    super::bsdf_coat_fresnel_energy_data::ENERGY_TABLE.len();
+pub const CORRELATED_BSDF_ENERGY_TEXELS: usize =
+    super::bsdf_correlated_energy_data::ENERGY_TABLE.len();
+#[cfg(test)]
+mod abi_bytes_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod abi_gpu_tests;
+#[cfg(test)]
+mod anisotropy_tests;
+mod bvh;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod bvh_gpu_tests;
 mod lights;
+pub use bvh::BvhBuildStatistics;
+use bvh::build_bvh_with_stats;
+mod input_digest;
 mod memory;
+mod observation;
+use observation::emit;
+pub use observation::{PreparationEvent, PreparationPhase};
+mod refit;
+pub use refit::{
+    InstanceRefitCandidate, InstanceRefitCandidateEstimate, InstanceRefitEstimate,
+    InstanceRefitStatistics,
+};
+#[cfg(test)]
+mod material_layers_tests;
+mod solid_planes;
+mod solid_state;
 #[cfg(test)]
 mod source_identity_tests;
 mod textures;
-pub use memory::{PreparationEstimate, estimate_preparation, estimate_preparation_with_cancel};
+mod thin_capability;
+#[cfg(test)]
+mod thin_flat_geometry_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod thin_flat_surface_gpu_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod thin_optical_gpu_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod thin_ray_interval_tests;
+mod thin_state;
+#[cfg(test)]
+mod work_item_tests;
+pub use memory::{
+    PreparationEstimate, estimate_preparation, estimate_preparation_preflight_bytes,
+    estimate_preparation_with_cancel,
+};
+
+/// Shared borrowed static material check. No Source authority or resource reads.
+pub(super) fn controlled_thin_material_inputs(
+    material: &TraceMaterial,
+) -> TraceResult<Option<(f32, f32)>> {
+    thin_capability::ThinMaterialInputs::from_trace_material(material)
+        .map(|v| v.map(|v| (v.factor(), v.eta())))
+        .map_err(|e| format!("Unsupported pathtrace thin transmission: {e}; author value retained"))
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -66,10 +140,30 @@ pub(super) struct GpuMaterial {
     pub emission: [f32; 4],
     /// metallic, perceptual roughness, normal scale, cutoff (-1 opaque, -2 stochastic Blend)
     pub factors: [f32; 4],
-    /// double sided, unused,unused,unused
+    /// double sided, thin profile, closed tag (0 surface/1 glass/2 SSS), anisotropy rotation f32 bits
     pub flags: [u32; 4],
     pub maps: [GpuTextureBinding; 4],
+    /// Reserved zero, derived IOR F0, specular weight, IOR-zero mode (0/1).
+    pub extension_factors: [f32; 4],
+    /// Linear specular RGB; w is active transmission IOR, or -1 for microfiber sheen.
+    pub specular_color: [f32; 4],
+    pub specular_maps: [GpuTextureBinding; 2],
+    /// Coating weight, roughness, raw IOR; w is anisotropy table offset only when emission.w>0.
+    pub coat_factors: [f32; 4],
+    /// Coat tint, solid sigma_a, tagged SSS sigma_t, or sheen weighted RGB + roughness.
+    pub coat_tint: [f32; 4],
 }
+pub const MATERIAL_RECORDS: usize = 32;
+pub const MATERIAL_BYTES: usize = 512;
+const _: () = {
+    assert!(std::mem::size_of::<GpuMaterial>() == MATERIAL_BYTES);
+    assert!(std::mem::offset_of!(GpuMaterial, maps) == 64);
+    assert!(std::mem::offset_of!(GpuMaterial, extension_factors) == 320);
+    assert!(std::mem::offset_of!(GpuMaterial, specular_color) == 336);
+    assert!(std::mem::offset_of!(GpuMaterial, specular_maps) == 352);
+    assert!(std::mem::offset_of!(GpuMaterial, coat_factors) == 480);
+    assert!(std::mem::offset_of!(GpuMaterial, coat_tint) == 496);
+};
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(super) struct GpuLight {
@@ -87,9 +181,12 @@ pub(super) struct GpuLight {
 #[derive(Clone, Debug)]
 pub struct PreparedScene {
     pub(super) name: String,
+    pub(super) bvh_statistics: BvhBuildStatistics,
     pub(super) triangles: Vec<GpuTriangle>,
     pub(super) nodes: Vec<GpuBvhNode>,
     pub(super) instances: Vec<GpuInstance>,
+    /// Unexpanded local geometry bounds, in prepared instance order; CPU refit only.
+    instance_local_bounds: Vec<Bounds>,
     pub(super) materials: Vec<GpuMaterial>,
     pub(super) lights: Vec<GpuLight>,
     /// Packed nodes, instances, materials and lights: one read-only storage binding.
@@ -110,65 +207,179 @@ pub struct PreparedScene {
     pub(super) env_radiance_max: f32,
     /// Jointly normalized environment and light proposal power, not absolute f32 power.
     pub(super) light_power: [f32; 2],
+    /// Unnormalized HDR solid-angle integral; CPU proposal recomputation only.
+    environment_integral: f64,
     pub(super) origin: [f64; 3],
     pub(super) default_camera: TraceCamera,
     pub(super) bounds_min: [f32; 3],
     pub(super) bounds_max: [f32; 3],
     pub(super) diagnostics: Vec<String>,
+    /// Private derived qualification; never author data or Source permission.
+    thin_state: thin_state::PreparedThinState,
+    /// Immutable derived transport fact; never supplied by a Host or author.
+    has_coat: bool,
+    /// Immutable checked closure presence; getters do not rescan author or GPU records.
+    material_model_mask: u8,
+    solid_state: solid_state::PreparedSolidState,
+    pub(in crate::pathtrace) controlled_r1: Option<super::controlled_rough::PreparedR1State>,
+}
+
+fn packed_has_coat(m: &GpuMaterial) -> bool {
+    m.flags[2] == 0 && m.specular_color[3] != -1. && m.coat_factors[0] > 0.
+}
+
+fn subsurface_material_cap(m: &TraceMaterial) -> TraceResult<()> {
+    if !crate::subsurface::active(&m.extensions) {
+        return Ok(());
+    }
+    crate::subsurface::extension_cap(&m.extensions)?;
+    if m.metallic != 0.
+        || m.emissive != [0.; 3]
+        || m.normal_scale != 1.
+        || m.base_color[3] != 1.
+        || m.base_color[..3]
+            .iter()
+            .any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
+        || !m.double_sided
+        || m.alpha_blend
+        || m.alpha_cutoff.is_some()
+        || m.texture_bindings().next().is_some()
+    {
+        return Err("Unsupported subsurface requires scalar opaque double-sided nonmetal, unit alpha/normal scale, no maps or emission".into());
+    }
+    Ok(())
 }
 
 impl PreparedScene {
+    /// Internal fact only. Positive material remains Unsupported until full T2b.
+    pub(in crate::pathtrace) fn has_solid(&self) -> bool {
+        self.solid_state.has_solid()
+    }
+    pub(in crate::pathtrace) fn validate_solid_camera(
+        &self,
+        camera: TraceCamera,
+    ) -> TraceResult<()> {
+        self.solid_state.validate_camera(camera, self.origin)
+    }
+    pub(in crate::pathtrace) fn has_thin_transmission(&self) -> bool {
+        self.thin_state.has_thin()
+    }
+    /// Derived from this prepared owner's checked packed material values.
+    pub(in crate::pathtrace) fn has_clearcoat(&self) -> bool {
+        self.has_coat
+    }
+    /// Cached checked presence of Anisotropy or Sheen; no Host-supplied switch.
+    /// Pure subsurface uses the closed-medium path and does not enable surface lobes.
+    pub(in crate::pathtrace) fn has_advanced_surface(&self) -> bool {
+        self.material_model_mask & (MODEL_ANISOTROPY | MODEL_SHEEN) != 0
+    }
+    pub(in crate::pathtrace) fn has_rough_lambert(&self) -> bool {
+        self.controlled_r1.is_none()
+            && self.materials.iter().any(|m| {
+                packed_has_coat(m)
+                    && m.coat_factors[1] != 0.
+                    && m.coat_factors[2] == 1.5
+                    && m.factors[0] == 0.
+                    && m.extension_factors[2] == 0.
+            })
+    }
+    pub(in crate::pathtrace) fn has_rough_pbr(&self) -> bool {
+        self.controlled_r1.is_none()
+            && self.materials.iter().any(|m| {
+                packed_has_coat(m)
+                    && m.coat_factors[1] != 0.
+                    && m.coat_factors[2] == 1.5
+                    && (m.factors[0] != 0. || m.extension_factors[2] != 0.)
+            })
+    }
+    fn bsdf_table_texels(&self) -> usize {
+        BSDF_ENERGY_TEXELS
+            + if self.has_rough_pbr() {
+                CORRELATED_BSDF_ENERGY_TEXELS
+                    + COAT_FRESNEL_ENERGY_TEXELS
+                    + LAYER_DIFFUSE_ENERGY_TEXELS
+            } else {
+                0
+            }
+    }
+    pub(super) fn bsdf_table_offset(&self, abi: super::TraceAbi) -> u32 {
+        match abi {
+            super::TraceAbi::Compact4 => (self.texels.len() - self.bsdf_table_texels()) as u32,
+            super::TraceAbi::Extended8 => 0,
+        }
+    }
+    /// Borrow existing canonical owners; ABI grouping introduces no CPU payload copy.
+    pub(super) fn gpu_scene_bytes(&self, abi: super::TraceAbi, index: usize) -> &[u8] {
+        let energy_start = self.texels.len() - self.bsdf_table_texels();
+        match abi {
+            super::TraceAbi::Compact4 => match index {
+                0 => bytemuck::cast_slice(&self.triangles),
+                1 => bytemuck::cast_slice(&self.records),
+                2 => bytemuck::cast_slice(&self.texels),
+                _ => panic!("invalid Compact4 scene buffer"),
+            },
+            super::TraceAbi::Extended8 => match index {
+                0 => bytemuck::cast_slice(&self.triangles),
+                1 => bytemuck::cast_slice(&self.nodes),
+                2 => bytemuck::cast_slice(&self.instances),
+                3 => bytemuck::cast_slice(&self.materials),
+                4 => bytemuck::cast_slice(&self.lights),
+                5 => bytemuck::cast_slice(&self.texels[..energy_start]),
+                6 => bytemuck::cast_slice(&self.texels[energy_start..]),
+                _ => panic!("invalid Extended8 scene buffer"),
+            },
+        }
+    }
+
     /// Managed CPU layout bytes, including spare Vec/String capacity and both GPU record copies.
     /// Excludes allocator bookkeeping, stacks, source data and GPU residency.
     pub fn retained_cpu_bytes(&self) -> TraceResult<usize> {
         memory::retained_bytes(self)
     }
+    /// Exact digest domain for this owner; neutral inputs retain their existing domain.
+    pub fn input_profile(&self) -> &'static str {
+        let new_models =
+            self.material_model_mask & (MODEL_ANISOTROPY | MODEL_SHEEN | MODEL_SUBSURFACE);
+        let composite = new_models.count_ones() > 1
+            || (new_models != 0 && self.material_model_mask & (MODEL_GLASS | MODEL_COAT) != 0);
+        if composite {
+            if self.has_solid() {
+                COMPOSITE_CLOSED_PREPARED_INPUT_PROFILE
+            } else {
+                COMPOSITE_SURFACE_PREPARED_INPUT_PROFILE
+            }
+        } else if new_models & MODEL_ANISOTROPY != 0 {
+            ANISOTROPY_PREPARED_INPUT_PROFILE
+        } else if new_models & MODEL_SHEEN != 0 {
+            SHEEN_PREPARED_INPUT_PROFILE
+        } else if new_models & MODEL_SUBSURFACE != 0 {
+            SUBSURFACE_PREPARED_INPUT_PROFILE
+        } else if self.has_solid() {
+            SOLID_PREPARED_INPUT_PROFILE
+        } else if self.controlled_r1.is_some() {
+            "cell-controlled-normalview-r1-author-owner-v1"
+        } else if self.has_rough_pbr() {
+            ROUGH_PBR_PREPARED_INPUT_PROFILE
+        } else if self.has_rough_lambert() {
+            ROUGH_LAMBERT_PREPARED_INPUT_PROFILE
+        } else if self.has_clearcoat() {
+            COAT_PREPARED_INPUT_PROFILE
+        } else if self.has_thin_transmission() {
+            THIN_PREPARED_INPUT_PROFILE
+        } else {
+            PREPARED_INPUT_PROFILE
+        }
+    }
     /// Stream the exact uploaded base buffers and uniforms with stable little-endian
     /// encoding. No heap allocation, names, capacity, pointer identity or diagnostics.
     /// Camera/settings/SPP and later material patches are qualified separately by Host.
     pub fn render_input_digest(&self) -> [u8; 32] {
-        fn words(hash: &mut Sha256, bytes: &[u8]) {
-            hash.update((bytes.len() as u64).to_le_bytes());
-            #[cfg(target_endian = "little")]
-            hash.update(bytes);
-            #[cfg(target_endian = "big")]
-            {
-                let mut scratch = [0u8; 4096];
-                for chunk in bytes.chunks(4096) {
-                    for (from, into) in chunk.chunks_exact(4).zip(scratch.chunks_exact_mut(4)) {
-                        into.copy_from_slice(
-                            &u32::from_ne_bytes(from.try_into().unwrap()).to_le_bytes(),
-                        );
-                    }
-                    hash.update(&scratch[..chunk.len()]);
-                }
-            }
-        }
-        let mut hash = Sha256::new();
-        hash.update(PREPARED_INPUT_PROFILE.as_bytes());
-        words(&mut hash, bytemuck::cast_slice(&self.triangles));
-        words(&mut hash, bytemuck::cast_slice(&self.records));
-        words(&mut hash, bytemuck::cast_slice(&self.texels));
-        for value in self.record_offsets.into_iter().chain([
-            self.tlas_root,
-            self.env_offset,
-            self.env_width,
-            self.env_height,
-        ]) {
-            hash.update(value.to_le_bytes());
-        }
-        for value in [self.env_intensity, self.env_rotation, self.env_radiance_max]
-            .into_iter()
-            .chain(self.light_power)
-            .chain(self.bounds_min)
-            .chain(self.bounds_max)
-        {
-            hash.update(value.to_bits().to_le_bytes());
-        }
-        for value in self.origin {
-            hash.update(value.to_bits().to_le_bytes());
-        }
-        hash.finalize().into()
+        input_digest::digest(self, None)
+    }
+    /// Derived owner fact only. A true result requires the opaque Recipe plan;
+    /// it is not a Host supplied renderer qualification or resource permission.
+    pub fn requires_controlled_recipe_plan(&self) -> bool {
+        self.controlled_r1.is_some()
     }
     pub fn name(&self) -> &str {
         &self.name
@@ -201,6 +412,9 @@ impl PreparedScene {
     pub fn bounds(&self) -> [[f32; 3]; 2] {
         [self.bounds_min, self.bounds_max]
     }
+    pub fn bvh_statistics(&self) -> BvhBuildStatistics {
+        self.bvh_statistics
+    }
     pub fn triangle_count(&self) -> usize {
         self.triangles.len()
     }
@@ -223,11 +437,28 @@ impl PreparedScene {
 
 const MAX_TRIANGLES: usize = 200_000;
 const MAX_INSTANCES: usize = 65_536;
-const MAX_TEXELS: usize = 8_388_608;
+pub(super) const MAX_TEXELS: usize = 8_388_608;
 const MAX_LIGHTS: usize = 200_000;
 const MAX_ANALYTIC_LIGHTS: usize = 256;
 const MAX_STORAGE_BYTES: usize = 128 * 1024 * 1024;
-const MAX_CPU_BYTES: usize = 512 * 1024 * 1024;
+pub(super) const MAX_CPU_BYTES: usize = 512 * 1024 * 1024;
+
+#[cfg(test)]
+pub(in crate::pathtrace) fn estimate_controlled(
+    qualification: &super::controlled_rough::R1SourceQualification<'_>,
+) -> TraceResult<PreparationEstimate> {
+    estimate_controlled_with_cancel(qualification, &|| false)
+}
+pub(in crate::pathtrace) fn estimate_controlled_with_cancel(
+    qualification: &super::controlled_rough::R1SourceQualification<'_>,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<PreparationEstimate> {
+    memory::estimate_preparation_with_qualification(
+        qualification.scene(),
+        cancelled,
+        Some(qualification),
+    )
+}
 
 pub fn prepare(scene: &TraceScene) -> TraceResult<PreparedScene> {
     prepare_with_cancel(scene, &|| false)
@@ -237,6 +468,42 @@ pub fn prepare_with_cancel(
     scene: &TraceScene,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<PreparedScene> {
+    prepare_with_cancel_and_observer(scene, cancelled, None)
+}
+
+/// Observe synchronous CPU preparation without retaining the observer or changing
+/// the prepared payload. Events contain no clocks; the Host owns their timing.
+/// The observer must not panic or mutate preparation inputs or cancellation.
+/// An error or cancellation leaves begun phases without a matching `End`.
+pub fn prepare_with_cancel_and_observer(
+    scene: &TraceScene,
+    cancelled: &dyn Fn() -> bool,
+    observer: Option<&dyn Fn(PreparationEvent)>,
+) -> TraceResult<PreparedScene> {
+    prepare_inner(scene, cancelled, None, observer)
+}
+
+pub(in crate::pathtrace) fn prepare_with_qualification(
+    scene: &TraceScene,
+    cancelled: &dyn Fn() -> bool,
+    qualification: Option<&super::controlled_rough::R1SourceQualification<'_>>,
+) -> TraceResult<PreparedScene> {
+    prepare_inner(scene, cancelled, qualification, None)
+}
+
+fn prepare_inner(
+    scene: &TraceScene,
+    cancelled: &dyn Fn() -> bool,
+    qualification: Option<&super::controlled_rough::R1SourceQualification<'_>>,
+    observer: Option<&dyn Fn(PreparationEvent)>,
+) -> TraceResult<PreparedScene> {
+    emit(
+        observer,
+        PreparationEvent::Begin(PreparationPhase::Preparation),
+    );
+    if qualification.is_some_and(|owner| !owner.matches_scene(scene)) {
+        return Err("Controlled rough preparation belongs to another source".into());
+    }
     use cell_3d::asset::{FilterMode, WrapMode};
     use std::collections::BTreeMap;
     let check = || {
@@ -247,7 +514,8 @@ pub fn prepare_with_cancel(
         }
     };
     check()?;
-    let estimate = estimate_preparation_with_cancel(scene, cancelled)?;
+    let estimate =
+        memory::estimate_preparation_with_qualification(scene, cancelled, qualification)?;
     check()?;
     if scene.meshes.is_empty() || scene.instances.is_empty() || scene.materials.is_empty() {
         return Err("scene requires geometry, instances and materials".into());
@@ -276,12 +544,21 @@ pub fn prepare_with_cancel(
     }
     let mut out = PreparedScene {
         name: scene.name.clone(),
+        bvh_statistics: BvhBuildStatistics::default(),
+        thin_state: thin_state::PreparedThinState::empty(),
+        has_coat: false,
+        material_model_mask: 0,
+        solid_state: solid_state::PreparedSolidState::empty(),
+        controlled_r1: qualification.map(|owner| owner.prepared_state()),
         triangles: memory::reserved(estimate.triangles)?,
         nodes: memory::reserved(estimate.bvh_nodes)?,
         instances: memory::reserved(estimate.instances)?,
+        instance_local_bounds: memory::reserved(estimate.instances)?,
         materials: memory::reserved(estimate.materials)?,
         lights: memory::reserved(estimate.lights)?,
-        records: memory::reserved(estimate.record_bytes / 16)?,
+        // Defer the packed copy until the forest's actual node count is known.
+        // Its forecast space also covers old+compact typed nodes during copying.
+        records: Vec::new(),
         record_offsets: [0; 4],
         texels: memory::reserved(estimate.texels)?,
         tlas_root: 0,
@@ -292,6 +569,7 @@ pub fn prepare_with_cancel(
         env_rotation: scene.environment.rotation,
         env_radiance_max: 0.,
         light_power: [0.; 2],
+        environment_integral: 0.,
         origin: [0.; 3],
         default_camera: camera,
         bounds_min: [0.; 3],
@@ -305,6 +583,10 @@ pub fn prepare_with_cancel(
             values
         },
     };
+    emit(
+        observer,
+        PreparationEvent::Begin(PreparationPhase::MaterialsTextures),
+    );
     let mut texture_offsets = BTreeMap::<textures::TextureKey, textures::TextureLayout>::new();
     let wrap = |w| match w {
         WrapMode::Repeat => 0,
@@ -333,9 +615,33 @@ pub fn prepare_with_cancel(
         {
             return Err(format!("invalid PBR factors in {}", material.name));
         }
+        super::material_input::anisotropy_material_cap(material)?;
+        let (extension_factors, specular_color) = if qualification.is_some() {
+            super::material_input::extension_records_with_qualification(
+                &material.extensions,
+                qualification,
+            )?
+        } else {
+            super::material_input::extension_records(&material.extensions)?
+        };
+        let (coat_factors, coat_tint) = if qualification.is_some() {
+            super::material_input::coat_records_with_qualification(
+                &material.extensions,
+                qualification,
+            )?
+        } else {
+            super::material_input::coat_records(&material.extensions)?
+        };
         let mut gpu = GpuMaterial {
             base_color: material.base_color,
-            emission: v4(material.emissive, 0.),
+            emission: v4(
+                material.emissive,
+                if material.extensions.anisotropy.strength == 0. {
+                    0.
+                } else {
+                    material.extensions.anisotropy.strength as f32
+                },
+            ),
             factors: [
                 material.metallic,
                 material.roughness,
@@ -346,11 +652,48 @@ pub fn prepare_with_cancel(
                     material.alpha_cutoff.unwrap_or(-1.)
                 },
             ],
-            flags: [material.double_sided as u32, 0, 0, 0],
+            flags: [
+                material.double_sided as u32,
+                u32::from(controlled_thin_material_inputs(material)?.is_some()),
+                0,
+                if material.extensions.anisotropy.strength > 0. {
+                    (material.extensions.anisotropy.rotation as f32).to_bits()
+                } else {
+                    0
+                },
+            ],
             maps: [GpuTextureBinding::zeroed(); 4],
+            extension_factors,
+            specular_color,
+            specular_maps: [GpuTextureBinding::zeroed(); 2],
+            coat_factors,
+            coat_tint,
         };
-        for (usage, binding) in material.maps.iter().enumerate() {
-            let Some(binding) = binding else { continue };
+        if let Some(sheen) = crate::sheen::record(&material.extensions).map_err(str::to_string)? {
+            // Negative sentinel cannot alias any accepted transmission IOR.
+            gpu.specular_color[3] = -1.;
+            gpu.coat_tint = sheen;
+        }
+        if super::solid::active(&material.extensions) {
+            super::solid::material_cap(material)?;
+            gpu.flags[2] = 1;
+            // Solid profile requires exact neutral coat author state. Its tagged
+            // derived tail carries world-unit sigma_a, never another author record.
+            gpu.coat_tint = v4(super::solid::absorption(&material.extensions)?, 0.);
+        }
+        if crate::subsurface::active(&material.extensions) {
+            subsurface_material_cap(material)?;
+            gpu.flags[2] = 2;
+            gpu.coat_tint = v4(crate::subsurface::coefficients(&material.extensions)?, 0.);
+            gpu.coat_factors = [
+                material.extensions.subsurface.anisotropy as f32,
+                material.extensions.subsurface.weight as f32,
+                0.,
+                0.,
+            ];
+            gpu.specular_color[3] = material.extensions.ior as f32;
+        }
+        for (usage, binding) in material.texture_bindings() {
             if binding.uv_set >= 4
                 || !binding
                     .transform
@@ -370,12 +713,13 @@ pub fn prepare_with_cancel(
             let layout = if let Some(value) = texture_offsets.get(&key) {
                 *value
             } else {
-                let value = textures::append(t, key.1, key.2, &mut out.texels, &check)?;
+                let value = textures::append(t, key.1, key.2, &mut out.texels, &check)
+                    .map_err(|error| format!("texture {}: {error}", binding.texture))?;
                 texture_offsets.insert(key, value);
                 value
             };
             let tr = binding.transform;
-            gpu.maps[usage] = GpuTextureBinding {
+            let packed_binding = GpuTextureBinding {
                 image: [
                     layout.offset,
                     layout.width,
@@ -410,12 +754,25 @@ pub fn prepare_with_cancel(
                         },
                 ],
             };
+            if usage < 4 {
+                gpu.maps[usage] = packed_binding;
+            } else {
+                gpu.specular_maps[usage - 4] = packed_binding;
+            }
         }
         out.materials.push(gpu);
     }
+    emit(
+        observer,
+        PreparationEvent::End(PreparationPhase::MaterialsTextures),
+    );
+    emit(
+        observer,
+        PreparationEvent::Begin(PreparationPhase::GeometryPacking),
+    );
     let mut mesh_ranges = memory::reserved(scene.meshes.len())?;
     let mut degenerate_triangles = 0usize;
-    for mesh in &scene.meshes {
+    for (mesh_ordinal, mesh) in scene.meshes.iter().enumerate() {
         check()?;
         let g = &mesh.geometry;
         let n = g.positions.len();
@@ -473,7 +830,7 @@ pub fn prepare_with_cancel(
         let start = out.triangles.len();
         let mut items = memory::reserved(g.indices.len() / 3)?;
         let mut skipped_degenerate = 0usize;
-        for (i, ix) in g.indices.chunks_exact(3).enumerate() {
+        for (i, ix) in g.indices.as_chunks::<3>().0.iter().enumerate() {
             if i % 1024 == 0 {
                 check()?;
             }
@@ -490,15 +847,58 @@ pub fn prepare_with_cancel(
             // Compute differences and cross product in f64, then normalize after scaling:
             // an arbitrary absolute area threshold would erase valid small geometry that an
             // instance transform can subsequently magnify.
-            let Some(face) = geometric_normal(p) else {
+            let Some(_) = geometric_normal(p) else {
                 skipped_degenerate += 1;
                 continue;
             };
-            let mut tri = GpuTriangle::zeroed();
             let mut bounds = Bounds::empty();
+            for position in p {
+                bounds.add(position);
+            }
+            // The builder only needs bounds and an immutable source address.
+            // Keep full attributes in the borrowed geometry until final ordering.
+            items.push((bounds, i as u32));
+        }
+        if items.is_empty() {
+            return Err(format!(
+                "mesh {} contains no traceable triangles after filtering {} zero-area triangles",
+                mesh.name, skipped_degenerate
+            ));
+        }
+        degenerate_triangles += skipped_degenerate;
+        emit(
+            observer,
+            PreparationEvent::Begin(PreparationPhase::Blas { mesh_ordinal }),
+        );
+        let root = build_bvh_with_stats(
+            &mut out.nodes,
+            &mut items,
+            start as u32,
+            0,
+            &check,
+            &mut out.bvh_statistics,
+        )?;
+        emit(
+            observer,
+            PreparationEvent::End(PreparationPhase::Blas { mesh_ordinal }),
+        );
+        let bounds = items.iter().fold(Bounds::empty(), |b, (v, _)| b.union(*v));
+        for (ordered, (_, raw_ordinal)) in items.into_iter().enumerate() {
+            if ordered % 1024 == 0 {
+                check()?;
+            }
+            let ix = g.indices.as_chunks::<3>().0[raw_ordinal as usize];
+            let p = ix.map(|index| g.positions[index as usize]);
+            // Authored normals need no second face calculation. Missing normals
+            // retain the exact original f64 face then f32 unit() path.
+            let face = if g.normals.is_none() {
+                geometric_normal(p).ok_or("traceable source triangle changed during preparation")?
+            } else {
+                [0.; 3]
+            };
+            let mut tri = GpuTriangle::zeroed();
             for j in 0..3 {
                 let k = ix[j] as usize;
-                bounds.add(p[j]);
                 tri.positions[j] = v4(p[j], 1.);
                 let normal = g.normals.as_ref().map(|v| v[k]).unwrap_or(face);
                 if len(normal) < 1e-8 {
@@ -520,19 +920,9 @@ pub fn prepare_with_cancel(
             }
             // Keep the source address before filtering/reordering. Gaps from
             // zero-area source primitives must not renumber Alpha random keys.
-            tri.normals[0][3] = i as f32;
-            items.push((bounds, tri));
+            tri.normals[0][3] = raw_ordinal as f32;
+            out.triangles.push(tri);
         }
-        if items.is_empty() {
-            return Err(format!(
-                "mesh {} contains no traceable triangles after filtering {} zero-area triangles",
-                mesh.name, skipped_degenerate
-            ));
-        }
-        degenerate_triangles += skipped_degenerate;
-        let root = build_bvh(&mut out.nodes, &mut items, start as u32, 0, &check)?;
-        let bounds = items.iter().fold(Bounds::empty(), |b, (v, _)| b.union(*v));
-        out.triangles.extend(items.into_iter().map(|(_, t)| t));
         mesh_ranges.push((root, start, out.triangles.len(), bounds));
     }
     if degenerate_triangles != 0 {
@@ -577,58 +967,99 @@ pub fn prepare_with_cancel(
             .get(instance.material)
             .ok_or("instance references missing material")?;
         let g = &scene.meshes[instance.mesh].geometry;
-        for (role, binding) in material.maps.iter().enumerate() {
-            if let Some(binding) = binding {
-                if binding.uv_set as usize >= g.texcoords.len() {
-                    return Err(format!(
-                        "missing UV{} for {}",
-                        binding.uv_set, material.name
-                    ));
-                }
-                if role == 2 && (g.tangents.is_none() || g.normals.is_none()) {
-                    return Err("normal mapping requires authored tangents and normals in this first version".into());
-                }
+        for (role, binding) in material.texture_bindings() {
+            if binding.uv_set as usize >= g.texcoords.len() {
+                return Err(format!(
+                    "missing UV{} for {}",
+                    binding.uv_set, material.name
+                ));
+            }
+            if role == 2 && (g.tangents.is_none() || g.normals.is_none()) {
+                return Err(
+                    "normal mapping requires authored tangents and normals in this first version"
+                        .into(),
+                );
             }
         }
-        let mut world = instance.world;
-        for i in 0..3 {
-            world[3][i] -= out.origin[i];
-        }
-        let (inverse, det) = inverse_affine(world)?;
-        let normal = std::array::from_fn(|r| {
-            [
-                inverse[r][0] as f32,
-                inverse[r][1] as f32,
-                inverse[r][2] as f32,
-                0.,
-            ]
-        });
-        let gpu = GpuInstance {
-            world: rows(world),
-            inverse: rows(inverse),
-            normal,
-            meta: [root, instance.material as u32, (det < 0.) as u32, id as u32],
-        };
-        if gpu
-            .world
-            .iter()
-            .chain(gpu.inverse.iter())
-            .chain(gpu.normal.iter())
-            .flatten()
-            .any(|v| !v.is_finite())
-        {
-            return Err("instance f32 transform overflow".into());
-        }
+        let (world, gpu) = pack_instance_transform(
+            instance.world,
+            out.origin,
+            [root, instance.material as u32, 0, id as u32],
+        )?;
         let mut bounds = Bounds::empty();
         for p in b.corners() {
             bounds.add(point(world, p));
         }
         instances.push((bounds, gpu));
     }
-    out.tlas_root = build_bvh(&mut out.nodes, &mut instances, 0, 0, &check)?;
+    emit(observer, PreparationEvent::Begin(PreparationPhase::Tlas));
+    out.tlas_root = build_bvh_with_stats(
+        &mut out.nodes,
+        &mut instances,
+        0,
+        0,
+        &check,
+        &mut out.bvh_statistics,
+    )?;
+    emit(observer, PreparationEvent::End(PreparationPhase::Tlas));
     // Keep the declared 160-byte element allocation, rather than collect reusing
     // the 184-byte TLAS scratch allocation and hiding its original layout.
     out.instances.extend(instances.into_iter().map(|(_, v)| v));
+    for instance in &out.instances {
+        check()?;
+        out.instance_local_bounds
+            .push(mesh_ranges[scene.instances[instance.meta[3] as usize].mesh].3);
+    }
+    // Sorted instances preserve original membership in meta[3]. Qualify the same
+    // packed geometry and effective transforms before publishing this owner.
+    out.has_coat = out.materials.iter().any(packed_has_coat);
+    out.material_model_mask = out.materials.iter().fold(0, |mask, m| {
+        mask | if m.emission[3] > 0. {
+            MODEL_ANISOTROPY
+        } else {
+            0
+        } | if m.specular_color[3] == -1. {
+            MODEL_SHEEN
+        } else {
+            0
+        } | if m.flags[2] == 2 { MODEL_SUBSURFACE } else { 0 }
+            | if m.flags[1] != 0 || m.flags[2] == 1 {
+                MODEL_GLASS
+            } else {
+                0
+            }
+            | if packed_has_coat(m) { MODEL_COAT } else { 0 }
+    });
+    out.thin_state = thin_state::PreparedThinState::build_checked(
+        scene,
+        &out.triangles,
+        &out.instances,
+        &mesh_ranges,
+        estimate.thin_state,
+        &check,
+    )?;
+    out.solid_state = solid_state::PreparedSolidState::build(
+        scene,
+        &mesh_ranges,
+        &out.triangles,
+        &out.instances,
+        &out.materials,
+        &check,
+    )?;
+    if out.has_solid() && (out.has_thin_transmission() || out.has_clearcoat()) {
+        return Err(
+            "Unsupported closed medium cannot share the first-profile scene with Thin or Coat; author values retained".into(),
+        );
+    }
+    solid_planes::tag_solid_coplanar_planes(scene, &mesh_ranges, &mut out.triangles, &check)?;
+    emit(
+        observer,
+        PreparationEvent::End(PreparationPhase::GeometryPacking),
+    );
+    emit(
+        observer,
+        PreparationEvent::Begin(PreparationPhase::LightProposal),
+    );
     for light in &scene.lights {
         check()?;
         out.lights.push(pack_light(light, out.origin)?);
@@ -675,10 +1106,79 @@ pub fn prepare_with_cancel(
         return Err("light budget exceeded".into());
     }
     let env_power = pack_environment(&scene.environment, &mut out, &check)?;
+    out.environment_integral = env_power;
     lights::assign(&mut out, env_power, &check)?;
     check()?;
+    emit(
+        observer,
+        PreparationEvent::End(PreparationPhase::LightProposal),
+    );
+    emit(
+        observer,
+        PreparationEvent::Begin(PreparationPhase::EnergyTables),
+    );
+    // Dynamic anisotropic moments belong to the existing texel owner in both
+    // ABIs. Keep the historical fixed tables last so their old offset contract
+    // and neutral bytes remain unchanged. Identical axes share one local table.
+    let mut anisotropy_tables = BTreeMap::<(u32, u32), u32>::new();
+    for (source, material) in scene.materials.iter().zip(&mut out.materials) {
+        if source.extensions.anisotropy.strength == 0. {
+            continue;
+        }
+        let key = (
+            source.roughness.to_bits(),
+            (source.extensions.anisotropy.strength as f32).to_bits(),
+        );
+        let offset = if let Some(offset) = anisotropy_tables.get(&key) {
+            *offset
+        } else {
+            check()?;
+            let values = super::anisotropy_energy::build(
+                source.roughness,
+                source.extensions.anisotropy.strength as f32,
+                cancelled,
+            )?;
+            let offset = out.texels.len() as u32;
+            out.texels.extend_from_slice(&values);
+            anisotropy_tables.insert(key, offset);
+            offset
+        };
+        material.coat_factors[3] = offset as f32;
+    }
     out.texels
         .extend_from_slice(&super::bsdf_energy_data::ENERGY_TABLE);
+    // Both ABIs borrow this canonical contiguous owner: historical table first,
+    // correlated PBR-base table second, exact-Fresnel PBR-coat table third, joint diffuse integral fourth.
+    // Non-PBR owners keep only the historical table.
+    if out.has_rough_pbr() {
+        out.texels
+            .extend_from_slice(&super::bsdf_correlated_energy_data::ENERGY_TABLE);
+        out.texels
+            .extend_from_slice(&super::bsdf_coat_fresnel_energy_data::ENERGY_TABLE);
+        out.texels
+            .extend_from_slice(&super::bsdf_layer_diffuse_energy_data::ENERGY_TABLE);
+    }
+    emit(
+        observer,
+        PreparationEvent::End(PreparationPhase::EnergyTables),
+    );
+    emit(
+        observer,
+        PreparationEvent::Begin(PreparationPhase::WirePacking),
+    );
+    // The SAH forecast reserves a worst-case forest. Do not retain that spare
+    // capacity in both wire copies. Packed records are still unallocated here:
+    // old typed capacity + compact typed length <= two forecast node copies.
+    // No caller observes this unpublished output, and cancellation drops both.
+    debug_assert_eq!(out.records.capacity(), 0);
+    if out.nodes.capacity() != out.nodes.len() {
+        let mut compact = memory::reserved(out.nodes.len())?;
+        for block in out.nodes.chunks(16_384) {
+            check()?;
+            compact.extend_from_slice(block);
+        }
+        out.nodes = compact;
+    }
     let records_bytes = out.nodes.len() * std::mem::size_of::<GpuBvhNode>()
         + out.instances.len() * std::mem::size_of::<GpuInstance>()
         + out.materials.len() * std::mem::size_of::<GpuMaterial>()
@@ -692,9 +1192,7 @@ pub fn prepare_with_cancel(
     {
         return Err("prepared scene exceeds CPU or 128 MiB storage binding budget".into());
     }
-    out.records
-        .try_reserve_exact(records_bytes / 16)
-        .map_err(|_| "cannot allocate packed GPU scene records")?;
+    out.records = memory::reserved(records_bytes / 16)?;
     for (kind, source) in [
         bytemuck::cast_slice::<GpuBvhNode, [u32; 4]>(&out.nodes),
         bytemuck::cast_slice::<GpuInstance, [u32; 4]>(&out.instances),
@@ -717,10 +1215,50 @@ pub fn prepare_with_cancel(
     if out.retained_cpu_bytes()? > estimate.retained_bytes {
         return Err("prepared allocation exceeded its declared layout budget".into());
     }
+    if qualification.is_some() {
+        let expected_positions = [
+            [[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.]],
+            [[-1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]],
+        ];
+        let packed_ok = out
+            .triangles
+            .iter()
+            .zip(expected_positions)
+            .all(|(triangle, expected)| {
+                triangle
+                    .positions
+                    .iter()
+                    .zip(expected)
+                    .all(|(actual, wanted)| actual[..3] == wanted)
+                    && triangle
+                        .normals
+                        .iter()
+                        .all(|normal| normal[..3] == [0., 0., 1.])
+            });
+        let controlled_index = scene.instances[0].material;
+        if out.origin != [0.; 3]
+            || out.materials.len() != scene.materials.len()
+            || out.triangles.len() != 2
+            || out.instances.len() != 1
+            || !packed_ok
+            || out.materials[controlled_index].coat_factors != [1., 1., 1.5, 0.]
+            || out.materials[controlled_index].coat_tint != [0.; 4]
+        {
+            return Err("Controlled rough prepared payload mismatches source qualification".into());
+        }
+    }
+    emit(
+        observer,
+        PreparationEvent::End(PreparationPhase::WirePacking),
+    );
+    emit(
+        observer,
+        PreparationEvent::End(PreparationPhase::Preparation),
+    );
     Ok(out)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Bounds {
     min: [f32; 3],
     max: [f32; 3],
@@ -733,18 +1271,16 @@ impl Bounds {
         }
     }
     fn add(&mut self, p: [f32; 3]) {
-        for i in 0..3 {
-            self.min[i] = self.min[i].min(p[i]);
-            self.max[i] = self.max[i].max(p[i]);
+        for (i, value) in p.into_iter().enumerate() {
+            self.min[i] = self.min[i].min(value);
+            self.max[i] = self.max[i].max(value);
         }
     }
-    fn union(mut self, other: Self) -> Self {
-        self.add(other.min);
-        self.add(other.max);
-        self
-    }
-    fn center(&self, axis: usize) -> f32 {
-        (self.min[axis] + self.max[axis]) * 0.5
+    fn union(self, other: Self) -> Self {
+        Self {
+            min: std::array::from_fn(|axis| self.min[axis].min(other.min[axis])),
+            max: std::array::from_fn(|axis| self.max[axis].max(other.max[axis])),
+        }
     }
     fn corners(self) -> impl Iterator<Item = [f32; 3]> {
         (0..8).map(move |i| {
@@ -757,53 +1293,6 @@ impl Bounds {
             })
         })
     }
-}
-fn build_bvh<T>(
-    nodes: &mut Vec<GpuBvhNode>,
-    items: &mut [(Bounds, T)],
-    base: u32,
-    depth: u32,
-    check: &dyn Fn() -> TraceResult<()>,
-) -> TraceResult<u32> {
-    check()?;
-    if items.is_empty() || depth >= 48 {
-        return Err("empty or over-depth BVH".into());
-    }
-    let bounds = items.iter().fold(Bounds::empty(), |a, (b, _)| a.union(*b));
-    let index = nodes.len() as u32;
-    let epsilon = (0..3)
-        .map(|i| bounds.min[i].abs().max(bounds.max[i].abs()))
-        .fold(1.0f32, f32::max)
-        * 2e-6;
-    nodes.push(GpuBvhNode {
-        min: [
-            bounds.min[0] - epsilon,
-            bounds.min[1] - epsilon,
-            bounds.min[2] - epsilon,
-            0.,
-        ],
-        max: [
-            bounds.max[0] + epsilon,
-            bounds.max[1] + epsilon,
-            bounds.max[2] + epsilon,
-            0.,
-        ],
-        links: [0, 0, base, items.len() as u32],
-    });
-    if items.len() > 4 {
-        let axis = (0..3)
-            .max_by(|a, b| {
-                (bounds.max[*a] - bounds.min[*a]).total_cmp(&(bounds.max[*b] - bounds.min[*b]))
-            })
-            .unwrap();
-        let mid = items.len() / 2;
-        items.select_nth_unstable_by(mid, |a, b| a.0.center(axis).total_cmp(&b.0.center(axis)));
-        let (left, right) = items.split_at_mut(mid);
-        let a = build_bvh(nodes, left, base, depth + 1, check)?;
-        let b = build_bvh(nodes, right, base + mid as u32, depth + 1, check)?;
-        nodes[index as usize].links = [a, b, 0, 0];
-    }
-    Ok(index)
 }
 fn pack_environment(
     env: &TraceEnvironment,
@@ -998,6 +1487,43 @@ pub(crate) fn point(m: Matrix4, p: [f32; 3]) -> [f32; 3] {
 }
 fn point_rows(m: [[f32; 4]; 3], p: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|r| m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3])
+}
+fn pack_instance_transform(
+    absolute: Matrix4,
+    origin: [f64; 3],
+    meta: [u32; 4],
+) -> TraceResult<(Matrix4, GpuInstance)> {
+    validate_matrix(absolute)?;
+    let mut world = absolute;
+    for (coordinate, origin) in world[3][..3].iter_mut().zip(origin) {
+        *coordinate -= origin;
+    }
+    let (inverse, det) = inverse_affine(world)?;
+    let normal = std::array::from_fn(|r| {
+        [
+            inverse[r][0] as f32,
+            inverse[r][1] as f32,
+            inverse[r][2] as f32,
+            0.,
+        ]
+    });
+    let gpu = GpuInstance {
+        world: rows(world),
+        inverse: rows(inverse),
+        normal,
+        meta: [meta[0], meta[1], (det < 0.) as u32, meta[3]],
+    };
+    if gpu
+        .world
+        .iter()
+        .chain(gpu.inverse.iter())
+        .chain(gpu.normal.iter())
+        .flatten()
+        .any(|v| !v.is_finite())
+    {
+        return Err("instance f32 transform overflow".into());
+    }
+    Ok((world, gpu))
 }
 fn rows(m: Matrix4) -> [[f32; 4]; 3] {
     std::array::from_fn(|r| std::array::from_fn(|c| m[c][r] as f32))

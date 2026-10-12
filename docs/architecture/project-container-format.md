@@ -72,7 +72,6 @@ Content 组织和受管资源元数据，保持 `AssetId` 不变。详细提案�
 
 ```json
 {
-  "format_generation": "cell-baseline-1",
   "format": "cell-project",
   "format_version": 1,
   "project_id": "project:00000000-0000-7000-8000-000000000001",

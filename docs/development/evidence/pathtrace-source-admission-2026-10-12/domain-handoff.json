@@ -1,0 +1,55 @@
+{
+  "schema": "cell.managed-source-admission-foundation-handoff.v1",
+  "baseline": "2c6190e3c7806b96f46492c52590a21d9c4ea5ae",
+  "source": [
+    {
+      "path": "editor/resources/src/managed_source_admission.rs",
+      "sha256": "bd17f06a62ce40b8087abc9fb926dee8d0d893871970988d972b3591bd8a1b00",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/domain-source/managed_source_admission.rs"
+    },
+    {
+      "path": "editor/resources/src/lib.rs",
+      "sha256": "6c25b68e028193d2f58e978b80d5d7c6077f6c628970fee7eaf3e331f8bd2d3b",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/domain-source/lib.rs"
+    },
+    {
+      "path": "editor/resources/README.md",
+      "sha256": "6e4afb58f8e5c67c0e8eabe7b95564dd52cb6c9ffa46775b2796fec840a010e8",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/domain-source/README.md"
+    }
+  ],
+  "cpu_tests": {
+    "exit_code": 0,
+    "passed": 10,
+    "failed": 0,
+    "ignored": 0,
+    "filtered": 27,
+    "compile_seconds": 24.24,
+    "execution_seconds": 0.0,
+    "command": "CARGO_TARGET_DIR=/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/target cargo test --locked --offline -p editor_resources managed_source_admission::tests -- --nocapture",
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/domain-tests-01.log",
+    "log_sha256": "60099f66afe146a06b2ba33d3482480b0fc8f795cc772a371e6c72b771bad43b"
+  },
+  "wasm_lib_check": {
+    "exit_code": 0,
+    "target": "wasm32-unknown-unknown",
+    "seconds": 3.89,
+    "command": "CARGO_TARGET_DIR=/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target cargo check --locked --offline -p editor_resources --target wasm32-unknown-unknown --lib",
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/domain-wasm-01.log",
+    "log_sha256": "4f8845e0cf1ccfe8e276ea7d5bb7a16d33e4d6c25b4975f532444e00c59726ca"
+  },
+  "rustfmt_exit_code": 0,
+  "diff_check_exit_code": 0,
+  "docs_exit_code": 0,
+  "gpu_executed": false,
+  "committed": false,
+  "source_loader_missing_closed": false,
+  "rt0_complete": false,
+  "remaining": [
+    "Actual ResourceCache/App/factory/failure keeper integration belongs to other agents/Root",
+    "Receipt amount does not identify payload or certify completion",
+    "Receipt/caller containers/opaque keeper heap requires separate typed admission",
+    "Allocator/platform/native/backend storage is not full process RSS coverage",
+    "Provider/catalog/public escaped Arc or callback lifetime Missing remain"
+  ]
+}

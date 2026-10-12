@@ -49,7 +49,7 @@ fn external_node_command(app: &CellEditor) -> (ProjectCommand, cell_project::Pro
 enum ExternalPrepared {
     Durable(cell_project::ProjectPreparedCommand),
     #[cfg(feature = "memory-authoring-test")]
-    Author(cell_project::ProjectPreparedSessionEdit),
+    Author(Box<cell_project::ProjectPreparedSessionEdit>),
 }
 
 fn prepare_external_command(
@@ -67,6 +67,7 @@ fn prepare_external_command(
             published,
             cursor,
         ))
+        .map(Box::new)
         .map(ExternalPrepared::Author);
     }
     pollster::block_on(session.prepare_command(command, label, published))
@@ -91,7 +92,7 @@ fn apply_external_node(app: &CellEditor) -> CompletedProjectOutcome {
         }
         #[cfg(feature = "memory-authoring-test")]
         ExternalPrepared::Author(plan) => {
-            let result = pollster::block_on(session.apply_prepared_session_edit(plan)).unwrap();
+            let result = pollster::block_on(session.apply_prepared_session_edit(*plan)).unwrap();
             assert_eq!(
                 result.status,
                 cell_project::ProjectSessionEditStatus::AcceptedInSession

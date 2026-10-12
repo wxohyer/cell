@@ -501,14 +501,13 @@ impl Widget for PaletteRow {
                     ctx.request_focus();
                 }
                 PointerPhase::End => {
-                    if let Some(lease) = self.press.take() {
-                        if pointer.position.x >= self.bounds.min.x
-                            && pointer.position.x <= self.bounds.max.x
-                            && pointer.position.y >= self.bounds.min.y
-                            && pointer.position.y <= self.bounds.max.y
-                        {
-                            self.activate(lease);
-                        }
+                    if let Some(lease) = self.press.take()
+                        && pointer.position.x >= self.bounds.min.x
+                        && pointer.position.x <= self.bounds.max.x
+                        && pointer.position.y >= self.bounds.min.y
+                        && pointer.position.y <= self.bounds.max.y
+                    {
+                        self.activate(lease);
                     }
                     ctx.release_pointer();
                 }

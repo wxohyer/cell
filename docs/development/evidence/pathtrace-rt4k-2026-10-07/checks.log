@@ -1,0 +1,11 @@
+check_environment.py: PASS, fonts/LFS/toolchain/locks
+Arena CPU final: 133 passed / 10 ignored
+Native navigation actual GPU final: 3 passed
+Native binaries: PASS
+Arena wasm: PASS (no browser GPU run)
+cargo fmt workspace and Arena: PASS
+check_docs.py: PASS
+Documentation checks passed (481 Markdown files).
+git diff --check: PASS
+Native on report: closed/complete/valid/clock_qualified; 5 retained, 4 completed, 1 superseded, no truncation
+Native final PNG/recipe strict replay: exact bytes

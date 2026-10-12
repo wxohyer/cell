@@ -73,14 +73,11 @@ where
             Ok(head_bytes) => {
                 #[derive(serde::Deserialize)]
                 struct Head {
-                    format_generation: String,
                     schema_version: u32,
                     catalog_hash: BlobId,
                 }
                 let head: Head = serde_json::from_slice(&head_bytes)?;
-                if head.schema_version != 1
-                    || head.format_generation != crate::CELL_FORMAT_GENERATION
-                {
+                if head.schema_version != 1 {
                     return Err(ResourceError::InconsistentCatalog(
                         "unsupported managed project Head".into(),
                     ));
@@ -526,15 +523,9 @@ async fn ensure_unmanaged<S: AsyncStorage>(storage: &S) -> Result<(), ResourceEr
         Ok(bytes) => {
             #[derive(serde::Deserialize)]
             struct Version {
-                format_generation: String,
                 schema_version: u32,
             }
             let version: Version = serde_json::from_slice(&bytes)?;
-            if version.format_generation != crate::CELL_FORMAT_GENERATION {
-                return Err(ResourceError::InconsistentCatalog(
-                    "unsupported Cell format generation".into(),
-                ));
-            }
             if version.schema_version != CATALOG_SCHEMA_VERSION {
                 return Err(ResourceError::UnsupportedSchema {
                     expected: CATALOG_SCHEMA_VERSION,
@@ -577,11 +568,6 @@ pub fn validate_catalog(catalog: &ResourceCatalog) -> Result<(), ResourceError> 
         }
         .validate()
         .map_err(ResourceError::InconsistentCatalog)?;
-    }
-    if catalog.format_generation != crate::CELL_FORMAT_GENERATION {
-        return Err(ResourceError::InconsistentCatalog(
-            "unsupported Cell format generation".into(),
-        ));
     }
     if catalog.schema_version != CATALOG_SCHEMA_VERSION {
         return Err(ResourceError::UnsupportedSchema {
@@ -918,7 +904,7 @@ mod tests {
                 .unwrap();
             let bytes = serde_json::to_vec(repository.catalog()).unwrap();
             let hash = BlobId::for_bytes(&bytes);
-            let head = serde_json::json!({"format_generation":crate::CELL_FORMAT_GENERATION,"schema_version":1,"catalog_hash":hash});
+            let head = serde_json::json!({"schema_version":1,"catalog_hash":hash});
             repository
                 .storage()
                 .write_atomic(

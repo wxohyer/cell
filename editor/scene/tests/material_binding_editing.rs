@@ -156,6 +156,7 @@ impl Fixture {
                 emissive: [0.; 3],
                 normal_scale: 1.,
                 occlusion_strength: 1.,
+                extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
             },
             alpha: AlphaMode::Opaque,
             double_sided: false,
@@ -387,11 +388,13 @@ impl Fixture {
     async fn snapshot(&self, previous: Option<&SceneResourceSnapshot>) -> SceneResourceSnapshot {
         SceneResourceSnapshot::load(
             &self.session,
-            self.session.manifest().project_id,
             self.scene,
-            self.session.revision(),
-            SceneSnapshotLimits::default(),
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project: self.session.manifest().project_id,
+                revision: self.session.revision(),
+                limits: SceneSnapshotLimits::default(),
+                context: OperationContext::default(),
+            },
             previous,
         )
         .await

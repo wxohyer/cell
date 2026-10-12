@@ -97,13 +97,13 @@ fn lines_pick_in_screen_pixels_and_circle_closure_is_visible_and_not_synthetic_m
     let mut ids = SequenceIdGenerator::new(99102);
     let mut scene = SceneDocument::new("Line");
     let mut curve = CurvePreset::BezierCurve.default_curve(&mut ids);
-    if let ParametricCurve::Bezier(value) = &mut curve {
-        if let BezierShape::Free { points, .. } = &mut value.shape {
-            points[0].position = [-0.8, 0., 0.5];
-            points[0].handle_right = [0.4, 0., 0.];
-            points[1].position = [0.8, 0., 0.5];
-            points[1].handle_left = [-0.4, 0., 0.];
-        }
+    if let ParametricCurve::Bezier(value) = &mut curve
+        && let BezierShape::Free { points, .. } = &mut value.shape
+    {
+        points[0].position = [-0.8, 0., 0.5];
+        points[0].handle_right = [0.4, 0., 0.];
+        points[1].position = [0.8, 0., 0.5];
+        points[1].handle_left = [-0.4, 0., 0.];
     }
     let (entity, _) = attach(&mut scene, &mut ids, curve.into_component());
     let projection =

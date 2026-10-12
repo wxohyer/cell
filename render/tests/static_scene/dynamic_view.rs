@@ -163,9 +163,11 @@ async fn oversized_dynamic_buffers_preserve_old_view_then_recover() {
         renderer.encode_with_editor_overlay(
             &mut view,
             &mut commands,
-            &output,
-            camera(),
-            [0.; 4],
+            render::three_d::StaticSceneFrame {
+                target: &output,
+                camera: camera(),
+                clear: [0.; 4]
+            },
             &environment,
             &overlay
         ),

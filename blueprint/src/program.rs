@@ -280,10 +280,10 @@ impl CompiledProgram {
                     _ => continue,
                 };
                 let entry = self.entries.get(&key).ok_or("called entry is undeclared")?;
-                if let (EntryKey::Function(id), Some(purity)) = (key, declared) {
-                    if purity != self.function_purity(id) {
-                        return Err("call purity differs from the declared function".into());
-                    }
+                if let (EntryKey::Function(id), Some(purity)) = (key, declared)
+                    && purity != self.function_purity(id)
+                {
+                    return Err("call purity differs from the declared function".into());
                 }
                 for (actual, ports) in [
                     (&node.input_types, &entry.inputs),
@@ -405,10 +405,10 @@ impl CompiledProgram {
             if compiled.ty != expected {
                 return Err("resolved public port type differs from declaration".into());
             }
-            if let ValueType::Typed(key) = expected {
-                if !self.types.contains_key(&key) {
-                    return Err("public type table closure missing".into());
-                }
+            if let ValueType::Typed(key) = expected
+                && !self.types.contains_key(&key)
+            {
+                return Err("public type table closure missing".into());
             }
             Ok(expected)
         } else {
@@ -446,11 +446,10 @@ impl CompiledProgram {
             {
                 return Err("declared public code source differs from resolved code".into());
             }
-            if let Some(pin) = source.pinned_revision {
-                if !matches!(resolved.definition_source.resource.version,ResourceVersion::Published {revision} if revision==pin)
-                {
-                    return Err("public source pin differs from frozen code".into());
-                }
+            if let Some(pin) = source.pinned_revision
+                && !matches!(resolved.definition_source.resource.version,ResourceVersion::Published {revision} if revision==pin)
+            {
+                return Err("public source pin differs from frozen code".into());
             }
         }
         if raw != &resolved.declaration
@@ -496,7 +495,7 @@ impl CompiledProgram {
         if !self.required_bindings.is_empty() && self.definition_source.is_none() {
             return Err("static binding code requires exact definition source".into());
         }
-        for ((graph, node), _) in &self.sources.debug_sources {
+        for (graph, node) in self.sources.debug_sources.keys() {
             if !self
                 .graphs
                 .get(graph)
@@ -505,13 +504,12 @@ impl CompiledProgram {
                 return Err("debug boundary has foreign graph/node identity".into());
             }
         }
-        if let Some(source) = self.definition_source {
-            if source.resource.project != self.owner.project
+        if let Some(source) = self.definition_source
+            && (source.resource.project != self.owner.project
                 || source.resource.resource != self.owner.resource
-                || source.definition != self.owner.definition
-            {
-                return Err("definition source differs from code owner".into());
-            }
+                || source.definition != self.owner.definition)
+        {
+            return Err("definition source differs from code owner".into());
         }
         if !self.types.is_empty() && self.definition_source.is_none() {
             return Err("typed program requires exact definition source".into());
@@ -562,21 +560,21 @@ impl CompiledProgram {
             for node in graph.nodes.values() {
                 crate::validate_collection_node(&self.types, &self.entries, node)?;
                 for ty in node.input_types.values().chain(node.output_types.values()) {
-                    if let ValueType::Typed(key) = ty {
-                        if !self.types.contains_key(key) {
-                            return Err("graph references unknown named type".into());
-                        }
+                    if let ValueType::Typed(key) = ty
+                        && !self.types.contains_key(key)
+                    {
+                        return Err("graph references unknown named type".into());
                     }
                 }
-                if let crate::NodeKind::Const { value } = &node.kind {
-                    if matches!(value.value_type(), ValueType::Typed(_)) {
-                        crate::validate_typed_value(
-                            &self.types,
-                            value.value_type(),
-                            value,
-                            Default::default(),
-                        )?;
-                    }
+                if let crate::NodeKind::Const { value } = &node.kind
+                    && matches!(value.value_type(), ValueType::Typed(_))
+                {
+                    crate::validate_typed_value(
+                        &self.types,
+                        value.value_type(),
+                        value,
+                        Default::default(),
+                    )?;
                 }
                 pins = pins
                     .saturating_add(node.input_types.len())
@@ -638,15 +636,14 @@ impl CompiledProgram {
             for node in nodes.nodes.values() {
                 match &node.kind {
                     crate::NodeKind::GetLocal { variable, ty }
-                    | crate::NodeKind::SetLocal { variable, ty } => {
+                    | crate::NodeKind::SetLocal { variable, ty }
                         if self
                             .locals
                             .get(graph)
                             .and_then(|locals| locals.get(variable))
-                            .is_none_or(|local| local.data_type != *ty)
-                        {
-                            return Err("node references undeclared/current-graph local".into());
-                        }
+                            .is_none_or(|local| local.data_type != *ty) =>
+                    {
+                        return Err("node references undeclared/current-graph local".into());
                     }
                     _ => {}
                 }
@@ -687,7 +684,7 @@ impl CompiledProgram {
                 return Err("compiled variable default has invalid type or size".into());
             }
         }
-        for (_key, entry) in &self.entries {
+        for entry in self.entries.values() {
             let graph = self
                 .graphs
                 .get(&entry.graph)
@@ -1087,7 +1084,7 @@ pub enum Suspension {
 pub enum InvocationState {
     Ready,
     Yielded,
-    DebugPaused(crate::DebugPause),
+    DebugPaused(Box<crate::DebugPause>),
     Suspended(Suspension),
     Completed(NamedValues),
     Cancelled,

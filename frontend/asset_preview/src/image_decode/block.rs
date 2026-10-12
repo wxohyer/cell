@@ -93,7 +93,7 @@ pub(super) fn decode_blocks(
             BlockFormat::Bc4 { signed } => {
                 let mut r = [0.0; 16];
                 bcdec_rs::bc4_float(input, &mut r, 4, signed);
-                for (dest, value) in rgba[..64].chunks_exact_mut(4).zip(r) {
+                for (dest, value) in rgba[..64].as_chunks_mut::<4>().0.iter_mut().zip(r) {
                     let value = normalized_channel(value, signed);
                     dest.copy_from_slice(&[value, value, value, 255]);
                 }
@@ -101,7 +101,12 @@ pub(super) fn decode_blocks(
             BlockFormat::Bc5 { signed } => {
                 let mut rg = [0.0; 32];
                 bcdec_rs::bc5_float(input, &mut rg, 8, signed);
-                for (dest, value) in rgba[..64].chunks_exact_mut(4).zip(rg.chunks_exact(2)) {
+                for (dest, value) in rgba[..64]
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(rg.as_chunks::<2>().0)
+                {
                     // Show stored channels, not an invented normal Z component.
                     dest.copy_from_slice(&[
                         normalized_channel(value[0], signed),
@@ -114,7 +119,12 @@ pub(super) fn decode_blocks(
             BlockFormat::Bc6 { signed } => {
                 let mut rgb = [0.0; 48];
                 bcdec_rs::bc6h_float(input, &mut rgb, 12, signed);
-                for (dest, value) in rgba[..64].chunks_exact_mut(4).zip(rgb.chunks_exact(3)) {
+                for (dest, value) in rgba[..64]
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(rgb.as_chunks::<3>().0)
+                {
                     dest.copy_from_slice(&[
                         display_hdr_channel(value[0]),
                         display_hdr_channel(value[1]),
@@ -153,7 +163,12 @@ pub(super) fn decode_blocks(
                     BlockFormat::Astc { .. } => decode_astc(input, bw, bh, &mut bgra)?,
                     _ => unreachable!("BC formats handled above"),
                 }
-                for (dest, pixel) in rgba[..bw * bh * 4].chunks_exact_mut(4).zip(bgra) {
+                for (dest, pixel) in rgba[..bw * bh * 4]
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(bgra)
+                {
                     let [b, g, r, a] = pixel.to_le_bytes();
                     dest.copy_from_slice(&[r, g, b, a]);
                 }
@@ -279,7 +294,13 @@ mod tests {
         put_bits(&mut input, &mut bit, 1, 1);
         put_bits(&mut input, &mut bit, 1, 1);
         let pixels = decode_blocks(&input, 4, 4, BlockFormat::Bc7).unwrap();
-        assert!(pixels.chunks_exact(4).all(|p| p == [253, 1, 1, 129]));
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [253, 1, 1, 129])
+        );
     }
     #[test]
     fn bc6h_values_above_one_reach_hdr_display_mapping() {
@@ -329,7 +350,13 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(pixels.chunks_exact(4).all(|p| p == [255, 0, 0, 255]));
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [255, 0, 0, 255])
+        );
         assert!(
             decode_blocks(
                 &[0; 16],

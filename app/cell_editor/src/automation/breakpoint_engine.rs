@@ -121,7 +121,6 @@ mod tests {
 
     fn envelope(app: &Automation, request: Request, id: &str) -> Envelope {
         Envelope {
-            format_generation: db::CELL_FORMAT_GENERATION.into(),
             schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: id.into(),

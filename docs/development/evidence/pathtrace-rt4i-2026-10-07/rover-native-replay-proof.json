@@ -1,0 +1,24 @@
+{
+  "baseline_commit": "b74271cb",
+  "comparisons": [
+    {
+      "gui_file": "rover-cache-extended8.png",
+      "cli_file": "rover-cache-cli-extended8.png",
+      "bytes_equal": true,
+      "sha256": "da89a1382e61d34856f3c458219f76cbcb5036190bef255b5a8261fcc5241af2"
+    },
+    {
+      "gui_file": "rover-cache-extended8-recipe.json",
+      "cli_file": "rover-cache-cli-extended8-recipe.json",
+      "bytes_equal": true,
+      "sha256": "9ab2521aed41c98bf399e7d6f1adc62202461cd63b2d758feea0fd26c484441c"
+    }
+  ],
+  "output": [
+    768,
+    768
+  ],
+  "spp": 64,
+  "abi": "extended8",
+  "denoise": "off"
+}

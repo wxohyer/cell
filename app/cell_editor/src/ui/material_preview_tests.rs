@@ -8,19 +8,18 @@ fn controls(app: &CellEditor) -> (eui::WidgetId, eui::WidgetId) {
         select: &mut Option<eui::WidgetId>,
         ground: &mut Option<eui::WidgetId>,
     ) {
-        if let Some(control) = widget.as_any().downcast_ref::<eui::Select>() {
-            if control
+        if let Some(control) = widget.as_any().downcast_ref::<eui::Select>()
+            && control
                 .options()
                 .iter()
                 .any(|option| option.value() == "sphere")
-            {
-                *select = Some(control.id());
-            }
+        {
+            *select = Some(control.id());
         }
-        if let Some(control) = widget.as_any().downcast_ref::<eui::Checkbox>() {
-            if control.label() == "地面" {
-                *ground = Some(control.id());
-            }
+        if let Some(control) = widget.as_any().downcast_ref::<eui::Checkbox>()
+            && control.label() == "地面"
+        {
+            *ground = Some(control.id());
         }
         widget.visit_all_children(&mut |child| visit(child, select, ground));
     }
@@ -49,14 +48,14 @@ fn wait_preview(app: &mut CellEditor, asset: db::AssetId) {
         image_present(app, &eui::UiInputFrame::default());
         assert!(
             app.project_controller
-                .material_preview_error(asset)
+                .author_material_preview_error(asset)
                 .is_none(),
             "material preview read failed; the fixture must not swallow Busy: {:?}",
-            app.project_controller.material_preview_error(asset)
+            app.project_controller.author_material_preview_error(asset)
         );
         if app
             .project_controller
-            .material_preview_data(asset)
+            .author_material_preview_input(asset)
             .is_some()
             && app.editor_documents.material_preview_ready(asset)
             && !app.project_controller.has_pending_author_operation()
@@ -118,8 +117,11 @@ fn material_preview_central_tab_shape_and_custom_model_are_view_only() {
         Some((asset, EditorKind::Material))
     );
     wait_preview(app, asset);
-    let initial_preview = app.project_controller.material_preview_data(asset).unwrap();
-    assert_eq!(initial_preview.material.root.asset, asset);
+    let initial_preview = app
+        .project_controller
+        .author_material_preview_input(asset)
+        .unwrap();
+    assert_eq!(initial_preview.source.material_asset(), asset);
     assert!(initial_preview.model.is_none());
     assert_eq!(app.project_controller.image_authority_for_test(), before);
     assert!(
@@ -207,7 +209,7 @@ fn material_preview_central_tab_shape_and_custom_model_are_view_only() {
     wait_preview(app, asset);
     assert_eq!(
         app.project_controller
-            .material_preview_data(asset)
+            .author_material_preview_input(asset)
             .unwrap()
             .model
             .as_ref()
@@ -243,7 +245,7 @@ fn material_preview_central_tab_shape_and_custom_model_are_view_only() {
     tab_action(app, key, UiActionKind::CloseRequested);
     assert!(
         app.project_controller
-            .material_preview_data(asset)
+            .author_material_preview_input(asset)
             .is_none()
     );
     assert_eq!(app.project_controller.image_authority_for_test(), before);

@@ -154,13 +154,13 @@ impl RunSession {
                             };
                             vm.cancel(&mut bridge);
                             let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
-                            error.source = source;
+                            error.source = source.map(Box::new);
                             return Err(error);
                         }
                         Ok(())
                     })();
                     if let Err(mut error) = result {
-                        error.scope = Some(scope);
+                        error.scope = Some(Box::new(scope));
                         self.diagnose(error);
                         report.faults += 1;
                     }

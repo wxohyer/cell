@@ -169,11 +169,9 @@ impl PackJob {
                 match self.stage {
                     0 => {
                         let position = self.decoded.positions[i];
-                        for axis in 0..3 {
-                            self.bounds.min[axis] =
-                                self.bounds.min[axis].min(position[axis] as f64);
-                            self.bounds.max[axis] =
-                                self.bounds.max[axis].max(position[axis] as f64);
+                        for (axis, value) in position.into_iter().enumerate() {
+                            self.bounds.min[axis] = self.bounds.min[axis].min(value as f64);
+                            self.bounds.max[axis] = self.bounds.max[axis].max(value as f64);
                         }
                         let vertex = Vertex {
                             position,
@@ -430,7 +428,7 @@ impl StaticSceneRenderer {
         let prepared = self.prepare_update(draws.into_iter(), &[], source, true)?;
         self.begin_streamed_prepared(prepared)
     }
-    fn begin_streamed_prepared(
+    pub(super) fn begin_streamed_prepared(
         &mut self,
         prepared: PreparedUpdate,
     ) -> Result<StreamedResourceStatus, StreamedResourceError> {
@@ -461,7 +459,7 @@ impl StaticSceneRenderer {
                 || {
                     prepared.new_textures[key]
                         .iter()
-                        .map(|m| m.rgba8.len() as u64)
+                        .map(|m| m.bytes().len() as u64)
                         .sum()
                 },
                 |v| v.bytes,
@@ -726,6 +724,9 @@ impl StaticSceneRenderer {
             })
             .count() as u64
             * std::mem::size_of::<MaterialUniform>() as u64;
+        if matches!(prepared.mode, PreparedUpdateMode::Materials(_)) {
+            return bytes;
+        }
         let mut seen: BTreeMap<PaletteKey, Vec<PaletteValues>> = BTreeMap::new();
         for (draw, _) in &prepared.draws {
             if let Some(values) = &draw.skin_palette {
@@ -778,8 +779,7 @@ impl StaticSceneRenderer {
                         pack.as_ref()
                             .ok_or(StaticRenderError::Missing("packed geometry metadata"))?,
                     )
-                    .bounds
-                    .clone();
+                    .bounds;
                     let center = pending
                         .prepared
                         .as_ref()
@@ -1026,13 +1026,13 @@ mod tests {
             self.demand
         }
         fn resolve(&self, r: &AssetRef) -> Option<ResourceVersion> {
-            if !self.ignore_pin {
-                if let Some(revision) = r.revision {
-                    return Some(ResourceVersion {
-                        asset: r.asset,
-                        revision,
-                    });
-                }
+            if !self.ignore_pin
+                && let Some(revision) = r.revision
+            {
+                return Some(ResourceVersion {
+                    asset: r.asset,
+                    revision,
+                });
             }
             self.heads.get(&r.asset).copied()
         }

@@ -155,10 +155,10 @@ impl CellEditor {
         Ok(json!({"project_pending":true,"sequence":sequence}))
     }
     fn retain_lifecycle_terminal(&mut self, sequence: u64, result: Result<Value, BridgeError>) {
-        if self.automation_lifecycle.completed.len() >= 64 {
-            if let Some(old) = self.automation_lifecycle.completed.keys().next().copied() {
-                self.automation_lifecycle.completed.remove(&old);
-            }
+        if self.automation_lifecycle.completed.len() >= 64
+            && let Some(old) = self.automation_lifecycle.completed.keys().next().copied()
+        {
+            self.automation_lifecycle.completed.remove(&old);
         }
         self.automation_lifecycle.completed.insert(sequence, result);
     }

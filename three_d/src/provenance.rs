@@ -59,7 +59,6 @@ pub struct SourceMapping {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceMap {
-    pub format_generation: String,
     pub schema_id: String,
     pub schema_version: u32,
     pub mappings: Vec<SourceMapping>,
@@ -74,7 +73,6 @@ impl Default for SourceMap {
 impl SourceMap {
     pub fn new() -> Self {
         Self {
-            format_generation: crate::FORMAT_GENERATION.into(),
             schema_id: SOURCE_MAP_SCHEMA_ID.into(),
             schema_version: PROVENANCE_SCHEMA_VERSION,
             mappings: Vec::new(),
@@ -112,9 +110,6 @@ impl SourceMap {
 
     pub fn validate_with_limits(&self, limits: &ProvenanceLimits) -> Result<(), ProvenanceError> {
         let mut meter = Meter::new(limits);
-        if self.format_generation != crate::FORMAT_GENERATION {
-            return Err(ProvenanceError::UnsupportedGeneration);
-        }
         meter.schema(&self.schema_id, self.schema_version, SOURCE_MAP_SCHEMA_ID)?;
         count("mappings", self.mappings.len(), limits.max_mappings)?;
         let mut sources = BTreeSet::new();
@@ -229,7 +224,6 @@ impl Default for ImportBudget {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImportReport {
-    pub format_generation: String,
     pub schema_id: String,
     pub schema_version: u32,
     pub importer: ImporterIdentity,
@@ -243,7 +237,6 @@ pub struct ImportReport {
 impl ImportReport {
     pub fn new(importer: ImporterIdentity) -> Self {
         Self {
-            format_generation: crate::FORMAT_GENERATION.into(),
             schema_id: IMPORT_REPORT_SCHEMA_ID.into(),
             schema_version: PROVENANCE_SCHEMA_VERSION,
             importer,
@@ -286,9 +279,6 @@ impl ImportReport {
 
     pub fn validate_with_limits(&self, limits: &ProvenanceLimits) -> Result<(), ProvenanceError> {
         let mut meter = Meter::new(limits);
-        if self.format_generation != crate::FORMAT_GENERATION {
-            return Err(ProvenanceError::UnsupportedGeneration);
-        }
         meter.schema(
             &self.schema_id,
             self.schema_version,
@@ -459,8 +449,6 @@ impl Default for ProvenanceLimits {
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum ProvenanceError {
-    #[error("unsupported provenance format generation")]
-    UnsupportedGeneration,
     #[error("invalid provenance JSON: {0}")]
     Json(String),
     #[error(

@@ -140,7 +140,7 @@ impl<O> OperationHistory<O> {
             .map(O::estimated_bytes)
             .try_fold(0usize, usize::checked_add)
             .unwrap_or(usize::MAX);
-        let estimated = undo_bytes.checked_add(redo_bytes).unwrap_or(usize::MAX);
+        let estimated = undo_bytes.saturating_add(redo_bytes);
         if estimated > limits.max_bytes
             || undo.len().saturating_add(redo.len()) > limits.max_operations
         {
@@ -237,16 +237,16 @@ impl<O> OperationHistory<O> {
         O: ReversibleOperation<T>,
     {
         self.redo.clear();
-        if let Some(merged) = prepared.merged {
-            if let Some(previous) = self.undo.last_mut() {
-                self.undo_bytes = self
-                    .undo_bytes
-                    .saturating_sub(previous.estimated_bytes())
-                    .saturating_add(merged.estimated_bytes());
-                *previous = merged;
-                self.trim_to_limits::<T>();
-                return;
-            }
+        if let Some(merged) = prepared.merged
+            && let Some(previous) = self.undo.last_mut()
+        {
+            self.undo_bytes = self
+                .undo_bytes
+                .saturating_sub(previous.estimated_bytes())
+                .saturating_add(merged.estimated_bytes());
+            *previous = merged;
+            self.trim_to_limits::<T>();
+            return;
         }
         if let Some(operation) = prepared.operation {
             self.undo_bytes = self.undo_bytes.saturating_add(prepared.estimated_bytes);

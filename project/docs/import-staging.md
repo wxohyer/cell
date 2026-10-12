@@ -28,7 +28,7 @@
 不复制数据块。引用必须属于候选 Catalog 的非 `content` 角色并具有一致长度；正文描述仍走
 既有 Content / 工作副本路径。该内部能力仅由 Session 编排，领域工具无存储写权限。
 
-- 所有发布固定使用 cell-baseline-1 journal schema 1。
+- 所有发布固定使用当前 journal schema 1，不写入格式代际标记。
 - 当前 journal 的不可变目标只能是 `.cell/objects/<前两位>/<完整摘要>`，不可删除或改名，
   新导入每块最多 4 MiB、每次最多 4096 个唯一引用；已存在目标必须有相同长度和摘要。
 - Undo/Redo 激活已有版本时，日志保留 non-content 块的只读依赖并在恢复/发布前复核；

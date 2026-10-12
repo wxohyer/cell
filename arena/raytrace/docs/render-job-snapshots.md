@@ -6,9 +6,8 @@ RT2 的配方导出是派生作业快照，供 Native 工作台与无窗口 CLI 
 
 ## 格式与所有权
 
-独立 envelope 必填 `format_generation: "cell-baseline-1"`、
-`schema_id: "cell.render_job_snapshot"`、`schema_version: 1`。文件最多256 KiB，未知字段、
-重复对象键（包含转义后的相同拼写）、缺失字段、其他基线／身份／版本均拒绝；不补旧值或
+独立 envelope 必填 `schema_id: "cell.render_job_snapshot"`、`schema_version: 1`。
+文件最多256 KiB，未知字段、重复对象键（包含转义后的相同拼写）、缺失字段、错误身份／版本均拒绝；不补旧值或
 尝试历史解析器。已经登记到[当前格式目录](../../../docs/architecture/format-baseline-registry.json)。
 
 `cell_3d::render_recipe::RenderRecipeParameters`只有纯参数，不带文件头、locator、GPU或项目IO。
@@ -86,5 +85,5 @@ RT3b及更早快照明确拒绝；重新导出必须来自当前完整请求，�
 ## 纹理质量限定
 
 GLB receipt仅接受`512/1024/2048/0`；回放将真实档位传给载入请求，不回退512。
-`gltf-prep-v2`使用用途正确box并计算完整mip预算；旧profile或工具摘要改变均明确拒绝。
+当前`gltf-prep-v4`包含IOR／Specular扩展原始JSON校验、精确因子／TextureInfo恢复、8bit缩图准入与完整mip预算；旧profile或工具摘要改变均明确拒绝。
 从512切到更高档重新读取原始GLB；不能扩大已缩小的Frozen字节。

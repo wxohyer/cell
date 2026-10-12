@@ -726,10 +726,10 @@ fn selected_group_extract_button_uses_real_members_without_reselection() {
     select_group(&views, &mut scene);
     let mut enabled = None;
     fn find(widget: &dyn Widget, enabled: &mut Option<bool>) {
-        if let Some(button) = widget.as_any().downcast_ref::<eui::Button>() {
-            if button.label() == "抽取" {
-                *enabled = Some(button.is_enabled());
-            }
+        if let Some(button) = widget.as_any().downcast_ref::<eui::Button>()
+            && button.label() == "抽取"
+        {
+            *enabled = Some(button.is_enabled());
         }
         widget.visit_children(&mut |child| find(child, enabled));
     }

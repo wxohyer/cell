@@ -9,6 +9,11 @@
 服务初始化失败不被缓存为永久结果。`PreparedUpload`在enqueue前确定内容/表示身份；
 规范mip链保留规范解码Arc，plain RGBA8输入保留自己的内容键，不伪造规范证明。
 plain sRGB表示为`cell.upload.rgba8-dual.v2`，提供真正的sRGB和linear视图。
+`verified_texture_mips` 同时支持显式线性 RGBA16F，保留 sealed mip 的原分配。
+16F 使用8字节完整像素及独立 `cell.rgba16f.linear.v1` 表示；RGBA8 保持既有key与dual views。
+纹理row/x/stride/payload按格式计算，包含256字节多行staging padding；额度小于一个像素
+不能推进。浮点存储/上传不自动开放新material或FX角色；这些消费者目前带来源理由拒绝16F，
+不reinterpret、降位或clamp到RGBA8。
 
 buffer和texture复制都按字节上限切块；纹理行大于单次额度时继续按列拆分。
 `pump`不执行IO、解码、GPU等待或poll，按优先级及aging选择工作，staging填充计入额度。

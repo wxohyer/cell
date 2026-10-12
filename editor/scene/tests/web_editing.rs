@@ -207,11 +207,13 @@ async fn snapshot(
     let before = published(port);
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        before.0,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: before.0,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         previous,
     )
     .await
@@ -614,7 +616,6 @@ async fn camera_document(
     let document = SceneProjectAdapter::new()
         .decode(&body.document.bytes)
         .unwrap();
-    assert_eq!(document.format_generation, "cell-baseline-1");
     assert_eq!(document.schema_id, "cell.scene");
     assert_eq!(document.schema_version, 1);
     document
@@ -635,7 +636,6 @@ async fn browser_current_controlled_cameras_use_one_transaction_and_keep_ids_thr
         "this acceptance uses actual IndexedDB metadata and OPFS content"
     );
     let project = f.session.manifest().project_id;
-    assert_eq!(f.session.manifest().format_generation, "cell-baseline-1");
     assert_eq!(f.session.current_catalog().unwrap().schema_version, 1);
     let scene = f.create_scene("Cameras.scene").await;
     let mut entities = Vec::new();
@@ -850,7 +850,7 @@ async fn browser_current_controlled_cameras_use_one_transaction_and_keep_ids_thr
     let saved = author(f.session.as_ref(), scene).await;
     assert!(!saved.document.dirty);
     assert!(saved.saved_revision.is_some());
-    let storage = WebHybridStorage::open(&format!("cell-baseline-1-project-{project}"))
+    let storage = WebHybridStorage::open(&format!("cell-project-{project}"))
         .await
         .unwrap();
     let head_bytes = storage
@@ -861,7 +861,6 @@ async fn browser_current_controlled_cameras_use_one_transaction_and_keep_ids_thr
         .await
         .unwrap();
     let head: serde_json::Value = serde_json::from_slice(&head_bytes).unwrap();
-    assert_eq!(head["format_generation"], "cell-baseline-1");
     assert_eq!(head["schema_version"], 1);
     assert_eq!(
         head["generation"].as_u64(),
@@ -882,7 +881,7 @@ async fn browser_current_controlled_cameras_use_one_transaction_and_keep_ids_thr
     for old in [true, false] {
         let mut legacy: serde_json::Value = serde_json::from_slice(&saved.document.bytes).unwrap();
         if old {
-            legacy.as_object_mut().unwrap().remove("format_generation");
+            legacy.as_object_mut().unwrap().remove("schema_id");
         } else {
             legacy["schema_version"] = 99.into();
         }

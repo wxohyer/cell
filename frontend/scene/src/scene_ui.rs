@@ -58,6 +58,7 @@ pub struct SceneUi {
     parameter_edit: Option<(WidgetId, crate::inspector_components::ParameterAction)>,
     parameter_commit: bool,
     preview_blocked: bool,
+    transform_rejection: Option<&'static str>,
     entity_target: Option<(Version, SceneEntityId)>,
 }
 
@@ -81,6 +82,7 @@ impl SceneUi {
             parameter_edit: None,
             parameter_commit: false,
             preview_blocked: false,
+            transform_rejection: None,
             entity_target: None,
         })
     }
@@ -125,7 +127,7 @@ impl SceneUi {
     ) {
         self.preview_blocked = frame.preview_error.is_some();
         if self.preview_blocked {
-            self.transform.block_preview(self.pointer_down);
+            self.transform.block_preview();
             self.components.block_preview(self.pointer_down);
         }
         let active = frame.active;
@@ -160,7 +162,6 @@ impl SceneUi {
             current: current.is_some(),
             author_pending: frame.pending_author,
             inspector_is_editor: frame.inspector_is_editor,
-            pointer_down: self.pointer_down,
             ready,
         });
         let name = snapshot
@@ -236,19 +237,21 @@ impl SceneUi {
         self.components
             .sync(
                 ui,
-                snapshot.filter(|_| frame.inspector_is_editor),
-                entity,
-                context.as_ref(),
-                MaterialTextStatus {
-                    preview_blocked: self.preview_blocked,
-                    author_pending: frame.pending_author,
-                    has_snapshot: snapshot.is_some(),
-                    writable: frame.write_access,
-                    entity,
-                    failure: failure.as_deref(),
+                crate::inspector_components::ComponentInspectorFrame {
+                    snapshot: snapshot.filter(|_| frame.inspector_is_editor),
+                    selected: entity,
+                    context: context.as_ref(),
+                    status: MaterialTextStatus {
+                        preview_blocked: self.preview_blocked,
+                        author_pending: frame.pending_author,
+                        has_snapshot: snapshot.is_some(),
+                        writable: frame.write_access,
+                        entity,
+                        failure: failure.as_deref(),
+                    },
+                    pointer_down: self.pointer_down,
+                    author_ready: ready,
                 },
-                self.pointer_down,
-                ready,
             )
             .expect("mounted per-component Inspector");
     }
@@ -418,7 +421,9 @@ impl SceneUi {
         self.cancelled = true;
     }
     pub fn has_unconfirmed_author_draft(&self, scene: &eui::UiScene) -> bool {
-        self.transform.draft.is_some()
+        self.transform
+            .draft
+            .is_some_and(|draft| draft.transform != draft.original)
             || self.widgets.has_unconfirmed_author_draft(scene)
             || self.components.has_unconfirmed_parameter_edit(scene)
     }
@@ -426,9 +431,6 @@ impl SceneUi {
     pub fn begin_input(&mut self, input: SceneFrameInput) {
         // Capture what the user actually saw before asynchronous completion or another action
         // in this frame can change selection. A blur action must not acquire a new owner.
-        // Reject the whole release frame of an invalidated pointer gesture, including any
-        // queued action in it. Once that gesture has ended, fresh keyboard input is independent
-        // and must not require another pointer press to become editable.
         let previously_down = self.pointer_down;
         self.pointer_down = input.primary_down;
         self.cancelled = input.cancel_requested || input.window_focused == Some(false);
@@ -439,46 +441,74 @@ impl SceneUi {
             input.primary_pressed,
             self.cancelled,
         );
-        self.transform
-            .begin_frame(input.primary_pressed, self.pointer_down, self.cancelled);
+        // TRS uses the control's ordered edit lifecycle. Aggregate Escape or pointer state
+        // can describe a later segment and must not cancel an earlier confirmation.
+        self.transform.begin_frame();
     }
 
     pub fn transform_action(&mut self, action: &UiAction) -> bool {
         if action.source == self.widgets.scale_link && action.kind == UiActionKind::Activated {
-            if self.transform.presented.is_some() && !self.preview_blocked && !self.cancelled {
+            if self.transform.presented.is_some() && !self.preview_blocked {
                 self.transform.linked_scale = !self.transform.linked_scale;
             }
             return true;
         }
         if action.source == self.widgets.transform_menu && action.kind == UiActionKind::Activated {
-            if let UiActionValue::Text(part) = &action.value {
-                self.transform
-                    .reset(part, self.preview_blocked || self.cancelled);
+            if let UiActionValue::Text(part) = &action.value
+                && !self.transform.reset(part, self.preview_blocked)
+            {
+                self.reject_transform_start();
             }
             return true;
         }
         let Some(axis) = self.widgets.axis_for(action.source) else {
             return false;
         };
-        if !matches!(
-            action.kind,
-            UiActionKind::ValueChanged | UiActionKind::Incremented | UiActionKind::Decremented
-        ) {
-            return false;
-        }
-        if let UiActionValue::Number(value) = action.value {
-            self.transform.update_axis(
-                axis,
-                value,
-                self.preview_blocked || self.cancelled || self.transform.gesture_blocked,
-            );
+        match action.kind {
+            UiActionKind::EditStarted => {
+                if !self.transform.begin_edit(axis, self.preview_blocked) {
+                    self.reject_transform_start();
+                }
+            }
+            UiActionKind::ValueChanged | UiActionKind::Incremented | UiActionKind::Decremented => {
+                if let UiActionValue::Number(value) = action.value {
+                    self.transform.update_axis(axis, value);
+                }
+            }
+            UiActionKind::EditConfirmed => {
+                let value = if let UiActionValue::Number(value) = action.value {
+                    Some(value)
+                } else {
+                    None
+                };
+                self.transform.confirm_axis(axis, value);
+            }
+            UiActionKind::EditCancelled => self.transform.cancel_axis(axis),
+            // Enter's runtime-facing event is not a second author confirmation.
+            UiActionKind::Submitted => {}
+            _ => return false,
         }
         true
     }
 
+    fn reject_transform_start(&mut self) {
+        self.transform_rejection = Some(if self.transform.submitted.is_some() {
+            "上一段变换正在提交，请等待完成后重新编辑"
+        } else {
+            "场景或选择已改变或暂不可编辑，请重新输入变换"
+        });
+    }
+
+    pub fn take_transform_rejection(&mut self) -> Option<&'static str> {
+        self.transform_rejection.take()
+    }
+
+    pub fn cancel_transform_widgets(&self, ui: &mut DeclarativeUi) {
+        self.widgets.cancel_author_drafts(ui);
+    }
+
     pub fn take_confirmed_transform(&mut self) -> Option<TransformDraft> {
-        self.transform
-            .take_confirmed(self.preview_blocked, self.pointer_down, self.cancelled)
+        self.transform.take_confirmed()
     }
 
     pub fn mark_transform_submitted(&mut self, draft: TransformDraft) {

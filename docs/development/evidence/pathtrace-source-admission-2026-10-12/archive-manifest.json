@@ -1,0 +1,284 @@
+[
+  {
+    "artifact": "final-source-01.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/final-source-01.json",
+    "sha256": "b2013698bc07475a2d04ca3b4dd9b2aeac1d9f26aeb6479ebef644723d78cb4b",
+    "bytes": 1392
+  },
+  {
+    "artifact": "build-results-01.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/build-results-01.json",
+    "sha256": "48a4f126a0f4d4cf5514329e605e66faae9537790e62b94e989bec9d0cdc174c",
+    "bytes": 1098
+  },
+  {
+    "artifact": "binary-01.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/binary-01.json",
+    "sha256": "6fbeb4ac3033006f1a518ebc24a90f7be3d63aa6ec4805d79827612283f88eda",
+    "bytes": 292
+  },
+  {
+    "artifact": "runtime-plan-01.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/runtime-plan-01.json",
+    "sha256": "4daee07b391cc9d4ec0c347ebfb7e602f5585412d03af50a6bd6b14e5e54ac38",
+    "bytes": 1307
+  },
+  {
+    "artifact": "gpu-commands-01.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/gpu-commands-01.json",
+    "sha256": "db93ca8aaf2c7396b47f4c228ee3fe052da6125656a8a68937ad6827535cc698",
+    "bytes": 1284
+  },
+  {
+    "artifact": "gpu-results-01.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/gpu-results-01.json",
+    "sha256": "028e1dbe370c537c904acb44f2867704a642205854859bf951240caf8a7088e0",
+    "bytes": 2193
+  },
+  {
+    "artifact": "domain-handoff.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/domain-handoff.json",
+    "sha256": "fbce00feca298c070b523d56897ff24724fbb18e95cff54b7f94a7abbf1bdca1",
+    "bytes": 2597
+  },
+  {
+    "artifact": "cache-handoff.md",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/cache-handoff.md",
+    "sha256": "83e19c45b0ff3bcaac1dc7f20bfd2167c95143672f5f943a6833f756017fc093",
+    "bytes": 3130
+  },
+  {
+    "artifact": "cache-source-proof-01/proof.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/cache-source-proof-01/proof.json",
+    "sha256": "7e7ab7e0724a6096a15e3b43aac7304a368dc61ca98438cff4ff16c751dd0262",
+    "bytes": 3709
+  },
+  {
+    "artifact": "app-handoff-01.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-handoff-01.json",
+    "sha256": "8d0a7d9800e8b54482950552ef10d7c0733a608e83f77ca4b2475b5068c229bf",
+    "bytes": 6449
+  },
+  {
+    "artifact": "app-handoff-01.md",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-handoff-01.md",
+    "sha256": "38e939f0f6de010f4e0f49304ed923a6cb49f69b963bcdd7fca42108cea70cae",
+    "bytes": 3173
+  },
+  {
+    "artifact": "app-cpu-results-01.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-cpu-results-01.json",
+    "sha256": "077381ca4b06ca5a0380e028470419c0e501630832556574b359423ed662718e",
+    "bytes": 3504
+  },
+  {
+    "artifact": "domain-tests-01.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/domain-tests-01.log",
+    "sha256": "60099f66afe146a06b2ba33d3482480b0fc8f795cc772a371e6c72b771bad43b",
+    "bytes": 5114
+  },
+  {
+    "artifact": "cache-tests-01.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/cache-tests-01.log",
+    "sha256": "a894fac078b28e2c30d35bfcde8819fe9ab9350ceff9b57f124cee3e736bc86b",
+    "bytes": 5131
+  },
+  {
+    "artifact": "cache-tests-02.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/cache-tests-02.log",
+    "sha256": "952e62a98ce966408ba9e2e91c0388a337a53ea4e572251d1c87c9ff46520b69",
+    "bytes": 5347
+  },
+  {
+    "artifact": "model-bridge-tests-01.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/model-bridge-tests-01.log",
+    "sha256": "3631d403bb022fa2211cba9c839b58c57a0b6df5721aa86d13e3145466cf0b31",
+    "bytes": 1810
+  },
+  {
+    "artifact": "model-bridge-tests-02.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/model-bridge-tests-02.log",
+    "sha256": "dcbeaa12e27af0450f501893be39c07e013638e0d967d71d6d1aee548733caff",
+    "bytes": 2948
+  },
+  {
+    "artifact": "app-cpu-build-01.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-cpu-build-01.log",
+    "sha256": "40e5a09a7f364585d95261f92482a84ceb93027968347b1c1f468af56dd1f150",
+    "bytes": 5205
+  },
+  {
+    "artifact": "app-managed-cpu-final-04.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-managed-cpu-final-04.log",
+    "sha256": "fbe6db04e8eae7a8b2389de1f5e5fc900b1c606ba5fdab03b079bbd84419f5d2",
+    "bytes": 2257
+  },
+  {
+    "artifact": "app-trace-cpu-final-05.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-trace-cpu-final-05.log",
+    "sha256": "78a585ad440c689c2548130de168c2bbcce7988e9979dc6a93685b3d2cd0783b",
+    "bytes": 3511
+  },
+  {
+    "artifact": "cli-build-01.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/cli-build-01.log",
+    "sha256": "5c5053483ced4bd944de6e55e264fa02d8db890109b9d88835600810994f55ba",
+    "bytes": 5136
+  },
+  {
+    "artifact": "wasm-tests-01.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/wasm-tests-01.log",
+    "sha256": "761033e142c717d7f1f3f9290232d373320238905cf5edabb0561857c9b33b83",
+    "bytes": 18720
+  },
+  {
+    "artifact": "feature-off-01.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/feature-off-01.log",
+    "sha256": "17fd0d5be13ab2549f866915cb4e921bea949abf29a24afd0dd95c3dd86294b7",
+    "bytes": 10820
+  },
+  {
+    "artifact": "history-gpu-01.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/history-gpu-01.log",
+    "sha256": "084ad4ec28e03747de51c107ea847f3fd175921c8612f73130a0b43c98d7421b",
+    "bytes": 1875
+  },
+  {
+    "artifact": "emissive-gpu-01.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/emissive-gpu-01.log",
+    "sha256": "17d19f4b5d9e176e543e42deedb1d3ee13a5c520f06a53f37361a9e44dafae20",
+    "bytes": 4097
+  },
+  {
+    "artifact": "pending-cancel-gpu-01.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/pending-cancel-gpu-01.log",
+    "sha256": "e5cfcde7271022531eaf327498c1ea470c930aae99c5753e03ae334f6e836c44",
+    "bytes": 1598
+  },
+  {
+    "artifact": "mirror/current-mirror-proof.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/mirror/current-mirror-proof.json",
+    "sha256": "22d6e0bd4d960b0ecb2791dda95b9977662f9a7cd386f6536bf5fb473641e53b",
+    "bytes": 2297
+  },
+  {
+    "artifact": "mirror/mirror-preregistered.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/mirror/mirror-preregistered.json",
+    "sha256": "0726a4ed5a657ab9d271fffbce92cbe6005108edeb74013096a11506315b8979",
+    "bytes": 9867
+  },
+  {
+    "artifact": "mirror/mirror-compact4-01/report.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/mirror/mirror-compact4-01/report.json",
+    "sha256": "9221ad3e8fd0dfa86441de7a9e84730c5df2ad6419af62163442519d6bb99098",
+    "bytes": 3809
+  },
+  {
+    "artifact": "mirror/mirror-extended8-01/report.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/mirror/mirror-extended8-01/report.json",
+    "sha256": "220b2c63d7edfa96b0cb64f5766e8f68b2f2b2d1e711a457a15f1c176ce749da",
+    "bytes": 3811
+  },
+  {
+    "artifact": "mirror/current-mirror.py",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/mirror/current-mirror.py",
+    "sha256": "0c3be037ee3af35a66fbc2a0ee7ddddebf89a66c8668ac07711afd920e4245a0",
+    "bytes": 2661
+  },
+  {
+    "artifact": "app-cpu-final-01.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-cpu-final-01.log",
+    "sha256": "9e916893c946863ccacf35a5b42e4628f2bd5ec12b26ad14c3f96dffceceb805",
+    "bytes": 3785
+  },
+  {
+    "artifact": "app-cpu-final-02.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-cpu-final-02.log",
+    "sha256": "ea9c44bd71e4fb19a50bdb36f3153673db5ce54295a73fe00fe9499e77c58710",
+    "bytes": 3950
+  },
+  {
+    "artifact": "app-cpu-final-03.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-cpu-final-03.log",
+    "sha256": "c24ecb0e571221f87e7c6d44f35f768ede20eac9350ee6d97caede8f4b6ac87f",
+    "bytes": 2418
+  },
+  {
+    "artifact": "app-cpu-final-04.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-cpu-final-04.log",
+    "sha256": "b8218dde1009ba605fd6be8abde59f90de2861bd228ee101fe1ba2beff4fd2d1",
+    "bytes": 3170
+  },
+  {
+    "artifact": "app-cpu-final-05.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-cpu-final-05.log",
+    "sha256": "f26da610fd695b24457070454c5f4c00870de34ed0c85b98cd9b33b5d76366f1",
+    "bytes": 2224
+  },
+  {
+    "artifact": "independent-owner-review01.md",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01.md",
+    "sha256": "f365e1f27e5ea3f02f5ad2cdaae4d153b5a01d68c9b2f0de4298e304b9777bd0",
+    "bytes": 6421
+  },
+  {
+    "artifact": "independent-owner-review01.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01.json",
+    "sha256": "9cfcac950c9e757d4d02cedab60b3e1c83da24a696353795b0e5a612bfa36a32",
+    "bytes": 17309
+  },
+  {
+    "artifact": "runtime-review03.md",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/runtime-review03.md",
+    "sha256": "f4f653671fb230e0476acbaf672813210158d8ec36412c3282b192b93a368525",
+    "bytes": 1959
+  },
+  {
+    "artifact": "runtime-review03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/runtime-review03.json",
+    "sha256": "1c83262b638f2d63a1429a3461675bd3846cf69fee05c1043c090afec69c8713",
+    "bytes": 16999
+  },
+  {
+    "artifact": "runtime-review03.py",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/runtime-review03.py",
+    "sha256": "42adc322824d99efb0c201446323fad2c512445eeabc237838d294f506b65865",
+    "bytes": 10302
+  },
+  {
+    "artifact": "runtime-review02.md",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/runtime-review02.md",
+    "sha256": "33a60ab029036338a870ef03d0856f70791746bad6a19bea856f050166ae1621",
+    "bytes": 1721
+  },
+  {
+    "artifact": "runtime-review02.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/runtime-review02.json",
+    "sha256": "57b1e2a95515f38cfd008bcdef12ee5405add43e301b247b14cd0a80efa092ea",
+    "bytes": 15939
+  },
+  {
+    "artifact": "runtime-review02.py",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/runtime-review02.py",
+    "sha256": "07d044f36ded2581704c769f24385eb1e073ec673dad27f3fd7ce9582d53ae26",
+    "bytes": 9653
+  },
+  {
+    "artifact": "runtime-review02-preservation-for03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/runtime-review02-preservation-for03.json",
+    "sha256": "f7e87a1c2df6c75ee642cf2d05411ef90152d615adf9212906ddd153baa26903",
+    "bytes": 284
+  },
+  {
+    "artifact": "docs-final-02.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/docs-final-02.log",
+    "sha256": "49d34703753c276dd966a839744e4901a62b4e3fe85cd37ae358fee46bf0ffe1",
+    "bytes": 50
+  },
+  {
+    "artifact": "fmt-final-02.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/fmt-final-02.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  }
+]

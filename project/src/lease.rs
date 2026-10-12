@@ -22,7 +22,6 @@ static NEXT_HEARTBEAT_TEMPORARY: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectWriteLeaseRecord {
-    pub format_generation: String,
     pub version: u32,
     pub lease_id: ProjectLeaseId,
     pub project_id: ProjectId,
@@ -38,8 +37,7 @@ pub struct ProjectWriteLeaseRecord {
 
 impl ProjectWriteLeaseRecord {
     fn process_identity(&self) -> Option<ProcessIdentity> {
-        let identity = (self.version == LEASE_FORMAT_VERSION
-            && self.format_generation == db::CELL_FORMAT_GENERATION)
+        let identity = (self.version == LEASE_FORMAT_VERSION)
             .then_some(self.process_start_token.as_deref())
             .flatten()
             .filter(|token| !token.is_empty())
@@ -90,7 +88,6 @@ impl ProjectWriteLease {
         let timestamp = unix_ms()?;
         let mut ids = SystemIdGenerator;
         let record = ProjectWriteLeaseRecord {
-            format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
             version: LEASE_FORMAT_VERSION,
             lease_id: ids.generate(),
             project_id,
@@ -306,11 +303,9 @@ fn create_owner_file(
 
 fn read_record(path: &Path) -> Result<ProjectWriteLeaseRecord, ProjectLeaseError> {
     let record: ProjectWriteLeaseRecord = serde_json::from_slice(&fs::read(path)?)?;
-    if record.format_generation != db::CELL_FORMAT_GENERATION
-        || record.version != LEASE_FORMAT_VERSION
-    {
+    if record.version != LEASE_FORMAT_VERSION {
         return Err(ProjectLeaseError::ProcessIdentity(
-            "unsupported lease format generation".into(),
+            "unsupported lease format version".into(),
         ));
     }
     Ok(record)
@@ -386,7 +381,6 @@ fn heartbeat_path(owner_path: &Path, lease_id: ProjectLeaseId) -> PathBuf {
 
 #[derive(Serialize, Deserialize)]
 struct LeaseHeartbeatRecord {
-    format_generation: String,
     version: u32,
     lease_id: ProjectLeaseId,
     heartbeat_unix_ms: u64,
@@ -417,7 +411,6 @@ fn write_heartbeat_if_owner(
         std::process::id()
     ));
     let bytes = serde_json::to_vec_pretty(&LeaseHeartbeatRecord {
-        format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
         version: LEASE_FORMAT_VERSION,
         lease_id,
         heartbeat_unix_ms,
@@ -888,7 +881,6 @@ mod tests {
         process_identity: Option<ProcessIdentity>,
     ) -> ProjectWriteLeaseRecord {
         ProjectWriteLeaseRecord {
-            format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
             version: LEASE_FORMAT_VERSION,
             lease_id: ids.generate(),
             project_id: project,
@@ -1022,10 +1014,10 @@ mod tests {
     }
 
     #[test]
-    fn old_lease_without_baseline_is_rejected_without_overwriting_it() {
+    fn unknown_lease_version_is_rejected_without_overwriting_it() {
         let (_temporary, workspace, project) = fixture();
         let path = workspace.layout().resource_storage_root().join(LEASE_FILE);
-        let bytes=serde_json::to_vec(&serde_json::json!({"version":1,"lease_id":SequenceIdGenerator::new(500).generate::<ProjectLeaseId>(),"project_id":project,"host":"host-a","process_id":STALE_PID,"created_unix_ms":1,"heartbeat_unix_ms":1})).unwrap();
+        let bytes=serde_json::to_vec(&serde_json::json!({"version":2,"lease_id":SequenceIdGenerator::new(500).generate::<ProjectLeaseId>(),"project_id":project,"host":"host-a","process_id":STALE_PID,"created_unix_ms":1,"heartbeat_unix_ms":1})).unwrap();
         fs::write(&path, &bytes).unwrap();
         assert!(read_record(&path).is_err());
         let probe = FakeProcessProbe::new([(STALE_PID, ProcessState::Dead)]);

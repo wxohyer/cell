@@ -18,7 +18,9 @@ cargo build --locked --offline -p cell_editor --bins
 cargo run --locked --offline -p cell_editor --bin cell_editor_bridge -- instances
 ```
 
-Host 安装后台唤醒器后创建 Unix 本地监听器。注册表位于`/tmp/cell-editor-<uid>`（短路径兼容 macOS Unix socket 长度上限），目录为 `0700`，socket 和实例 JSON 为 `0600`。客户端、服务端均验证
+Host 安装后台唤醒器后创建 Unix 本地监听器。注册表位于 `/tmp/cell-editor-baseline-1-<uid>`
+（当前短 IPC 路径，兼容 macOS Unix socket 长度上限；路径名不是文档格式标记），目录为 `0700`，
+socket 和实例 JSON 为 `0600`。客户端、服务端均验证
 Unix peer 的有效 UID。实例包含随机启动 ID、PID、启动时间、可执行文件与构建身份（版本、二进制长度和修改时间）；PID 不是
 单独的身份凭据。退出清理自己的注册项；崩溃留下的无效项不会成为新的写会话。
 
@@ -57,7 +59,10 @@ Unix peer 的有效 UID。实例包含随机启动 ID、PID、启动时间、可
 | `view` | `editor.view_intent` | 明确 asset 的激活、设计/预览、fit、实际倍率 |
 | `observe` | `preview.observe` | 可选 `expected_generation`；运行态敏感内容脱敏 |
 | `perform` | `preview.perform` | 固定 `asset, expected_generation, target, action`；Focus / Activate / SetValue / UTF-8 selection / scroll |
-| `request` | `domain.migration.prepare` / `domain.migration.apply` | 独立原版本迁移审阅与原 opaque ticket 应用；不是普通 Undo |
+
+旧格式迁移工具 `domain.migration.prepare` / `domain.migration.apply` 已移除，不在 capabilities
+或 MCP 工具目录中发布；`request` 的 `migration_prepare` / `migration_apply` 方法也严格拒绝。
+当前只支持新建的现行格式项目，不提供迁移票据、旧格式升级或历史 decoder 回退。
 
 示例（ID 和 revision 必须由当前查询取得）：
 
@@ -69,10 +74,10 @@ Unix peer 的有效 UID。实例包含随机启动 ID、PID、启动时间、可
 {"command":{"command":"create_asset","parent":{"entry":"project","id":"<ProjectId>"},"name":"login","kind":{"custom":"ui"}},"label":"AI 创建登录界面","expected_revision":3}
 ```
 
-完整 domain query 示例（语义协议当前为 `2`，与资产目录协议的 `1` 独立）：
+完整 domain query 示例（当前语义协议与资产目录协议各自使用版本 `1`）：
 
 ```json
-{"query":{"schema_version":2,"asset":"<AssetId>","query":{"scope":null,"kinds":[],"include_descendants":false,"cursor":null,"limit":null}}}
+{"query":{"schema_version":1,"asset":"<AssetId>","query":{"scope":null,"kinds":[],"include_descendants":false,"cursor":null,"limit":null}}}
 ```
 
 内层结构是 `SemanticQuery::default()` 的完整 JSON。非 null scope 必须使用前次 snapshot 给出的
@@ -90,7 +95,7 @@ schema 描述编码，实际目标 affordance、领域规则、权限与版本�
 `SetEntrypoint` 已通过 prepare/apply 发布；当前 main 政策由可信组合根注册，不能由代理改写。
 编辑器文件菜单可将选中的 Blueprint/UI/Scene 设为主入口或清空主入口。
 
-schema 3 的单内容容器支持公开 `ui.widget_replace_content`：目标为发现结果中带此
+当前 UI 作者格式的单内容容器支持公开 `ui.widget_replace_content`：目标为发现结果中带此
 affordance 的 Frame 等内容容器，参数仅为 `ui.widget_kind` 和可选 `ui.name`。它删除
 旧内容整棵子树并创建新内容，一次事务与历史；不会暴露无子节点的中间态。控件类型和
 参数由 `capabilities.discover` 获取，旧内容删除可在 prepare 的完整 Diff 中审阅。
@@ -104,11 +109,12 @@ affordance 的 Frame 等内容容器，参数仅为 `ui.widget_kind` 和可选 `
 读取新基线。Prepared 是实例和会话内不可编辑的原始对象；网络 JSON 只返回 review material。
 保存命令也先 prepare，在 Host 复核完整要求后 apply；不会把逐文档保存伪装成原子 SaveAll。
 
-状态 `pending` 表示后台任务尚未终结。`completed.result` 是正式 Session 的原结果，包括
-`command_id/status/revision/diff/history/diagnostics`；只有检查 `status` 才能确定应用成功。
-生产 Applied 不能统一解释为“UI Content 已保存”：作者 WorkingCopy 与文档发布仍有区别。
-feature 会话存在 unpublished edits 时，普通 durable prepare 按正式契约拒绝；桥不启用实验路径，
-不把 `AcceptedInSession` 冒充生产 Applied。
+状态 `pending` 表示后台任务尚未终结。`completed.result` 保留正式 Session 的原类型化结果；
+调用者必须检查实际 `status`、诊断与对应回执字段。默认生产作者会话沿原 edit cursor 使用
+`prepare_session_edit` / `apply_prepared_session_edit`，返回 `AcceptedInSession`；显式保存使用
+`prepare_session_save` / `apply_prepared_session_save` 才发布。明确的 PublishedOnly 使用其正式
+durable prepare/apply。`AcceptedInSession` 不等于耐久 `Applied`，桥不借其他发布命令隐式保存
+未发布作者修改，未知结果继续保留原请求和会话，不盲目重试。
 
 操作 ID 由客户端预先生成，与启动、会话及回执关联。断连不丢弃已经开始的 Future；Host 继续
 消费迟到结果。相同 ID 再次提交会被拒绝，不会自动重放，也不构成跨重启去重保证。传输错误如附
@@ -134,8 +140,8 @@ CLI 查询 Failed/Unknown 或 rejected/conflict/unsupported 结果时返回非�
 1. `project.catalog` 获取宿主资源；`capabilities.discover` 以原宿主 asset 查询完整公开能力。
 2. `document.query` 返回同一个宿主作者 revision 的 UI/Scene 对象及 Definition/Graph/Node/Pin 等来源。
    复用完整 SemanticRef，不仅取节点 UUID，也不把 `graph/main` 当任意内嵌图别名。
-3. 新内嵌目标用 `behavior/{DefinitionId}/graphs/{GraphId}` 及完整 owner/project 身份，
-   `LegacyMain` 只用于旧独立 Blueprint 兼容。显示名称不是身份。
+3. 内嵌目标用 `behavior/{DefinitionId}/graphs/{GraphId}` 及完整 owner/project 身份，
+   当前图只使用真实 Definition/Graph 地址，旧 `LegacyMain` 兼容入口已移除。显示名称不是身份。
 4. 正式行为修改依旧保留宿主 `project_revision` 和 `document_revision`，
    不引入第二份 Definition 作者 revision、持久正文或历史。
 5. 每条准备/应用/查询确定回执经 `operation.ack` 释放；Unknown/Pending 不确认也不重放。
@@ -176,13 +182,10 @@ owner 的 `behavior.host_events`；不要从展示文字或源码猜 `onClick` �
 当前图操作通过同一 Project 校验、单次作者事务、完整 Diff、撤销与保存路径执行；
 图尚未完成或不可执行不等于无法保存，运行能力仍有独立阶段门禁。
 
-领域需要先迁移时，执行独立 `domain.migration.prepare` 并审阅全量 review，再消费原票据。
-当前程序作者模式迁移目标为 Project epoch 9、UI 4、Blueprint 3、Scene 6（旧内嵌行为最低 epoch 8）；迁移可以涉及 saved/dirty、历史和退休资产
-闭包，所选 assets 只是正式 Project 处理器的输入，不能假设全部修改范围仅为选中项。
-备份、检查点、两次发布与历史屏障是正式迁移的一部分，不伪装为“迁移加创建处理器的一次 Undo”。
-迁移结果确定后重新查询新基线，再建立行为请求。票据不可由 JSON 或作者 bytes 伪造。Migration handles 最多 4 个、总计划估算预算 256 MiB、
-有效期 300 秒；完整 review 最大 8 MiB，超预算拒绝而不是截断。prepare 为后台纯准备，
-apply 纳入 Host 作者 Busy；票据在原 instance/session/generation 及读取版本范围内一次消费。
+当前 Program、Library、UI、Scene、Prefab 均读取完整 schema 1 作者模型；旧 epoch 和旧正文
+布局不再支持。旧格式读取失败时保留原输入，由调用者新建当前格式项目，不发送已移除的迁移请求。
+合法的声明重命名、类型变更、引用重绑定和共享代码提取仍按各自当前领域操作执行；这些作品编辑
+不属于旧文件格式迁移，其准备计划依旧绑定原实例、会话、作者版本与授权范围。
 
 ## M3 模板、Host ABI 与动态 Pin 发现
 
@@ -229,9 +232,8 @@ Animator 业务 Host 按 M4–M6 接入；运行时必须再次验证实际注�
 `Return` 输出从当前入口接口派生，无需自己指定 Pin/Port ID。以上选择校验与 GUI 共用
 正式作者 helper，仍只通过 Project Command 修改作者状态，自由 on/bind 属性继续禁止。
 
-M3 新程序特性最低 Project epoch **9**；旧内嵌行为格式仍最低 epoch 8，UI4/Blueprint3/Scene6
-文档版本不变。启用程序作者模式的 Adapter 开启/迁移目标是 epoch 9；旧 17 模板的 LegacyMain
-兼容入口保留，不能静默升级格式。收到 NeedsMigration 时先走正式迁移 review。
+当前程序作者 Adapter 直接接收 schema 1 的完整作者模型，不保留旧 epoch、LegacyMain 或
+NeedsMigration 升级流程。模板、Host ABI 和动态 Pin 的可用范围以当前正式发现目录为准。
 `execution_budget` 来自执行内核：每次 invocation 最多 100,000 步、64 层调用、累计 16 MiB、
 单值 1 MiB；Yield、等待/恢复和子调用共享同一预算，不因调度切片重置。
 这里的累计分配是求值过程中按值大小保守计费的总量，不是当前进程的实际内存占用。
@@ -436,9 +438,8 @@ review 字节额度不会替代此约束。`import3d-cancel` / `resource.import3
 
 `editor.capabilities.schemas.m7_authoring` 发布正式 Attachment／Type／Local operation schemas；
 模板和动态签名继续由 `blueprint_program.author_templates` 及当前文档发现。
-新增正文需要明确迁移到 Project epoch 11 / Intent 9，UI5、Blueprint4、Scene7、Prefab7。
-旧格式继续原路径，遇到 NeedsMigration 使用原 opaque migration.prepare/apply 审查流程，
-不能在普通 prepare 中隐式升级。资产分页用于发现，完整 Diff 和迁移审查不截断。
+共享蓝图库、组合 UI 与受控数据使用当前 schema 1 的完整正文，不提供旧 epoch 或旧文件
+升级路径。资产分页用于发现，完整 Diff 和正式命令审查不截断；声明重构继续使用下述领域操作。
 
 所有下列作者操作使用原 `command.prepare` → 审查 `review` → `command.apply` →
 `operation.get/wait` → `operation.ack`。保留原 Project Revision 和 Document Revision；
@@ -522,7 +523,7 @@ MCP 与 capabilities 使用同一严格工具声明。Native 可通过既有通�
 versioned Envelope，其中 request 为 `{"method":"runtime","intent":{"intent":"debug",
 "control":{"action":"history","run":"bprun:<实际 UUID>","limit":32}}}`。
 P4 本身不新增 Native CLI 命令行简写；现有 `run-debug-*` 简写保持原集合。
-`format_generation`、`schema_id`、`version`、实例和 grant 仍需来自当前正式连接。
+`schema_id`、`version`、实例和 grant 仍需来自当前正式连接。
 
 | 工具 | 必需参数 | 私有结果与预算 |
 | --- | --- | --- |

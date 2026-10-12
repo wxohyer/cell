@@ -17,6 +17,7 @@ pub(super) struct StaticAuxiliary {
     pub studio: SharedGpuPool<super::studio_environment::StudioTextures>,
     pub outline: SharedGpuPool<super::outline::OutlineRenderer>,
     pub shadow: SharedGpuPool<super::shadow::ShadowShared>,
+    pub transmission: SharedGpuPool<super::view::transmission::Shared>,
 }
 impl StaticAuxiliary {
     pub fn new(budget: DeviceBudget) -> Self {
@@ -27,7 +28,8 @@ impl StaticAuxiliary {
             samplers: SharedGpuPool::new(budget.clone()),
             studio: SharedGpuPool::new(budget.clone()),
             outline: SharedGpuPool::new(budget.clone()),
-            shadow: SharedGpuPool::new(budget),
+            shadow: SharedGpuPool::new(budget.clone()),
+            transmission: SharedGpuPool::new(budget),
         }
     }
 }
@@ -38,7 +40,7 @@ pub(super) fn key(family: u8, variant: u64) -> PhysicalKey {
     digest[0] = family;
     digest[1..9].copy_from_slice(&variant.to_le_bytes());
     let mut representation = [0; 32];
-    let tag = b"cell.static.aux.abi.v2";
+    let tag = b"cell.static.aux.abi.v3";
     representation[..tag.len()].copy_from_slice(tag);
     PhysicalKey {
         digest,
@@ -97,20 +99,39 @@ impl StaticSceneRenderer {
     pub fn shared_auxiliary_stats(&self) -> StaticAuxiliaryStats {
         StaticAuxiliaryStats {
             pipeline_creations: self.auxiliary.pipelines.stats().allocations
-                + 2 * self.auxiliary.outline.stats().allocations,
+                + 2 * self.auxiliary.outline.stats().allocations
+                + self.auxiliary.transmission.stats().allocations,
             sampler_creations: self.auxiliary.samplers.stats().allocations
                 + self.auxiliary.builtins.stats().allocations
                 + self.auxiliary.studio.stats().allocations
-                + self.auxiliary.shadow.stats().allocations,
+                + self.auxiliary.shadow.stats().allocations
+                + self.auxiliary.transmission.stats().allocations,
             studio_uploads: self.auxiliary.studio.stats().allocations,
             builtin_uploads: self.auxiliary.builtins.stats().allocations,
             layout_objects: self.auxiliary.layouts.stats().allocations * 5
                 + self.auxiliary.pipelines.stats().allocations
                 + 2 * self.auxiliary.outline.stats().allocations
-                + self.auxiliary.shadow.stats().allocations,
+                + self.auxiliary.shadow.stats().allocations
+                + 3 * self.auxiliary.transmission.stats().allocations,
             measurable_bytes: self.auxiliary.builtins.stats().bytes
                 + self.auxiliary.studio.stats().bytes,
         }
+    }
+    pub(super) fn transmission_shared(
+        &self,
+    ) -> Result<Arc<SharedGpuResource<super::view::transmission::Shared>>, StaticRenderError> {
+        let _transaction = self.resources.allocation_transaction();
+        let acquire =
+            self.auxiliary
+                .transmission
+                .acquire(self.consumer(), key(14, 0), info(0), || {
+                    Ok::<_, StaticRenderError>(super::view::transmission::Shared::new(&self.device))
+                })?;
+        self.auxiliary_leases
+            .lock()
+            .unwrap()
+            .insert(acquire.lease.key(), acquire.lease);
+        Ok(acquire.resource)
     }
     pub(super) fn shadow_shared(
         &self,
@@ -133,14 +154,20 @@ impl StaticSceneRenderer {
         family: u8,
         variant: usize,
     ) -> Result<Arc<SharedGpuResource<StaticPipeline>>, StaticRenderError> {
-        // Mask passes always use MAX blending and read-only depth; material alpha is sampled
+        // Selection mask passes always use MAX blending and read-only depth; material alpha is sampled
         // in the shader. Their opaque/blend bit therefore describes the same GPU pipeline.
         let variant = if matches!(family, 3 | 4) {
             variant & 3
+        } else if family == 12 {
+            // Shadow coverage keeps its simple alpha shader and existing depth behavior.
+            variant & !super::view::MASK_PIPELINE_BIT
         } else {
             variant
         };
-        let shadow = (family == 2 && variant & 8 != 0)
+        let transmission = (family == 2 && variant & 16 != 0 && variant & 32 == 0)
+            .then(|| self.transmission_shared())
+            .transpose()?;
+        let shadow = (family == 2 && variant & 8 != 0 && variant & 16 == 0)
             .then(|| self.shadow_shared())
             .transpose()?;
         let _transaction = self.resources.allocation_transaction();
@@ -152,16 +179,17 @@ impl StaticSceneRenderer {
                 let pipeline = match family {
                     2..=4 | 12 => super::view::pipeline_for(
                         &self.device,
-                        &self.view_layout,
-                        &self.material_layout,
-                        &self.skin_layout,
+                        [&self.view_layout, &self.material_layout, &self.skin_layout],
                         match family {
                             3 => Some(SceneHighlight::Selected),
                             4 => Some(SceneHighlight::Hovered),
                             _ => None,
                         },
                         variant,
-                        shadow.as_ref().map(|s| &s.layout),
+                        transmission
+                            .as_ref()
+                            .map(|s| &s.layout)
+                            .or_else(|| shadow.as_ref().map(|s| &s.layout)),
                         family == 12,
                     ),
                     5 => super::view::tonemap_pipeline(

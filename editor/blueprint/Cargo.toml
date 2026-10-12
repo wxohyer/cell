@@ -8,7 +8,6 @@ memory-first-authoring = ["cell_project/memory-first-authoring"]
 
 [dependencies]
 blueprint_definition = { workspace = true }
-cell_core = { workspace = true }
 cell_id = { workspace = true }
 cell_semantics = { workspace = true }
 cell_project = { workspace = true }

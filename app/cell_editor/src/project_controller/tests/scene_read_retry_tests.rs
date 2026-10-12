@@ -148,11 +148,15 @@ fn describe(controller: &ProjectController, scene: AssetId) -> SceneLoadPlan {
     let session = controller.session.as_ref().unwrap();
     pollster::block_on(SceneLoadPlan::describe(
         session.as_ref(),
-        controller.current_project_id().unwrap(),
         scene,
-        cell_project::ProjectRevision::new(session.current_explorer_snapshot().unwrap().generation),
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: controller.current_project_id().unwrap(),
+            revision: cell_project::ProjectRevision::new(
+                session.current_explorer_snapshot().unwrap().generation,
+            ),
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         cell_3d::display::ResourceDemand::UNLIT,
         None,
     ))

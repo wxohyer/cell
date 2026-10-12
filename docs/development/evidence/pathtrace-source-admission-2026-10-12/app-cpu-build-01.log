@@ -1,0 +1,130 @@
+   Compiling editor_resources v0.1.0 (/Volumes/App/worktrees/ca75/Cell/editor/resources)
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+   Compiling scene_editor v0.1.0 (/Volumes/App/worktrees/ca75/Cell/editor/scene)
+warning: struct `SharedGpuCreation` is never constructed
+  --> render/src/core/shared_gpu_pool.rs:69:19
+   |
+69 | pub(crate) struct SharedGpuCreation {
+   |                   ^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: enum `SharedGpuStage` is never used
+  --> render/src/core/shared_gpu_pool.rs:75:17
+   |
+75 | pub(crate) enum SharedGpuStage<T> {
+   |                 ^^^^^^^^^^^^^^
+
+warning: methods `reserve_staged` and `finish_creation` are never used
+   --> render/src/core/shared_gpu_pool.rs:235:19
+    |
+118 | impl<T> SharedGpuPool<T> {
+    | ------------------------ methods in this implementation
+...
+235 |     pub(crate) fn reserve_staged(
+    |                   ^^^^^^^^^^^^^^
+...
+300 |     pub(crate) fn finish_creation(
+    |                   ^^^^^^^^^^^^^^^
+
+   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui_winit)
+   Compiling effect_render_shared v0.1.0 (/Volumes/App/worktrees/ca75/Cell/frontend/effect_runtime)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/ca75/Cell/frontend/blueprint)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/ca75/Cell/frontend/scene_view)
+warning: `render` (lib) generated 3 warnings
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/ca75/Cell/frontend/asset_preview)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/ca75/Cell/frontend/scene)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/ca75/Cell/app/cell_editor)
+error[E0425]: cannot find function `freeze_recipe_input` in this scope
+   --> app/cell_editor/src/recipe_render_cli_tests.rs:825:21
+    |
+825 |         let error = freeze_recipe_input(
+    |                     ^^^^^^^^^^^^^^^^^^^ not found in this scope
+    |
+help: consider importing this function
+    |
+  2 + use crate::render_recipe_input::freeze_recipe_input;
+    |
+
+error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+   --> app/cell_editor/src/trace_recipe_input_tests.rs:660:13
+    |
+660 |               admit_preparation_preflight(
+    |  _____________^^^^^^^^^^^^^^^^^^^^^^^^^^^-
+661 | |                 scene,
+662 | |                 base,
+663 | |                 TraceRecipeBudget {
+...   |
+669 | |                 &|| false,
+670 | |             )
+    | |_____________- argument #6 of type `std::option::Option<&ManagedCacheScope>` is missing
+    |
+note: function defined here
+   --> app/cell_editor/src/trace_recipe_input.rs:335:4
+    |
+335 | fn admit_preparation_preflight(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+341 |     managed: Option<&ManagedCacheScope>,
+    |     -----------------------------------
+help: provide the argument
+    |
+660 |             admit_preparation_preflight(
+...
+669 |                 &|| false,
+670 ~                 /* Option<&ManagedCacheScope> */,
+671 ~             )
+    |
+
+error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+   --> app/cell_editor/src/trace_recipe_input_tests.rs:676:9
+    |
+676 |           admit_preparation_preflight(
+    |  _________^^^^^^^^^^^^^^^^^^^^^^^^^^^-
+677 | |             scene,
+678 | |             base,
+679 | |             TraceRecipeBudget {
+...   |
+685 | |             &|| false,
+686 | |         )
+    | |_________- argument #6 of type `std::option::Option<&ManagedCacheScope>` is missing
+    |
+note: function defined here
+   --> app/cell_editor/src/trace_recipe_input.rs:335:4
+    |
+335 | fn admit_preparation_preflight(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+341 |     managed: Option<&ManagedCacheScope>,
+    |     -----------------------------------
+help: provide the argument
+    |
+676 |         admit_preparation_preflight(
+...
+685 |             &|| false,
+686 ~             /* Option<&ManagedCacheScope> */,
+687 ~         )
+    |
+
+error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+   --> app/cell_editor/src/trace_recipe_input_tests.rs:690:13
+    |
+690 |             admit_preparation_preflight(scene, base, Default::default(), &mut stats, &|| true)
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^------------------------------------------------------- argument #6 of type `std::option::Option<&ManagedCacheScope>` is missing
+    |
+note: function defined here
+   --> app/cell_editor/src/trace_recipe_input.rs:335:4
+    |
+335 | fn admit_preparation_preflight(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+341 |     managed: Option<&ManagedCacheScope>,
+    |     -----------------------------------
+help: provide the argument
+    |
+690 |             admit_preparation_preflight(scene, base, Default::default(), &mut stats, &|| true, /* Option<&ManagedCacheScope> */)
+    |                                                                                              ++++++++++++++++++++++++++++++++++
+
+Some errors have detailed explanations: E0061, E0425.
+For more information about an error, try `rustc --explain E0061`.
+error: could not compile `cell_editor` (lib test) due to 4 previous errors

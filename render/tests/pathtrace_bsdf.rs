@@ -2,6 +2,8 @@
 //! Actual production WGSL BSDF in a no-window numerical harness. No denoiser,
 //! display transform, roulette, bounce truncation or shading-normal difference.
 use wgpu::util::DeviceExt;
+#[path = "support/ior_specular_numerics.rs"]
+mod independent;
 
 mod coefficients {
     include!("../src/pathtrace/bsdf_energy_data.rs");
@@ -13,7 +15,7 @@ struct TestCase { base_metal:vec4<f32>, rough_view:vec4<f32> }
 @compute @workgroup_size(64) fn furnace(@builtin(global_invocation_id) id:vec3<u32>) {
     let task=id.x;let case_id=task/16u;if case_id>=arrayLength(&cases) {return;}
     let c=cases[case_id];let alternative=task%16u>=8u;
-    let s=Surface(vec3<f32>(0.0),vec3<f32>(0.0,0.0,1.0),vec3<f32>(0.0,0.0,1.0),c.base_metal.xyz,vec3<f32>(0.0),c.base_metal.w,c.rough_view.x);
+    let s=Surface(vec3<f32>(0.0),vec3<f32>(0.0,0.0,1.0),vec3<f32>(0.0,0.0,1.0),c.base_metal.xyz,vec3<f32>(0.0),c.base_metal.w,c.rough_view.x,vec3<f32>(0.04),1.0,vec4<f32>(0.0),vec2<f32>(0.0),0u,vec4<f32>(0.0));
     let mu=c.rough_view.y;let wo=vec3<f32>(sqrt(max(0.0,1.0-mu*mu)),0.0,mu);
     let ad=c.rough_view.z==1.0;let ag=c.rough_view.w==1.0;
     var state=prepare_bsdf(s,wo,ad,ag);
@@ -39,7 +41,56 @@ struct TestCase { base_metal:vec4<f32>, rough_view:vec4<f32> }
 "#;
 
 #[test]
+fn cpu_hemisphere_energy_table_averages_are_constant_across_directions() {
+    let (rows, remainder) = coefficients::ENERGY_TABLE.as_chunks::<129>();
+    assert!(remainder.is_empty());
+    assert_eq!(rows.len(), 129);
+    for (roughness, row) in rows.iter().enumerate() {
+        for (cosine, entry) in row.iter().enumerate() {
+            assert_eq!(
+                entry[2..],
+                row[0][2..],
+                "hemisphere average varies at roughness {roughness}, cosine {cosine}"
+            );
+        }
+    }
+}
+
+fn furnace_source() -> String {
+    format!("{}\n{HARNESS}", render::pathtrace::shader_sources()[0].1).replace(
+        "@group(0) @binding(0) var<uniform> p:Parameters;",
+        "var<private> p:Parameters;",
+    )
+}
+
+#[test]
+fn cpu_production_shaders_and_furnace_validate_without_adapter() {
+    let furnace = furnace_source();
+    for (label, source) in render::pathtrace::shader_sources()
+        .into_iter()
+        .chain([("BSDF furnace", furnace.as_str())])
+    {
+        let module = wgpu::naga::front::wgsl::parse_str(source)
+            .unwrap_or_else(|error| panic!("{label}: {}", error.emit_to_string(source)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+    }
+}
+
+#[test]
 fn white_furnace_reciprocity_and_pmf_invariance_on_production_wgsl() {
+    run_legacy_furnace(4096, true);
+}
+#[test]
+#[ignore = "separate fixed-seed 65536 diagnostic; never closes the original 4096 gate"]
+fn legacy_194_fixed_seed_65536_convergence_diagnostic() {
+    run_legacy_furnace(65536, false);
+}
+fn run_legacy_furnace(samples: usize, qualify: bool) {
     let (device, queue, adapter_info) = pollster::block_on(async {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = instance.request_adapter(&Default::default()).await.unwrap();
@@ -83,12 +134,22 @@ fn white_furnace_reciprocity_and_pmf_invariance_on_production_wgsl() {
         cases.push([[1., 1., 1., 0.], [0., 0.3, ad, ag]]);
         cases.push([[1., 1., 1., 0.], [1., 0.3, ad, ag]]);
     }
-    let source = format!("{}\n{HARNESS}", render::pathtrace::shader_sources()[0].1).replace(
-        "@group(0) @binding(0) var<uniform> p:Parameters;",
-        "var<private> p:Parameters;",
+    let source = furnace_source()
+        .replace("4096u", &format!("{samples}u"))
+        .replace("4096.0", &format!("{samples}.0"));
+    println!(
+        "COMPILED_LEGACY_FURNACE_SHADER sha256={:x} samplesPerSeed={samples}",
+        <sha2::Sha256 as sha2::Digest>::digest(source.as_bytes())
+    );
+    independent::artifact("legacy/shader.wgsl", source.as_bytes());
+    independent::artifact("legacy/inputs.f32le", bytemuck::cast_slice(&cases));
+    independent::artifact(
+        "legacy/LUT.f32le",
+        bytemuck::cast_slice(&coefficients::ENERGY_TABLE),
     );
     // Test-only private p defaults to zero, so table starts at texel zero. Other
     // production entry points and their unused bindings are not in this pipeline.
+    let setup_errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("production BSDF furnace"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -154,6 +215,15 @@ fn white_furnace_reciprocity_and_pmf_invariance_on_production_wgsl() {
             },
         ],
     });
+    let setup_error = pollster::block_on(setup_errors.pop());
+    independent::artifact(
+        "legacy/setup-validation.txt",
+        format!("{setup_error:?}").as_bytes(),
+    );
+    assert!(
+        setup_error.is_none(),
+        "Compact4 furnace pipeline/layout/bindings failed validation: {setup_error:?}"
+    );
     let mut encoder = device.create_command_encoder(&Default::default());
     {
         let mut pass = encoder.begin_compute_pass(&Default::default());
@@ -179,10 +249,16 @@ fn white_furnace_reciprocity_and_pmf_invariance_on_production_wgsl() {
     receive.recv().unwrap().unwrap();
     let mapped = readback.slice(..).get_mapped_range().unwrap();
     let values: &[[f32; 4]] = bytemuck::cast_slice(&mapped);
+    independent::artifact(
+        "legacy/case_mode_seed_rows3.f32le",
+        bytemuck::cast_slice(values),
+    );
     let mut failures = Vec::new();
     for (id, c) in cases.iter().enumerate() {
         let mut means = [[0f64; 3]; 2];
         let mut errors = [[0f64; 3]; 2];
+        let mut pooled_errors = [[0f64; 3]; 2];
+        let mut seed_means = [[[0f64; 8]; 3]; 2];
         for mode in 0..2 {
             for seed in 0..8 {
                 let offset = (id * 16 + mode * 8 + seed) * 3;
@@ -191,15 +267,17 @@ fn white_furnace_reciprocity_and_pmf_invariance_on_production_wgsl() {
                 assert_eq!(mean[3], 0., "invalid BSDF {c:?}");
                 assert!(square[3] < 1e-4, "reciprocity {c:?}: {}", square[3]);
                 for k in 0..3 {
-                    means[mode][k] += mean[k] as f64 / 8.;
-                    errors[mode][k] +=
-                        (square[k] as f64 - (mean[k] as f64).powi(2)).max(0.) / (8. * 8. * 4096.);
+                    seed_means[mode][k][seed] = f64::from(mean[k]);
+                    pooled_errors[mode][k] += (f64::from(square[k]) - f64::from(mean[k]).powi(2))
+                        .max(0.)
+                        / (8. * 8. * samples as f64);
                 }
             }
         }
-        for errors in &mut errors {
-            for e in errors {
-                *e = e.sqrt();
+        for mode in 0..2 {
+            for k in 0..3 {
+                (means[mode][k], errors[mode][k]) = independent::mean_sem(&seed_means[mode][k]);
+                pooled_errors[mode][k] = pooled_errors[mode][k].sqrt();
             }
         }
         let full_white = c[0][..3] == [1.; 3] && c[1][2..] == [1.; 2];
@@ -215,13 +293,22 @@ fn white_furnace_reciprocity_and_pmf_invariance_on_production_wgsl() {
                     ));
                 }
             }
-            if (means[0][k] - means[1][k]).abs()
-                > 0.006 + 6. * (errors[0][k].powi(2) + errors[1][k].powi(2)).sqrt()
-            {
+            let differences: [f64; 8] =
+                std::array::from_fn(|seed| seed_means[0][k][seed] - seed_means[1][k][seed]);
+            let (paired_mean, paired_sem) = independent::mean_sem(&differences);
+            if paired_mean.abs() > 0.006 + 6. * paired_sem {
                 failures.push(format!("PMF changes mean {c:?}: {means:?}, {errors:?}"));
             }
         }
-        println!("BSDF case {id} {c:?}: means={means:?}, stderr={errors:?}");
+        println!(
+            "BSDF case {id} {c:?}: samplesPerSeed={samples} means={means:?}, seedSEM={errors:?}, originalPooledSEM={pooled_errors:?}"
+        );
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    if qualify {
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    } else {
+        for failure in failures {
+            eprintln!("LEGACY_DIAGNOSTIC_OUTSIDE_ORIGINAL_GATE {failure}");
+        }
+    }
 }

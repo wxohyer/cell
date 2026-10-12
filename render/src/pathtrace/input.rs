@@ -94,6 +94,10 @@ pub struct TraceMaterial {
     pub alpha_blend: bool,
     /// BaseColor, MetallicRoughness, Normal, Emissive. AO intentionally not multiplied.
     pub maps: [Option<TraceTextureBinding>; 4],
+    /// Complete immutable author factors. GPU derivation/narrowing happens once in prepare.
+    pub extensions: cell_3d::asset::PbrExtensions,
+    /// SpecularWeight (linear A), SpecularColor (sRGB RGB), in that order.
+    pub specular_maps: [Option<TraceTextureBinding>; 2],
 }
 impl Default for TraceMaterial {
     fn default() -> Self {
@@ -108,7 +112,20 @@ impl Default for TraceMaterial {
             alpha_cutoff: None,
             alpha_blend: false,
             maps: std::array::from_fn(|_| None),
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
+            specular_maps: std::array::from_fn(|_| None),
         }
+    }
+}
+
+impl TraceMaterial {
+    /// Six logical sampled roles, preserving the old four-map prefix.
+    pub fn texture_bindings(&self) -> impl Iterator<Item = (usize, &TraceTextureBinding)> {
+        self.maps
+            .iter()
+            .chain(self.specular_maps.iter())
+            .enumerate()
+            .filter_map(|(role, binding)| binding.as_ref().map(|binding| (role, binding)))
     }
 }
 

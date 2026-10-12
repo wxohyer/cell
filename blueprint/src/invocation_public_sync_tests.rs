@@ -394,7 +394,7 @@ fn synchronous_public_wait_preserves_each_accepted_debug_request_and_origin() {
             .unwrap();
             let mut host = PublicHost::new(true);
             let pause = match complete(&mut vm, &mut host, 1) {
-                InvocationState::DebugPaused(pause) => pause,
+                InvocationState::DebugPaused(pause) => *pause,
                 state => panic!("expected breakpoint, got {state:?}"),
             };
             assert_eq!(pause.cursor.runtime_node, "public");
@@ -440,7 +440,7 @@ fn clear_step_request_preserves_real_pause_or_suspension_and_never_replays_publi
     .unwrap();
     let mut host = PublicHost::new(true);
     let pause = match complete(&mut vm, &mut host, 1) {
-        InvocationState::DebugPaused(pause) => pause,
+        InvocationState::DebugPaused(pause) => *pause,
         state => panic!("expected entry pause, got {state:?}"),
     };
     vm.debug_clear_step_request();
@@ -612,14 +612,14 @@ fn public_sync_breakpoint_step_and_cpu_slices_reuse_committed_effect_outputs() {
         ..Default::default()
     };
     let before = match complete(&mut vm, &mut host, 1) {
-        InvocationState::DebugPaused(pause) => pause,
+        InvocationState::DebugPaused(pause) => *pause,
         state => panic!("expected effect breakpoint, got {state:?}"),
     };
     assert_eq!(host.commands, 0);
     vm.debug_resume(before.generation, DebugCommand::StepOver)
         .unwrap();
     let after = match complete(&mut vm, &mut host, 1) {
-        InvocationState::DebugPaused(pause) => pause,
+        InvocationState::DebugPaused(pause) => *pause,
         state => panic!("expected next node step, got {state:?}"),
     };
     assert_eq!(after.cursor.runtime_node, "set");

@@ -1,10 +1,7 @@
 //! One application run, independent of author tabs and Project mutation ports.
 use crate::run_compile::{PreparedRunInput, RunEntryKind};
 use crate::run_input::{FrozenAssetKey, FrozenRunAsset};
-use blueprint::{
-    CompiledBinding, InstanceHandle, LocalSource, OwnerHandle, RuntimeHandle, RuntimeObjectHandle,
-    Value,
-};
+use blueprint::{InstanceHandle, LocalSource, OwnerHandle, RuntimeObjectHandle, Value};
 use cell_runtime::{HostDispatcher, OwnerKind, RunObservation, RunSession, TickReport};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
@@ -121,10 +118,10 @@ pub fn prepare_runtime_instance_with_overrides(
                 objects.push((source, object));
             }
             for binding in plan.bindings.values().copied() {
-                if let blueprint::ResolvedBinding::Local(source) = binding {
-                    if !objects.iter().any(|(actual, _)| *actual == source) {
-                        return Err("宿主未创建声明的局部目标".into());
-                    }
+                if let blueprint::ResolvedBinding::Local(source) = binding
+                    && !objects.iter().any(|(actual, _)| *actual == source)
+                {
+                    return Err("宿主未创建声明的局部目标".into());
                 }
             }
             host.bind_binding_objects(owner, &objects)?;
@@ -143,7 +140,9 @@ pub fn prepare_runtime_instance_with_overrides(
                 .map_err(|error| error.to_string())?,
         )
     } else {
-        let mut resolved = BTreeMap::new();
+        if program.is_some() {
+            return Err("行为程序缺少实例绑定计划".into());
+        }
         if asset.kind != db::AssetKind::Blueprint {
             session
                 .prepare_owner(owner, host)
@@ -159,12 +158,6 @@ pub fn prepare_runtime_instance_with_overrides(
                 {
                     return Err("宿主局部目标来源不匹配".into());
                 }
-                if program
-                    .as_ref()
-                    .is_some_and(|program| source.owner != program.owner)
-                {
-                    return Err("宿主局部目标定义不匹配".into());
-                }
                 if objects.iter().any(|(existing, _)| *existing == source) {
                     return Err("宿主局部目标映射重复".into());
                 }
@@ -173,37 +166,10 @@ pub fn prepare_runtime_instance_with_overrides(
                     .map_err(|e| e.to_string())?;
                 objects.push((source, object));
             }
-            if let Some(program) = &program {
-                for (binding, value) in &program.bindings {
-                    if let CompiledBinding::Local(source) = value {
-                        let object = objects
-                            .iter()
-                            .find(|(candidate, _)| candidate == source)
-                            .ok_or("宿主没有创建声明的局部目标")?
-                            .1;
-                        resolved.insert(*binding, Value::Handle(RuntimeHandle::Object(object)));
-                    }
-                }
-            }
             host.bind_objects(owner, &objects)?;
             host.declare_ui_slots(session, owner)?;
         }
-        let instance = program
-            .map(|program| {
-                session
-                    .register_instance_with_bindings(owner, program, overrides, resolved, host)
-                    .map_err(|e| e.to_string())
-            })
-            .transpose()?;
-        if let Some(instance) = instance {
-            let source =
-                crate::run_compile::frozen_reference(&input.frozen, key.asset, key.pinned)?;
-            session
-                .attach_source_resource(instance, source)
-                .map_err(|e| e.to_string())?;
-        }
-
-        instance
+        None
     };
     host.bind_instance(owner, instance)?;
     Ok(instance)

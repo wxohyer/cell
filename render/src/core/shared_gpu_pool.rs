@@ -22,12 +22,23 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
+mod cpu_metadata;
+#[cfg(test)]
+mod staged_tests;
+pub use cpu_metadata::{
+    ImmutableNestedCpuMetadata, PoolCpuMetadata, PoolCpuMetadataCoverageGaps,
+    PoolCpuMetadataForecast, PoolCpuMetadataForecastCoverage, PoolCpuMetadataWorkloadLimits,
+    PoolValue, RetiringPoolCpuMetadata, SharedGpuResourceCpuMetadata,
+};
+
 const MAX_ADMISSION_ATTEMPTS: usize = 8;
 
 pub struct SharedGpuResource<T> {
     // Field order matters: destroy the GPU value before releasing its physical accounting.
     value: T,
     physical: PhysicalLease,
+    // Scalar bookkeeping drops last; value-before-physical destruction is unchanged.
+    nested_cpu_metadata: ImmutableNestedCpuMetadata,
 }
 impl<T> Deref for SharedGpuResource<T> {
     type Target = T;
@@ -53,6 +64,23 @@ pub struct SharedGpuAcquire<T> {
     pub created: bool,
 }
 
+/// A staged creator owns the original reservation across asynchronous backend
+/// creation. Dropping a waiting reader never transfers its live producer ticket.
+#[cfg(any(all(feature = "pathtrace", target_arch = "wasm32"), test))]
+pub(crate) struct SharedGpuCreation {
+    reservation: Reservation,
+}
+#[cfg(any(feature = "pathtrace", test))]
+pub(crate) struct SharedGpuWaiting {
+    reservation: Reservation,
+}
+#[cfg(any(all(feature = "pathtrace", target_arch = "wasm32"), test))]
+pub(crate) enum SharedGpuStage<T> {
+    Resident(SharedGpuAcquire<T>),
+    Creation(SharedGpuCreation),
+    Waiting(SharedGpuWaiting),
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SharedGpuPoolStats {
     pub hits: u64,
@@ -73,6 +101,8 @@ struct PoolState<T> {
     entries: BTreeMap<PhysicalKey, Entry<T>>,
     tick: u64,
     stats: SharedGpuPoolStats,
+    cpu_retiring: RetiringPoolCpuMetadata,
+    cpu_metadata_overflow: bool,
 }
 struct Entry<T> {
     resource: Arc<SharedGpuResource<T>>,
@@ -96,6 +126,8 @@ impl<T> SharedGpuPool<T> {
                 entries: BTreeMap::new(),
                 tick: 0,
                 stats: SharedGpuPoolStats::default(),
+                cpu_retiring: RetiringPoolCpuMetadata::default(),
+                cpu_metadata_overflow: false,
             }),
         }
     }
@@ -105,6 +137,13 @@ impl<T> SharedGpuPool<T> {
     pub(crate) fn adopt_existing(
         &self,
         value: T,
+        physical: PhysicalLease,
+    ) -> Result<Arc<SharedGpuResource<T>>, ResourceBudgetError> {
+        self.adopt_existing_with_cpu_metadata(PoolValue::unknown(value), physical)
+    }
+    pub(crate) fn adopt_existing_with_cpu_metadata(
+        &self,
+        value: PoolValue<T>,
         physical: PhysicalLease,
     ) -> Result<Arc<SharedGpuResource<T>>, ResourceBudgetError> {
         if !self.budget.owns_physical(&physical) {
@@ -128,7 +167,11 @@ impl<T> SharedGpuPool<T> {
             .bytes
             .checked_add(physical.info().bytes)
             .ok_or(ResourceBudgetError::LimitExceeded("pool byte overflow"))?;
-        let resource = Arc::new(SharedGpuResource { value, physical });
+        let resource = Arc::new(SharedGpuResource {
+            value: value.value,
+            physical,
+            nested_cpu_metadata: value.nested,
+        });
         state.tick = state.tick.wrapping_add(1);
         let used = state.tick;
         state.entries.insert(
@@ -182,11 +225,176 @@ impl<T> SharedGpuPool<T> {
                 .filter(|(_, entry)| reclaimable(entry))
                 .map(|(key, _)| *key)
                 .collect();
-            remove_entries(&mut state, keys)
+            remove_entries(&mut state, keys, &self.state)
         };
         let count = removed.len();
         drop(removed);
         count
+    }
+
+    /// Reserve without invoking a factory. No pool/ledger mutex escapes this
+    /// method. Only Creation can start an asynchronous backend allocation;
+    /// Waiting must drain the existing producer and Resident is an ordinary hit.
+    #[cfg(any(all(feature = "pathtrace", target_arch = "wasm32"), test))]
+    pub(crate) fn reserve_staged(
+        &self,
+        consumer: &ConsumerLease,
+        key: PhysicalKey,
+        info: ResourceInfo,
+    ) -> Result<SharedGpuStage<T>, ResourceBudgetError> {
+        for _ in 0..MAX_ADMISSION_ATTEMPTS {
+            let mut state = lock(&self.state);
+            let mut reservation = match self.budget.reserve(consumer, key, info) {
+                Ok(value) => value,
+                Err(error) => {
+                    let Some(keys) = self.eviction_candidates(&state, consumer, info, error) else {
+                        drop(state);
+                        return Err(error);
+                    };
+                    let removed = remove_entries(&mut state, keys, &self.state);
+                    drop(state);
+                    drop(removed);
+                    continue;
+                }
+            };
+            if let Some(resource) = state.entries.get(&key).map(|entry| entry.resource.clone()) {
+                if resource.info() != info {
+                    drop(state);
+                    drop(resource);
+                    drop(reservation);
+                    return Err(ResourceBudgetError::KeyConflict);
+                }
+                let lease = match reservation.try_commit() {
+                    Ok(lease) => lease,
+                    Err(error) => {
+                        drop(state);
+                        drop(resource);
+                        drop(reservation);
+                        return Err(error);
+                    }
+                };
+                state.tick = state.tick.wrapping_add(1);
+                let used = state.tick;
+                state.entries.get_mut(&key).unwrap().used = used;
+                state.stats.hits = state.stats.hits.wrapping_add(1);
+                drop(state);
+                return Ok(SharedGpuStage::Resident(SharedGpuAcquire {
+                    resource,
+                    lease,
+                    created: false,
+                }));
+            }
+            let allocation = reservation.allocation_state();
+            drop(state);
+            return match allocation? {
+                AllocationState::Create => {
+                    Ok(SharedGpuStage::Creation(SharedGpuCreation { reservation }))
+                }
+                AllocationState::Waiting => {
+                    Ok(SharedGpuStage::Waiting(SharedGpuWaiting { reservation }))
+                }
+                AllocationState::Resident => Err(ResourceBudgetError::Busy),
+            };
+        }
+        Err(ResourceBudgetError::Busy)
+    }
+
+    /// Publish an actual backend result, not a marker pipeline. Destruction on
+    /// failed commit happens outside the pool lock and before reservation release.
+    #[cfg(any(all(feature = "pathtrace", target_arch = "wasm32"), test))]
+    pub(crate) fn finish_creation(
+        &self,
+        creation: SharedGpuCreation,
+        value: PoolValue<T>,
+    ) -> Result<SharedGpuAcquire<T>, ResourceBudgetError> {
+        if !creation.reservation.belongs_to(&self.budget) {
+            drop(value);
+            drop(creation);
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        let mut state = lock(&self.state);
+        let mut reservation = creation.reservation;
+        let key = reservation.key();
+        let info = reservation.info();
+        let allocation = reservation.allocation_state();
+        if state.entries.contains_key(&key) || allocation != Ok(AllocationState::Create) {
+            let error = allocation.err().unwrap_or(ResourceBudgetError::KeyConflict);
+            drop(state);
+            drop(value);
+            drop(reservation);
+            return Err(error);
+        }
+        let lease = match reservation.try_commit() {
+            Ok(value) => value,
+            Err(error) => {
+                drop(state);
+                drop(value);
+                drop(reservation);
+                return Err(error);
+            }
+        };
+        let resource = Arc::new(SharedGpuResource {
+            value: value.value,
+            physical: lease.physical(),
+            nested_cpu_metadata: value.nested,
+        });
+        state.tick = state.tick.wrapping_add(1);
+        let used = state.tick;
+        state.entries.insert(
+            key,
+            Entry {
+                resource: resource.clone(),
+                used,
+            },
+        );
+        state.stats.bytes += info.bytes;
+        state.stats.allocations = state.stats.allocations.wrapping_add(1);
+        drop(state);
+        Ok(SharedGpuAcquire {
+            resource,
+            lease,
+            created: true,
+        })
+    }
+
+    /// Commit a reader only after the exact typed producer result is resident.
+    /// Busy retains its reservation; failure/cancellation is owned by the caller.
+    #[cfg(any(feature = "pathtrace", test))]
+    pub(crate) fn finish_waiting(
+        &self,
+        waiting: &mut SharedGpuWaiting,
+    ) -> Result<SharedGpuAcquire<T>, ResourceBudgetError> {
+        if !waiting.reservation.belongs_to(&self.budget) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        let mut state = lock(&self.state);
+        let key = waiting.reservation.key();
+        let Some(resource) = state.entries.get(&key).map(|entry| entry.resource.clone()) else {
+            return Err(ResourceBudgetError::Busy);
+        };
+        if resource.info() != waiting.reservation.info() {
+            drop(state);
+            drop(resource);
+            return Err(ResourceBudgetError::KeyConflict);
+        }
+        let lease = match waiting.reservation.try_commit() {
+            Ok(value) => value,
+            Err(error) => {
+                drop(state);
+                drop(resource);
+                return Err(error);
+            }
+        };
+        state.tick = state.tick.wrapping_add(1);
+        let used = state.tick;
+        state.entries.get_mut(&key).unwrap().used = used;
+        state.stats.hits = state.stats.hits.wrapping_add(1);
+        drop(state);
+        Ok(SharedGpuAcquire {
+            resource,
+            lease,
+            created: false,
+        })
     }
 
     pub fn acquire<E, F>(
@@ -200,6 +408,24 @@ impl<T> SharedGpuPool<T> {
         E: From<ResourceBudgetError>,
         F: FnOnce() -> Result<T, E>,
     {
+        self.acquire_with_cpu_metadata(consumer, key, info, move || {
+            create().map(PoolValue::unknown)
+        })
+    }
+    /// Registers an immutable owned-metadata upper from the existing factory.
+    /// No additional callback runs under the lock. Cache hits keep their original
+    /// knowledge, including Unknown, and never run the unused factory.
+    pub fn acquire_with_cpu_metadata<E, F>(
+        &self,
+        consumer: &ConsumerLease,
+        key: PhysicalKey,
+        info: ResourceInfo,
+        create: F,
+    ) -> Result<SharedGpuAcquire<T>, E>
+    where
+        E: From<ResourceBudgetError>,
+        F: FnOnce() -> Result<PoolValue<T>, E>,
+    {
         let mut create = Some(create);
         for _ in 0..MAX_ADMISSION_ATTEMPTS {
             let mut state = lock(&self.state);
@@ -212,7 +438,7 @@ impl<T> SharedGpuPool<T> {
                         drop(state);
                         return Err(error.into());
                     };
-                    let removed = remove_entries(&mut state, keys);
+                    let removed = remove_entries(&mut state, keys, &self.state);
                     drop(state);
                     drop(removed);
                     // A different acquisition may have populated this key while victims were
@@ -234,6 +460,19 @@ impl<T> SharedGpuPool<T> {
         E: From<ResourceBudgetError>,
         F: FnOnce() -> Result<T, E>,
     {
+        self.acquire_reserved_with_cpu_metadata(reservation, move || {
+            create().map(PoolValue::unknown)
+        })
+    }
+    pub fn acquire_reserved_with_cpu_metadata<E, F>(
+        &self,
+        reservation: Reservation,
+        create: F,
+    ) -> Result<SharedGpuAcquire<T>, E>
+    where
+        E: From<ResourceBudgetError>,
+        F: FnOnce() -> Result<PoolValue<T>, E>,
+    {
         if !reservation.belongs_to(&self.budget) {
             return Err(ResourceBudgetError::WrongDomain.into());
         }
@@ -248,7 +487,7 @@ impl<T> SharedGpuPool<T> {
     ) -> Result<SharedGpuAcquire<T>, E>
     where
         E: From<ResourceBudgetError>,
-        F: FnOnce() -> Result<T, E>,
+        F: FnOnce() -> Result<PoolValue<T>, E>,
     {
         let key = reservation.key();
         let info = reservation.info();
@@ -311,8 +550,9 @@ impl<T> SharedGpuPool<T> {
             }
         };
         let resource = Arc::new(SharedGpuResource {
-            value,
+            value: value.value,
             physical: lease.physical(),
+            nested_cpu_metadata: value.nested,
         });
         state.tick = state.tick.wrapping_add(1);
         let used = state.tick;
@@ -386,7 +626,11 @@ impl<T> SharedGpuPool<T> {
     }
 }
 
-fn remove_entries<T>(state: &mut PoolState<T>, keys: Vec<PhysicalKey>) -> Vec<Entry<T>> {
+fn remove_entries<'a, T>(
+    state: &mut PoolState<T>,
+    keys: Vec<PhysicalKey>,
+    owner: &'a Mutex<PoolState<T>>,
+) -> RetiredPoolEntries<'a, T> {
     let mut removed = Vec::new();
     for key in keys {
         // Recheck both ownership counts at removal, including a lease-only submitted frame.
@@ -397,7 +641,56 @@ fn remove_entries<T>(state: &mut PoolState<T>, keys: Vec<PhysicalKey>) -> Vec<En
             removed.push(entry);
         }
     }
-    removed
+    RetiredPoolEntries::new(owner, state, removed)
+}
+
+/// Owns real detached entries while arbitrary T destruction happens outside the pool lock.
+struct RetiredPoolEntries<'a, T> {
+    entries: Option<Vec<Entry<T>>>,
+    owner: &'a Mutex<PoolState<T>>,
+    charge: Option<RetiringPoolCpuMetadata>,
+}
+impl<'a, T> RetiredPoolEntries<'a, T> {
+    fn new(
+        owner: &'a Mutex<PoolState<T>>,
+        state: &mut PoolState<T>,
+        entries: Vec<Entry<T>>,
+    ) -> Self {
+        let charge = cpu_metadata::retirement_charge(&entries)
+            .ok()
+            .filter(|charge| {
+                if let Some(total) = state.cpu_retiring.checked_add(*charge) {
+                    state.cpu_retiring = total;
+                    true
+                } else {
+                    false
+                }
+            });
+        if charge.is_none() {
+            state.cpu_metadata_overflow = true;
+        }
+        Self {
+            entries: Some(entries),
+            owner,
+            charge,
+        }
+    }
+    fn len(&self) -> usize {
+        self.entries.as_ref().map_or(0, Vec::len)
+    }
+}
+impl<T> Drop for RetiredPoolEntries<'_, T> {
+    fn drop(&mut self) {
+        drop(self.entries.take());
+        if let Some(charge) = self.charge.take() {
+            let mut state = lock(self.owner);
+            if let Some(total) = state.cpu_retiring.checked_sub(charge) {
+                state.cpu_retiring = total;
+            } else {
+                state.cpu_metadata_overflow = true;
+            }
+        }
+    }
 }
 
 impl<T> fmt::Debug for SharedGpuResource<T> {

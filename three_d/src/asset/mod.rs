@@ -4,6 +4,7 @@ mod decode;
 mod draft;
 mod material;
 mod model;
+mod subsurface;
 mod texture;
 mod validated;
 mod verified_decode;
@@ -13,6 +14,7 @@ pub use decode::*;
 pub use draft::*;
 pub use material::*;
 pub use model::*;
+pub use subsurface::*;
 pub use texture::*;
 pub use validated::*;
 pub use verified_decode::*;
@@ -76,7 +78,6 @@ pub struct AssetRef {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetDocument {
-    pub format_generation: String,
     pub schema_id: String,
     pub schema_version: u32,
     pub data: AssetData,
@@ -99,7 +100,6 @@ pub enum AssetData {
 impl AssetDocument {
     pub fn new(data: AssetData) -> Self {
         Self {
-            format_generation: crate::FORMAT_GENERATION.into(),
             schema_id: data.schema().into(),
             schema_version: crate::CURRENT_SCHEMA_VERSION,
             data,
@@ -144,8 +144,7 @@ impl AssetDocument {
         }
     }
     pub fn validate(&self) -> AssetResult<()> {
-        if self.format_generation != crate::FORMAT_GENERATION
-            || self.schema_version != crate::CURRENT_SCHEMA_VERSION
+        if self.schema_version != crate::CURRENT_SCHEMA_VERSION
             || self.schema_id != self.data.schema()
         {
             return Err(AssetError::Unsupported);
@@ -195,6 +194,9 @@ impl AssetDocument {
         self.validate_blob_identity(role, bytes)?;
         if let AssetData::Model(model) = &self.data {
             model.validate_blob(role, bytes)?;
+        }
+        if let AssetData::Texture(texture) = &self.data {
+            texture.validate_blob_contents(role, bytes)?;
         }
         Ok(())
     }
@@ -298,6 +300,14 @@ impl AssetDocument {
                 }
             }
             AssetData::Material(v) => {
+                // Reject unsupported pinned copies before changing any binding,
+                // including the complete seven-role PBR reference closure.
+                if v.textures.iter().any(|binding| {
+                    binding.texture.revision.is_some()
+                        && assets.contains_key(&binding.texture.asset)
+                }) {
+                    return Err(AssetError::Invalid("pinned copy requires revision mapping"));
+                }
                 for binding in &mut v.textures {
                     remap(&mut binding.texture)?;
                 }
@@ -307,12 +317,11 @@ impl AssetDocument {
             AssetData::Effect(v) => {
                 // Reject every unsupported pinned remap before changing any resource slot.
                 for r in &v.resources {
-                    if let crate::effects::EffectResourceSource::Asset(reference) = r.source {
-                        if reference.revision.is_some() && assets.contains_key(&reference.asset) {
-                            return Err(AssetError::Invalid(
-                                "pinned copy requires revision mapping",
-                            ));
-                        }
+                    if let crate::effects::EffectResourceSource::Asset(reference) = r.source
+                        && reference.revision.is_some()
+                        && assets.contains_key(&reference.asset)
+                    {
+                        return Err(AssetError::Invalid("pinned copy requires revision mapping"));
                     }
                 }
                 for r in &mut v.resources {

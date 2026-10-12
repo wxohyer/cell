@@ -207,7 +207,6 @@ impl Server {
         fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
         listener.set_nonblocking(true)?;
         let instance = Instance {
-            format_generation: db::CELL_FORMAT_GENERATION.into(),
             schema_id: INSTANCE_SCHEMA_ID.into(),
             protocol: PROTOCOL_VERSION,
             instance: id,
@@ -355,7 +354,6 @@ fn exchange(instance: &Instance, grant: Option<String>, request: Request) -> Rep
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let envelope = Envelope {
-        format_generation: db::CELL_FORMAT_GENERATION.into(),
         schema_id: REQUEST_SCHEMA_ID.into(),
         version: PROTOCOL_VERSION,
         request_id: uuid::Uuid::new_v4().to_string(),
@@ -573,7 +571,6 @@ mod tests {
                     reader_ids
                 });
                 let instance = Instance {
-                    format_generation: db::CELL_FORMAT_GENERATION.into(),
                     schema_id: INSTANCE_SCHEMA_ID.into(),
                     protocol: PROTOCOL_VERSION,
                     instance: uuid::Uuid::new_v4().to_string(),
@@ -638,7 +635,7 @@ mod large_message_tests {
         let server = Server::start(Arc::new(|| {})).unwrap();
         let instance = server.instance.clone();
         let name = "表单👩‍💻\n嵌套\"合法转义\\".repeat(6000);
-        let parent = cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator::default());
+        let parent = cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator);
         let expected_name = name.clone();
         let client = thread::spawn(move || {
             request(

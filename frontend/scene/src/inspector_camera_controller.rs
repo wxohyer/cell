@@ -246,33 +246,32 @@ impl ControllerControls {
                 .filter(|kind| Some(*kind) != self.kind)
                 .map(ParameterIntent::ReplaceCameraController);
         }
-        if action.kind == UiActionKind::ValueChanged {
-            if let UiActionValue::Bool(value) = action.value {
-                if action.source == self.enabled {
-                    return Some(ParameterIntent::Controller(ControllerIntent::Enabled(
-                        value,
-                    )));
-                }
-                if action.source == self.inertia {
-                    return Some(ParameterIntent::Controller(
-                        ControllerIntent::InertiaEnabled(value),
-                    ));
-                }
+        if action.kind == UiActionKind::ValueChanged
+            && let UiActionValue::Bool(value) = action.value
+        {
+            if action.source == self.enabled {
+                return Some(ParameterIntent::Controller(ControllerIntent::Enabled(
+                    value,
+                )));
+            }
+            if action.source == self.inertia {
+                return Some(ParameterIntent::Controller(
+                    ControllerIntent::InertiaEnabled(value),
+                ));
             }
         }
         if matches!(
             action.kind,
             UiActionKind::ValueChanged | UiActionKind::Incremented | UiActionKind::Decremented
-        ) {
-            if let UiActionValue::Number(value) = action.value {
-                return self
-                    .numbers
-                    .iter()
-                    .find(|(_, control)| control.id == action.source)
-                    .map(|(field, _)| {
-                        ParameterIntent::Controller(ControllerIntent::Number(*field, value))
-                    });
-            }
+        ) && let UiActionValue::Number(value) = action.value
+        {
+            return self
+                .numbers
+                .iter()
+                .find(|(_, control)| control.id == action.source)
+                .map(|(field, _)| {
+                    ParameterIntent::Controller(ControllerIntent::Number(*field, value))
+                });
         }
         None
     }
@@ -324,10 +323,11 @@ impl ControllerControls {
                         .downcast_mut::<eui::InputNumber>()
                         .unwrap();
                     input.set_enabled(editable && value.is_some());
-                    if !preserve_numbers && input.error().is_none() {
-                        if let Some(value) = value {
-                            input.set_value(value);
-                        }
+                    if !preserve_numbers
+                        && input.error().is_none()
+                        && let Some(value) = value
+                    {
+                        input.set_value(value);
                     }
                 });
         }

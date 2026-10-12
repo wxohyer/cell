@@ -1,0 +1,86 @@
+{
+  "scope": "Mask-only forward-depth coverage fix; Native/Web candidate04 runtime still required",
+  "source_freeze": "mask-source-freeze-01.json",
+  "source_files_match": true,
+  "original_cutoff": 0.6,
+  "original_uv_offset": [
+    0.125,
+    0.0
+  ],
+  "before_green_pixels": 0,
+  "after_green_pixels": 1630,
+  "mask_gpu_test": "material_preview::draft_gpu_tests::gpu_original_cutout_mask_retains_visible_opaque_texels",
+  "control_renders_per_run": 25,
+  "comparisons": [
+    "all Mask rejected equals zero-alpha non-depth-writing Blend floor reference",
+    "all Mask rejected empty view is uniform background",
+    "both opaque batch orders: binary Mask equals binary Blend over real opaque rear geometry",
+    "both orders: all Mask rejected equals rear geometry reference",
+    "both orders: nearer Opaque equals nearer reference",
+    "coplanar later draw retains LessEqual behavior",
+    "later Blend behind Mask is visible through holes and rejected behind covered depth"
+  ],
+  "existing_test": "material_preview::draft_gpu_tests::gpu_complete_draft_texture_alpha_ds_uv_cancel_and_material_only_counters",
+  "existing_gates_preserved": [
+    "new texture pixel change",
+    "100 scalar updates material-only work counters",
+    "Blend/Mask pixels differ",
+    "UV actual pixel change",
+    "inside single/double-sided pixel change",
+    "Cancel Author byte equality"
+  ],
+  "updated_domain": "IOR 1.7 supported positive; current textured SSS rejection negative",
+  "optional_outputs_unset_pass": true,
+  "pipeline_key_cpu_pass": true,
+  "fmt_pass": true,
+  "diff_pass": true,
+  "validation_errors": 0,
+  "files": [
+    {
+      "path": "mask-depth-gates-final.log",
+      "sha256": "3d5b83972d82f8889d75cae6c665d6c9bff6710fb7881467a97ae01247db29bc",
+      "bytes": 9155
+    },
+    {
+      "path": "optional-output-unset.log",
+      "sha256": "6bf7ed3c77fc36bdee9817ce4b4ffb8ec7bd9e370cfaa58c548c434b821e6304",
+      "bytes": 9063
+    },
+    {
+      "path": "existing-complete-final.log",
+      "sha256": "512951e572f014cf6ff9925903d34c77b2b395056e3fbaf9298136350a124f62",
+      "bytes": 8976
+    },
+    {
+      "path": "mask-pipeline-key.log",
+      "sha256": "073f9e70c899e82f7216cf571018741feb215f47ad53cf0f6f471f1476bdbf98",
+      "bytes": 1126
+    },
+    {
+      "path": "final-fmt.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "final-diff.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "mask-source-freeze-01.json",
+      "sha256": "259bfd48ea6d3bb15f8b3a2faa12e02ffeea373a84d416ae59adac37f4230eca",
+      "bytes": 828
+    },
+    {
+      "path": "mask-final-checks.json",
+      "sha256": "f49d85607cee5f6ac7d4bf930b2eeaff1ae5885fc9f4924d20e525eab76fd879",
+      "bytes": 2688
+    },
+    {
+      "path": "mask-depth-gates-final/counts.txt",
+      "sha256": "cf2e95a22074b70967578744a44f163086315a2ec8014e02ad0b3f3fddcb25c8",
+      "bytes": 160
+    }
+  ],
+  "unique_hdr_files": 25
+}

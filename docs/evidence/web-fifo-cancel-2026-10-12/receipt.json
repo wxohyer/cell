@@ -1,0 +1,146 @@
+{
+  "baseline": "feb261839b65558d67d85564ea967354c74cbe4f",
+  "qa_root": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-fifo-cancel-closure-01",
+  "test_source_sha256": "5177a8ae9ac37d48453969b2c4c825611eb62a48affc6172078c832529a024e8",
+  "copied_evidence": [
+    {
+      "file": "README.md",
+      "bytes": 9141,
+      "sha256": "b12bfdf17023f36f48f3292836686bdba31ab7538e9a5e8156ebc60aef277aa9"
+    },
+    {
+      "file": "actual-browser-launches-final-01.json",
+      "bytes": 14277,
+      "sha256": "541ae45955c1c38c1ccf964f26c3a1b0734d90cac03894777f6df67af4b01a0a"
+    },
+    {
+      "file": "all-browser-result-final-01.json",
+      "bytes": 13590,
+      "sha256": "ce4d0ef8e9ba3de771809234bb04a7e4443fcd618bc64282120d96a661b8fe0b"
+    },
+    {
+      "file": "all-output-final-01.png",
+      "bytes": 34481,
+      "sha256": "ca7f702787dcd96e62240e7f097fd700af45f41a8a075691d575b96c545acd78"
+    },
+    {
+      "file": "baseline-and-fixture-proof-01.json",
+      "bytes": 2291,
+      "sha256": "04b4cbc601772557ed6c2876087e6ebcf9231e6ab5d176502e47beba1e04d18b"
+    },
+    {
+      "file": "browser-receipts-final-01.json",
+      "bytes": 5070,
+      "sha256": "f9a7cd09396b8aed52326b97e7a29926531af481d4218a9e4919e08f9542226b"
+    },
+    {
+      "file": "cancellation-order-proof-final-01.json",
+      "bytes": 8547,
+      "sha256": "91fc4c5270ad74776e182eedfa1c5bd5bdb8d9eb8f42545996794f9d35ffc396"
+    },
+    {
+      "file": "console-diagnostics-final-01.json",
+      "bytes": 6562,
+      "sha256": "307d5b47c53e724cf67a59de4d231b704ecf352a37a2876d3e0c028114edb87c"
+    },
+    {
+      "file": "descending-observation-timeout-01.json",
+      "bytes": 951,
+      "sha256": "6b7a4f287e4e1fcf5f0e5c97de3e73dc766550c3f4d5b2dd7ebbb06162cbdec9"
+    },
+    {
+      "file": "fixture-proof-01.json",
+      "bytes": 1386,
+      "sha256": "cd48e82e3c4a9ee23e77e23ce78a06a8befa1053c55c1516fbb570367d59e98a"
+    },
+    {
+      "file": "fixture-proof-03.json",
+      "bytes": 1031,
+      "sha256": "8bf346cb1d9535e70d42511ebaa33db44ea56c2a421a8ee6f605ae606ccbf5ed"
+    },
+    {
+      "file": "frozen-review-03.md",
+      "bytes": 5948,
+      "sha256": "6bf8a7d219f2dc382de4997e9f3ccaeb924d709673d1b5e4ac3829d2fe2ff821"
+    },
+    {
+      "file": "frozen-source-proof-03.json",
+      "bytes": 1539,
+      "sha256": "074eafe68bedc03dc53d7e5b0772b2fc7d4e61a99e71aa9abebf969bb97649cc"
+    },
+    {
+      "file": "idle-browser-result-final-01.json",
+      "bytes": 28836,
+      "sha256": "892a8d4572d6f342c7ed5dba480dfc6bd07544755d6314c21436c26d366c6326"
+    },
+    {
+      "file": "idle-output-final-01.png",
+      "bytes": 35334,
+      "sha256": "21471c3ca2c3ece7257a3579618be5f9034c056fbd8ccb1972812f2e5545a45d"
+    },
+    {
+      "file": "idle-sss-quality-final-01.json",
+      "bytes": 1203,
+      "sha256": "6fa22a1c7eab05aadf41434e369804dc23b8699fa165cdb66520bddadb45eaaf"
+    },
+    {
+      "file": "middle-browser-result-final-01.json",
+      "bytes": 27816,
+      "sha256": "78ce1710f6d7e2f7510f34271a955ef57e9a6312f9d6cd8322483c7fa844eaaa"
+    },
+    {
+      "file": "middle-output-final-01.png",
+      "bytes": 35785,
+      "sha256": "ed191b7accfb48929b9323f1c3c61c3348886d7a87eab1c592ee736740fdbba3"
+    },
+    {
+      "file": "middle-sss-quality-final-01.json",
+      "bytes": 1203,
+      "sha256": "6fa22a1c7eab05aadf41434e369804dc23b8699fa165cdb66520bddadb45eaaf"
+    },
+    {
+      "file": "original-byte-comparison-final-01.json",
+      "bytes": 8985,
+      "sha256": "bf2dafa224f3669bf40d206b570aa62d124870cbdc5f3c78ee82a14eecdc8afa"
+    },
+    {
+      "file": "pending-browser-result-final-01.json",
+      "bytes": 27863,
+      "sha256": "85177f101e0d4ff1b02e6934cee0dfdae006912972a1bae7a363f9cb19e40fe6"
+    },
+    {
+      "file": "pending-output-final-01.png",
+      "bytes": 35764,
+      "sha256": "d128ac394143984ae195bdad10949e91f6abffa5c8eaafa906e8ca7ba3639c57"
+    },
+    {
+      "file": "pending-sss-quality-final-01.json",
+      "bytes": 1203,
+      "sha256": "6fa22a1c7eab05aadf41434e369804dc23b8699fa165cdb66520bddadb45eaaf"
+    },
+    {
+      "file": "recovery-byte-comparison-final-01.json",
+      "bytes": 4490,
+      "sha256": "c5644ba34d5d254d9f2d3e5f13934e1fb48ccc5cdfeeffa15f2d376efc01cf1d"
+    },
+    {
+      "file": "regression-byte-comparison-final-01.json",
+      "bytes": 930,
+      "sha256": "cac86b32465bce34b87139f657c0ca5d4635bfd85dd13383e782122718ba9fca"
+    },
+    {
+      "file": "source-and-build-proof-final-01.json",
+      "bytes": 1095,
+      "sha256": "04f9f18f318d8de1c5780a39a2a37a6cf10628f9fb95722e2d04a587f8bc64de"
+    },
+    {
+      "file": "summary.json",
+      "bytes": 4854,
+      "sha256": "b162619cd84948c1d274a306923b2a668e934df1715161ecd8e63219b1e2af35"
+    }
+  ],
+  "large_pixel_payload_absent": true,
+  "raw_wasm_profiles_kept_in_Q": true,
+  "scope": "nine fresh-profile Browser integrations; public cancel and three recovery paths; historical GUI/Native not rerun",
+  "all_test_browsers_runners_and_fixture_server_closed": true
+}

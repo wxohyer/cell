@@ -139,7 +139,9 @@ pub(super) fn decode(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<Gauss
         }
         let buckets = &data[metadata_bytes..metadata_bytes + bucket_bytes];
         if buckets
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|value| !f32_le(value, 0).is_finite())
         {
             return Err(bad("KSplat bucket centers must be finite"));
@@ -166,7 +168,7 @@ pub(super) fn decode(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<Gauss
                 continue;
             }
             let mut point = empty_splat();
-            for axis in 0..3 {
+            for (axis, &channel) in rgba[..3].iter().enumerate() {
                 point.position[axis] = if compressed {
                     let center = f32_le(buckets, bucket_index * 12 + axis * 4);
                     ((f64::from(u16_le(row, axis * 2)) - f64::from(range))
@@ -176,7 +178,7 @@ pub(super) fn decode(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<Gauss
                     f32_le(row, axis * 4)
                 };
                 point.scale[axis] = scalar(row, (axis + 3) * scalar_bytes);
-                point.sh[0][axis] = (f32::from(rgba[axis]) / 255. - 0.5) / SH_DC;
+                point.sh[0][axis] = (f32::from(channel) / 255. - 0.5) / SH_DC;
             }
             point.rotation_wxyz =
                 std::array::from_fn(|axis| scalar(row, (axis + 6) * scalar_bytes));

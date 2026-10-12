@@ -1,6 +1,6 @@
 # 项目设置与 Manifest 双向适配
 
-仅支持 cell-baseline-1 当前新工程；旧工程读取、升级和转换已删除。
+仅支持当前格式的新工程；旧工程读取、升级和转换已删除。
 
 项目设置仅包含基本信息（名称、作者、描述、作品版本、内置图标）和 `main` 入口。
 名称由 Catalog 的 `project_name` 拥有，入口由 Session `entrypoints` 拥有，其他信息由

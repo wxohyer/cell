@@ -1,0 +1,54 @@
+[
+  {
+    "name": "cli-build",
+    "command": [
+      "cargo",
+      "build",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--features",
+      "pathtrace",
+      "--bin",
+      "cell_render_recipe"
+    ],
+    "exit_code": 0,
+    "seconds": 29.82770299911499,
+    "log_sha256": "558c527cd7c7f92dee87e2ef6c4ab27c92e5e3b7c7f067993fabd666697b46bd"
+  },
+  {
+    "name": "wasm-tests",
+    "command": [
+      "cargo",
+      "check",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--features",
+      "pathtrace",
+      "--target",
+      "wasm32-unknown-unknown",
+      "--tests"
+    ],
+    "exit_code": 0,
+    "seconds": 12.11486005783081,
+    "log_sha256": "b7eb9a7723ad7beb48678822c31d593f4d1228d0927eda27fcf0243a8da5bcf2"
+  },
+  {
+    "name": "feature-off",
+    "command": [
+      "cargo",
+      "check",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--lib"
+    ],
+    "exit_code": 0,
+    "seconds": 9.833537817001343,
+    "log_sha256": "bcf6bfef508330d80f2dd469c6b161b75ea266fc01cabcd58740ea926b1e0ef2"
+  }
+]

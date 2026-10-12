@@ -38,6 +38,7 @@ impl RecoveryLayer {
         )
     }
 
+    #[cfg(test)]
     pub fn inner_panel(&self) -> &OverlayPanel {
         &self.panel
     }
@@ -64,6 +65,7 @@ impl RecoveryLayer {
         self.arrange_roots(self.panel.bounds());
         Ok(id)
     }
+    #[cfg(test)]
     pub fn clear(&mut self) {
         let old = self
             .panel

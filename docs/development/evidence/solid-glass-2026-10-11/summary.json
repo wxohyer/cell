@@ -1,0 +1,1065 @@
+{
+  "schema": "cell-solid-glass-evidence-v1",
+  "date": "2026-10-11",
+  "baseline_commit": "7883292c133f2a592a44f44055781df7918a0caa",
+  "branch": "raytrace",
+  "status": "finite-glass-acceptance-passed",
+  "artifact_root": "/Volumes/App/codex/Cell-raytrace-qa/rt6/glass-core-01",
+  "scope": "finite scalar closed thick/rough glass and approximate raster previews; not all Cycles closures/all floating geometry or full RT0-RT9",
+  "durable_copies": {
+    "cell-cycles-glass.png": {
+      "runtime_source": "comparison-02/cell-cycles-glass.png",
+      "sha256": "fb229ba8167d60716201735fd21cc164db3c20f4e47bc2032999362a79ee56cf"
+    },
+    "cycles-comparison.json": {
+      "runtime_source": "oblique-independent-check-09.json",
+      "sha256": "3ba69fe2fbfd7c6588bb5d9a449f222d248b895d37401cf5868c1e9ed4b564a3"
+    },
+    "cycles-comparison-gates.json": {
+      "runtime_source": "cycles-glass-01/oblique-pre-gates-01.json",
+      "sha256": "479044e977ba45c1de7500aa3bd0efa9a1a0c063ecdaec6ae4aa8fd4313cbdc8"
+    },
+    "oblique-fixture.json": {
+      "runtime_source": "cycles-glass-01/oblique-fixture-01.json",
+      "sha256": "f885b907027239a54253589ce25349a769664d87775152b114e62d1fc2ff497c"
+    },
+    "formal-source-fixture.json": {
+      "runtime_source": "formal-source-01/fixture-definition-01.json",
+      "sha256": "fc9d71817b3e1057ab96460eae3793d82110f09eaec24c92f2a64d6ee00c490f"
+    },
+    "formal-cli.json": {
+      "runtime_source": "formal-cli-01/checked-summary.json",
+      "sha256": "422cf0c9f4046d91e1eb75935f3e22edc305f84d5673d23df754ded43c12b4da"
+    },
+    "native-author-and-window.json": {
+      "runtime_source": "native-pipeline-diagnostic-01/acceptance.json",
+      "sha256": "28d76f8a854db20096a1b14fd6762253df9501967d5829eefa9e65d74aca5e14"
+    }
+  },
+  "verified": {
+    "math_gpu": {
+      "capture": "math-gpu-14",
+      "rows": 629,
+      "source_variants": [
+        "Compact4",
+        "Extended8"
+      ],
+      "status": "pass",
+      "raw_identical": true,
+      "input_sha256": "1d582a215f83490f2ef95ea4c553cfc02e0260c0153215338db956e9e423e797",
+      "raw_sha256": "589a1ddd8e015a8652e5ba6a145a8d25576ba7a477e80ca8705c2ce24ce5aa80",
+      "gates": {
+        "f_pdf_weight_relative": 0.00048828125,
+        "absolute": 1e-08,
+        "direction_absolute": 3.0517578125e-05,
+        "reflection_bins_vs_independent_max": 2
+      },
+      "limitation": "helper sources and math; full material bindings/medium pipeline proven separately"
+    },
+    "oblique_full_jobs": {
+      "capture": "oblique-gpu-09",
+      "jobs": 24,
+      "materials_roughness": [
+        0,
+        0.3,
+        0.6
+      ],
+      "ABIs": [
+        "Compact4",
+        "Extended8"
+      ],
+      "seeds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "resolution": [
+        128,
+        128
+      ],
+      "SPP": 128,
+      "invalid_samples": 0,
+      "captures": [
+        {
+          "capture": "rough0-case0-seed0-raw.bin",
+          "two_ABIs_equal": true,
+          "sha256": "e5b11308a31eb59c48c40da9c50f00a19480441cb97f403d7de00817cf22b425"
+        },
+        {
+          "capture": "rough0-case0-seed1-raw.bin",
+          "two_ABIs_equal": true,
+          "sha256": "a119f480534e1ab590c2690c68bd753aef7a2a919a3de36778205c0a9a524806"
+        },
+        {
+          "capture": "rough0-case0-seed2-raw.bin",
+          "two_ABIs_equal": true,
+          "sha256": "5b20aea78df2a9f4dfc7d9409d730fb099b023e64f48de2139c69a796b3e3bb9"
+        },
+        {
+          "capture": "rough0-case0-seed3-raw.bin",
+          "two_ABIs_equal": true,
+          "sha256": "1699c55ef9280d2086ccf8a2381fb673d74a88a5240174a51fbbd5e344079b6e"
+        },
+        {
+          "capture": "rough0.3-case0-seed0-raw.bin",
+          "two_ABIs_equal": true,
+          "sha256": "789358f8628a52f4d8d975f398b674d9952a1517760bfac542dcae217ab0d26c"
+        },
+        {
+          "capture": "rough0.3-case0-seed1-raw.bin",
+          "two_ABIs_equal": true,
+          "sha256": "c3d0042fcd4c62e03da20f81d898e0525fd0a0258aaeff33cccc428dd327dcb8"
+        },
+        {
+          "capture": "rough0.3-case0-seed2-raw.bin",
+          "two_ABIs_equal": true,
+          "sha256": "adaccbebaf39e39df7d63cf15b9ddad9736d62362661d90556d2f1fb53c80258"
+        },
+        {
+          "capture": "rough0.3-case0-seed3-raw.bin",
+          "two_ABIs_equal": true,
+          "sha256": "4ceb662179f187d2ba1ccfcdbc8273b199963ef9d75d5a921503c2e8df4997a9"
+        },
+        {
+          "capture": "rough0.6-case0-seed0-raw.bin",
+          "two_ABIs_equal": true,
+          "sha256": "99885a62a624932380dbbda6d39d306e959d032a27aece888b64e32b3c02e4b4"
+        },
+        {
+          "capture": "rough0.6-case0-seed1-raw.bin",
+          "two_ABIs_equal": true,
+          "sha256": "cd2066b412ae73304ef0a18aa94f548aa1458ca656ff932ae08ee6bc5da0fec3"
+        },
+        {
+          "capture": "rough0.6-case0-seed2-raw.bin",
+          "two_ABIs_equal": true,
+          "sha256": "3a5b0e77cc8ea0e7161cdfe2847f0431bf902fa2f241f4c4cc7e66c48da0a4e6"
+        },
+        {
+          "capture": "rough0.6-case0-seed3-raw.bin",
+          "two_ABIs_equal": true,
+          "sha256": "c6fde0a8ac631d430993bc0f740296d27c10729101c90af45e27f1167554ea35"
+        }
+      ],
+      "comparison_status": "pass",
+      "comparison_gate_file_sha256": "479044e977ba45c1de7500aa3bd0efa9a1a0c063ecdaec6ae4aa8fd4313cbdc8",
+      "comparisons": [
+        {
+          "roughness": 0.0,
+          "cell_roi": [
+            0.04864880682544026,
+            0.029172209965508955,
+            0.01758123442550641
+          ],
+          "cycles_roi": [
+            0.0486291444995004,
+            0.029169753604492143,
+            0.017582393104703442
+          ],
+          "roi_max_abs": 1.9662325939862058e-05,
+          "full_rgb_rmse": 0.0011527871866384737,
+          "abi_bit_equal": true
+        },
+        {
+          "roughness": 0.3,
+          "cell_roi": [
+            0.0514815488968452,
+            0.029386696423443937,
+            0.018475521933169148
+          ],
+          "cycles_roi": [
+            0.05260298652956408,
+            0.029531020834383526,
+            0.018527916709217607
+          ],
+          "roi_max_abs": 0.0011214376327188802,
+          "full_rgb_rmse": 0.003980442008432129,
+          "abi_bit_equal": true
+        },
+        {
+          "roughness": 0.6,
+          "cell_roi": [
+            0.06884043758600455,
+            0.027417648318760257,
+            0.020472887867754253
+          ],
+          "cycles_roi": [
+            0.07828412029175524,
+            0.028706464758670336,
+            0.020983644824354997
+          ],
+          "roi_max_abs": 0.009443682705750689,
+          "full_rgb_rmse": 0.009544544107488062,
+          "abi_bit_equal": true
+        }
+      ]
+    },
+    "geometry_jobs": {
+      "jobs": 10,
+      "cases": [
+        {
+          "case": "cup-rough-color",
+          "size": [
+            64,
+            64
+          ],
+          "SPP": 64,
+          "two_ABIs_equal": true,
+          "sha256": "5ec97860305e4f260019d3167ebafa82b1a954447009dbde9a7d1f6b13784238"
+        },
+        {
+          "case": "mirrored-cup-ior-one",
+          "size": [
+            64,
+            64
+          ],
+          "SPP": 64,
+          "two_ABIs_equal": true,
+          "sha256": "18917c0154404a369c6a22862e92b33b0af1e8c072b7541ac1eed2e121f0bcce"
+        },
+        {
+          "case": "mirrored-rough-color",
+          "size": [
+            64,
+            64
+          ],
+          "SPP": 64,
+          "two_ABIs_equal": true,
+          "sha256": "439d3b059cb5f4997d7685bd88d19ef6304712db1dfc185d3236688e900cce56"
+        },
+        {
+          "case": "nested-same-ior",
+          "size": [
+            64,
+            64
+          ],
+          "SPP": 64,
+          "two_ABIs_equal": true,
+          "sha256": "4e7911c8ec6688a80d26f36f8c912550768321f90729edeea40b81bbd98a75ff"
+        },
+        {
+          "case": "rotated-smooth-color",
+          "size": [
+            64,
+            64
+          ],
+          "SPP": 64,
+          "two_ABIs_equal": true,
+          "sha256": "bf5f4613b055f3637aa2f0c87dc5c95571e5c4c5752a20bdf2863e9de51277f0"
+        }
+      ],
+      "CPU_geometry_qualified_cases_status": "pass",
+      "scopes": "None/None/None in archived per-job files",
+      "limitation": "finite cup, transformed, mirrored and nested cases; not arbitrary floating-point domain"
+    },
+    "directed_edge_helpers": {
+      "cases": 12,
+      "source_variants": 2,
+      "status": "pass",
+      "outputs_equal": true,
+      "inputs_sha256": "de08f79d68b23c0b401d905eb20677a437875815cf4e360ad0f2fd9ee916b99d",
+      "triangles_sha256": "aff7053eaf220f2d7d6c44907842825a10281aa9a92d958d12f838bb913b1486",
+      "limitation": "finite dyadic production helper, not full material ABI or general exact predicate certification"
+    },
+    "raster": {
+      "transmission": "raster-transmission-gpu-04.log passed final IOR=1 revision; host preview target budgets additionally checked in preview-budget CPU/GPU regressions",
+      "reflection_scalar": "raster-reflection-gpu-02.log passed",
+      "specular_maps": "raster-reflection-gpu-01.log contains the map test passing, scalar test failed then repaired/revalidated in gpu02",
+      "partial_failure_preserved": true,
+      "limitation": "screen snapshot/mip/back-face thickness approximation, not physical nested glass"
+    },
+    "affected_libraries": {
+      "passed": 782,
+      "ignored": 46,
+      "packages": {
+        "asset_preview": {
+          "passed": 174,
+          "ignored": 11
+        },
+        "cell_3d": {
+          "passed": 100,
+          "ignored": 2
+        },
+        "cell_3d_tools": {
+          "passed": 28,
+          "ignored": 1
+        },
+        "render": {
+          "passed": 410,
+          "ignored": 32
+        },
+        "scene_editor": {
+          "passed": 70,
+          "ignored": 0
+        }
+      }
+    },
+    "material_integration": {
+      "material_extensions_passed": 11,
+      "material_import_passed": 17,
+      "material_actions_passed": 10
+    },
+    "arena_snapshot": {
+      "passed": 27,
+      "ignored": 2,
+      "filtered": 141
+    },
+    "wasm": {
+      "status": "compile-check-passed",
+      "target": "wasm32-unknown-unknown",
+      "browser_runtime": "not-tested"
+    },
+    "legacy_opaque_raw": {
+      "status": "pass",
+      "cases": 8,
+      "format": "full Pixel80",
+      "comparison": "pinned Material30 v7 vs neutral Material32 actual Job",
+      "limitation": "this run is 8 opaque cases; earlier 84-output coat/Thin corpus was not rerun here"
+    },
+    "formal_source": {
+      "status": "ApplySaveReadonlyReopen-passed",
+      "project": "/Volumes/App/codex/Cell-raytrace-qa/rt6/glass-core-01/formal-source-01/project-01/SolidGlass.cell",
+      "recipe_asset": "asset:01a12886-2d64-7ef1-8217-5af38a859b6f",
+      "fixture_sha256": "766b095e16a877c3b3b9f9cdf1cce11b04b6f1e55ebf3f4b31be9aedfa6c0e57",
+      "test_binary_sha256": "9e3053cdfde622734d7620d6193fc46c6f9b7331e19e0d183c930820acd6795a",
+      "manifests_unchanged": true,
+      "exit_code": 0,
+      "proof_sha256": "166669e5e7d0ec8d48e4d224236c89f9996ff93939ff79bb294aca1000d86c79",
+      "limitation": "headless formal project authority test; not GUI acceptance"
+    },
+    "cycles": {
+      "actual_CPU_renders": 67,
+      "slab_16_square_128SPP": 32,
+      "oblique_128_square_128SPP": 32,
+      "oblique_128_square_64SPP": 3,
+      "blender_version": "5.2.0 LTS",
+      "build_hash": "fbe6228777e7",
+      "binary_sha256": "60ba7a9b6743f7acf101274361fa76409e382ae07cd2007ce07dea30f6b129f2",
+      "OCIO_sha256": "47a7d83e79c1d21f49ba6c505efe311da723471688c614b5c366e1da7eb8ea3a",
+      "scene_linear": "Linear Rec.709",
+      "distribution": "GGX Glass single scattering, alpha=roughness^2",
+      "proofs": [
+        "cycles-glass-01/linear-proof-01.json",
+        "cycles-glass-01/oblique-linear-proof-01.json",
+        "cycles-glass-01/oblique64-linear-proof-01.json"
+      ],
+      "absorption": "sigma=-ln(Cell_color)/distance; nodeDensity=max(sigma); nodeColor=1-sigma/density; pinned official SVM extinction=(1-color)*density",
+      "limitation": "outside camera and closed interfaces; Cycles closure and PBRT radiance eta convention differ, complete external paths telescope eta factors"
+    },
+    "raster_IOR_one_final": {
+      "status": "pass",
+      "logs": [
+        "raster-transmission-gpu-04.log",
+        "raster-ior-one-gpu-01.log"
+      ],
+      "checks": [
+        "IOR1 rough0 and rough1 whole image identical",
+        "IOR1 grazing dielectric specular exactly black",
+        "IOR1 straight ray and actual chord absorption",
+        "transmission 32-step snapshot/Beer/mips/mirrors/zero-color-large-distance/atomic budget"
+      ]
+    },
+    "formal_CLI": {
+      "status": "pass",
+      "jobs": 4,
+      "resolution": [
+        128,
+        128
+      ],
+      "spp": 64,
+      "invalid": 0,
+      "outputs": [
+        {
+          "format": "exr",
+          "abi_bytes_equal": true,
+          "sha256": "338d069732b307da36b589a02d97f5bb4d01d11a626ca18023b150690e46a4e2",
+          "bytes": 264589
+        },
+        {
+          "format": "png",
+          "abi_bytes_equal": true,
+          "sha256": "3ed60f204961491cd525cc408bc408b1f4402ae97727f4da68085c4a23ae6d8d",
+          "bytes": 65773
+        }
+      ],
+      "linear_finite_nonnegative": true,
+      "alpha_one": true,
+      "png_vs_independent_display_max_lsb": 0,
+      "original_source_and_binary_seal_unchanged": true,
+      "scope": "formal saved recipe through CLI, Metal two ABIs; GUI checked separately"
+    },
+    "app_selected_cpu": {
+      "passed": 85,
+      "ignored": 5,
+      "filters": [
+        "trace_recipe_input",
+        "recipe_render",
+        "material_author",
+        "material_full_author",
+        "material_overlay"
+      ],
+      "scope": "CPU recipe, source ownership, author recovery and Draft/history/save/reopen; ignored GPU separate"
+    },
+    "preview_host_budget": {
+      "status": "CPU-and-GPU-regressions-passed-native-pending",
+      "failure_origin": {
+        "app": "Native15",
+        "message": "static rendering budget exceeded: view transmission targets",
+        "cause": "frontend preview hosts retained old single-target HDR/depth caps"
+      },
+      "fix": {
+        "shared_helper": "render::three_d::StaticViewLimits::for_preview",
+        "allocation_contract": "checked complete target forecast; per-view limits only; device/consumer ledger and in-flight FramePins remain required",
+        "formula_HDR_cap": "24*edge^2 + 8*sum(floor(edge/2^level)^2)",
+        "formula_depth_cap": "12*edge^2",
+        "hosts": [
+          "frontend/asset_preview/src/material_preview.rs",
+          "frontend/asset_preview/src/model_preview.rs",
+          "frontend/asset_preview/src/asset_thumbnail.rs"
+        ]
+      },
+      "CPU": {
+        "passed": 2,
+        "ignored": 0,
+        "cases_sizes": [
+          1,
+          3,
+          192,
+          512,
+          2048
+        ],
+        "checks": [
+          "exact full ViewGraph target bytes",
+          "zero dimension reject",
+          "checked overflow reject"
+        ],
+        "log": "raster-transmission/preview-budget-cpu-01.log"
+      },
+      "GPU": {
+        "passed_tests": 1,
+        "actual_sizes": [
+          192,
+          512,
+          2048
+        ],
+        "adapter": "Apple M4",
+        "backend": "Metal",
+        "observed_center_RGBA_u8": [
+          226,
+          226,
+          226,
+          255
+        ],
+        "observations": [
+          {
+            "edge": 192,
+            "transmission_bytes": 688112,
+            "depth_cap_bytes": 442368,
+            "HDR_cap_bytes": 1277936
+          },
+          {
+            "edge": 512,
+            "transmission_bytes": 4893352,
+            "depth_cap_bytes": 3145728,
+            "HDR_cap_bytes": 9087656
+          },
+          {
+            "edge": 2048,
+            "transmission_bytes": 78293672,
+            "depth_cap_bytes": 50331648,
+            "HDR_cap_bytes": 145402536
+          }
+        ],
+        "checks": [
+          "complete transmission targets fit actual renderer",
+          "two transmission draws",
+          "larger than admitted dimension rejected without changing accepted view stats",
+          "legacy one-HDR-target cap reproduces view transmission targets rejection and preserves empty stats"
+        ],
+        "log": "raster-transmission/preview-budget-gpu-01.log"
+      },
+      "limitation": "offscreen actual target allocation/center readback at finite host sizes; does not replace final Native16 UI render and reopen acceptance or prove performance"
+    },
+    "native_application": {
+      "status": "pass for recorded finite Native scenarios",
+      "app_bundle": "/Volumes/App/codex/Cell-raytrace-qa/rt6/glass-core-01/native-16/Cell Solid Glass QA 16.app",
+      "bundle_id": "dev.cell.qa.solid-glass-ca75-16",
+      "binary_sha256": "8e380aa0c58506b963f1b47f1f7dff0c10f02becb4b008ce62029b734e7b5928",
+      "host": "generated narrow file logger calls unchanged cell_editor::run; real CUA inputs, Project authority, CPU factory and shared GPU paths",
+      "host_source_sha256": "e43a57dab4f4a8f6f57229707b5f6e99fbf6de2c1d9b2c9c86fe1c9416d2ec21",
+      "runtime_log_sha256": "bed453f61dc4b0cdd1b6663dc44f487ddd135dea0af2111fe740059c1a3bd444",
+      "material_author": {
+        "draft_cancel_restored": true,
+        "one_apply_saved": true,
+        "author_revision": 1,
+        "volume_rgb": [
+          0.75,
+          0.6,
+          0.4
+        ],
+        "volume_distance": 2,
+        "solid_profile": true,
+        "factor": 1,
+        "final_reopen_values_observed": true
+      },
+      "recipe_raster": {
+        "status": "actual white-HDR colored cube displayed",
+        "qa_camera_far": 100.0,
+        "original_reference_far": null,
+        "qa_recipe_author_revision": 2,
+        "original_CLI_and_Cycles_reference_unchanged": true,
+        "material_pin_remains_original": true
+      },
+      "recipe_trace": {
+        "status_text": "光追 · 采样完成 · 工作 epoch 1 · 64/64 SPP",
+        "size": [
+          128,
+          128
+        ],
+        "spp": 64,
+        "denoise": "Off",
+        "displayed_color_cube_observed": true,
+        "actual_logged_pipeline": {
+          "abi": "Compact4",
+          "key": 8,
+          "solid": true,
+          "entry": "trace_main",
+          "constants": {
+            "CELL_THIN_TRANSPORT": 0,
+            "CELL_COAT_TRANSPORT": 0,
+            "CELL_SOLID_TRANSPORT": 1
+          },
+          "shader_bytes": 196612
+        },
+        "window_invalid_count": "not separately exported; separate CLI/fullJob diagnostics cover zero-invalid claims"
+      },
+      "normal_quit_verified": true,
+      "source": "CUA observed full window and readonly saved project extraction",
+      "screenshots": "visible in task history; no standalone Native screenshot file claimed",
+      "limitation": "earlier synchronous Metal cold compile stalls retained, not reproduced in final diagnostic Host after reboot; no causal fix or stable cold-compile/performance gate claimed"
+    },
+    "native_device_profile_job": {
+      "status": "pass",
+      "capture": "native-profile-gpu-01",
+      "size": [
+        16,
+        16
+      ],
+      "SPP": 4,
+      "abi": "Compact4",
+      "actual_device_storage_slots": 8,
+      "POLYGON_MODE_LINE": true,
+      "pipeline_and_job_create_ms": 2417,
+      "total_observed_ms": 2923,
+      "scopes": "none",
+      "limitation": "headless native device profile; no compatible Surface; not a latency benchmark"
+    },
+    "final_inspector": {
+      "passed": 12,
+      "log": "inspector-final-03.log",
+      "zero_filter_attempt_not_counted": "inspector-final-02.log"
+    },
+    "final_shared_wasm": {
+      "status": "pass",
+      "log": "shared-wasm-final-02.log",
+      "scope": "compile only"
+    },
+    "final_source_checks": {
+      "status": "passed",
+      "format": "rustfmt scoped changed Rust files, includes standalone Arena snapshot",
+      "docs": "check_docs 539 Markdown",
+      "diff": "git diff --check",
+      "fonts": "simsun 10499104, environment check passed",
+      "dependencies": "Cargo.lock and arena lock unchanged"
+    }
+  },
+  "pending": {},
+  "limitations": [
+    "Native Metal evidence does not prove browser WebGPU/runtime/other GPUs.",
+    "No performance gate, full caustic convergence, dispersion, scattering/SSS, anisotropy or full Principled parity.",
+    "CPU geometry qualification and finite DS arithmetic are not all-float exact embedding/vertex-order proofs.",
+    "Raster cannot physically transmit through subsequent glass or arbitrary nesting; frozen opaque snapshot is approximate.",
+    "Only the archived receipts listed here are current evidence; changed sources require final revalidation.",
+    "earlier synchronous Metal cold compile stalls retained, not reproduced in final diagnostic Host after reboot; no causal fix or stable cold-compile/performance gate claimed"
+  ],
+  "command_receipts": [
+    {
+      "name": "affected-lib-02",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "render",
+        "-p",
+        "cell_3d",
+        "-p",
+        "cell_3d_tools",
+        "-p",
+        "scene_editor",
+        "-p",
+        "asset_preview",
+        "--features",
+        "render/pathtrace,asset_preview/pathtrace",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ],
+      "returncode": 0,
+      "seconds": 65.60352897644043
+    },
+    {
+      "name": "material-extensions-final",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "cell_3d",
+        "--test",
+        "material_extensions",
+        "--",
+        "--test-threads=1"
+      ],
+      "returncode": 0,
+      "seconds": 14.142282009124756
+    },
+    {
+      "name": "material-import-final",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "cell_3d_tools",
+        "--test",
+        "material_import",
+        "--",
+        "--test-threads=1"
+      ],
+      "returncode": 0,
+      "seconds": 20.198395252227783
+    },
+    {
+      "name": "material-author-final",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "scene_editor",
+        "--test",
+        "material_actions",
+        "--",
+        "--test-threads=1"
+      ],
+      "returncode": 0,
+      "seconds": 43.05064916610718
+    },
+    {
+      "name": "arena-snapshot-final",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "raytrace",
+        "--lib",
+        "snapshot",
+        "--",
+        "--test-threads=1"
+      ],
+      "returncode": 101,
+      "seconds": 0.4768221378326416
+    },
+    {
+      "name": "arena-snapshot-final-02",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--manifest-path",
+        "arena/raytrace/Cargo.toml",
+        "--lib",
+        "snapshot",
+        "--",
+        "--test-threads=1"
+      ],
+      "returncode": 0,
+      "seconds": 38.21399903297424
+    },
+    {
+      "name": "app-test-build-final",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "cell_editor",
+        "--features",
+        "pathtrace",
+        "--lib",
+        "--no-run"
+      ],
+      "returncode": 0,
+      "seconds": 28.52461004257202
+    },
+    {
+      "name": "shared-wasm-final",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "--target",
+        "wasm32-unknown-unknown",
+        "-p",
+        "render",
+        "-p",
+        "cell_3d",
+        "-p",
+        "cell_3d_tools",
+        "-p",
+        "scene_editor",
+        "-p",
+        "asset_preview",
+        "--features",
+        "render/pathtrace,asset_preview/pathtrace"
+      ],
+      "returncode": 0,
+      "seconds": 11.12241268157959
+    },
+    {
+      "label": "raster-reflection-gpu-02",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "render",
+        "--features",
+        "pathtrace",
+        "--test",
+        "material_preview_gpu",
+        "raster_scalar_ior_specular_and_clearcoat_direct_and_ibl_native",
+        "--",
+        "--ignored",
+        "--exact",
+        "--nocapture"
+      ],
+      "returncode": 0,
+      "seconds": 4.89137077331543
+    },
+    {
+      "label": "edge-gpu-01",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "render",
+        "--features",
+        "pathtrace",
+        "--test",
+        "pathtrace_solid_intersections",
+        "solid_shared_edge_vertex_tangent_and_exact_zero_gpu",
+        "--",
+        "--ignored",
+        "--exact",
+        "--nocapture"
+      ],
+      "returncode": 0,
+      "seconds": 2.1316781044006348
+    },
+    {
+      "label": "raster-transmission-gpu-04",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "render",
+        "--features",
+        "pathtrace",
+        "--test",
+        "static_scene_gpu",
+        "transmission::glass_screen_snapshot_absorption_and_restore_native",
+        "--",
+        "--ignored",
+        "--exact",
+        "--nocapture"
+      ],
+      "returncode": 0,
+      "seconds": 11.066940069198608
+    },
+    {
+      "label": "raster-ior-one-gpu-01",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "render",
+        "--features",
+        "pathtrace",
+        "--test",
+        "material_preview_gpu",
+        "raster_matched_ior_has_no_grazing_ibl_reflection_native",
+        "--",
+        "--ignored",
+        "--exact",
+        "--nocapture"
+      ],
+      "returncode": 0,
+      "seconds": 2.1607329845428467
+    },
+    {
+      "label": "thin-legacy-jobs-final",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "render",
+        "--features",
+        "pathtrace",
+        "--test",
+        "pathtrace_thin_jobs",
+        "positive_thin_jobs_validate_publish_and_retire_actual_gpu",
+        "--",
+        "--ignored",
+        "--exact",
+        "--nocapture"
+      ],
+      "returncode": 0,
+      "seconds": 4.305297136306763
+    },
+    {
+      "label": "coat-legacy-jobs-final",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "render",
+        "--features",
+        "pathtrace",
+        "--test",
+        "pathtrace_clearcoat_jobs",
+        "positive_clearcoat_jobs_validate_publish_and_retire_actual_gpu",
+        "--",
+        "--ignored",
+        "--exact",
+        "--nocapture"
+      ],
+      "returncode": 0,
+      "seconds": 7.143482208251953
+    }
+  ],
+  "log_receipts": {
+    "affected-lib-02.log": {
+      "sha256": "e78355df674ea46084238bc5651dcac5bdf27f273fcdb6a264b35f049d113561",
+      "test_results": [
+        "test result: ok. 174 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; finished in 21.37s",
+        "test result: ok. 100 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.05s",
+        "test result: ok. 28 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+        "test result: ok. 410 passed; 0 failed; 32 ignored; 0 measured; 0 filtered out; finished in 4.84s",
+        "test result: ok. 70 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s"
+      ]
+    },
+    "material-extensions-final.log": {
+      "sha256": "9bb0d21a960e7dca73e09832db22f714833edc9a42e57df793636a77fc19062c",
+      "test_results": [
+        "test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s"
+      ]
+    },
+    "material-import-final.log": {
+      "sha256": "5a127f281afcb21e34a10102acf483c23f569ce41eb9f7c8f95703b37d43812a",
+      "test_results": [
+        "test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s"
+      ]
+    },
+    "material-author-final.log": {
+      "sha256": "429441f6fd91b7afd2bb1d9483cc5e06fd9a27b392879caa686f63e3513a7e70",
+      "test_results": [
+        "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.03s"
+      ]
+    },
+    "arena-snapshot-final-02.log": {
+      "sha256": "edc9a2ca25ee4c76d46828f26ba4f378d69c995c634ab73f26b75c1cb123fbf5",
+      "test_results": [
+        "test result: ok. 27 passed; 0 failed; 2 ignored; 0 measured; 141 filtered out; finished in 1.56s"
+      ]
+    },
+    "shared-wasm-final.log": {
+      "sha256": "186a46b561635480e0cbbaeaa93dc483c553f5327afcd70695e90d4b695f906f",
+      "test_results": []
+    },
+    "legacy-raw-final-01.log": {
+      "sha256": "c447b7aafedd5531d4fedea9ab22cb4fc3192acf4aa5d5e1ac671d81a7111613",
+      "test_results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 441 filtered out; finished in 10.44s"
+      ]
+    },
+    "solid-geometry-cpu-01.log": {
+      "sha256": "2abec7e700afc852bb5c2290167088b8dffd5fc2ccfaccb1308e6303a362e51c",
+      "test_results": [
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 424 filtered out; finished in 0.01s"
+      ]
+    },
+    "solid_concave_transformed_and_nested_jobs_two_abis-01.log": {
+      "sha256": "bdfda04530b3de8398b96bfa3ca02575f48e6110702d6aaa41add832c4703731",
+      "test_results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 7.71s"
+      ]
+    },
+    "solid_concave_transformed_and_nested_sources_prepare_without_author_mutation-01.log": {
+      "sha256": "d7b3de7efa78f2a1bc42ea8fc02ff79c12993b29194097544edb5ca9063c88a2",
+      "test_results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.02s"
+      ]
+    },
+    "edge-gpu-01.log": {
+      "sha256": "0d7712186e32353d4f21278e15c86c913f88f5c478f970da458c6f1191013a50",
+      "test_results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.93s"
+      ]
+    },
+    "raster-transmission-gpu-03.log": {
+      "sha256": "700e5b1cf79bae47b111b4438eaaf4e505345c84907da02f6e9176767c6d25bb",
+      "test_results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 1.26s"
+      ]
+    },
+    "raster-reflection-gpu-02.log": {
+      "sha256": "4c8ff09a5dc57021b9eceaabac56f82d5409020c9a3139ad4fba4a1198da02d0",
+      "test_results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.61s"
+      ]
+    },
+    "raster-reflection-gpu-01.log": {
+      "sha256": "63010a91058e96c5387f914b699bb4f90d108ab48e629f7b70e94f4535a5d2e5",
+      "test_results": [
+        "test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.32s"
+      ]
+    },
+    "oblique-gpu-09.log": {
+      "sha256": "7f6897a7e7f80f5acf3ee50a82cbc6774d82659098e7a5463d9d0be391352e71",
+      "test_results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 281.41s"
+      ]
+    },
+    "formal-source-01/create-project-01.log": {
+      "sha256": "6a053ee039b3a82a92f2e6e2458c9a6f14cb12d35117260f50cc8c299634ef18",
+      "test_results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s"
+      ]
+    },
+    "raster-transmission-gpu-04.log": {
+      "sha256": "4c23cbcbb096233f80c84f7ed9c48b348163d8117a4d5fa21382b2fa05151481",
+      "test_results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 1.09s"
+      ]
+    },
+    "raster-ior-one-gpu-01.log": {
+      "sha256": "86cb6a8c55760acb3f4b7186ce3c413dda6e1cf7332226afb7431615ddbf5208",
+      "test_results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.55s"
+      ]
+    },
+    "thin-legacy-jobs-final.log": {
+      "sha256": "813a4048057ae4f0fbaae3bca6a4da130251e1145efb388b2e5d39879aa90061",
+      "test_results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 3.02s"
+      ]
+    },
+    "coat-legacy-jobs-final.log": {
+      "sha256": "eaf80552c6d74d584c3ecbb118c3de3081967ed9ee06b3dbb3d7418811553468",
+      "test_results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 5.75s"
+      ]
+    },
+    "app-trace_recipe_input-final.log": {
+      "sha256": "92f4150b087814077620f993023d48e1311072ace46f2e16d8ac115df54b044d",
+      "test_results": [
+        "test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 916 filtered out; finished in 27.04s"
+      ]
+    },
+    "app-recipe_render-final.log": {
+      "sha256": "19efd6a688e8de67dc5087428e20957c695830f50319358b194142f9499eb4ff",
+      "test_results": [
+        "test result: ok. 37 passed; 0 failed; 4 ignored; 0 measured; 890 filtered out; finished in 19.47s"
+      ]
+    },
+    "app-material_author-final.log": {
+      "sha256": "afda044fd61963377b7c3b9d016ae6396184368c640955c6362656552b5941f5",
+      "test_results": [
+        "test result: ok. 23 passed; 0 failed; 1 ignored; 0 measured; 907 filtered out; finished in 41.61s"
+      ]
+    },
+    "app-material_full_author-final.log": {
+      "sha256": "448db2162dd221f927265c53a6b8606503b942718f3b739170299731bf6dfe1b",
+      "test_results": [
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 926 filtered out; finished in 6.53s"
+      ]
+    },
+    "app-material_overlay-final.log": {
+      "sha256": "3c07bd64f74c64f3828b1db08675b20f8022e3f8bd67bc4ad47c34cf61a2f18f",
+      "test_results": [
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 926 filtered out; finished in 59.42s"
+      ]
+    },
+    "raster-transmission/preview-budget-cpu-01.log": {
+      "sha256": "5ffb1add13e7df2d497bbfc9f42ac93e7ec26cac580f784f46cbbe5bb78b96ab",
+      "test_results": [
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 228 filtered out; finished in 0.01s"
+      ]
+    },
+    "raster-transmission/preview-budget-gpu-01.log": {
+      "sha256": "6a6e86b7b22f1515d3d1ae84afdbbdf816d3ee3bca15cd76deb1701b1dab5675",
+      "test_results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 1.42s"
+      ]
+    },
+    "inspector-final-03.log": {
+      "sha256": "9c7eb72b5f3e0c303764904e79dc6dc0560f007d8e43bd2aabe954ce50032b1c",
+      "test_results": [
+        "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 173 filtered out; finished in 109.70s"
+      ]
+    },
+    "shared-wasm-final-02.log": {
+      "sha256": "1046747739cc7cb15225a17fae664d0fb2d47f29be1ab492d10f72ce61e9ab7d",
+      "test_results": []
+    },
+    "native-profile-gpu-01.log": {
+      "sha256": "7ff7250008159f8bea1529c155b87e0a1a8e0430beca57052376d129b9232bc6",
+      "test_results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.93s"
+      ]
+    }
+  },
+  "command_receipt_policy": "Receipts include historical failed attempts with their original returncode; selected successes are named below. No failed attempt is relabeled passed.",
+  "selected_successful_commands": [
+    "affected-lib-02",
+    "material-extensions-final",
+    "material-import-final",
+    "material-author-final",
+    "arena-snapshot-final-02",
+    "shared-wasm-final",
+    "raster-reflection-gpu-02",
+    "edge-gpu-01",
+    "raster-transmission-gpu-04",
+    "raster-ior-one-gpu-01",
+    "thin-legacy-jobs-final",
+    "coat-legacy-jobs-final"
+  ],
+  "independent_receipt_audit": {
+    "status": "all-listed-gates-and-hashes-consistent-native-pending",
+    "scope": "durable copy and source SHA; existing log SHA; 12 oblique +5 geometry raw pairs; math-gpu14 input/raw SHA; fixed image gates; all4 formal CLI reports/counts/scopes/image SHA; app CPU receipt totals; newly added preview budget log/test results",
+    "limitations": "archived evidence identity check, not fresh production rerun or a substitute for final changed-source validation"
+  },
+  "git_delivery": {
+    "policy": "local commit containing this evidence; exact commit id recorded in final handoff and local runtime receipt",
+    "push_merge_deploy": "not requested or verified"
+  }
+}

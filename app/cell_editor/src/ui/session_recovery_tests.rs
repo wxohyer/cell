@@ -288,8 +288,12 @@ fn a_foreign_project_handle_is_rejected_before_discovery_and_private_errors_are_
         &outcomes[..],
         [RecoveryOutcome::Failed {
             code: ProjectSessionErrorCode::InvalidTarget,
+            project,
+            session,
+            ui_generation: 1,
             ..
-        }]
+        }] if *project == a.manifest.project_id
+            && ProjectSessionHandle::ptr_eq(session, &(b.clone() as ProjectSessionHandle))
     ));
     assert_eq!(b.queries.load(Ordering::Acquire), 0);
     assert_eq!(b.restores.load(Ordering::Acquire), 0);

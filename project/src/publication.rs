@@ -1,4 +1,8 @@
 //! Generation publication kernel. Callers own the write lease and domain validation.
+#[path = "prepared_publication_outcome.rs"]
+mod prepared_outcome;
+pub(crate) use prepared_outcome::PreparedPublicationOutcome;
+
 use crate::{ProjectCommitError, ProjectCommitId};
 use cell_storage::{
     AsyncStorage, OperationContext, StorageError, StorageMutation, StorageScheme, VirtualPath,
@@ -29,7 +33,6 @@ pub(crate) const MAX_IMPORTED_OBJECT_BYTES: u64 = 4 * 1024 * 1024;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectHead {
-    pub format_generation: String,
     pub schema_version: u32,
     pub generation: u64,
     pub commit_id: ProjectCommitId,
@@ -62,7 +65,6 @@ struct Target {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Journal {
-    format_generation: String,
     schema_version: u32,
     before: Option<ProjectHead>,
     after: ProjectHead,
@@ -76,10 +78,23 @@ pub struct PreparedPublication(pub ProjectCommitId);
 
 pub struct ProjectPublisher<S> {
     storage: S,
+    head_read_admission: Option<crate::ProjectReadAdmissionHandle>,
 }
 impl<S: AsyncStorage> ProjectPublisher<S> {
     pub fn new(storage: S) -> Self {
-        Self { storage }
+        Self {
+            storage,
+            head_read_admission: None,
+        }
+    }
+    pub(crate) fn with_head_read_admission(
+        storage: S,
+        admission: Option<crate::ProjectReadAdmissionHandle>,
+    ) -> Self {
+        Self {
+            storage,
+            head_read_admission: admission,
+        }
     }
     pub fn storage(&self) -> &S {
         &self.storage
@@ -93,8 +108,35 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
 
     async fn head_with_image(&self) -> Result<Option<(ProjectHead, Vec<u8>)>, ProjectCommitError> {
-        let Some(bytes) = self.optional(&path(PROJECT_HEAD_PATH)?).await? else {
-            return Ok(None);
+        let head_path = path(PROJECT_HEAD_PATH)?;
+        let bytes = if let Some(admission) = &self.head_read_admission {
+            let metadata = match self.storage.metadata_async(&head_path).await {
+                Ok(meta) => meta,
+                Err(StorageError::NotFound(_)) => return Ok(None),
+                Err(e) => return Err(e.into()),
+            };
+            if metadata.is_directory || metadata.len > 64 * 1024 {
+                return Err(conflict("Head byte budget exceeded"));
+            }
+            let upper = metadata
+                .len
+                .checked_add(std::mem::size_of::<Vec<u8>>() as u64)
+                .ok_or(crate::ProjectReadAdmissionError::Overflow)?;
+            admission.reserve_known_layout(crate::ProjectReadAdmissionPhase::HeadBytes, upper)?;
+            // Preserve the original Storage path/symlink/cancellation authority.
+            // The fd length can never allocate more than the admitted metadata
+            // length; async/backend/JSON heaps remain explicitly outside this.
+            self.storage
+                .read_async(
+                    &head_path,
+                    &OperationContext::default().with_budget(metadata.len),
+                )
+                .await?
+        } else {
+            let Some(bytes) = self.optional(&head_path).await? else {
+                return Ok(None);
+            };
+            bytes
         };
         if bytes.len() > 64 * 1024 {
             return Err(conflict("Head byte budget exceeded"));
@@ -303,7 +345,6 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             None
         };
         let after = ProjectHead {
-            format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
             schema_version: HEAD_SCHEMA_VERSION,
             generation,
             commit_id: id,
@@ -388,7 +429,6 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             targets.push(target);
         }
         let journal = Journal {
-            format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
             schema_version: SCHEMA,
             before: current,
             after,
@@ -528,16 +568,12 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         db::validate_catalog(&catalog).map_err(|e| conflict(&e.to_string()))?;
         #[derive(Deserialize)]
         struct SessionHeader {
-            format_generation: String,
             schema_version: u32,
             revision: u64,
         }
         let session: SessionHeader =
             serde_json::from_slice(&self.header_object(head.session_hash).await?)?;
-        if session.format_generation != db::CELL_FORMAT_GENERATION
-            || session.schema_version != 1
-            || session.revision != head.generation
-        {
+        if session.schema_version != 1 || session.revision != head.generation {
             return Err(conflict("unsupported Session or generation mismatch"));
         }
         Ok(())
@@ -754,17 +790,13 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
 
     fn validate_head(&self, head: &ProjectHead) -> Result<(), ProjectCommitError> {
-        if head.schema_version != HEAD_SCHEMA_VERSION
-            || head.format_generation != db::CELL_FORMAT_GENERATION
-        {
+        if head.schema_version != HEAD_SCHEMA_VERSION {
             return Err(conflict("unsupported Head schema"));
         }
         Ok(())
     }
     fn validate_journal(&self, journal: &Journal) -> Result<(), ProjectCommitError> {
-        if journal.schema_version != SCHEMA
-            || journal.format_generation != db::CELL_FORMAT_GENERATION
-        {
+        if journal.schema_version != SCHEMA {
             return Err(conflict("unsupported publication journal"));
         }
         self.validate_head(&journal.after)?;

@@ -58,8 +58,8 @@ fn current_prefab_attachment_has_one_owner_and_matching_headers() {
         serde_json::from_slice(&serde_json::to_vec(&prefab).unwrap()).unwrap();
     reopened.validate().unwrap();
     assert_eq!(reopened, prefab);
-    assert_eq!(prefab.schema_version, 2);
-    assert_eq!(prefab.scene.schema_version, 2);
+    assert_eq!(prefab.schema_version, 1);
+    assert_eq!(prefab.scene.schema_version, 1);
 }
 #[test]
 fn current_shared_attachment_has_no_embedded_body_and_rejects_old_behavior_even_null() {
@@ -82,22 +82,20 @@ fn current_shared_attachment_has_no_embedded_body_and_rejects_old_behavior_even_
     assert!(serde_json::from_value::<SceneDocument>(value).is_err());
 }
 #[test]
-fn current_codec_rejects_all_old_headers_without_mutating_source() {
+fn current_codec_rejects_unknown_headers_without_mutating_source() {
     let scene = inline_scene();
     let original = serde_json::to_value(&scene).unwrap();
-    for version in [0, 1, 3, 4, 5, 6, 7, 8, 9, 99] {
+    for version in [0, 2, 3, 4, 5, 6, 7, 8, 9, 99] {
         let mut value = original.clone();
         value["schema_version"] = version.into();
         assert!(serde_json::from_value::<SceneDocument>(value).is_err());
     }
-    for field in ["format_generation", "schema_id"] {
-        let mut value = original.clone();
-        value.as_object_mut().unwrap().remove(field);
-        assert!(serde_json::from_value::<SceneDocument>(value).is_err());
-        let mut value = original.clone();
-        value[field] = "old".into();
-        assert!(serde_json::from_value::<SceneDocument>(value).is_err());
-    }
+    let mut value = original.clone();
+    value.as_object_mut().unwrap().remove("schema_id");
+    assert!(serde_json::from_value::<SceneDocument>(value).is_err());
+    let mut value = original.clone();
+    value["schema_id"] = "old".into();
+    assert!(serde_json::from_value::<SceneDocument>(value).is_err());
     assert_eq!(serde_json::to_value(scene).unwrap(), original);
 }
 #[test]

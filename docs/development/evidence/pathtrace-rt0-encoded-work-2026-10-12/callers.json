@@ -1,0 +1,55 @@
+[
+  {
+    "name": "job-callers-01",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_job",
+      "--",
+      "--test-threads=1"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 17.772411667000142
+  },
+  {
+    "name": "fixed-no-wake-01",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_fixed_no_wake",
+      "--",
+      "--ignored",
+      "--nocapture"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 2.051320333000149
+  },
+  {
+    "name": "feature-off-01",
+    "command": [
+      "cargo",
+      "check",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--no-default-features"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 3.9774747920000664
+  }
+]

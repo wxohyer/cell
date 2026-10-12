@@ -275,14 +275,13 @@ impl BlueprintViews {
             } else if key == "org-props-height" {
                 draft.size[1] = text.clone();
                 draft.error = None;
-            } else if matches!(draft.baseline, PropertyObject::Comment(_)) {
-                if let Some(index) = ["org-props-r", "org-props-g", "org-props-b", "org-props-a"]
+            } else if matches!(draft.baseline, PropertyObject::Comment(_))
+                && let Some(index) = ["org-props-r", "org-props-g", "org-props-b", "org-props-a"]
                     .iter()
                     .position(|name| *name == key)
-                {
-                    draft.rgba[index] = text.clone();
-                    draft.error = None;
-                }
+            {
+                draft.rgba[index] = text.clone();
+                draft.error = None;
             }
         } else if key == "org-props-color" && matches!(draft.baseline, PropertyObject::Comment(_)) {
             if let UiActionValue::Color { rgba, .. } = &action.value {

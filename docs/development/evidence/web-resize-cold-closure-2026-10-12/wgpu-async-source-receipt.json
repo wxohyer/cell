@@ -1,0 +1,15 @@
+{
+  "version": "30.0.1",
+  "api_signature": "cfg(webgpu) async fn create_compute_pipeline_async(&self, &ComputePipelineDescriptor) -> Result<ComputePipeline, Error>",
+  "files": {
+    "src/api/device.rs": {
+      "upstream_sha256": "6adbd3b5bb966fb20601cd55f0cf1b0cffd48fc615c72029dfe3c116b9c88e8f",
+      "patched_sha256": "3a01176131c0c7f3b678c82f37a2ce2b7e40f59c6328a8eb17c64f54e4468d49"
+    },
+    "src/backend/webgpu.rs": {
+      "upstream_sha256": "38ac841e850c31b1902f4247b6e43c18d702dcf732655703ebcecc55f8015068",
+      "patched_sha256": "fa2f331071020c95f4d8b1162eae623529a87384ad1c97f376de807184c7dff7"
+    }
+  },
+  "cargo_gpu_browser_run_by_this_agent": false
+}

@@ -5,14 +5,17 @@
 
 ## 当前格式
 
-Cell 自有工程采用必填 `format_generation: "cell-baseline-1"`。
-Manifest `format_version`、Catalog `schema_version` 与受管 Head 均为 1。
-缺少基线标识、其他基线和未知版本明确拒绝；旧 RON 工程、转换器和旧文档状态仓库已删除。
+Cell 自有工程由明确格式身份或固定角色、当前版本及完整正文共同校验。
+Manifest `format_version`、Catalog `schema_version` 与受管 Head 均为 1，不写入格式代际标记。
+错误身份、缺失必填字段和未知版本明确拒绝；旧 RON 工程、转换器和旧文档状态仓库已删除。
 资源修订、Blob ID、Checkpoint 和事务 generation 继续使用各自语义。
 
 ## 公共入口
 
 - `ProjectWorkspace` / `ProjectLayout` / `ProjectManifest`：创建、只读解析和校验 `.cell` 目录。
+- `ProjectWorkspace::open_with_manifest_reader`：同一拓扑、格式与 Manifest 校验可接受调用方
+  的原始字节 reader；不另建项目正文或权限规则，不沿用 settings 读取路径的大小门。
+  reader 的原始缓冲准入不代表 Serde、extensions 或校验临时图的完整内存预算。
 - `ResourceRepository` / `ResourceCatalog` / `validate_catalog`：元数据目录、退休身份、不可变版本与检查点。
 - `ProjectId` / `AssetId` / `AssetRevisionId` / `BlobId`：持久身份及 SHA-256 内容寻址。
 - `AuthorizedResourceRepository` / `ResourceCapability`：统一读取权限与审计。
@@ -21,7 +24,7 @@ Manifest `format_version`、Catalog `schema_version` 与受管 Head 均为 1。
 新建 `.cell` 工作区在隐藏暂存目录完成 Manifest、当前 Catalog、Session 与 Head 直接发布，
 再通过 ProjectStoreProvider 原子公开路径。仅 `ProjectWorkspace::create` 不代表已创建完整可打开项目。
 `ResourceRepository` 未受管模式服务于受控初始资源暂存；受管写入统一由 ProjectSession 发布。
-受管读取验证当前 Head 的基线和 Catalog 摘要，不按历史 schema 选择 decoder。
+受管读取验证当前 Head 的版本和 Catalog 摘要，不按历史 schema 选择 decoder。
 
 ## 多 Blob 与版本
 

@@ -1,6 +1,10 @@
 //! A disposable material document view. Resource reads belong to the project controller.
+use crate::material_overlay::{
+    MaterialPreviewLease, MaterialPreviewOverlay, MaterialPreviewSourceKind,
+    MaterialPreviewSourceStatus,
+};
 use crate::{
-    material_data::MaterialPreviewData,
+    material_data::{MaterialPreviewData, MaterialPreviewInput, MaterialPreviewSource},
     material_preview::{MaterialPreview, PreviewShape},
     project_port::PreviewProjectPort,
 };
@@ -21,16 +25,23 @@ pub struct MaterialDocument {
     model_select: WidgetId,
     ground: WidgetId,
     status: WidgetId,
+    status_scroll: WidgetId,
     commands: Vec<(WidgetId, &'static str)>,
     models: Vec<(AssetId, String)>,
     selected_model: Option<AssetId>,
     preview: MaterialPreview,
     data: Option<Arc<MaterialPreviewData>>,
+    source_update: Option<(MaterialPreviewLease, Result<MaterialPreviewInput, String>)>,
+    target_asset: Option<AssetId>,
     active: bool,
     exposure_ev: f32,
     message: String,
     render_error: Option<String>,
+    preview_read_error: Option<String>,
     feedback_pending: bool,
+    author_feedback: String,
+    overlay_update: Result<Option<MaterialPreviewOverlay>, String>,
+    overlay_lease: Option<MaterialPreviewLease>,
 }
 
 impl MaterialDocument {
@@ -73,9 +84,15 @@ impl MaterialDocument {
         let mut status = eui::Label::new("正在读取材质…");
         status.style_mut().font_size = 11.;
         let status_id = status.id();
+        let mut status_scroll = eui::widgets::ScrollView::with_content(Box::new(status));
+        status_scroll.set_padding(Vec2::ZERO);
+        let status_scroll_id = status_scroll.id();
         let mut dock = eui::DockPanel::new();
         dock.set_center(tools);
-        dock.set_bottom(eui::DockItem::new(status, eui::DockSize::Pixels(32.)));
+        dock.set_bottom(eui::DockItem::new(
+            status_scroll,
+            eui::DockSize::Pixels(72.),
+        ));
         (
             Box::new(dock),
             Self {
@@ -85,16 +102,23 @@ impl MaterialDocument {
                 model_select,
                 ground: ground_id,
                 status: status_id,
+                status_scroll: status_scroll_id,
                 commands,
                 models: Vec::new(),
                 selected_model: None,
                 preview: MaterialPreview::default(),
                 data: None,
+                source_update: None,
+                target_asset: None,
                 active: false,
                 exposure_ev: 0.,
                 message: String::new(),
                 render_error: None,
+                preview_read_error: None,
                 feedback_pending: false,
+                author_feedback: String::new(),
+                overlay_update: Ok(None),
+                overlay_lease: None,
             },
         )
     }
@@ -107,6 +131,15 @@ impl MaterialDocument {
         active: bool,
     ) {
         self.active = active;
+        self.target_asset = Some(asset);
+        if self
+            .source_update
+            .as_ref()
+            .is_some_and(|(_, v)| v.as_ref().is_ok_and(|v| v.source.material_asset() != asset))
+        {
+            let lease = self.source_update.as_ref().unwrap().0;
+            self.set_material_source(lease, Err("作者预览目标已切换，等待当前来源".into()));
+        }
         if !active {
             return;
         }
@@ -170,39 +203,276 @@ impl MaterialDocument {
                 });
         }
         let data = controller.material_preview_data(asset);
-        if self
-            .data
-            .as_ref()
-            .zip(data.as_ref())
-            .is_none_or(|(a, b)| !Arc::ptr_eq(a, b))
+        if self.source_update.is_none()
+            && self
+                .data
+                .as_ref()
+                .zip(data.as_ref())
+                .is_none_or(|(a, b)| !Arc::ptr_eq(a, b))
         {
             self.render_error = None;
         }
         self.data = data;
-        let message = if let Some(error) = controller.material_preview_error(asset) {
+        self.preview_read_error = controller.material_preview_error(asset).map(str::to_owned);
+        self.refresh_source_message(ui);
+    }
+
+    /// Refresh the visible source/parameter label from already accepted read projections.
+    /// Scalar updates do not query a Project port or reparse author bytes.
+    pub fn refresh_source_message(&mut self, ui: &mut DeclarativeUi) {
+        let source_status = self.preview_source_status();
+        let message = if let Some(error) = &source_status.reason {
+            format!("材质预览不可用：{error}")
+        } else if let Some(error) = self
+            .preview_read_error
+            .as_deref()
+            .filter(|_| self.source_update.is_none())
+        {
             format!("材质预览失败：{error}")
         } else if let Some(error) = &self.render_error {
             format!("材质预览失败：{error}")
-        } else if let Some(data) = &self.data {
-            let material = &data.material.materials[&data.material.root];
-            let description = match &material.model {
-                cell_3d::asset::MaterialModel::Pbr {
-                    metallic,
-                    roughness,
-                    ..
-                } => format!("PBR · 金属度 {metallic:.2} · 粗糙度 {roughness:.2}"),
-                cell_3d::asset::MaterialModel::Unlit { .. } => "无光照材质".into(),
-                cell_3d::asset::MaterialModel::MatCap { .. } => "MatCap 材质".into(),
+        } else if self.preview.resources_pending() {
+            "材质草稿资源准备中；当前画面尚未切换到新候选".into()
+        } else if let Ok(Some(input)) = self.effective_input() {
+            let material = input.source.baseline_metadata().ok();
+            let description = match &self.overlay_update {
+                Ok(Some(overlay)) if source_status.eligible => {
+                    let parameters = overlay.parameters();
+                    format!(
+                        "PBR · 金属度 {:.2} · 粗糙度 {:.2}",
+                        parameters.metallic, parameters.roughness
+                    )
+                }
+                _ => match material.and_then(|material| material.model.base_parameters()) {
+                    Some(parameters) => format!(
+                        "PBR · 金属度 {:.2} · 粗糙度 {:.2}",
+                        parameters.metallic, parameters.roughness
+                    ),
+                    None => match material.map(|material| &material.model) {
+                        Some(cell_3d::asset::MaterialModel::Unlit { .. }) => "无光照材质".into(),
+                        Some(cell_3d::asset::MaterialModel::MatCap { .. }) => "MatCap 材质".into(),
+                        _ => "材质".into(),
+                    },
+                },
+            };
+            let current_material = self
+                .overlay_update
+                .as_ref()
+                .ok()
+                .and_then(|overlay| overlay.as_ref())
+                .filter(|_| source_status.eligible)
+                .map(|overlay| overlay.metadata().as_ref())
+                .or_else(|| material.map(Arc::as_ref));
+            let approximation =
+                crate::render_recipe_data::raster_approximation_text(current_material);
+            let description = match approximation {
+                Some(note) => format!("{description}\n{note}"),
+                None => description,
             };
             format!(
-                "{description} · {} 张贴图 · 曝光 {:+.1} EV · 拖动旋转 / 右键平移 / 滚轮缩放",
-                material.textures.len(),
+                "{description}\n{} 张贴图 · 曝光 {:+.1} EV\n拖动旋转 / 右键平移 / 滚轮缩放",
+                self.overlay_update
+                    .as_ref()
+                    .ok()
+                    .and_then(|overlay| overlay.as_ref())
+                    .map(|overlay| overlay.metadata().textures.len())
+                    .or_else(|| material.map(|m| m.textures.len()))
+                    .unwrap_or(0),
                 self.exposure_ev
             )
         } else {
             "正在读取材质与模型…".into()
         };
+        let source_label = match source_status.kind {
+            MaterialPreviewSourceKind::Saved => "保存版本",
+            MaterialPreviewSourceKind::Author => "作者参数",
+            MaterialPreviewSourceKind::Draft => "临时参数草稿",
+            MaterialPreviewSourceKind::Submitted => "已提交候选 · 等待回执",
+            MaterialPreviewSourceKind::Unavailable => "来源未就绪",
+        };
+        let message = format!("{message} · 预览：{source_label}");
+        let message = if self.author_feedback.is_empty() {
+            message
+        } else {
+            format!("{message} · {}", self.author_feedback)
+        };
         self.set_message(ui, message);
+    }
+
+    /// Host-supplied presentation status; it cannot replace preview author data.
+    pub fn set_author_feedback(&mut self, message: Option<String>) {
+        self.author_feedback = message.unwrap_or_default();
+    }
+    /// An explicit Host choice: None is Saved, Err is unavailable (never Saved fallback).
+    pub fn set_material_overlay(
+        &mut self,
+        lease: MaterialPreviewLease,
+        update: Result<Option<MaterialPreviewOverlay>, String>,
+    ) {
+        let same = self.overlay_lease == Some(lease)
+            && match (&self.overlay_update, &update) {
+                (Ok(None), Ok(None)) => true,
+                (Ok(Some(a)), Ok(Some(b))) => a.same_update(b),
+                (Err(a), Err(b)) => a == b,
+                _ => false,
+            };
+        if same {
+            return;
+        }
+        self.overlay_lease = Some(lease);
+        self.overlay_update = match update {
+            Ok(overlay) => match self.preview.set_material_overlay(lease, overlay.clone()) {
+                Ok(()) => Ok(overlay),
+                Err(error) => Err(error),
+            },
+            Err(error) => {
+                self.preview.suspend_gpu_preparation();
+                Err(error)
+            }
+        };
+        self.render_error = None;
+    }
+    pub fn preview_source_status(&self) -> MaterialPreviewSourceStatus {
+        let unavailable = |reason: String| MaterialPreviewSourceStatus {
+            kind: MaterialPreviewSourceKind::Unavailable,
+            eligible: false,
+            version: None,
+            generation: None,
+            reason: Some(reason),
+        };
+        if let Err(error) = &self.overlay_update {
+            return unavailable(error.clone());
+        }
+        if self
+            .source_update
+            .as_ref()
+            .is_some_and(|(source_lease, _)| {
+                self.overlay_lease
+                    .is_some_and(|bound| bound != *source_lease)
+            })
+        {
+            return unavailable("预览会话或视图已变化，请重新读取".into());
+        }
+        let input = match self.effective_input() {
+            Err(error) => return unavailable(error),
+            Ok(None) => {
+                return if self.overlay_update.as_ref().is_ok_and(|v| v.is_some()) {
+                    unavailable("等待完整材质来源闭包".into())
+                } else {
+                    MaterialPreviewSourceStatus {
+                        kind: MaterialPreviewSourceKind::Saved,
+                        eligible: false,
+                        version: None,
+                        generation: None,
+                        reason: None,
+                    }
+                };
+            }
+            Ok(Some(input)) => input,
+        };
+        if let Err(error) = input.validate().and_then(|()| {
+            crate::material_preview::validate_render_sources(
+                &input.source,
+                input.model.as_ref(),
+                self.preview.shape(),
+            )
+        }) {
+            return unavailable(error);
+        }
+        if self
+            .target_asset
+            .is_some_and(|asset| input.source.material_asset() != asset)
+        {
+            return unavailable("材质来源与当前文档不匹配".into());
+        }
+        if let Some(error) = &self.render_error {
+            return unavailable(error.clone());
+        }
+        if let Ok(Some(overlay)) = &self.overlay_update {
+            let lease = self
+                .source_update
+                .as_ref()
+                .map(|(lease, _)| *lease)
+                .or(self.overlay_lease)
+                .unwrap_or(overlay.lease());
+            if let Err(error) = overlay.validate_render_source(&input.source, lease) {
+                return unavailable(error);
+            }
+            return overlay.status();
+        }
+        match &input.source {
+            MaterialPreviewSource::Saved(_) => MaterialPreviewSourceStatus {
+                kind: MaterialPreviewSourceKind::Saved,
+                eligible: true,
+                version: None,
+                generation: None,
+                reason: None,
+            },
+            MaterialPreviewSource::Draft { .. } => {
+                unavailable("Draft 来源尚无完整候选显示资格".into())
+            }
+            MaterialPreviewSource::Author(proof) => {
+                let key = proof.key();
+                MaterialPreviewSourceStatus {
+                    kind: MaterialPreviewSourceKind::Author,
+                    eligible: true,
+                    version: Some(crate::material_inspector::MaterialAuthorVersion {
+                        project: key.project,
+                        asset: key.asset,
+                        project_revision: key.project_revision,
+                        author_revision: key.author_revision,
+                    }),
+                    generation: None,
+                    reason: None,
+                }
+            }
+        }
+    }
+    fn effective_input(&self) -> Result<Option<MaterialPreviewInput>, String> {
+        match &self.source_update {
+            Some((_, update)) => update.clone().map(Some),
+            None => Ok(self
+                .data
+                .as_ref()
+                .map(|data| MaterialPreviewInput::saved(data))),
+        }
+    }
+    /// Explicit Host source choice. Err retires derived resources and never falls back
+    /// to Saved. This receives an already reauthorized proof; it performs no Project IO.
+    pub fn set_material_source(
+        &mut self,
+        lease: MaterialPreviewLease,
+        update: Result<MaterialPreviewInput, String>,
+    ) {
+        let update = update.and_then(|input| {
+            input.validate()?;
+            if self
+                .target_asset
+                .is_some_and(|asset| input.source.material_asset() != asset)
+            {
+                return Err("材质来源与当前文档不匹配".into());
+            }
+            Ok(input)
+        });
+        let same = self.source_update.as_ref().is_some_and(|(old, value)| {
+            *old == lease
+                && match (value, &update) {
+                    (Ok(a), Ok(b)) => a.same_owner(b),
+                    (Err(a), Err(b)) => a == b,
+                    _ => false,
+                }
+        });
+        if same {
+            return;
+        }
+        if update.is_err() {
+            self.preview.clear_resources();
+        } else {
+            self.preview.suspend_gpu_preparation();
+        }
+        self.source_update = Some((lease, update));
+        self.render_error = None;
+        self.feedback_pending = true;
     }
 
     fn set_message(&mut self, ui: &mut DeclarativeUi, message: String) {
@@ -218,6 +488,15 @@ impl MaterialDocument {
                     .downcast_mut::<eui::Label>()
                     .unwrap()
                     .set_text(message);
+            });
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.status_scroll, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::widgets::ScrollView>()
+                    .unwrap()
+                    .invalidate_content_layout();
             });
     }
 
@@ -263,39 +542,48 @@ impl MaterialDocument {
                     (PreviewShape::Model, Some(id))
                 }
             };
+            let model_changed = self.selected_model != model;
             self.selected_model = model;
             self.preview.set_shape(shape);
             self.preview.fit_requested = true;
             self.render_error = None;
-            self.data = None;
-            controller.request_material_preview(asset, model);
+            // Built-in shape changes retain the same material/model authority.
+            // Only a different saved model requires another source closure.
+            if model_changed {
+                self.data = None;
+                if let Some((lease, _)) = &self.source_update {
+                    self.set_material_source(*lease, Err("等待所选模型的同版本作者闭包".into()));
+                }
+                controller.request_material_preview(asset, model);
+            }
             return true;
         }
-        if action.source == self.ground && action.kind == UiActionKind::ValueChanged {
-            if let UiActionValue::Bool(value) = action.value {
-                self.preview.set_ground(value);
-                return true;
-            }
+        if action.source == self.ground
+            && action.kind == UiActionKind::ValueChanged
+            && let UiActionValue::Bool(value) = action.value
+        {
+            self.preview.set_ground(value);
+            return true;
         }
-        if action.kind == UiActionKind::Activated {
-            if let Some((_, command)) = self.commands.iter().find(|(id, _)| *id == action.source) {
-                match *command {
-                    "fit" => {
-                        self.preview.orbit = Default::default();
-                        self.preview.fit_requested = true;
-                    }
-                    "darker" => self.exposure_ev = (self.exposure_ev - 0.5).max(-4.),
-                    "brighter" => self.exposure_ev = (self.exposure_ev + 0.5).min(4.),
-                    "retry" => {
-                        self.render_error = None;
-                        self.preview.clear_resources();
-                        controller.retry_material_preview(asset, self.selected_model);
-                    }
-                    _ => return false,
+        if action.kind == UiActionKind::Activated
+            && let Some((_, command)) = self.commands.iter().find(|(id, _)| *id == action.source)
+        {
+            match *command {
+                "fit" => {
+                    self.preview.orbit = Default::default();
+                    self.preview.fit_requested = true;
                 }
-                self.preview.set_exposure(2_f32.powf(self.exposure_ev));
-                return true;
+                "darker" => self.exposure_ev = (self.exposure_ev - 0.5).max(-4.),
+                "brighter" => self.exposure_ev = (self.exposure_ev + 0.5).min(4.),
+                "retry" => {
+                    self.render_error = None;
+                    self.preview.clear_resources();
+                    controller.retry_material_preview(asset, self.selected_model);
+                }
+                _ => return false,
             }
+            self.preview.set_exposure(2_f32.powf(self.exposure_ev));
+            return true;
         }
         if let Some(action) = ImageViewportAction::from_ui(action, self.viewport) {
             let size = ui
@@ -321,24 +609,35 @@ impl MaterialDocument {
         if !self.active {
             return;
         }
-        if self.render_error.is_some() {
-            return;
-        }
-        if self.data.is_none() {
+        if !self.preview_source_status().eligible {
             frame.images.unregister(self.image);
             return;
         }
+        if self.render_error.is_some() {
+            return;
+        }
+        let Ok(Some(input)) = self.effective_input() else {
+            frame.images.unregister(self.image);
+            return;
+        };
         let bounds = ui
             .runtime()
             .scene()
             .with_widget(self.viewport, |w| w.bounds())
             .unwrap_or(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
-        let material = self.data.as_ref().map(|data| &data.material);
-        let model = self.data.as_ref().and_then(|data| data.model.as_ref());
+        let lease = self
+            .source_update
+            .as_ref()
+            .map(|(lease, _)| *lease)
+            .or(self.overlay_lease)
+            .unwrap_or(MaterialPreviewLease {
+                session_generation: 0,
+                view_generation: 0,
+            });
         // A preview failure belongs to this tab, not the Scene editor's write gate.
         if let Err(error) = self
             .preview
-            .encode(frame, self.image, bounds, material, model)
+            .encode_source(frame, self.image, bounds, &input, lease)
         {
             frame.images.unregister(self.image);
             self.render_error = Some(error);
@@ -368,7 +667,7 @@ impl MaterialDocument {
     }
 
     pub fn is_ready(&self) -> bool {
-        self.data.is_some() && self.render_error.is_none()
+        self.preview_source_status().eligible
     }
 
     pub fn external_command(&self, action: &UiAction) -> Option<&'static str> {
@@ -385,6 +684,8 @@ impl MaterialDocument {
         self.feedback_pending = false;
         if let Some(error) = &self.render_error {
             self.set_message(ui, format!("材质预览失败：{error}"));
+        } else {
+            self.refresh_source_message(ui);
         }
     }
 }
@@ -401,3 +702,7 @@ fn shape_options(models: &[(AssetId, String)]) -> Vec<eui::SelectOption> {
     );
     options
 }
+
+#[cfg(test)]
+#[path = "material_document_overlay_tests.rs"]
+mod overlay_tests;

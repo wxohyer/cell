@@ -5,7 +5,8 @@
 
 ## 读取和身份
 
-调用方指定 Scene AssetId、当前 ProjectRevision、预算和取消 Context。
+调用方指定 Scene AssetId，并通过 `SceneSnapshotRequest` 一次携带 ProjectId、当前
+ProjectRevision、`SceneSnapshotLimits` 和取消 Context。Scene、资产预览和渐进读取共享这个请求合同。
 先经 `read_author_document` 读取完整当前作者正文，再冻结可信宿主 Catalog。
 Prefab、Model、Material、Texture 的 `content` 每次都经 `read_resource_blob` 重新授权，
 并核对精确资产/版本/role、正文摘要和冻结 Catalog。读取前后检查项目版本；最后重读作者正文，

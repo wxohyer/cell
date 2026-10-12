@@ -49,15 +49,14 @@ fn entity_icon(document: &SceneDocument, entity: &SceneEntity) -> (&'static str,
         && components
             .iter()
             .any(|component| matches!(component.kind, SceneComponentKind::Camera { .. }))
-    {
-        if let Some(controller) = components.iter().find_map(|component| {
+        && let Some(controller) = components.iter().find_map(|component| {
             cell_3d::camera_controller::CameraControllerConfig::from_component(&component.kind)
-        }) {
-            return (
-                crate::inspector_camera_controller::icon(controller.kind()),
-                None,
-            );
-        }
+        })
+    {
+        return (
+            crate::inspector_camera_controller::icon(controller.kind()),
+            None,
+        );
     }
     if components.len() == 1 {
         if let Some(icon) = crate::inspector_parametric::component_icon(&components[0].kind) {

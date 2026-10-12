@@ -1,0 +1,53 @@
+   Compiling editor_resources v0.1.0 (/Volumes/App/worktrees/ca75/Cell/editor/resources)
+    Finished `test` profile [unoptimized] target(s) in 1.01s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/target/debug/deps/editor_resources-93b4a082bb572e73)
+
+running 45 tests
+test managed_source_admission::tests::portable_handles_and_receipts_have_no_unsafe_send_requirement ... ok
+test managed_source_admission::tests::receipts_keep_the_domain_and_charge_alive_after_handle_drop ... ok
+test managed_source_admission::tests::exact_limit_plus_one_and_overflow_are_atomic ... ok
+test managed_source_admission::tests::identity_exhaustion_fails_without_consuming_or_reusing_an_owner ... ok
+test managed_source_admission::tests::cover_transfers_only_owned_receipts_without_refund_or_reduction ... ok
+test managed_source_admission::tests::wrong_domain_duplicate_and_consumed_owners_never_mutate ... ok
+test managed_source_admission::tests::failed_cover_preserves_receipts_amounts_owner_ids_and_domain ... ok
+test managed_source_admission::tests::borrowed_owner_cover_uses_the_same_atomic_checks_and_drop_semantics ... ok
+test managed_source_admission::tests::control_layout_is_admitted_first_and_handle_clones_share_one_reserve ... ok
+test managed_source_admission::tests::real_concurrent_reservations_obey_one_cap_until_actual_receipt_drop ... ok
+test resource_cache::tests::cancellation_during_synchronous_prepare_does_not_publish_an_unwanted_value ... ok
+test resource_cache::tests::cancelled_follower_cannot_cancel_an_interested_leader ... ok
+test prepared_resources::generated_tests::generated_cpu_cache_reuses_payload_and_recovers_only_generator_origin ... ok
+test resource_cache::tests::decoded_mips_and_escaped_child_mips_remain_charged_separately_from_raw ... ok
+test resource_cache::tests::concurrent_consumers_prepare_once_and_share_one_charged_allocation ... ok
+test resource_cache::tests::escaped_verified_geometry_payload_keeps_its_cache_entry_charged ... ok
+test resource_cache::tests::cancelled_leader_finishes_original_producer_for_interested_followers ... ok
+test resource_cache::tests::forced_leader_drop_wakes_followers_to_retry_without_stranded_reservation ... ok
+test prepared_resources::hdr_mips_tests::rgba8_and_hdr_same_blob_have_distinct_cache_fingerprints_and_actual_header_charges ... ok
+test prepared_resources::hdr_mips_tests::hdr_prepared_snapshots_share_one_sealed_mip_and_escaped_child_keeps_cache_charged ... ok
+test resource_cache::tests::gaussian_producer_cannot_exceed_declared_point_capacity ... ok
+test resource_cache::tests::gaussian_decode_is_shared_only_for_the_same_proven_source_and_format ... ok
+test resource_cache::tests::last_cancel_rolls_back_after_producer_exit_and_does_not_cache_failure ... ok
+test prepared_resources::hdr_mips_tests::bad_hdr_bytes_and_small_cache_budget_reject_without_replacing_live_mips_or_leaking_reservations ... ok
+test resource_cache::tests::managed_constructor_controls_precede_allocation_and_none_keeps_local_behavior ... ok
+test resource_cache::tests::managed_cover_failure_is_atomic_for_cache_entry_and_foreign_domain ... ok
+test resource_cache::tests::managed_entry_atomic_cover_and_last_scope_owner_keep_all_amounts ... ok
+test resource_cache::tests::managed_failed_producer_retains_conservative_reservation_and_can_retry ... ok
+test resource_cache::tests::managed_forced_drop_and_cancellation_keep_charge_through_real_producer_drop ... ok
+test resource_cache::tests::managed_local_refusal_retires_temporary_receipt_outside_mutexes ... ok
+test resource_cache::tests::managed_global_refusal_does_not_evict_or_change_the_local_lru ... ok
+test resource_cache::tests::managed_same_key_real_leader_and_follower_charge_one_envelope ... ok
+test resource_cache::tests::overflowing_reservation_is_rejected_before_allocating_or_changing_the_ledger ... ok
+test resource_cache::tests::oversized_raw_result_is_rejected_before_hashing ... ok
+test resource_cache::tests::producer_cannot_attach_a_proof_from_another_allocation ... ok
+test resource_cache::tests::producer_error_reaches_existing_waiters_but_a_later_call_can_retry ... ok
+test resource_cache::tests::sealed_raw_proof_keeps_cache_bytes_charged_without_a_raw_consumer ... ok
+test resource_cache::tests::settled_residency_checked_sum_does_not_wrap_payload_accounting ... ok
+test resource_cache::tests::settled_residency_includes_each_verified_mip_control_owner ... ok
+test resource_cache::tests::rejected_admission_preserves_cache_and_lru_never_evicts_live_values ... ok
+test resource_cache::tests::settled_residency_rejects_a_real_inflight_then_recovers_after_drain ... ok
+test resource_cache::tests::settled_residency_includes_ready_management_and_keeps_payload_charged ... ok
+test resource_cache::tests::simultaneous_reservations_and_waiters_obey_the_same_limits ... ok
+test resource_cache::tests::tiny_non_splat_gaussian_fits_a_small_decoded_budget ... ok
+test resource_cache::tests::wrong_identity_class_and_oversized_outputs_rollback_and_remain_retryable ... ok
+
+test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

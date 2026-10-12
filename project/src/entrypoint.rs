@@ -115,7 +115,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             ));
         }
         // This includes the empty-role case: absence is not a fallback to an opening cache.
-        self.authoritative_receipt().await.map_err(|_| {
+        self.authoritative_receipt(None).await.map_err(|_| {
             error(
                 ProjectErrorCode::RevisionConflict,
                 "entrypoint Head changed",
@@ -143,7 +143,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             policy: self.entrypoint_policies.get(&query.role).cloned(),
         };
         asset_query::bounded_json(&view, asset_query::ASSET_QUERY_MAX_BYTES)?;
-        self.authoritative_receipt().await.map_err(|_| {
+        self.authoritative_receipt(None).await.map_err(|_| {
             error(
                 ProjectErrorCode::RevisionConflict,
                 "entrypoint Head changed",

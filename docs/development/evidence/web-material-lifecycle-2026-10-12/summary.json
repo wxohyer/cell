@@ -1,0 +1,148 @@
+{
+  "date": "2026-10-12",
+  "baseline": "d93a9f02305d45d4519fd7fade138703fbfc95d0",
+  "artifact_root": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-material-lifecycle-closure-01",
+  "scope": "realWeb three independent firstuse,Preparingcancel/return/explicitrestart,twokeyclassswitches/uncancelledreturn,noobserverGUI",
+  "source_changed": false,
+  "full901_rerun": false,
+  "implementation_bug_found": false,
+  "status": {
+    "first_three_observed_profiles": "passed all16384pixels64/invalidfault0/finite/nonnegative",
+    "sss_original_quality": "passed original ratio.25/linear.015/7676ROI",
+    "cancel_input_while_native_promise_pending": "passed click97707.3<resolve97776.4,late0sampling/return0",
+    "cancelled_explicit_restart": "passed secondactualcompiler then64,noauto sampling",
+    "same_key_preparing_switch": "passed destinationcorrect64/exactfirstCloth;newCtorafteroldsettle,notlivejoin",
+    "distinct_key_preparing_switch": "passed correctSSS64/exactfirstSSS;actualNativeorder serial,liveFIFOenqueue not directly observed",
+    "return_uncancelled_original": "passed thirdctorandAniso64,readbacks64->66;notsameasmanualcancelreturn",
+    "unobserved_GUI": "assigned normalGUI replaypassed:Preparing0/cancelreturnCancelled/Cloth64/SSStruefinal64/Anisouncancelledreturn64;timingonlyobservedcases",
+    "commit": "represented_by_git_commit_containing_this_evidence"
+  },
+  "pipeline_source_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93",
+  "key_classes": {
+    "Aniso_Cloth": "Compact4 index10/family0/Adv1/Soliddefaultfalse,samekey",
+    "SSS": "Compact4 index8/family9/Solid1/Adv0,distinctkey",
+    "frontend_ABI": "Compact4 only; notWebExtended8 coverage"
+  },
+  "first_readback_counts": {
+    "Aniso": 2,
+    "Cloth": 2,
+    "SSS": 64,
+    "note": "eachlatestpixel64;readbackcountisnotSPP"
+  },
+  "quality_scope": {
+    "sss": {
+      "roi_pixels": 7676,
+      "roi_index_sha256": "7c8c1ae39e73c38afe8bbf14dcbd3f3c4a30d5a6d54c75d3550919d3b064aa4a",
+      "roi_definition": "centre ray cube intersection eroded 2 Chebyshev pixels",
+      "reference_linear_roi_mean": [
+        0.26018797392108095,
+        0.18367548018437677,
+        0.12888690885767892
+      ],
+      "original_display_roi_mse": 0.010081987063721284,
+      "input_sha256": {
+        "reference": "01fa45113ce72218d1d039c316c13ee96c95ec0cb3eaa7ae0263c86141f25eab",
+        "original64_png": "b5f080c2230ebc53a9d6d2d456016a7da0b7f6ed75859a7f94a5e98f980514bd",
+        "new64_png": "0f8c7e9db6db5d8454fd78d97fe90f1cf6890230c5715acbca878acf74ee2c31",
+        "new64_linear": "d90713c9b4177906fabf7194fafc3d3526ae5c6e1cb977eeb22a90c44e1356d5"
+      },
+      "gates": {
+        "new_display_rgb_roi_mse_divided_by_original_64_mse_max": 0.25,
+        "independent_linear_roi_mean_rgb_max_abs_difference": 0.015
+      },
+      "new_display_roi_mse": 0.0003441327891237389,
+      "new_original_mse_ratio": 0.03413342895093129,
+      "display_quality_pass": true,
+      "new_linear_roi_mean": [
+        0.2600220274393713,
+        0.18363829129271175,
+        0.1289023211970343
+      ],
+      "linear_roi_mean_abs_difference": 0.00016594648170964454,
+      "linear_quality_pass": true
+    },
+    "Aniso_Cloth": "canonicalcube no independentimage threshold;existingcontrolled fixture gates priorstage only;noSSS threshold application"
+  },
+  "physical_boundary": "0Tracebuffer/dispatch/readback provesnosamplingduringobservation,notphysicalpipeline/compiler/driver refund;backendDropnoop;Cellcharge/order separate",
+  "unsupported_extra_claims": [
+    "Noactualsame-PromisejoinorliveFIFOenqueuerepro;UIclickbeforeoldresolve doesnotprovefrontendrejoinbeforeoldsettle",
+    "NoPromise/method/source/delay injection to manufacture compiler window",
+    "Noauthorparamwrites/Apply;view intents notProjectcommands",
+    "NoAbsoluteOSdriverCold;freshbrowserprofile only",
+    "NoNative full901/math rerun fabricated;unchangedsourcepriorstage preserved",
+    "Partialfileunobserved-restart-sss64actually60/64 retainedQ andnotcreditedasfinalpass",
+    "Noobserverreturn-aniso-preparing screenshotqualifiesrecipe,notNativePromise evidence",
+    "Noadditionalformalbrowserexportorphysicalmemorymeasurement"
+  ],
+  "production_source_unchanged": {
+    "baseline": "d93a9f02305d45d4519fd7fade138703fbfc95d0",
+    "all_listed_files_exact": true,
+    "files": {
+      "Cargo.toml": "4fa43d8d77128db80b795b49796d297d8de8ba0d68a5fc122d1c5c1533f9be1c",
+      "Cargo.lock": "add482f5ebb7b8dfbe9fe492164032781089f5a99a0cbed1cb48389b33f76883",
+      "render/Cargo.toml": "9104843c7cc85791e1743ddd04438f751d90ce5c2b45bbb4577ddea4b1b550f4",
+      "render/src/pathtrace/pipelines.rs": "1775edde365329da21c2280fea16b19e5e453b3520ea9101badacbb5fddd05e5",
+      "render/src/pathtrace/tracer.rs": "1578d07b8300599b7c91937f35e3137ad56a15832960adb66e0c890262cb4bc0",
+      "render/src/core/shared_gpu_pool.rs": "fa915b6f74886fc476bc5058f16e6aa3bf9472b9334d1f34e52c3870401450d3",
+      "frontend/asset_preview/src/trace_recipe_preview.rs": "18c621a5e9e827c0a5ca4069966318a89a435de3b695fa7b1b97d35e3d9f91de",
+      "frontend/asset_preview/src/render_recipe_document.rs": "45a30d6ecebf42cd28aa71632ad8561ca743afbe38236816561157f4caf6aa3f",
+      "eui_winit/src/lib.rs": "cd9f698b2525c63380c1828eda5e43ff509c49247c645f1ed55dd9617e31e95a",
+      "vendor/wgpu/src/api/device.rs": "3a01176131c0c7f3b678c82f37a2ce2b7e40f59c6328a8eb17c64f54e4468d49",
+      "vendor/wgpu/src/backend/webgpu.rs": "3442f34e44344bd063de22496d99b941683c4d1b467210ea2e4ac20c60fa1b79"
+    }
+  },
+  "unobserved_final": {
+    "unobserved-before-01": {
+      "observer": "undefined",
+      "ready": "true"
+    },
+    "unobserved-cancelled-01": {
+      "observer": "undefined",
+      "ready": "true",
+      "body": ""
+    },
+    "unobserved-restart-sss64-01": {
+      "observer": "undefined",
+      "ready": "true",
+      "body": ""
+    },
+    "unobserved-switch-cloth64-01": {
+      "observer": "undefined",
+      "ready": "true",
+      "body": ""
+    },
+    "unobserved-switch-sss-final64-01": {
+      "observer": "undefined",
+      "ready": "true",
+      "body": ""
+    },
+    "manual_image_verification": {
+      "unobserved-preparing-01.png": "Preparing0/64",
+      "unobserved-cancelled-01.png": "Cancelled after normal wait",
+      "unobserved-cancel-return-01.png": "stillCancelled on return",
+      "unobserved-restart-sss64-01.png": "PARTIAL60/64 despitefilename; preserved intermediate, not finalpass",
+      "unobserved-aniso-preparing-01.png": "Preparing0/64 beforeCloth switch",
+      "unobserved-switch-cloth64-01.png": "Cloth complete64/64",
+      "unobserved-return-aniso-preparing-01.png": "Recipequalification checking; not actualpipelineProof",
+      "unobserved-switch-sss-final64-01.png": "SSS finalcomplete64/64",
+      "unobserved-return-aniso-final64-01.png": "Aniso finalComplete64/64"
+    },
+    "scope": "ordinary GUI withoutGPU API observers; nativePromise timing only observed cases",
+    "unobserved-return-aniso-final64-01": {
+      "observer": "undefined",
+      "ready": "true",
+      "backend": "BrowserWebGpu",
+      "body": ""
+    },
+    "status": "assigned normal GUI replay passed; nativePromise/dispatch guarantees only observed cases"
+  },
+  "noobserver_console": {
+    "errors": 0,
+    "original_warnings": 2,
+    "warning_types": [
+      "preload",
+      "WGSLunreachable"
+    ],
+    "ROwarning": false
+  }
+}

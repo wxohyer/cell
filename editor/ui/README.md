@@ -1,9 +1,9 @@
 # ui_editor
 
 `ui_editor` 是平台无关的 UI 作者文档与 Project Adapter。当前唯一正文采用完整资源组合结构：
-必填 `format_generation = "cell-baseline-1"`、`schema_id = "cell.ui"`、`schema_version = 2`。
+必填 `schema_id = "cell.ui"`、`schema_version = 1`，不写入格式代际标记。
 正常 codec 拒绝缺失标识、错误领域、旧版本及未知字段，不进行隐式转换。
-显式格式迁移生成当前候选，与正常读取分离；格式契约见
+旧项目不受支持，不提供显式格式迁移；格式契约见
 [当前格式基线](../../docs/architecture/format-baseline.md)。
 
 `UiProjectAdapter::new/default` 新建当前格式，`encode_layout/decode_layout` 使用同一严格编码。

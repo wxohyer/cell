@@ -80,10 +80,10 @@ fn bind_catalog(
             }
             nodes.insert((location.graph, node), location);
         }
-        if let Some(previous) = programs.insert(source, nodes.clone()) {
-            if previous != nodes {
-                return Err("one frozen code source has conflicting executable catalogs".into());
-            }
+        if let Some(previous) = programs.insert(source, nodes.clone())
+            && previous != nodes
+        {
+            return Err("one frozen code source has conflicting executable catalogs".into());
         }
     }
     let mut policies: BTreeMap<DefinitionSourceKey, DebugPolicy> = BTreeMap::new();

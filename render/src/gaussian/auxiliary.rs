@@ -235,7 +235,7 @@ fn create_shader(device: &wgpu::Device, storage: bool) -> wgpu::ShaderModule {
 fn create_layout(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::PipelineLayout {
     device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("gaussian.pipeline.layout"),
-        bind_group_layouts: &[Some(&layout)],
+        bind_group_layouts: &[Some(layout)],
         immediate_size: 0,
     })
 }
@@ -254,9 +254,9 @@ fn create_pipeline(
     let index_attributes = wgpu::vertex_attr_array![0=>Float32x3,1=>Uint32];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("gaussian.elliptical.radiance"),
-        layout: Some(&pipeline_layout),
+        layout: Some(pipeline_layout),
         vertex: wgpu::VertexState {
-            module: &shader,
+            module: shader,
             entry_point: Some("vs_main"),
             compilation_options: Default::default(),
             buffers: &[Some(wgpu::VertexBufferLayout {
@@ -270,7 +270,7 @@ fn create_pipeline(
             })],
         },
         fragment: Some(wgpu::FragmentState {
-            module: &shader,
+            module: shader,
             entry_point: Some("fs_main"),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {

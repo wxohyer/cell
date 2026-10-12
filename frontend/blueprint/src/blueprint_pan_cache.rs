@@ -65,9 +65,9 @@ impl PanCache {
         epoch: u64,
         selected: Option<NodeId>,
         viewport: Rect,
-        origin: Vec2,
-        scale: f32,
+        transform: (Vec2, f32),
     ) -> bool {
+        let (origin, scale) = transform;
         self.prepare(r, document, epoch, selected, scale)
             && r.draw_mesh_translated_clipped(&self.mesh, viewport, origin)
                 .is_ok()
@@ -202,8 +202,7 @@ impl PanCache {
                             node,
                             selected,
                             node.position,
-                            Vec2::ZERO,
-                            scale,
+                            (Vec2::ZERO, scale),
                         );
                     });
                     self.node_meshes.insert(

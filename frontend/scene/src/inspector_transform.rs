@@ -81,7 +81,8 @@ pub struct TransformEditState {
     pub displayed: Option<TransformDraft>,
     pub presented: Option<TransformDraft>,
     pub frame: Option<TransformDraft>,
-    pub gesture_blocked: bool,
+    editing_axis: Option<usize>,
+    confirmed: Option<TransformDraft>,
 }
 
 pub struct TransformSync {
@@ -90,7 +91,6 @@ pub struct TransformSync {
     pub current: bool,
     pub author_pending: bool,
     pub inspector_is_editor: bool,
-    pub pointer_down: bool,
     pub ready: bool,
 }
 
@@ -101,12 +101,8 @@ pub struct TransformViewValues {
 }
 
 impl TransformEditState {
-    pub fn block_preview(&mut self, pointer_down: bool) {
-        self.draft = None;
-        self.submitted = None;
-        self.presented = None;
-        self.frame = None;
-        self.gesture_blocked |= pointer_down;
+    pub fn block_preview(&mut self) {
+        self.cancel_author_drafts();
     }
 
     pub fn sync(&mut self, input: TransformSync) -> TransformViewValues {
@@ -116,26 +112,29 @@ impl TransformEditState {
         if self.draft.is_some_and(|draft| {
             Some(draft.version) != input.version || Some(draft.owner()) != owner
         }) {
-            self.draft = None;
+            self.cancel_edit();
         }
-        if owner_changed {
-            self.draft = None;
-            self.submitted = None;
+        if owner_changed || basis_changed {
+            self.cancel_edit();
+            // Actions already captured for the old presentation cannot start an edit on
+            // the replacement owner/basis later in the same input batch.
+            self.frame = None;
         }
         if !input.inspector_is_editor {
-            self.draft = None;
+            self.cancel_edit();
+            self.frame = None;
         }
         // An accepted preview stays visible through apply and its authoritative read.
         if self.submitted.is_some() && input.current && !input.author_pending {
             self.submitted = None;
         }
-        if (owner_changed || basis_changed) && input.pointer_down {
-            self.gesture_blocked = true;
-        }
         self.presented = (input.ready && input.inspector_is_editor && self.submitted.is_none())
             .then_some(input.accepted)
             .flatten();
-        let visible = self.draft.or(self.submitted).or(input.accepted);
+        // A dispatched command remains owned by the Host when the Inspector changes
+        // owner. Its temporary display must never be projected onto that new owner.
+        let submitted = self.submitted.filter(|draft| Some(draft.owner()) == owner);
+        let visible = self.draft.or(submitted).or(input.accepted);
         self.displayed = visible;
         TransformViewValues {
             visible,
@@ -144,101 +143,112 @@ impl TransformEditState {
         }
     }
 
-    pub fn begin_frame(&mut self, primary_pressed: bool, pointer_down: bool, cancelled: bool) {
+    pub fn begin_frame(&mut self) {
         self.frame = self.presented;
-        if primary_pressed {
-            self.gesture_blocked = false;
-        }
-        if cancelled {
-            self.draft = None;
-            self.gesture_blocked = pointer_down;
-        }
     }
 
-    pub fn update_axis(&mut self, axis: usize, value: f64, blocked: bool) {
-        if blocked || !value.is_finite() {
-            return;
+    fn editable_frame(&self) -> Option<TransformDraft> {
+        if self.submitted.is_some() || self.confirmed.is_some() {
+            return None;
         }
-        let Some(frame) = self.frame else {
-            return;
+        self.frame.filter(|frame| {
+            self.presented.is_some_and(|presented| {
+                frame.version == presented.version && frame.entity == presented.entity
+            })
+        })
+    }
+
+    /// A control's ordered EditStarted acquires the exact displayed target/baseline.
+    /// A later batch segment cannot replace a confirmed request awaiting its receipt.
+    pub fn begin_edit(&mut self, axis: usize, blocked: bool) -> bool {
+        self.cancel_edit();
+        let Some(frame) = self.editable_frame().filter(|_| !blocked) else {
+            return false;
         };
-        let mut draft = self
-            .draft
-            .filter(|draft| draft.version == frame.version && draft.entity == frame.entity)
-            .unwrap_or(frame);
+        self.editing_axis = Some(axis);
+        self.draft = Some(frame);
+        true
+    }
+
+    pub fn update_axis(&mut self, axis: usize, value: f64) -> bool {
+        if self.editing_axis != Some(axis) || !value.is_finite() {
+            return false;
+        }
+        let Some(mut draft) = self.draft else {
+            return false;
+        };
         if axis >= 6 && self.linked_scale {
-            let baseline = frame.transform.scale;
+            let baseline = draft.original.scale;
             let ratio = value / baseline[axis - 6];
             let scale = baseline.map(|component| component * ratio);
             if !scale.iter().all(|value| value.is_finite()) {
-                return;
+                return false;
             }
             draft.transform.scale = scale;
         } else {
             draft.set_value(axis, value);
         }
         self.draft = Some(draft);
+        true
     }
 
-    pub fn reset(&mut self, part: &str, blocked: bool) {
-        if blocked || self.gesture_blocked || self.submitted.is_some() {
+    pub fn confirm_axis(&mut self, axis: usize, value: Option<f64>) {
+        if self.editing_axis != Some(axis) {
             return;
         }
-        let Some(mut draft) = self.frame else { return };
+        if let Some(value) = value
+            && !self.update_axis(axis, value)
+        {
+            self.cancel_edit();
+            return;
+        }
+        self.editing_axis = None;
+        self.confirmed = self.draft.take();
+    }
+
+    pub fn cancel_axis(&mut self, axis: usize) {
+        if self.editing_axis == Some(axis) {
+            self.cancel_edit();
+        }
+    }
+
+    fn cancel_edit(&mut self) {
+        self.editing_axis = None;
+        self.draft = None;
+    }
+
+    /// A menu reset is already a discrete confirmation, using the same frozen basis.
+    pub fn reset(&mut self, part: &str, blocked: bool) -> bool {
+        let Some(mut draft) = self.editable_frame().filter(|_| !blocked) else {
+            return false;
+        };
         match part {
             "reset-all" => draft.transform = SceneTransform::default(),
             "reset-position" => draft.transform.translation = [0.; 3],
             "reset-rotation" => draft.transform.rotation = SceneTransform::default().rotation,
             "reset-scale" => draft.transform.scale = [1.; 3],
-            _ => return,
+            _ => return false,
         }
-        if draft.transform != draft.original {
-            self.draft = Some(TransformDraft::new(
-                draft.version,
-                draft.entity,
-                draft.transform,
-            ));
-            self.draft.as_mut().unwrap().original = draft.original;
-        }
+        self.cancel_edit();
+        let mut confirmed = TransformDraft::new(draft.version, draft.entity, draft.transform);
+        confirmed.original = draft.original;
+        self.confirmed = Some(confirmed);
+        true
     }
 
-    pub fn take_confirmed(
-        &mut self,
-        preview_blocked: bool,
-        pointer_down: bool,
-        cancelled: bool,
-    ) -> Option<TransformDraft> {
-        if preview_blocked {
-            self.draft = None;
-            self.frame = None;
-            return None;
-        }
-        if self.gesture_blocked {
-            self.draft = None;
-            if !pointer_down {
-                self.gesture_blocked = false;
-            }
-            return None;
-        }
-        if pointer_down || cancelled {
-            return None;
-        }
-        self.draft.take()
+    pub fn take_confirmed(&mut self) -> Option<TransformDraft> {
+        self.confirmed.take()
     }
 
     pub fn cancel_for_execution(&mut self) {
-        self.submitted = None;
-        self.draft = None;
-        self.frame = None;
-        self.gesture_blocked = true;
+        self.cancel_author_drafts();
     }
     /// Author surface navigation retires only unconfirmed interaction.
     /// A sent Command retains its submitted presentation until its receipt arrives.
     pub fn cancel_author_drafts(&mut self) {
-        self.draft = None;
+        self.cancel_edit();
         self.frame = None;
         self.presented = None;
-        self.gesture_blocked = true;
     }
 }
 
@@ -262,7 +272,6 @@ mod tests {
             current: true,
             author_pending: false,
             inspector_is_editor: true,
-            pointer_down: false,
             ready: true,
         });
         let mut submitted = accepted;
@@ -281,7 +290,6 @@ mod tests {
             current: true,
             author_pending: true,
             inspector_is_editor: false,
-            pointer_down: false,
             ready: false,
         });
         assert_eq!(hidden.visible.unwrap().value(0), 12.);
@@ -293,7 +301,6 @@ mod tests {
             current: true,
             author_pending: false,
             inspector_is_editor: true,
-            pointer_down: false,
             ready: true,
         });
         assert!(state.submitted.is_none());
@@ -303,8 +310,10 @@ mod tests {
     #[test]
     fn position_and_scale_leave_rotation_untouched_and_reset_restores_exact_quaternion() {
         let mut ids = cell_id::SystemIdGenerator;
-        let mut original = SceneTransform::default();
-        original.rotation = math::core::quaternion_from_euler_xyz_f64([0.2, 0.4, 0.6]).unwrap();
+        let original = SceneTransform {
+            rotation: math::core::quaternion_from_euler_xyz_f64([0.2, 0.4, 0.6]).unwrap(),
+            ..Default::default()
+        };
         let mut draft = TransformDraft::new(
             (ids.generate(), ids.generate(), ProjectRevision::new(1), 2),
             ids.generate(),
@@ -318,6 +327,49 @@ mod tests {
         assert_ne!(draft.transform.rotation, original.rotation);
         draft.set_value(3, previous);
         assert_eq!(draft.transform.rotation, original.rotation);
+    }
+
+    #[test]
+    fn confirmed_segment_and_submitted_owner_survive_later_cancellation() {
+        let mut ids = cell_id::SystemIdGenerator;
+        let accepted = TransformDraft::new(
+            (ids.generate(), ids.generate(), ProjectRevision::new(4), 3),
+            ids.generate(),
+            SceneTransform::default(),
+        );
+        let mut state = TransformEditState::default();
+        state.sync(TransformSync {
+            accepted: Some(accepted),
+            version: Some(accepted.version),
+            current: true,
+            author_pending: false,
+            inspector_is_editor: true,
+            ready: true,
+        });
+        state.begin_frame();
+        assert!(state.begin_edit(0, false));
+        state.confirm_axis(0, Some(12.));
+        state.cancel_axis(0);
+        state.cancel_author_drafts();
+        let confirmed = state.take_confirmed().unwrap();
+        assert_eq!(confirmed.value(0), 12.);
+        state.submitted = Some(confirmed);
+        state.block_preview();
+        state.cancel_for_execution();
+        let other =
+            TransformDraft::new(accepted.version, ids.generate(), SceneTransform::default());
+        let view = state.sync(TransformSync {
+            accepted: Some(other),
+            version: Some(other.version),
+            current: true,
+            author_pending: true,
+            inspector_is_editor: true,
+            ready: false,
+        });
+        assert_eq!(view.visible.unwrap().entity, other.entity);
+        assert_eq!(view.visible.unwrap().value(0), 0.);
+        assert_eq!(state.submitted.unwrap().entity, accepted.entity);
+        assert_eq!(state.submitted.unwrap().value(0), 12.);
     }
 
     #[test]
@@ -336,14 +388,16 @@ mod tests {
                 current,
                 author_pending,
                 inspector_is_editor: true,
-                pointer_down: false,
                 ready: current,
             })
         };
         sync(&mut state, true, false);
-        state.begin_frame(false, false, false);
-        state.update_axis(0, 1.25, false);
-        let submitted = state.take_confirmed(false, false, false).unwrap();
+        state.begin_frame();
+        assert!(state.begin_edit(0, false));
+        state.update_axis(0, 1.25);
+        assert!(state.take_confirmed().is_none());
+        state.confirm_axis(0, Some(1.25));
+        let submitted = state.take_confirmed().unwrap();
         assert_eq!(submitted.transform.translation[0], 1.25);
         state.submitted = Some(submitted);
         assert_eq!(
@@ -353,7 +407,10 @@ mod tests {
         assert_eq!(sync(&mut state, true, true).visible.unwrap().value(0), 1.25);
         assert_eq!(sync(&mut state, true, false).visible.unwrap().value(0), 0.);
         assert!(state.submitted.is_none());
-        state.begin_frame(false, true, true);
-        assert!(state.take_confirmed(false, true, true).is_none());
+        state.begin_frame();
+        assert!(state.begin_edit(0, false));
+        state.update_axis(0, 3.);
+        state.cancel_axis(0);
+        assert!(state.take_confirmed().is_none());
     }
 }

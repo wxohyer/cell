@@ -319,7 +319,7 @@ impl RuntimeUiInstance {
                     .scene
                     .with_widget_mut(target, |widget| -> Result<(), LayoutError> {
                         for (link, view) in links {
-                            let proxy = UiResourceProxy::new(view);
+                            let proxy = UiResourceProxy::new_widget(view);
                             attach(
                                 widget,
                                 proxy,

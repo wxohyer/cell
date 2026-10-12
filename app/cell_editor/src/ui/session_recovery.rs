@@ -26,13 +26,14 @@ const MAX_CANDIDATES: usize = 256;
 const MAX_SEGMENTS: usize = 4096;
 
 /// Metadata-only receipts. The shell consumes every receipt and refreshes the originating
-/// authorized view for Restored; `current` does not confer authorization to refresh another project.
+/// authorized view for Restored. Test-only `current` observations do not confer authorization.
 pub enum RecoveryOutcome {
     Restored {
         project: ProjectId,
         session: ProjectSessionHandle,
         ui_generation: u64,
         report: RecoveryRestoreReport,
+        #[cfg(test)]
         current: bool,
     },
     Failed {
@@ -41,18 +42,17 @@ pub enum RecoveryOutcome {
         ui_generation: u64,
         code: ProjectSessionErrorCode,
         may_have_applied: bool,
+        #[cfg(test)]
         current: bool,
     },
-    Later {
-        project: ProjectId,
-        ui_generation: u64,
-    },
+    Later {},
     /// Request an authorized query of the original provider. This is never a restore retry.
     ReconcileRequested {
         project: ProjectId,
         session: ProjectSessionHandle,
         ui_generation: u64,
         proof: RecoveryReconciliationProof,
+        #[cfg(test)]
         current: bool,
     },
 }
@@ -246,10 +246,8 @@ impl RecoveryPrompt {
         if self.is_current(&origin) {
             if self.read_only != read_only {
                 self.read_only = read_only;
-                if read_only {
-                    if let Some(pending) = &self.pending {
-                        pending.retire_unissued();
-                    }
+                if read_only && let Some(pending) = &self.pending {
+                    pending.retire_unissued();
                 }
                 self.dirty_view = true;
             }
@@ -350,15 +348,14 @@ impl RecoveryPrompt {
         {
             self.reconciliation.push(origin.clone());
         }
-        if let Some(proof) = proof {
-            if !self
+        if let Some(proof) = proof
+            && !self
                 .reconciliation_proofs
                 .iter()
                 .any(|(owner, _)| owner.same(origin))
-            {
-                self.reconciliation_proofs
-                    .push((origin.clone(), proof.clone()));
-            }
+        {
+            self.reconciliation_proofs
+                .push((origin.clone(), proof.clone()));
         }
     }
     pub fn reconciliation_proof(
@@ -410,6 +407,7 @@ impl RecoveryPrompt {
         else {
             return false;
         };
+        #[cfg(test)]
         let current = self.is_current(&origin);
         self.reconciliation_queries.push(origin.clone());
         self.outcomes.push(RecoveryOutcome::ReconcileRequested {
@@ -417,6 +415,7 @@ impl RecoveryPrompt {
             session: origin.session,
             ui_generation: origin.ui_generation,
             proof,
+            #[cfg(test)]
             current,
         });
         self.dirty_view = true;
@@ -460,6 +459,7 @@ impl RecoveryPrompt {
             ui_generation: origin.ui_generation,
             code,
             may_have_applied,
+            #[cfg(test)]
             current,
         });
     }
@@ -546,6 +546,7 @@ impl RecoveryPrompt {
                             session: origin.session,
                             ui_generation: origin.ui_generation,
                             report,
+                            #[cfg(test)]
                             current,
                         });
                     }
@@ -663,11 +664,8 @@ impl RecoveryPrompt {
         if self.restore_pending() {
             return;
         }
-        if let Some(origin) = &self.origin {
-            self.outcomes.push(RecoveryOutcome::Later {
-                project: origin.project,
-                ui_generation: origin.ui_generation,
-            });
+        if self.origin.is_some() {
+            self.outcomes.push(RecoveryOutcome::Later {});
         }
         self.dismissed = true;
         self.deferred = true;

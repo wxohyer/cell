@@ -224,9 +224,7 @@ impl RecoveryProject {
         if self.tasks.is_pending() || self.pending_through.is_some() {
             return None;
         }
-        let Some(through) = self.scheduler.take_recovery_due(now_ms) else {
-            return None;
-        };
+        let through = self.scheduler.take_recovery_due(now_ms)?;
         let session = self.session.clone();
         match self.tasks.dispatch(move || async move {
             RecoveryEvent {
@@ -298,7 +296,6 @@ impl RecoveryProject {
 }
 
 #[cfg(test)]
-#[derive(Debug)]
 pub(super) struct RecoveryDrainObservation {
     pub(super) project: ProjectId,
     pub(super) edit_session: ProjectEditSessionId,
@@ -314,6 +311,29 @@ pub(super) struct RecoveryDrainObservation {
     pub(super) observed_published_seq: Option<u64>,
 }
 
+#[cfg(test)]
+impl std::fmt::Debug for RecoveryDrainObservation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecoveryDrainObservation")
+            .field("project", &self.project)
+            .field("edit_session", &self.edit_session)
+            .field("task_host_pending", &self.task_host_pending)
+            .field("pending_through", &self.pending_through)
+            .field(
+                "observation_catchup_pending",
+                &self.observation_catchup_pending,
+            )
+            .field("retired", &self.retired)
+            .field("retirement_retry", &self.retirement_retry)
+            .field("latest_edit_seq", &self.latest_edit_seq)
+            .field("recovery_synced_seq", &self.recovery_synced_seq)
+            .field("saved_through_seq", &self.saved_through_seq)
+            .field("observed_edit_seq", &self.observed_edit_seq)
+            .field("observed_published_seq", &self.observed_published_seq)
+            .finish()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct SessionRecoveryHost {
     projects: Vec<RecoveryProject>,
@@ -321,6 +341,14 @@ pub(super) struct SessionRecoveryHost {
 }
 
 impl SessionRecoveryHost {
+    /// Controller-owned recovery tasks can contend with a newly wrapped provider.
+    /// This only delays admission; it does not equate their Session identities.
+    pub(super) fn has_pending_io(&self) -> bool {
+        self.projects
+            .iter()
+            .any(|state| state.tasks.is_pending() || state.pending_through.is_some())
+    }
+
     /// Exact-source recovery work may briefly own the resource mutex while
     /// freezing or acknowledging its batch. Dirty state/timers are not work.
     pub(super) fn source_operation_in_flight(&self, source: &ProjectSessionHandle) -> bool {

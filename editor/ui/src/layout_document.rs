@@ -25,8 +25,7 @@ use eui::layout::{AnchorSlot, LayoutError, LayoutLength, LinearSlot, OverlaySlot
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const LAYOUT_DOCUMENT_SCHEMA_VERSION: u32 = 2;
-pub const UI_FORMAT_GENERATION: &str = "cell-baseline-1";
+pub const LAYOUT_DOCUMENT_SCHEMA_VERSION: u32 = 1;
 pub const UI_SCHEMA_ID: &str = "cell.ui";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +88,13 @@ impl UiLayoutNode {
     }
 }
 
+/// A Single-content container and the fresh empty panel inserted atomically with it.
+#[derive(Clone, Debug)]
+pub struct UiContentContainer {
+    pub node: UiLayoutNode,
+    pub content: UiLayoutNode,
+}
+
 /// No cached parent map or node position/size is serialized. Root size comes from the host.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutDocument {
@@ -100,7 +106,6 @@ pub struct LayoutDocument {
     >,
     pub public_slots: BTreeMap<UiPublicSlotId, UiPublicSlot>,
     pub schema_version: u32,
-    pub format_generation: String,
     pub schema_id: String,
     pub title: String,
     pub root: UiNodeId,
@@ -171,7 +176,6 @@ impl LayoutDocument {
     pub fn new(title: impl Into<String>, root: UiLayoutNode) -> Self {
         Self {
             schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
-            format_generation: UI_FORMAT_GENERATION.into(),
             schema_id: UI_SCHEMA_ID.into(),
             attachment: None,
             public_slots: BTreeMap::new(),
@@ -225,14 +229,8 @@ impl LayoutDocument {
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<(), LayoutError> {
-        if self.schema_version != LAYOUT_DOCUMENT_SCHEMA_VERSION
-            || self.format_generation != UI_FORMAT_GENERATION
-            || self.schema_id != UI_SCHEMA_ID
-        {
-            return Err(error(
-                "format",
-                "unsupported UI format generation, schema identity or version",
-            ));
+        if self.schema_version != LAYOUT_DOCUMENT_SCHEMA_VERSION || self.schema_id != UI_SCHEMA_ID {
+            return Err(error("format", "unsupported UI schema identity or version"));
         }
         self.validate_composition(registry)?;
         if self.nodes.is_empty() || self.nodes.len() > budget.max_nodes {
@@ -363,14 +361,13 @@ impl LayoutDocument {
             }
             let mut regions = BTreeSet::new();
             let mut cells = BTreeSet::new();
-            if node.tag == "UniformGridPanel" {
-                if node
+            if node.tag == "UniformGridPanel"
+                && node
                     .attributes
                     .get("columns")
                     .is_some_and(|raw| raw.parse::<u32>().map_or(true, |n| n == 0 || n > 65536))
-                {
-                    return Err(error("columns", "UniformGrid columns must be 1..=65536"));
-                }
+            {
+                return Err(error("columns", "UniformGrid columns must be 1..=65536"));
             }
             for link in &node.children {
                 match link.slot {
@@ -647,12 +644,12 @@ impl LayoutDocument {
         &mut self,
         parent: UiNodeId,
         index: usize,
-        mut node: UiLayoutNode,
-        content: UiLayoutNode,
+        container: UiContentContainer,
         slot: StoredSlot,
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<UiNodeId, LayoutError> {
+        let UiContentContainer { mut node, content } = container;
         self.change(registry, budget, move |doc| {
             if registry.descriptor(&node.tag).map(|d| d.child_policy)
                 != Some(WidgetChildPolicy::Single)
@@ -735,17 +732,16 @@ impl LayoutDocument {
             if single != content.is_some() {
                 return Err(error("node", "Single replacement requires author content"));
             }
-            if let Some(content) = &content {
-                if content.id == node.id
+            if let Some(content) = &content
+                && (content.id == node.id
                     || doc.nodes.contains_key(&content.id)
                     || !content.children.is_empty()
-                    || content.tag != "AnchorPanel"
-                {
-                    return Err(error(
-                        "content",
-                        "requires a fresh empty AnchorPanel identity",
-                    ));
-                }
+                    || content.tag != "AnchorPanel")
+            {
+                return Err(error(
+                    "content",
+                    "requires a fresh empty AnchorPanel identity",
+                ));
             }
             let removed: Vec<_> = target
                 .children
@@ -1452,14 +1448,14 @@ mod tests {
         let decoded = LayoutDocument::decode(&bytes, &registry, LayoutBudget::default()).unwrap();
         assert_eq!(decoded, document);
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["schema_version"], 2);
+        assert_eq!(value["schema_version"], 1);
         for node in value["nodes"].as_array().unwrap() {
             assert!(node.get("position").is_none());
             assert!(node.get("size").is_none());
             assert!(node.get("slot").is_none());
             assert!(node.get("parent").is_none());
         }
-        for version in [0, 1, 3, 4, 5, u32::MAX] {
+        for version in [0, 2, 3, 4, 5, u32::MAX] {
             let mut value = value.clone();
             value["schema_version"] = version.into();
             assert!(
@@ -1474,11 +1470,11 @@ mod tests {
     }
 
     #[test]
-    fn schema_two_requires_exact_metadata_without_defaults() {
+    fn current_schema_requires_exact_metadata_without_defaults() {
         let (document, registry, _, _) = fixture();
         let bytes = document.encode(&registry, LayoutBudget::default()).unwrap();
         let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        for field in ["format_generation", "schema_id", "schema_version"] {
+        for field in ["schema_id", "schema_version"] {
             let mut missing = original.clone();
             missing.as_object_mut().unwrap().remove(field);
             assert!(
@@ -1492,7 +1488,6 @@ mod tests {
             );
         }
         for (field, wrong) in [
-            ("format_generation", serde_json::json!("cell-baseline-2")),
             ("schema_id", serde_json::json!("cell.scene")),
             ("schema_version", serde_json::Value::Null),
             ("schema_epoch", serde_json::json!(2)),
@@ -1516,30 +1511,10 @@ mod tests {
     }
 
     #[test]
-    fn explicit_schema_one_migration_returns_a_separate_valid_schema_two_candidate() {
-        let (document, registry, _, _) = fixture();
-        let current = document.encode(&registry, LayoutBudget::default()).unwrap();
-        let mut old: serde_json::Value = serde_json::from_slice(&current).unwrap();
-        old["schema_version"] = 1.into();
-        let original = serde_json::to_vec(&old).unwrap();
-        let backup = original.clone();
-        assert!(LayoutDocument::decode(&original, &registry, LayoutBudget::default()).is_err());
-        let candidate =
-            blueprint_editor::presentation_migration::migrate_node_presentation(&original).unwrap();
-        assert_eq!(original, backup);
-        let reopened =
-            LayoutDocument::decode(&candidate, &registry, LayoutBudget::default()).unwrap();
-        assert_eq!(reopened, document);
-        assert_eq!(
-            reopened.encode(&registry, LayoutBudget::default()).unwrap(),
-            current
-        );
-    }
-
-    #[test]
     fn pretty_codec_keeps_compact_input_semantics_and_checks_formatted_output_budget() {
         let (mut document, registry, group, leaf) = fixture();
-        for schema_version in [LAYOUT_DOCUMENT_SCHEMA_VERSION] {
+        {
+            let schema_version = LAYOUT_DOCUMENT_SCHEMA_VERSION;
             document.schema_version = schema_version;
             let bytes = document.encode(&registry, LayoutBudget::default()).unwrap();
             let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -1554,7 +1529,7 @@ mod tests {
                 bytes
             );
             let text = std::str::from_utf8(&bytes).unwrap();
-            assert!(text.starts_with("{\n  \"format_generation\": \"cell-baseline-1\","));
+            assert!(text.starts_with("{\n  \"schema_id\": \"cell.ui\","));
             assert!(!text.ends_with('\n'));
             let reopened =
                 LayoutDocument::decode(&bytes, &registry, LayoutBudget::default()).unwrap();

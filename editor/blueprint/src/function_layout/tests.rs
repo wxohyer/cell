@@ -1,5 +1,20 @@
 use super::*;
 use std::collections::BTreeMap;
+fn source(owner: blueprint::SourceOwner) -> blueprint::DefinitionSourceKey {
+    blueprint::DefinitionSourceKey {
+        resource: blueprint::FrozenResourceRef {
+            project: owner.project,
+            resource: owner.resource,
+            kind: blueprint::ResourceKind::Blueprint,
+            version: blueprint::ResourceVersion::Author {
+                project_revision: 1,
+                document_revision: 1,
+                fingerprint: [7; 32],
+            },
+        },
+        definition: owner.definition,
+    }
+}
 fn fixture() -> (BlueprintDefinition, ExportId, GraphId) {
     let mut ids = cell_id::SequenceIdGenerator::new(84_000_000);
     let mut definition = BlueprintDefinition::new(ids.generate());
@@ -69,15 +84,17 @@ fn entry_parameters_compile_to_invocation_inputs() {
     let mut ids = cell_id::SequenceIdGenerator::new(85_000_000);
     let project: db::ProjectId = ids.generate();
     let resource: db::AssetId = ids.generate();
-    let program = crate::compile_program(crate::CompileProgramInput {
-        owner: blueprint::SourceOwner {
-            project: project.into_raw(),
-            resource: resource.into_raw(),
-            definition: definition.id,
-        },
+    let owner = blueprint::SourceOwner {
+        project: project.into_raw(),
+        resource: resource.into_raw(),
+        definition: definition.id,
+    };
+    let program = crate::compile_definition(crate::CompileDefinitionInput {
+        owner,
+        source: source(owner),
         definition: &definition,
-        initial_values: &BTreeMap::new(),
-        bindings: &BTreeMap::new(),
+        imports: &BTreeMap::new(),
+        required_bindings: &BTreeMap::new(),
         host_specs: &[],
         module: crate::CompileModuleKind::Utility,
     })
@@ -151,15 +168,17 @@ fn old_event_entry_is_rejected_and_not_converted() {
     assert_eq!(definition, before);
     let project: db::ProjectId = ids.generate();
     let asset: db::AssetId = ids.generate();
-    let failure = crate::compile_program(crate::CompileProgramInput {
-        owner: blueprint::SourceOwner {
-            project: project.into_raw(),
-            resource: asset.into_raw(),
-            definition: definition.id,
-        },
+    let owner = blueprint::SourceOwner {
+        project: project.into_raw(),
+        resource: asset.into_raw(),
+        definition: definition.id,
+    };
+    let failure = crate::compile_definition(crate::CompileDefinitionInput {
+        owner,
+        source: source(owner),
         definition: &definition,
-        initial_values: &BTreeMap::new(),
-        bindings: &BTreeMap::new(),
+        imports: &BTreeMap::new(),
+        required_bindings: &BTreeMap::new(),
         host_specs: &[],
         module: crate::CompileModuleKind::Utility,
     })

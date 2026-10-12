@@ -13,7 +13,7 @@ use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
     ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectDomainAssetReference,
 };
-use cell_runtime::{DebugTaskLease, RunState};
+use cell_runtime::RunState;
 use cell_storage::OperationContext;
 use eui_winit::{EuiApplication, PlatformKind};
 use std::time::{Duration, Instant};
@@ -50,14 +50,8 @@ struct FixtureIds {
     caller: db::AssetId,
     child: db::AssetId,
     leaf: db::AssetId,
-    caller_definition: DefinitionId,
-    child_definition: DefinitionId,
-    main: GraphId,
     body: GraphId,
-    call: NodeId,
     print: NodeId,
-    body_stop: NodeId,
-    host_create: Option<NodeId>,
     ready_owners: usize,
 }
 struct Fixture {
@@ -795,6 +789,20 @@ fn fixture(kind: FixtureKind) -> Fixture {
             .unwrap()
             .id
     };
+    let _call = named(caller_def, imported_caller.main_graph, "P6 public call");
+    let _body_stop = named(
+        child_def,
+        body,
+        match kind {
+            FixtureKind::Function => "P6 add one",
+            FixtureKind::Task => "P6 independent task Delay",
+            FixtureKind::NestedFunction => "P6 nested public Function call",
+        },
+    );
+    let _host_create = match kind {
+        FixtureKind::Function | FixtureKind::NestedFunction => None,
+        FixtureKind::Task => Some(named(child_def, body, "P6 task HostTask create leaf")),
+    };
     let ids = FixtureIds {
         ready_owners: if matches!(kind, FixtureKind::NestedFunction) {
             3
@@ -805,25 +813,8 @@ fn fixture(kind: FixtureKind) -> Fixture {
         caller,
         child,
         leaf,
-        caller_definition: caller_def.id,
-        child_definition: child_def.id,
-        main: imported_caller.main_graph,
         body,
-        call: named(caller_def, imported_caller.main_graph, "P6 public call"),
         print: named(caller_def, imported_caller.main_graph, "P6 print result"),
-        body_stop: named(
-            child_def,
-            body,
-            match kind {
-                FixtureKind::Function => "P6 add one",
-                FixtureKind::Task => "P6 independent task Delay",
-                FixtureKind::NestedFunction => "P6 nested public Function call",
-            },
-        ),
-        host_create: match kind {
-            FixtureKind::Function | FixtureKind::NestedFunction => None,
-            FixtureKind::Task => Some(named(child_def, body, "P6 task HostTask create leaf")),
-        },
     };
     ready_configuration(&mut app);
     Fixture {
@@ -846,40 +837,6 @@ fn ready_configuration(app: &mut CellEditor) {
         assert!(Instant::now() < deadline, "P6 configuration did not load");
         std::thread::yield_now();
     }
-}
-
-fn breakpoint(
-    app: &mut CellEditor,
-    ids: &FixtureIds,
-    asset: db::AssetId,
-    graph: GraphId,
-    node: NodeId,
-) {
-    let definition = if asset == ids.caller {
-        ids.caller_definition
-    } else {
-        ids.child_definition
-    };
-    let generation = app
-        .project_controller
-        .breakpoint_configuration()
-        .unwrap()
-        .generation();
-    app.project_controller
-        .set_breakpoint(
-            generation,
-            BreakpointRecord {
-                target: BreakpointTarget {
-                    project: ids.project,
-                    asset,
-                    definition,
-                    graph,
-                    node,
-                },
-                enabled: true,
-            },
-        )
-        .unwrap();
 }
 
 fn start(app: &mut CellEditor, ids: &FixtureIds) {
@@ -933,17 +890,6 @@ fn tick(app: &mut CellEditor, delta: Duration) {
         "{:?}",
         live.run.observe()
     );
-}
-
-fn paused(app: &CellEditor) -> DebugTaskLease {
-    let shared = app.application_run_ui.shared.borrow();
-    shared
-        .as_ref()
-        .unwrap()
-        .run
-        .session()
-        .debug_selection()
-        .unwrap()
 }
 
 fn finish_child_ready_before_call(app: &mut CellEditor, ids: &FixtureIds) {
@@ -1007,41 +953,6 @@ fn finish_child_ready_before_call(app: &mut CellEditor, ids: &FixtureIds) {
         }
     }
     panic!("ordinary FIFO did not finish child Ready before PublicCall");
-}
-
-fn pause_at_call(app: &mut CellEditor, ids: &FixtureIds) -> DebugTaskLease {
-    breakpoint(app, ids, ids.caller, ids.main, ids.call);
-    start(app, ids);
-    finish_child_ready_before_call(app, ids);
-    for _ in 0..128 {
-        tick(app, Duration::ZERO);
-        let shared = app.application_run_ui.shared.borrow();
-        let run = &shared.as_ref().unwrap().run;
-        if run.observe().state == RunState::Paused {
-            let lease = run.session().debug_selection().unwrap();
-            let snapshot = run
-                .session()
-                .debug_frames(&lease, DebugSnapshotLimits::default())
-                .unwrap();
-            assert_eq!(snapshot.pause.cursor.source.graph, ids.main);
-            assert_eq!(snapshot.pause.cursor.source.node, Some(ids.call));
-            let targets = run
-                .session()
-                .debug_targets(run.session().limits().tasks)
-                .unwrap();
-            assert!(
-                targets.iter().all(|target| !target
-                    .code_source
-                    .is_some_and(|source| source.resource.resource == ids.child.into_raw())),
-                "StopWorld must not be asked to advance an earlier child Ready handler: {targets:?}"
-            );
-            drop(shared);
-            app.poll_runtime_debugger();
-            app.open_runtime_debugger().unwrap();
-            return lease;
-        }
-    }
-    panic!("P6 caller did not reach PublicCall breakpoint");
 }
 
 fn advance(app: &mut CellEditor, command: DebugCommand) {
@@ -2427,6 +2338,11 @@ fn scene_x(app: &CellEditor, value: f64) -> eui::UiAction {
     .with_value(eui::UiActionValue::Number(value))
 }
 
+fn scene_x_lifecycle(app: &CellEditor, kind: eui::UiActionKind, value: f64) -> eui::UiAction {
+    let action = scene_x(app, value);
+    eui::UiAction::new(action.source, kind).with_value(action.value)
+}
+
 #[test]
 fn p6_scene_gui_draft_commit_cancel_and_formal_command_share_one_authority() {
     let SceneFixture {
@@ -2459,15 +2375,11 @@ fn p6_scene_gui_draft_commit_cancel_and_formal_command_share_one_authority() {
         .scene_snapshot()
         .unwrap()
         .author_revision;
-    let mut input = input::UiInputCollector::default();
-    input.primary_pressed();
+    let begin = scene_x_lifecycle(&app, eui::UiActionKind::EditStarted, 0.);
+    author_scene_frame(&mut app, &Default::default(), vec![begin]);
     for value in [2., 3., 7.] {
         let action = scene_x(&app, value);
-        author_scene_frame(
-            &mut app,
-            &input.next_frame_with_delta(None, 0.),
-            vec![action],
-        );
+        author_scene_frame(&mut app, &Default::default(), vec![action]);
         assert_eq!(
             author(&app, scene),
             before,
@@ -2492,8 +2404,8 @@ fn p6_scene_gui_draft_commit_cancel_and_formal_command_share_one_authority() {
             [0., 0., 0.]
         );
     }
-    input.primary_released();
-    author_scene_frame(&mut app, &input.next_frame_with_delta(None, 0.), vec![]);
+    let confirm = scene_x_lifecycle(&app, eui::UiActionKind::EditConfirmed, 7.);
+    author_scene_frame(&mut app, &Default::default(), vec![confirm]);
     settle(&mut app, None);
     assert_eq!(
         app.project_controller
@@ -2506,14 +2418,13 @@ fn p6_scene_gui_draft_commit_cancel_and_formal_command_share_one_authority() {
         app.project_controller.history_state_for_test().undo_len,
         history.undo_len + 1
     );
-    let gui = app
+    let gui = *app
         .project_controller
         .scene_snapshot()
         .unwrap()
         .scene
         .transform(target)
-        .unwrap()
-        .clone();
+        .unwrap();
     assert_eq!(gui.translation, [7., 0., 0.]);
     let outcome = app
         .project_controller
@@ -2539,17 +2450,12 @@ fn p6_scene_gui_draft_commit_cancel_and_formal_command_share_one_authority() {
     settle(&mut app, Some(outcome));
     let accepted = author(&app, scene);
     let accepted_history = app.project_controller.history_state_for_test();
-    input.primary_pressed();
+    let begin = scene_x_lifecycle(&app, eui::UiActionKind::EditStarted, 7.);
     let action = scene_x(&app, 99.);
-    author_scene_frame(
-        &mut app,
-        &input.next_frame_with_delta(None, 0.),
-        vec![action],
-    );
-    input.key_input(input::UiInputKey::Escape, true, false);
-    author_scene_frame(&mut app, &input.next_frame_with_delta(None, 0.), vec![]);
-    input.primary_released();
-    author_scene_frame(&mut app, &input.next_frame_with_delta(None, 0.), vec![]);
+    author_scene_frame(&mut app, &Default::default(), vec![begin, action]);
+    let cancel = scene_x_lifecycle(&app, eui::UiActionKind::EditCancelled, 99.);
+    author_scene_frame(&mut app, &Default::default(), vec![cancel]);
+    author_scene_frame(&mut app, &Default::default(), vec![]);
     settle(&mut app, None);
     assert_eq!(author(&app, scene), accepted);
     assert_eq!(

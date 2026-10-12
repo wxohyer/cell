@@ -1,0 +1,51 @@
+    Finished `test` profile [optimized] target(s) in 0.34s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/raytrace-656d421e2c227624)
+
+running 2 tests
+test app::navigation_diagnostics_controls::tests::native_navigation_m45_expired_request_skips_preview_and_completed_low_copy_can_publish ... M45_OUTPUT /Volumes/App/codex/Cell-raytrace-qa/rt4l/runs/controlled-cross-window-86817-1791373291914537000
+Native navigation GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+M45_CROSS_WINDOW_COMPLETE /Volumes/App/codex/Cell-raytrace-qa/rt4l/runs/controlled-cross-window-86817-1791373291914537000
+ok
+test app::navigation_diagnostics_controls::tests::native_navigation_m45_fixed_trajectory_four_and_eight_abi_three_repeats ... M45_OUTPUT /Volumes/App/codex/Cell-raytrace-qa/rt4l/runs/fixed-trajectory-86817-1791373297985839000
+Native navigation GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-01 intent=1 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-01 intent=2 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-01 intent=3 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-01 intent=4 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-01 intent=5 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-01 intent=6 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-01 intent=1 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-01 intent=2 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-01 intent=3 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-01 intent=4 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-01 intent=5 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-01 intent=6 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-02 intent=1 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-02 intent=2 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-02 intent=3 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-02 intent=4 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-02 intent=5 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-02 intent=6 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-02 intent=1 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-02 intent=2 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-02 intent=3 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-02 intent=4 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-02 intent=5 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-02 intent=6 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-03 intent=1 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-03 intent=2 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-03 intent=3 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-03 intent=4 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-03 intent=5 full16=valid
+M45_TRAJECTORY_CHECKPOINT compact4-repeat-03 intent=6 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-03 intent=1 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-03 intent=2 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-03 intent=3 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-03 intent=4 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-03 intent=5 full16=valid
+M45_TRAJECTORY_CHECKPOINT extended8-repeat-03 intent=6 full16=valid
+M45_TRAJECTORY_COMPLETE /Volumes/App/codex/Cell-raytrace-qa/rt4l/runs/fixed-trajectory-86817-1791373297985839000
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 143 filtered out; finished in 60.23s
+

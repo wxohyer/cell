@@ -21,9 +21,7 @@ const MAX_MOVE_DELTA_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MOVE_DIFF_BYTES: usize = 8 * 1024 * 1024;
 #[path = "embedded_incremental_adapter.rs"]
 mod embedded;
-pub use embedded::{
-    EmbeddedBlueprintHost, open_embedded_blueprint_working_state, validate_embedded_blueprint_delta,
-};
+pub use embedded::{EmbeddedBlueprintHost, open_embedded_blueprint_working_state};
 
 fn invalid(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
@@ -477,10 +475,10 @@ impl Working {
                     ));
                 }
                 assign!(Arc::make_mut(&mut image.node).property, before, after);
-                if let NodeProperty::Color(values) = &image.node.property {
-                    if values.iter().any(|value| !(0. ..=1.).contains(value)) {
-                        return Err(invalid("color outside allowed range"));
-                    }
+                if let NodeProperty::Color(values) = &image.node.property
+                    && values.iter().any(|value| !(0. ..=1.).contains(value))
+                {
+                    return Err(invalid("color outside allowed range"));
                 }
             }
             FieldDelta::Presentation { before, after } => {
@@ -495,16 +493,15 @@ impl Working {
                     return Err(invalid("node move must retain the exact presentation size"));
                 }
                 assign!(image.presentation, before, after);
-                if let Some(presentation) = &image.presentation {
-                    if presentation
+                if let Some(presentation) = &image.presentation
+                    && (presentation
                         .position
                         .iter()
                         .chain(&presentation.size)
                         .any(|value| !value.is_finite() || value.abs() > 10_000_000.)
-                        || presentation.size.iter().any(|value| *value <= 0.)
-                    {
-                        return Err(invalid("invalid incremental node presentation"));
-                    }
+                        || presentation.size.iter().any(|value| *value <= 0.))
+                {
+                    return Err(invalid("invalid incremental node presentation"));
                 }
             }
         }
@@ -1206,10 +1203,10 @@ impl Working {
                     ) == request.target
                 })
                 .ok_or_else(|| invalid("complete owning variable target required"))?;
-            if let Some(value) = request.arguments.get(&name("behavior.type")) {
-                if public_interface::parse_pin_type_semantic(value)? != variable.data_type {
-                    return Ok(None);
-                }
+            if let Some(value) = request.arguments.get(&name("behavior.type"))
+                && public_interface::parse_pin_type_semantic(value)? != variable.data_type
+            {
+                return Ok(None);
             }
             let next_default = request
                 .arguments
@@ -1522,13 +1519,13 @@ impl ProjectDomainWorkingState for Working {
             target,
             revision,
             &editor,
-            &registry,
+            registry,
         )
         .node_family_snapshot(id)
         .expect("indexed node");
         crate::apply_semantic_request_for_graph(
             &mut editor,
-            &registry,
+            registry,
             asset.into_raw(),
             target,
             request,
@@ -1573,7 +1570,7 @@ impl ProjectDomainWorkingState for Working {
                 .checked_add(1)
                 .ok_or_else(|| invalid("author revision exhausted"))?,
             &editor,
-            &registry,
+            registry,
         )
         .node_family_snapshot(id)
         .expect("scalar reducer retains node");
@@ -2032,12 +2029,11 @@ pub fn project_incremental_targets(
                                 _ => return None,
                             };
                             targets.insert(member);
-                        } else if !property.as_str().starts_with("blueprint.") {
-                            return None;
-                        } else if parse_node_target(target)
-                            .map(|(owner, _, _)| owner)
-                            .or_else(|| parse_pin_target(target).map(|(owner, _, _, _)| owner))
-                            != Some(asset.into_raw())
+                        } else if !property.as_str().starts_with("blueprint.")
+                            || parse_node_target(target)
+                                .map(|(owner, _, _)| owner)
+                                .or_else(|| parse_pin_target(target).map(|(owner, _, _, _)| owner))
+                                != Some(asset.into_raw())
                         {
                             return None;
                         }

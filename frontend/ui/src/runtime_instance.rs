@@ -197,6 +197,9 @@ impl RuntimeUiState {
     }
 }
 
+type ProxyWidgetGeometry = BTreeMap<WidgetId, (math::Rect, math::Rect, bool, bool)>;
+type ProxyGeometrySnapshot = (u64, Vec2, ProxyWidgetGeometry);
+
 pub struct RuntimeUiInstance {
     prepared: PreparedUiDocument,
     built: PreparedUiScene,
@@ -221,16 +224,7 @@ pub struct RuntimeUiInstance {
     view_paint_revisions: BTreeMap<UiNodeId, u64>,
     replaying: bool,
     automation_epoch: u64,
-    proxy_geometry_cache: std::cell::RefCell<
-        BTreeMap<
-            UiNodeId,
-            (
-                u64,
-                Vec2,
-                BTreeMap<WidgetId, (math::Rect, math::Rect, bool, bool)>,
-            ),
-        >,
-    >,
+    proxy_geometry_cache: std::cell::RefCell<BTreeMap<UiNodeId, ProxyGeometrySnapshot>>,
     cached_mesh: eui::SharedUiMesh,
 }
 impl RuntimeUiInstance {
@@ -1148,10 +1142,9 @@ impl RuntimeUiInstance {
                 if matches!(
                     kind,
                     RuntimeUiEventKind::ValueChanged | RuntimeUiEventKind::Submitted
-                ) {
-                    if let Some(value) = &value {
-                        state.value = Some(value.clone());
-                    }
+                ) && let Some(value) = &value
+                {
+                    state.value = Some(value.clone());
                 }
                 let sensitive = state.sensitive || action.sensitive;
                 events.push(RuntimeUiEvent {

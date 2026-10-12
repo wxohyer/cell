@@ -1,0 +1,6 @@
+### Result
+{"observer":"undefined","ready":"true","backend":"BrowserWebGpu","body":""}
+### Ran Playwright code
+```js
+await (async(page)=>{await page.waitForTimeout(20000);await page.screenshot({path:"/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/final-unobserved-cold-result-03.png",scale:"css"});return await page.evaluate(()=>({observer:typeof window.__cellWebQA,ready:document.body.getAttribute("data-eui-ready"),backend:document.body.getAttribute("data-eui-backend"),body:document.body.innerText}));})(page);
+```

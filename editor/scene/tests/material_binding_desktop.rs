@@ -67,7 +67,6 @@ fn disk_head(root: &Path) -> serde_json::Value {
 fn assert_current_head(root: &Path, revision: ProjectRevision) {
     let head = disk_head(root);
     assert_eq!(head["schema_version"], 1);
-    assert_eq!(head["format_generation"], "cell-baseline-1");
     assert_eq!(head["generation"].as_u64(), Some(revision.value()));
 }
 
@@ -263,7 +262,6 @@ fn assert_prefab_identity(before: &PrefabDocument, after: &PrefabDocument) {
         after.schema_version,
         cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
     );
-    assert_eq!(after.format_generation, before.format_generation);
     assert_eq!(after.schema_id, before.schema_id);
     assert_eq!(after.root, before.root);
     assert_scene_identity(&before.scene, &after.scene);

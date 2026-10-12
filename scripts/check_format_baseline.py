@@ -15,8 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = ROOT / 'docs/architecture/format-baseline-registry.json'
-GENERATION = 'cell-baseline-1'
 STRUCT = re.compile(r'\bstruct\s+(\w+)[^{;]*\{([^}]+)', re.S)
+VERSION_FIELD = re.compile(r'\b(?:schema_version|schema|format_version|version|protocol)\s*:\s*u(?:8|16|32|64)\b')
 
 def _rust_tokens(text):
     """Small lexical scanner; comments/literals cannot change item delimiters."""
@@ -314,16 +314,45 @@ def serialization_calls(text):
         observed[key] = observed.get(key, 0) + 1
     return observed
 
+def versioned_structs(source):
+    """Inventory all production version headers, including fixed-role envelopes and DTOs.
+
+    A wire identity without a version remains a candidate, so dropping a version field
+    cannot make an envelope disappear from coverage. Internal versioned DTOs require an
+    explicit non-envelope review rather than a marker field to classify them.
+    """
+    source = production_rust_source(source)
+    return {
+        match[1]: match[2] for match in STRUCT.finditer(source)
+        if VERSION_FIELD.search(match[2]) or re.search(r'\bschema_id\s*:\s*String\b', match[2])
+    }
+
+
 def current_structs(path: Path):
-    source = path.read_text()
-    return {m[1]: m[2] for m in STRUCT.finditer(source) if re.search(r'\bformat_generation\s*:', m[2])}
+    return versioned_structs(path.read_text())
+
+
+def explicit_wire_field(body, name, wire_type):
+    type_pattern = r"&\s*(?:'[A-Za-z_]\w*\s+)?str" if wire_type == '&str' else re.escape(wire_type)
+    field = re.search(
+        r'((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?'
+        + re.escape(name) + r'\s*:\s*' + type_pattern + r'\b', body,
+    )
+    return field is not None and re.search(r'\bdefault\b', field[1]) is None
 
 def check(root=ROOT, registry_path=REGISTRY):
     registry = json.loads(registry_path.read_text())
     errors = []
     def require(condition, message):
         if not condition: errors.append(message)
-    require(registry.get('format_generation') == GENERATION and registry.get('schema_id') == 'cell.format_registry' and registry.get('schema_version') == 1, 'registry identity/version drift')
+    @lru_cache(maxsize=None)
+    def headers(path):
+        try:
+            return current_structs(path)
+        except ValueError as error:
+            errors.append(f'Rust header scan failed: {path.relative_to(root)}: {error}')
+            return {}
+    require(registry.get('schema_id') == 'cell.format_registry' and registry.get('schema_version') == 1, 'registry identity/version drift')
     formats = registry['formats']
     ids = [row['schema_id'] for row in formats]
     require(len(ids) == len(set(ids)), 'duplicate format family ID')
@@ -335,18 +364,16 @@ def check(root=ROOT, registry_path=REGISTRY):
         if not path.is_file(): continue
         source = path.read_text()
         version = row['schema_version']
-        require(type(version) is int and 0 < version <= 0xffffffff, f'{key}: invalid registry version')
+        require(type(version) is int and version == 1, f'{key}: invalid registry version; current schemas are version 1')
         typ = row.get('type')
         if typ:
-            body = current_structs(path).get(typ)
-            require(body is not None, f'{key}: missing generation-bearing type {typ}')
+            body = headers(path).get(typ)
+            require(body is not None, f'{key}: missing version-bearing type {typ}')
             if body is not None:
                 covered.add((row['owner'], typ))
-                require(re.search(r'\b'+row['version_field']+r'\s*:\s*u32\b', body) is not None, f'{key}: wrong version wire field')
-                header = re.search(r'((?:#\[[^\]]+\]\s*)*)(?:pub\s+)?format_generation\s*:\s*String', body)
-                require(header is not None and 'default' not in header[1], f'{key}: generation must be explicit without a Serde default')
+                require(explicit_wire_field(body, row['version_field'], 'u32'), f'{key}: version wire field must be explicit u32 without a Serde default')
                 identity = row.get('identity_field')
-                if identity: require(re.search(r'\b'+identity+r'\s*:\s*String\b', body) is not None, f'{key}: wrong identity wire field')
+                if identity: require(explicit_wire_field(body, identity, 'String'), f'{key}: identity wire field must be explicit String without a Serde default')
         if row.get('identity_field'):
             identity_source = (root / row.get('identity_source', row['owner'])).read_text()
             require('"'+key+'"' in identity_source, f'{key}: actual identity spelling absent from owner/codec')
@@ -360,14 +387,21 @@ def check(root=ROOT, registry_path=REGISTRY):
             require(row.get('version_literal') == version, f'{key}: missing version source')
             require(re.search(r'\b'+row['version_field']+r'\"?\s*(?::|!=|==)\s*'+re.escape(str(version))+r'\b', source) is not None, f'{key}: actual literal version assignment/guard missing')
         for related in row.get('related_types', []):
-            body = current_structs(root / related['owner']).get(related['type'])
+            body = headers(root / related['owner']).get(related['type'])
             require(body is not None, f'{key}: missing related codec header {related}')
-            covered.add((related['owner'], related['type']))
+            if body is not None:
+                require(explicit_wire_field(body, row['version_field'], 'u32'), f'{key}: related codec version must be explicit u32: {related}')
+                if row.get('identity_field'):
+                    identity_type = related.get('identity_type', 'String')
+                    require(identity_type in ('String', '&str'), f'{key}: unsupported related identity type: {related}')
+                    require(explicit_wire_field(body, row['identity_field'], identity_type), f'{key}: related codec identity must be explicit {identity_type}: {related}')
+                covered.add((related['owner'], related['type']))
         for codec in row.get('codec_sources', []): require((root/codec).is_file(), f'{key}: missing codec {codec}')
     exclusions={(v['owner'],v['type']):v['reason'] for v in registry.get('non_envelope_version_types', [])}
     for (owner,typ),reason in exclusions.items():
         require(bool(reason.strip()), f'unexplained non-envelope version type: {owner}::{typ}')
-        require(re.search(r'\bstruct\s+'+typ+r'\b', (root/owner).read_text()) is not None, f'stale non-envelope review: {owner}::{typ}')
+        require(typ in headers(root/owner), f'stale non-envelope review: {owner}::{typ}')
+        require((owner,typ) not in covered, f'envelope cannot also be excluded as internal DTO: {owner}::{typ}')
     audit={(v['owner'],v['format']) for v in registry.get('codec_entrypoint_audit', [])}
     for row in formats: require((row['owner'],row['schema_id']) in audit, f'missing serialization-boundary review: {row["schema_id"]}')
     # Arena experiments remain excluded except explicit registered format owners
@@ -379,19 +413,18 @@ def check(root=ROOT, registry_path=REGISTRY):
         return (path.is_file() and 'tests' not in parts and 'tests' not in path.name
                 and 'examples' not in parts and not rel.startswith('examples/')
                 and (not rel.startswith('arena/') or rel in registered_codecs))
-    # Cover every production generation-bearing Rust envelope, including read-only projections of
-    # an existing format. Tests and examples are consumers, never independent authority schemas.
+    # Cover every production version-bearing Rust header, including read-only projections of
+    # an existing format and separately reviewed internal DTOs. No marker field controls coverage.
     result = subprocess.run(['git','ls-files','-z','--cached','--others','--exclude-standard','--','*.rs'], cwd=root, capture_output=True, check=True)
     for raw in result.stdout.split(b'\0'):
         if not raw: continue
         rel = raw.decode(); path = root/rel
         if not production_codec(rel, path): continue
-        text=path.read_text()
-        for typ in current_structs(path): require((rel,typ) in covered, f'unregistered current envelope: {rel}::{typ}')
-        for m in STRUCT.finditer(text):
-            if re.search(r'\b(schema_version|schema|format_version|version|protocol)\s*:\s*u(?:8|16|32|64)',m[2]) and not re.search(r'\bformat_generation\s*:',m[2]):
-                require((rel,m[1]) in exclusions, f'unreviewed bare versioned type/possible codec: {rel}::{m[1]}')
+        for typ in headers(path):
+            require((rel,typ) in covered or (rel,typ) in exclusions,
+                    f'unregistered versioned header/possible envelope: {rel}::{typ}')
     reviewed={(v['owner'],v['function'],v['serde_call']):v['count'] for v in registry.get('serialization_boundary_audit',[])}
+    require(len(reviewed) == len(registry.get('serialization_boundary_audit',[])), 'duplicate serialization-boundary review')
     observed={}
     for raw in result.stdout.split(b'\0'):
         if not raw: continue
@@ -413,14 +446,11 @@ def check(root=ROOT, registry_path=REGISTRY):
     require('include_str!' in automation and 'docs/architecture/format-baseline-registry.json' in automation, 'automation registry is not the shared source')
     schema = (root/'app/cell_editor/src/automation/schema.rs').read_text()
     require('crate::format_registry::current_inventory()' in schema, 'automation capabilities omit the shared registry')
-    for source, name in [('db/src/lib.rs','CELL_FORMAT_GENERATION'),('three_d/src/lib.rs','FORMAT_GENERATION'),('blueprint_definition/src/attachment.rs','FORMAT_GENERATION'),('editor/ui/src/layout_document.rs','UI_FORMAT_GENERATION')]:
-        text=(root/source).read_text()
-        require(re.search(r'\bconst\s+'+name+r'\s*:\s*&str\s*=\s*"'+GENERATION+r'"\s*;',text) is not None, f'generation constant drift: {source}::{name}')
     return errors, len(formats), len(covered)
 
 def negative_checks():
     current=json.loads(REGISTRY.read_text())
-    cases=[('missing generation',lambda d:d.pop('format_generation')),
+    cases=[('missing schema identity',lambda d:d.pop('schema_id')),
            ('wrong family',lambda d:d.update(schema_id='cell.scene')),
            ('unknown version',lambda d:d['formats'][0].update(schema_version=2)),
            ('non-current author version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.blueprint_program').update(schema_version=next(v['schema_version'] for v in d['formats'] if v['schema_id']=='cell.blueprint_program') + 1)),
@@ -428,14 +458,17 @@ def negative_checks():
            ('wrong version field',lambda d:d['formats'][0].update(version_field='bogus_version')),
            ('fake constant',lambda d:d['formats'][0].update(version_constant='NOT_ACTUAL')),
            ('registered Arena header',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.render_job_snapshot').update(type='MissingSnapshotEnvelope')),
-           ('registered Arena serialization',lambda d:d.update(serialization_boundary_audit=[v for v in d['serialization_boundary_audit'] if v['owner']!='arena/raytrace/src/snapshot.rs']))]
+           ('registered Arena serialization',lambda d:d.update(serialization_boundary_audit=[v for v in d['serialization_boundary_audit'] if v['owner']!='arena/raytrace/src/snapshot.rs'])),
+           ('unregistered versioned header',lambda d:d.update(formats=[v for v in d['formats'] if v['schema_id']!='cell.blueprint_breakpoints'])),
+           ('unreviewed internal versioned DTO',lambda d:d['non_envelope_version_types'].pop()),
+           ('duplicate serialization review',lambda d:d['serialization_boundary_audit'].append(dict(d['serialization_boundary_audit'][0])))]
     for label,mutate in cases:
         changed=json.loads(json.dumps(current));mutate(changed)
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'registry.json';path.write_text(json.dumps(changed))
             errors,_,_=check(registry_path=path)
             if not errors: raise AssertionError(f'registry negative check accepted {label}')
-    print('Registry negative checks passed: missing generation, foreign family, unknown version, non-current author version, Prefab version mismatch, wrong wire field, fake constant, registered Arena header and serialization.')
+    print(f'Registry negative checks passed: {len(cases)} missing identity, foreign family, unknown version, header/DTO coverage and serialization audit cases.')
 
 def source_filter_self_test():
     """Positive production evidence and negative exclusion/over-skip cases."""
@@ -499,6 +532,36 @@ def source_filter_self_test():
             raise AssertionError('malformed Rust source was silently accepted')
     print(f'Rust cfg/item scanner checks passed: {len(cases)} production/exclusion/offset cases and 3 malformed-source refusals.')
 
+
+def header_inventory_self_test():
+    cases = [
+        ('named envelope', 'struct Envelope { schema_id: String, schema_version: u32, payload: Value }', {'Envelope'}),
+        ('fixed-role envelope', 'struct Header { schema_version: u32, state: State }', {'Header'}),
+        ('transport version', 'struct Reply { protocol: u32, value: Value }', {'Reply'}),
+        ('missing version stays visible', 'struct Broken { schema_id: String, payload: Value }', {'Broken'}),
+        ('internal versioned DTO stays visible', 'struct DomainOperation { version: u32, args: Value }', {'DomainOperation'}),
+        ('runtime generations are not file versions', 'struct Lease { generation: u64, pause_generation: u64 }', set()),
+        ('test-only header excluded', '#[cfg(test)] struct Fixture { schema_version: u32 }\nstruct Live { format_version: u32 }', {'Live'}),
+        ('post-test header retained', '#[cfg(test)] mod tests;\nstruct Live { schema_version: u32 }', {'Live'}),
+    ]
+    for label, source, expected in cases:
+        if set(versioned_structs(source)) != expected:
+            raise AssertionError(f'versioned header inventory failed: {label}')
+    fields = [
+        ('schema_id: String, schema_version: u32', 'schema_id', 'String', True),
+        ('schema_id: String, schema_version: u32', 'schema_version', 'u32', True),
+        ('schema_version: u32', 'schema_id', 'String', False),
+        ('schema_id: String', 'schema_version', 'u32', False),
+        ('#[serde(default)] schema_id: String', 'schema_id', 'String', False),
+        ('#[serde(default = "old_version")] schema_version: u32', 'schema_version', 'u32', False),
+        ("schema_id: &'a str", 'schema_id', '&str', True),
+        ('pub(crate) schema_version: u32', 'schema_version', 'u32', True),
+    ]
+    for body, name, wire_type, expected in fields:
+        if explicit_wire_field(body, name, wire_type) != expected:
+            raise AssertionError(f'explicit schema field check failed: {body}')
+    print(f'Header inventory checks passed: {len(cases)} envelope/DTO/production cases and {len(fields)} explicit-field cases.')
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--check',action='store_true');parser.add_argument('--self-test',action='store_true');args=parser.parse_args()
     errors,count,types=check()
@@ -506,7 +569,8 @@ def main():
         print('\n'.join(errors));return 1
     if args.self_test:
         source_filter_self_test()
+        header_inventory_self_test()
         negative_checks()
-    print(f'Current Cell baseline verified: {count} format families, {types} envelope/codec header types; explicit generation, current version and automation inventory agree.')
+    print(f'Current Cell baseline verified: {count} format families, {types} envelope/codec header types; schema identity, current version and automation inventory agree.')
     return 0
 if __name__=='__main__':raise SystemExit(main())

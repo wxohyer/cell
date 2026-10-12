@@ -197,8 +197,7 @@ fn assert_canvas_label(app: &mut CellEditor, print: NodeId, expected: &str) {
         node,
         true,
         node.position,
-        geometry.origin,
-        geometry.scale,
+        (geometry.origin, geometry.scale),
     );
     let reference = paint.into_mesh();
     let expected: Vec<_> = reference.glyphs.iter().filter(inside).copied().collect();

@@ -414,15 +414,15 @@ pub fn reduce_organization(
                 .comments
                 .get_mut(id)
                 .ok_or(OrganizationError("comment missing"))?;
-            for axis in 0..2 {
-                comment.position[axis] += delta[axis];
+            for (position, change) in comment.position.iter_mut().zip(delta.iter()) {
+                *position += *change;
             }
             let members = comment.members.clone();
             if *move_members {
                 for member in &members {
                     let node = next.nodes.get_mut(member).unwrap();
-                    for axis in 0..2 {
-                        node.position[axis] += delta[axis];
+                    for (position, change) in node.position.iter_mut().zip(delta.iter()) {
+                        *position += *change;
                     }
                 }
                 translate_complete_groups(&mut next, &members.iter().copied().collect(), *delta);
@@ -549,8 +549,8 @@ fn translate_complete_groups(
         .values_mut()
         .filter(|g| g.members.iter().all(|id| members.contains(id)))
     {
-        for axis in 0..2 {
-            group.position[axis] += delta[axis];
+        for (position, change) in group.position.iter_mut().zip(delta.iter()) {
+            *position += *change;
         }
     }
 }
@@ -591,8 +591,8 @@ pub fn apply_member_move(
                 .get(id)
                 .is_some_and(|d| (d[0] - delta[0]).abs() <= 0.01 && (d[1] - delta[1]).abs() <= 0.01)
         }) {
-            for axis in 0..2 {
-                group.position[axis] += delta[axis];
+            for (position, change) in group.position.iter_mut().zip(delta.iter()) {
+                *position += *change;
             }
         }
     }

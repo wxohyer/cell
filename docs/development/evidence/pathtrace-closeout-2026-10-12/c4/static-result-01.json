@@ -1,0 +1,56 @@
+[
+  {
+    "command": [
+      "python3",
+      "scripts/check_environment.py"
+    ],
+    "exit_code": 0,
+    "seconds": 1.1433629989624023,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-checks/environment-01.log",
+    "sha256": "37f44d2f8e3bc5aaff510dd6e5682a0e7dd68ce944f46a695296ce25e62cd13a"
+  },
+  {
+    "command": [
+      "python3",
+      "scripts/check_docs.py"
+    ],
+    "exit_code": 0,
+    "seconds": 0.45317697525024414,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-checks/docs-01.log",
+    "sha256": "1ebd48ff15991db209d509ad27071c3595d738b9c2df2d380a992cf98a4205c6"
+  },
+  {
+    "command": [
+      "python3",
+      "scripts/workspace_dependencies.py",
+      "--check"
+    ],
+    "exit_code": 0,
+    "seconds": 0.13312101364135742,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-checks/dependencies-01.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "command": [
+      "cargo",
+      "fmt",
+      "--all",
+      "--check"
+    ],
+    "exit_code": 0,
+    "seconds": 5.7942540645599365,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-checks/fmt-01.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "command": [
+      "git",
+      "diff",
+      "--check"
+    ],
+    "exit_code": 0,
+    "seconds": 0.07099103927612305,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-checks/diff-01.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+]

@@ -177,8 +177,8 @@ fn p6_projection_sync_does_not_advance_or_cancel_the_application_vm() {
         .unwrap()
         .run
         .observe();
-    for delta in [0., 20_000., f64::NAN, -1.] {
-        app.sync_blueprint_runtime(delta);
+    for _ in 0..4 {
+        app.sync_application_output();
     }
     let after = app
         .application_run_ui
@@ -235,7 +235,7 @@ fn p6_tab_switch_preserves_frozen_run_but_does_not_claim_other_graph_toolbar() {
         .observe()
         .run;
     open(&mut app, other_asset);
-    app.sync_blueprint_runtime(20_000.);
+    app.sync_application_output();
     assert!(app.application_run_ui.running());
     assert_eq!(delay_remaining(&app, &lease), remaining);
     assert!(app.current_graph_trial().is_none());
@@ -252,7 +252,7 @@ fn p6_tab_switch_preserves_frozen_run_but_does_not_claim_other_graph_toolbar() {
         run
     );
     open(&mut app, original_asset);
-    app.sync_blueprint_runtime(0.);
+    app.sync_application_output();
     assert_eq!(app.current_graph_trial(), Some(original));
     assert_eq!(delay_remaining(&app, &lease), remaining);
     assert_eq!(author_bytes(&app), bytes_before);

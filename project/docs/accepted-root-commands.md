@@ -362,8 +362,8 @@ are separate from browser and App integration acceptance.
 
 ## Current Session schema 1 retained-root contract
 
-`cell.session` remains a fixed-role format in `cell-baseline-1`, with explicit
-`format_generation`, `schema_version = 1` and the actual Published revision.
+`cell.session` remains a fixed-role format, with explicit `schema_version = 1`
+and the actual Published revision. It does not carry a format-generation marker.
 A schema 1 record with no `retained_author`, or with `retained_author: null`, is a
 legal ordinary record of this same current baseline. It is not a legacy format
 and does not trigger conversion or an alternate decoder.

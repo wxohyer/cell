@@ -101,7 +101,7 @@ impl SvgDocument {
             &mut pixmap.as_mut(),
         );
         let mut result = pixmap.take();
-        for p in result.chunks_exact_mut(4) {
+        for p in result.as_chunks_mut::<4>().0 {
             if p[3] != 0 {
                 for c in 0..3 {
                     p[c] = ((u32::from(p[c]) * 255 + u32::from(p[3]) / 2) / u32::from(p[3]))

@@ -3,7 +3,9 @@
 
 mod block;
 mod dds;
+mod hdr_texture_display;
 mod ktx;
+pub use hdr_texture_display::*;
 
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use std::{io::Cursor, sync::Arc};
@@ -237,6 +239,22 @@ fn display_alpha(value: f32) -> u8 {
 }
 
 fn finish_preview(decoded: DecodedImage) -> Result<ImagePreview, String> {
+    finish_preview_with_cancel(decoded, &|| false)
+}
+fn check_preview_cancel(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    if cancelled() {
+        Err("图片显示投影已取消".into())
+    } else {
+        Ok(())
+    }
+}
+/// Existing byte-space thumbnail algorithm, with cancellation checks around
+/// opaque library work. No row-level cancellation is claimed for thumbnail().
+fn finish_preview_with_cancel(
+    decoded: DecodedImage,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<ImagePreview, String> {
+    check_preview_cancel(cancelled)?;
     let DecodedImage {
         rgba,
         width,
@@ -254,12 +272,13 @@ fn finish_preview(decoded: DecodedImage) -> Result<ImagePreview, String> {
     } else {
         thumbnail_bounded(&image, THUMBNAIL_EDGE)
     };
+    check_preview_cancel(cancelled)?;
     let preview = if width <= PREVIEW_EDGE && height <= PREVIEW_EDGE {
         image
     } else {
         let preview = thumbnail_bounded(&image, PREVIEW_EDGE);
         if !note.is_empty() {
-            note.push_str("；");
+            note.push('；');
         }
         note.push_str(&format!(
             "显示投影已降采样至 {} × {}",
@@ -268,14 +287,19 @@ fn finish_preview(decoded: DecodedImage) -> Result<ImagePreview, String> {
         ));
         preview
     };
+    check_preview_cancel(cancelled)?;
     let raster = |image: image::RgbaImage| ImageRaster {
         width: image.width(),
         height: image.height(),
         pixels: image.into_raw().into(),
     };
+    let thumbnail = raster(thumbnail);
+    check_preview_cancel(cancelled)?;
+    let preview = raster(preview);
+    check_preview_cancel(cancelled)?;
     Ok(ImagePreview {
-        thumbnail: raster(thumbnail),
-        preview: raster(preview),
+        thumbnail,
+        preview,
         source_size: (width, height),
         format,
         color_info,

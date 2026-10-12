@@ -11,43 +11,6 @@ use crate::{ProjectResourceState, ProjectRevision};
 
 cell_id::define_id!(pub struct ProjectCommitId("projectcommit"));
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProjectCommitPlan {
-    pub before_generation: u64,
-    pub after_generation: u64,
-    pub mutations: Vec<StorageMutation>,
-}
-
-impl ProjectCommitPlan {
-    pub fn new(before_generation: u64, after_generation: u64) -> Self {
-        Self {
-            before_generation,
-            after_generation,
-            mutations: Vec::new(),
-        }
-    }
-
-    pub fn write(mut self, path: VirtualPath, bytes: impl Into<Vec<u8>>) -> Self {
-        self.mutations.push(StorageMutation::Write {
-            path,
-            bytes: bytes.into(),
-        });
-        self
-    }
-
-    pub fn remove(mut self, path: VirtualPath) -> Self {
-        self.mutations.push(StorageMutation::Remove { path });
-        self
-    }
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct ProjectRecoveryReport {
-    pub applied: Vec<ProjectCommitId>,
-    pub reverted: Vec<ProjectCommitId>,
-    pub unchanged: Vec<ProjectCommitId>,
-}
-
 /// Exact images published by this session, used to acknowledge only our own writes.
 #[derive(Clone, Debug, Default)]
 pub struct ProjectPublicationReceipt {
@@ -104,7 +67,7 @@ pub(crate) async fn commit_resource_state_with_session<S: AsyncStorage>(
     retained_session: Option<&[u8]>,
 ) -> Result<ProjectPublicationReceipt, ProjectCommitError> {
     // Large data enters as validated CAS references. Primary descriptors stay small
-    // and use the normal Content path; no staged payload is cloned into this plan.
+    // and use the normal Content path; no staged payload is cloned into these mutations.
     for (hash, len) in staged_objects {
         let mut referenced = false;
         for blob in after_state
@@ -128,7 +91,7 @@ pub(crate) async fn commit_resource_state_with_session<S: AsyncStorage>(
             ));
         }
     }
-    let mut plan = ProjectCommitPlan::new(before_revision.value(), after_revision.value());
+    let mut mutations = Vec::new();
     let mut sources = std::collections::BTreeMap::<VirtualPath, Option<Vec<u8>>>::new();
     let mut retained_objects =
         newly_referenced_objects(before_state, after_state, new_objects, staged_objects)?;
@@ -344,10 +307,10 @@ pub(crate) async fn commit_resource_state_with_session<S: AsyncStorage>(
         expectations.insert(path.clone(), expected);
     }
     for (path, bytes) in sources {
-        plan = match bytes {
-            Some(bytes) => plan.write(path, bytes),
-            None => plan.remove(path),
-        };
+        mutations.push(match bytes {
+            Some(bytes) => StorageMutation::Write { path, bytes },
+            None => StorageMutation::Remove { path },
+        });
     }
     let publisher = crate::publication::ProjectPublisher::new(BorrowedStorage(storage));
     let (head, catalog, session) = publisher
@@ -383,7 +346,7 @@ pub(crate) async fn commit_resource_state_with_session<S: AsyncStorage>(
             after_revision.value(),
             &crate::publication::readable_json_bytes(&after_state.catalog)?,
             &session_image,
-            &plan.mutations,
+            &mutations,
             &expectations,
             staged_objects,
             &retained_objects,
@@ -391,8 +354,7 @@ pub(crate) async fn commit_resource_state_with_session<S: AsyncStorage>(
         )
         .await?;
     let head = publisher.publish(prepared).await?;
-    let mut paths = plan
-        .mutations
+    let mut paths = mutations
         .iter()
         .map(|mutation| {
             let hash = match mutation {
@@ -538,9 +500,8 @@ pub(crate) async fn initialize_resource_state<S: AsyncStorage>(
 
 pub(crate) async fn recover_resource_state<S: AsyncStorage>(
     storage: &S,
-) -> Result<ProjectRecoveryReport, ProjectCommitError> {
-    crate::managed::recover(storage).await?;
-    Ok(ProjectRecoveryReport::default())
+) -> Result<(), ProjectCommitError> {
+    crate::managed::recover(storage).await
 }
 
 pub(crate) struct BorrowedStorage<'a, S: ?Sized>(pub(crate) &'a S);
@@ -624,6 +585,8 @@ impl<S: AsyncStorage + ?Sized> AsyncStorage for BorrowedStorage<'_, S> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectCommitError {
+    #[error(transparent)]
+    ReadAdmission(#[from] crate::ProjectReadAdmissionError),
     #[error("content precondition changed at {path}")]
     PreconditionConflict { path: String },
     #[error(transparent)]

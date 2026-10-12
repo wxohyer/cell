@@ -100,7 +100,7 @@ impl SplatRenderer {
             || device.limits().max_storage_buffers_per_shader_stage < 2
             || gaussians.len() > 2_000_000
             || bytes as u64 > device.limits().max_buffer_size
-            || bytes as u64 > u64::from(device.limits().max_storage_buffer_binding_size)
+            || bytes as u64 > device.limits().max_storage_buffer_binding_size
         {
             return Err("模型超出本设备的 Gaussian 缓冲预算".into());
         }

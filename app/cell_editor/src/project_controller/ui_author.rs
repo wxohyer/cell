@@ -67,7 +67,7 @@ pub(super) struct UiRequestKey {
 }
 pub(super) enum UiTaskEvent {
     ResourceEdited {
-        source: UiResourceSubmitSource,
+        source: Box<UiResourceSubmitSource>,
         result: UiResourceSubmitResult,
         delivery: Option<Result<Arc<UiAuthorSnapshot>, ProjectSessionPortError>>,
         apply_started: bool,
@@ -1072,7 +1072,7 @@ impl ProjectController {
                         _ => None,
                     };
                     return ProjectTaskEvent::Ui(UiTaskEvent::ResourceEdited {
-                        source,
+                        source: Box::new(source),
                         result: UiResourceSubmitResult::Session(result),
                         delivery,
                         apply_started,
@@ -1097,7 +1097,7 @@ impl ProjectController {
                 }
                 .await;
                 ProjectTaskEvent::Ui(UiTaskEvent::ResourceEdited {
-                    source,
+                    source: Box::new(source),
                     result: UiResourceSubmitResult::Published(result),
                     delivery: None,
                     apply_started,
@@ -1191,16 +1191,15 @@ impl ProjectController {
             #[cfg(feature = "memory-authoring-test")]
             UiResourceSubmitResult::Session(result) => {
                 if !same_binding {
-                    if let Ok(accepted) = &result {
-                        if accepted.status
+                    if let Ok(accepted) = &result
+                        && accepted.status
                             == cell_project::ProjectSessionEditStatus::AcceptedInSession
-                        {
-                            self.record_session_accepted(
-                                source.context.project,
-                                source.session,
-                                accepted,
-                            );
-                        }
+                    {
+                        self.record_session_accepted(
+                            source.context.project,
+                            source.session,
+                            accepted,
+                        );
                     }
                     return outcome(
                         "Original UI resource result consumed; current source was not changed",
@@ -1882,13 +1881,13 @@ impl ProjectController {
                         ));
                     }
                     #[cfg(feature = "memory-authoring-test")]
-                    if let Some(cursor) = cursor {
-                        if session.edit_cursor()? != cursor {
-                            return Err(failure(
-                                ProjectSessionErrorCode::RevisionConflict,
-                                "UI 读取期间会话编辑序列已变化",
-                            ));
-                        }
+                    if let Some(cursor) = cursor
+                        && session.edit_cursor()? != cursor
+                    {
+                        return Err(failure(
+                            ProjectSessionErrorCode::RevisionConflict,
+                            "UI 读取期间会话编辑序列已变化",
+                        ));
                     }
                     decode_ui_author_snapshot(
                         key.project,
@@ -1917,14 +1916,7 @@ impl ProjectController {
                 result,
                 delivery,
                 apply_started,
-            } => {
-                return self.apply_ui_resource_submit_result(
-                    source,
-                    result,
-                    delivery,
-                    apply_started,
-                );
-            }
+            } => self.apply_ui_resource_submit_result(*source, result, delivery, apply_started),
             UiTaskEvent::Loaded { key, result } => {
                 if self.ui_author.pending == Some(key) {
                     self.ui_author.pending = None;
@@ -2075,7 +2067,7 @@ impl ProjectController {
                         )),
                     });
                 }
-                return match delivery {
+                match delivery {
                     Some(Ok(mut snapshot)) if snapshot.edit_cursor == Some(accepted.to) => {
                         let revision = self.document_revision.unwrap_or(snapshot.project_revision);
                         if !self.publication_bridge(
@@ -2114,7 +2106,7 @@ impl ProjectController {
                         self.ui_author.refresh_requested = true;
                         outcome("UI 已接受，回显等待重新读取")
                     }
-                };
+                }
             }
             #[cfg(feature = "memory-authoring-test")]
             UiTaskEvent::SessionSaved {
@@ -2122,14 +2114,7 @@ impl ProjectController {
                 session,
                 label,
                 result,
-            } => {
-                return self.apply_document_session_publication(
-                    key.project,
-                    session,
-                    label,
-                    result,
-                );
-            }
+            } => self.apply_document_session_publication(key.project, session, label, result),
             UiTaskEvent::Edited { key, label, result } => {
                 if self.ui_author.pending == Some(key) {
                     self.ui_author.pending = None;

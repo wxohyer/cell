@@ -566,7 +566,7 @@ fn bake_ui(snapshot: &UiMeshSnapshot) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
     let width = snapshot.viewport_size.x.ceil().max(1.0) as u32;
     let height = snapshot.viewport_size.y.ceil().max(1.0) as u32;
     let mut pixels = vec![[0.0_f32; 4]; (width * height) as usize];
-    for face in snapshot.combined_mesh.indices.chunks_exact(3) {
+    for face in snapshot.combined_mesh.indices.as_chunks::<3>().0 {
         let vertices = [
             snapshot.combined_mesh.vertices[face[0] as usize],
             snapshot.combined_mesh.vertices[face[1] as usize],

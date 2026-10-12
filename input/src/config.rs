@@ -69,14 +69,12 @@ pub struct InputConfig {
     pub contexts: Vec<ContextConfig>,
 }
 
-pub const INPUT_FORMAT_GENERATION: &str = "cell-baseline-1";
 pub const INPUT_SCHEMA_ID: &str = "cell.input_config";
 pub const INPUT_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredInputConfig {
-    format_generation: String,
     schema_id: String,
     schema_version: u32,
     #[serde(default)]
@@ -85,10 +83,7 @@ struct StoredInputConfig {
 impl<'de> Deserialize<'de> for InputConfig {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let stored = StoredInputConfig::deserialize(deserializer)?;
-        if stored.format_generation != INPUT_FORMAT_GENERATION
-            || stored.schema_id != INPUT_SCHEMA_ID
-            || stored.schema_version != INPUT_SCHEMA_VERSION
-        {
+        if stored.schema_id != INPUT_SCHEMA_ID || stored.schema_version != INPUT_SCHEMA_VERSION {
             return Err(serde::de::Error::custom(
                 "unsupported Cell input format identity/version",
             ));
@@ -102,7 +97,6 @@ impl Serialize for InputConfig {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.validate().map_err(serde::ser::Error::custom)?;
         StoredInputConfig {
-            format_generation: INPUT_FORMAT_GENERATION.into(),
             schema_id: INPUT_SCHEMA_ID.into(),
             schema_version: INPUT_SCHEMA_VERSION,
             contexts: self.contexts.clone(),
@@ -536,7 +530,7 @@ mod tests {
     fn accepts_canonical_axis_names() {
         for kind in ["axis1d", "axis2d"] {
             let source = format!(
-                "(format_generation:\"cell-baseline-1\",schema_id:\"cell.input_config\",schema_version:1,contexts:[(name:\"test\",actions:[(name:\"axis\",kind:{kind})])])"
+                "(schema_id:\"cell.input_config\",schema_version:1,contexts:[(name:\"test\",actions:[(name:\"axis\",kind:{kind})])])"
             );
             assert!(InputConfig::from_ron_str(&source).is_ok(), "{kind}");
         }
@@ -555,10 +549,8 @@ mod tests {
         );
         assert!(InputConfig::from_ron_str("(contexts:[])").is_err());
         for invalid in [
-            current.replace("format_generation:\"cell-baseline-1\",", ""),
             current.replace("schema_id:\"cell.input_config\",", ""),
             current.replace("schema_version:1,", ""),
-            current.replace("cell-baseline-1", "old"),
             current.replace("cell.input_config", "cell.explorer_view_state"),
             current.replace("schema_version:1", "schema_version:2"),
         ] {
@@ -567,7 +559,7 @@ mod tests {
         }
         for kind in ["Digital", "Axis1D", "Axis2D", "axis1_d", "axis2_d"] {
             let source = format!(
-                "(format_generation:\"cell-baseline-1\",schema_id:\"cell.input_config\",schema_version:1,contexts:[(name:\"test\",actions:[(name:\"a\",kind:{kind})])])"
+                "(schema_id:\"cell.input_config\",schema_version:1,contexts:[(name:\"test\",actions:[(name:\"a\",kind:{kind})])])"
             );
             assert!(InputConfig::from_ron_str(&source).is_err(), "{kind}");
         }
@@ -589,7 +581,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let bytes=b"(format_generation:\"cell-baseline-1\",schema_id:\"cell.input_config\",schema_version:2,contexts:[])";
+        let bytes = b"(schema_id:\"cell.input_config\",schema_version:2,contexts:[])";
         std::fs::write(&path, bytes).unwrap();
         assert!(manager.load_config_file(&path).is_err());
         assert!(manager.context("kept").is_some());
@@ -672,7 +664,6 @@ mod tests {
     #[test]
     fn parses_and_validates_trigger_configuration() {
         let source = r#"(
-            format_generation: "cell-baseline-1",
             schema_id: "cell.input_config",
             schema_version: 1,
             contexts: [(name: "game", actions: [
@@ -690,7 +681,7 @@ mod tests {
             Err(InputConfigError::UnknownChordAction { .. })
         ));
 
-        let cycle = r#"(format_generation:"cell-baseline-1",schema_id:"cell.input_config",schema_version:1,contexts: [(name: "game", actions: [
+        let cycle = r#"(schema_id:"cell.input_config",schema_version:1,contexts: [(name: "game", actions: [
             (name: "a", triggers: [(type: "chord", action: "b")]),
             (name: "b", triggers: [(type: "chord", action: "a")]),
         ])])"#;
@@ -703,7 +694,7 @@ mod tests {
     #[test]
     fn chord_can_reference_an_action_in_another_context() {
         let config = InputConfig::from_ron_str(
-            r#"(format_generation:"cell-baseline-1",schema_id:"cell.input_config",schema_version:1,contexts: [
+            r#"(schema_id:"cell.input_config",schema_version:1,contexts: [
                 (name: "modifier", actions: [
                     (name: "aim", bindings: [(type: "keyboard", key: "ShiftLeft")]),
                 ]),

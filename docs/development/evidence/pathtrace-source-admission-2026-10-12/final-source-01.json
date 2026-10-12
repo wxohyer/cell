@@ -1,0 +1,14 @@
+{
+  "app/cell_editor/src/recipe_render_cli.rs": "ee71bc6f5516042dc6e4cfa4babbfd1960de5e9df5a0f3070692c86c21196f3e",
+  "app/cell_editor/src/recipe_render_cli_tests.rs": "e12efba037b7348ae134227eb8d9415fb817c33b6fe112140926104ab8a3adbe",
+  "app/cell_editor/src/recipe_render_job_cli.rs": "68191107706ca7bd3f22e038413bc2e52a9cdca75ebc34facdc4aa7595a595a7",
+  "app/cell_editor/src/recipe_render_job_cli_tests.rs": "8715e6b72da011d425228b4898d36905136d2bce4dca1343071ff03261e7ae5e",
+  "app/cell_editor/src/render_recipe_input.rs": "8119841c8e4e10323c81b9e18da4b3efadf0b0fbbaa2534ef3724f176627222c",
+  "app/cell_editor/src/trace_recipe_input.rs": "336645c54171698193c3625c0c41f79e4b3ece1dff80739b6b1c683dd7dbe61a",
+  "app/cell_editor/src/trace_recipe_input_tests.rs": "cbc8ef51085dd870d92c1f09cc16614bf93e70dc8272ba666bbc65a5e181c5e2",
+  "editor/resources/src/lib.rs": "6c25b68e028193d2f58e978b80d5d7c6077f6c628970fee7eaf3e331f8bd2d3b",
+  "editor/resources/src/resource_cache.rs": "2f0c31f6a115c6ce55b67aa80ee41f298453c6866e1c0f0c7c0ba0669d8a2f7f",
+  "render/src/pathtrace/model_bridge.rs": "49e14e756a51bdf945070283886fd1b76000f0b11a901abbb46f39d4ea78628b",
+  "render/src/pathtrace/model_bridge_tests.rs": "9b4498ac6f76d7fe8e9bd4d26b6e91cdf8b28ec64ac7edde2c7c749e73ae9fdc",
+  "editor/resources/src/managed_source_admission.rs": "bd17f06a62ce40b8087abc9fb926dee8d0d893871970988d972b3591bd8a1b00"
+}

@@ -58,7 +58,7 @@ fn resources(width: u32, height: u32, rgba8: Vec<u8>) -> EffectRenderResources {
             Arc::new(DecodedTextureMip {
                 width,
                 height,
-                rgba8,
+                pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(rgba8),
             }),
         )]),
         ..Default::default()
@@ -315,7 +315,9 @@ async fn pixels_in_domain(
         .to_vec();
     buffer.unmap();
     bytes
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|pixel| {
             std::array::from_fn(|i| half(u16::from_le_bytes([pixel[i * 2], pixel[i * 2 + 1]])))
         })
@@ -1149,7 +1151,7 @@ async fn managed_fx_shares_static_full_mips_and_verified_proxy_without_proof_byp
         Arc::new(DecodedTextureMip {
             width: 2,
             height: 2,
-            rgba8: [0, 255, 0, 255].repeat(4),
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm([0, 255, 0, 255].repeat(4)),
         }),
     );
     assert!(

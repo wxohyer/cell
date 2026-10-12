@@ -236,10 +236,9 @@ impl CellEditor {
             self.behavior_reuse.status = "表单确认后提交一次作品事务；来源切换不隐式保存。".into();
             if self.behavior_reuse.owner_context.is_some()
                 && !self.behavior_reuse.slot_tasks.is_pending()
+                && let Err(error) = self.start_behavior_slots_read()
             {
-                if let Err(error) = self.start_behavior_slots_read() {
-                    self.behavior_reuse.slot_status = error;
-                }
+                self.behavior_reuse.slot_status = error;
             }
         }
         if self.behavior_reuse.owner_context.is_none() {
@@ -291,17 +290,19 @@ impl CellEditor {
             form.sync(&mut self.declarative, enabled, &self.behavior_reuse.status);
             form.sync_library(
                 &mut self.declarative,
-                &self
-                    .behavior_reuse
-                    .library_choices
-                    .iter()
-                    .map(|c| c.label.clone())
-                    .collect::<Vec<_>>(),
-                self.behavior_reuse.library_selected,
-                &self.behavior_reuse.library_name,
-                &self.behavior_reuse.library_status,
-                ready,
-                can_extract,
+                blueprint_editor_frontend::author_members::LibraryFormState {
+                    choices: &self
+                        .behavior_reuse
+                        .library_choices
+                        .iter()
+                        .map(|c| c.label.clone())
+                        .collect::<Vec<_>>(),
+                    selected: self.behavior_reuse.library_selected,
+                    asset_name: &self.behavior_reuse.library_name,
+                    status: &self.behavior_reuse.library_status,
+                    ready,
+                    can_extract,
+                },
             );
         }
         if let Some(view) = &self.behavior_reuse.source_view {
@@ -332,10 +333,10 @@ impl CellEditor {
         if let Some(view) = &self.behavior_reuse.source_view {
             view.set_library_navigation(&mut self.declarative, can_open);
         }
-        if self.behavior_reuse.owner_context.is_none() {
-            if let Some(form) = &self.behavior_reuse.form {
-                form.disable_host_controls(&mut self.declarative);
-            }
+        if self.behavior_reuse.owner_context.is_none()
+            && let Some(form) = &self.behavior_reuse.form
+        {
+            form.disable_host_controls(&mut self.declarative);
         }
         self.sync_behavior_slots();
     }
@@ -548,11 +549,10 @@ impl CellEditor {
             self.behavior_reuse.pending_library_refresh = Some(context);
             if !self.behavior_reuse.slot_tasks.is_pending()
                 && self.behavior_reuse.slot_completion.is_none()
+                && let Err(error) = self.start_behavior_slots_read()
             {
-                if let Err(error) = self.start_behavior_slots_read() {
-                    self.behavior_reuse.pending_library_refresh = None;
-                    return Err(error);
-                }
+                self.behavior_reuse.pending_library_refresh = None;
+                return Err(error);
             }
             self.behavior_reuse.library_status =
                 "正在读取当前宿主参数；完成后读取授权蓝图库…".into();
@@ -749,15 +749,14 @@ impl CellEditor {
             {
                 return Err("来源读取已过期，请重新读取".into());
             }
-            if let Err(error) = &result {
-                if error.code() == cell_project::ProjectSessionErrorCode::Busy {
-                    let read = self.behavior_reuse.library_read.as_mut().unwrap();
-                    if read.retries < 8 {
-                        read.retries += 1;
-                        self.behavior_reuse.library_retry =
-                            Some((read_retry_at(read.retries), true));
-                        return Ok(());
-                    }
+            if let Err(error) = &result
+                && error.code() == cell_project::ProjectSessionErrorCode::Busy
+            {
+                let read = self.behavior_reuse.library_read.as_mut().unwrap();
+                if read.retries < 8 {
+                    read.retries += 1;
+                    self.behavior_reuse.library_retry = Some((read_retry_at(read.retries), true));
+                    return Ok(());
                 }
             }
             let reply = result.map_err(|e| e.to_string())?;

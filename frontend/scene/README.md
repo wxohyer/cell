@@ -55,6 +55,14 @@ use up to two decimal places without reducing stored precision. The chain button
 toggles a presentation preference for proportional scale; updates use the gesture's
 initial ratio and confirm as one existing transform command. The header menu resets
 position, rotation, scale or the whole transform through that same command path.
+TRS consumes each number control's ordered `EditStarted`, value update,
+`EditConfirmed` and `EditCancelled` actions. Each edit keeps the displayed entity and
+full author baseline; only its confirmation reaches the Project Command adapter.
+An Enter followed by Escape, or pointer Up followed by a new Down in one input batch,
+cannot cancel the earlier confirmation. While that command awaits its receipt, another
+segment is rejected with feedback; it does not replace the submitted value or silently
+acquire a newer revision. A no-op confirmation creates no history and permits the next
+segment. Discrete resets use the same confirmation path.
 Inspector disclosures use a 10px, 1px-stroke chevron with the normal click target.
 The current Scene display settings form is declared in
 [`ui/display.eui.xml`](ui/display.eui.xml) and its
@@ -165,7 +173,7 @@ through retirement, and incomplete candidates retain the previous complete image
 
 ## Current Camera controller Inspector
 
-The current `cell-baseline-1` Inspector provides an entity-level **添加组件** menu and
+The current Inspector provides an entity-level **添加组件** menu and
 one retained group per actual Orbit, PlanarMove or Fly controller. Its Add/Replace/Remove
 choices consume the Scene domain adapter's current authoring affordances; the menu never
 infers dependency or exclusivity rules from component names. Supported immediate Add choices

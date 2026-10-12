@@ -18,21 +18,42 @@ mod project_adapter;
 pub use prefab::{PrefabProjectAdapter, prefab_component_ref, prefab_entity_ref};
 pub use project_adapter::{SceneProjectAdapter, component_ref, entity_ref, scene_root_ref};
 
+mod render_recipe_adapter;
+pub use render_recipe_adapter::{
+    RenderRecipeProjectAdapter, render_recipe_asset_kind, render_recipe_root_ref,
+};
+
 mod resource_adapter;
 pub use resource_adapter::ThreeDResourceAdapter;
+pub use resource_adapter::{MaterialDefinitionEdit, MaterialTextureBindingEdit};
 mod import_record_adapter;
 pub use import_record_adapter::ImportRecordAdapter;
+mod hdr_import;
+mod import_sink;
+pub use hdr_import::{HdrImportError, HdrImportTarget, ProjectHdrTextureImport};
 mod static_import;
 pub use static_import::StaticGltfImport;
 
 mod asset_resource_snapshot;
-pub use asset_resource_snapshot::AssetResourceSnapshot;
+pub use asset_resource_snapshot::{AssetResourceSnapshot, TextureSnapshotDemand};
+mod author_material_resource_snapshot;
+pub use author_material_resource_snapshot::{
+    AuthorMaterialResourceSnapshot, AuthorMaterialSourceKey,
+};
+mod author_material_anchor;
+mod material_source_proof;
+pub use author_material_anchor::{AuthorMaterialAnchor, AuthorMaterialRootKey};
+mod material_draft_resources;
 pub use editor_resources::{PreparedResources, resource_cache};
+pub use material_draft_resources::{
+    MaterialDraftDependencies, MaterialDraftDependencyStats, MaterialDraftTextureReaders,
+    MaterialDraftTextureSource,
+};
 mod resource_snapshot;
 mod scene_read_port;
 pub use resource_snapshot::{
     SceneLoadPlan, SceneLoadProgress, SceneLoadStepBudget, SceneResourceReadiness,
-    SceneResourceSnapshot, SceneSnapshotLimits, SceneSnapshotStats,
+    SceneResourceSnapshot, SceneSnapshotLimits, SceneSnapshotRequest, SceneSnapshotStats,
 };
 pub use scene_read_port::{
     ProjectSceneReadPort, SceneAuthorInput, SceneProjectionCatalog, SceneReadBlob,

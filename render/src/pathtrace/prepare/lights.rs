@@ -48,11 +48,12 @@ fn sample(
         map.rotation[0] * scaled[0] - map.rotation[1] * scaled[1] + map.transform[0],
         map.rotation[1] * scaled[0] + map.rotation[0] * scaled[1] + map.transform[1],
     ];
-    for k in 0..2 {
-        uv[k] = match map.sampler[k] {
-            1 => uv[k].clamp(0., 1.),
-            2 => uv[k] - 2. * (uv[k] * 0.5).floor(),
-            _ => uv[k] - uv[k].floor(),
+    for (k, coordinate) in uv.iter_mut().enumerate() {
+        let value = *coordinate;
+        *coordinate = match map.sampler[k] {
+            1 => value.clamp(0., 1.),
+            2 => value - 2. * (value * 0.5).floor(),
+            _ => value - value.floor(),
         };
     }
     let coord = [uv[0] * width as f32 - 0.5, uv[1] * height as f32 - 0.5];
@@ -121,21 +122,22 @@ fn emitter_mean(
     Ok(mean)
 }
 
-pub(super) fn assign(
-    scene: &mut PreparedScene,
-    env_integral: f64,
+pub(super) fn proposal_weights(
+    scene: &PreparedScene,
+    lights: &[GpuLight],
+    bounds: Bounds,
     check: &dyn Fn() -> TraceResult<()>,
-) -> TraceResult<()> {
-    let radius_squared = scene
-        .bounds_max
+) -> TraceResult<(Vec<f64>, f64)> {
+    let radius_squared = bounds
+        .max
         .iter()
-        .zip(scene.bounds_min)
+        .zip(bounds.min)
         .map(|(max, min)| ((*max as f64 - min as f64) * 0.5).powi(2))
         .sum::<f64>();
     // Isotropic bounding-sphere projected area; independent of environment rotation.
     let projected_area = std::f64::consts::PI * radius_squared;
-    let mut weights = memory::reserved(scene.lights.len())?;
-    for (i, light) in scene.lights.iter().enumerate() {
+    let mut weights = memory::reserved(lights.len())?;
+    for (i, light) in lights.iter().enumerate() {
         if i % 256 == 0 {
             check()?;
         }
@@ -166,10 +168,22 @@ pub(super) fn assign(
         }
         weights.push(weight);
     }
+    Ok((weights, projected_area))
+}
+
+pub(super) fn normalize(
+    lights: &mut [GpuLight],
+    weights: &[f64],
+    env: f64,
+    check: &dyn Fn() -> TraceResult<()>,
+) -> TraceResult<[f32; 2]> {
     let total: f64 = weights.iter().sum();
-    let count = scene.lights.len();
+    let count = lights.len();
     let mut cdf = 0.;
-    for (i, light) in scene.lights.iter_mut().enumerate() {
+    for (i, light) in lights.iter_mut().enumerate() {
+        if i % 256 == 0 {
+            check()?;
+        }
         let mass = if total > 0. {
             0.95 * weights[i] / total + 0.05 / count as f64
         } else {
@@ -178,17 +192,30 @@ pub(super) fn assign(
         cdf += mass;
         light.meta[3] = (if i + 1 == count { 1f32 } else { cdf as f32 }).to_bits();
     }
-    let env = env_integral * projected_area * scene.env_intensity as f64;
     let sum = env + total;
     // Absolute f64 powers can exceed f32. Upload only jointly normalized estimates.
-    scene.light_power = if sum > 0. {
+    Ok(if sum > 0. {
         [
             (env / sum).max(if env > 0. { 1e-12 } else { 0. }) as f32,
             (total / sum).max(if total > 0. { 1e-12 } else { 0. }) as f32,
         ]
     } else {
         [0., 0.]
+    })
+}
+
+pub(super) fn assign(
+    scene: &mut PreparedScene,
+    env_integral: f64,
+    check: &dyn Fn() -> TraceResult<()>,
+) -> TraceResult<()> {
+    let bounds = Bounds {
+        min: scene.bounds_min,
+        max: scene.bounds_max,
     };
+    let (weights, projected_area) = proposal_weights(scene, &scene.lights, bounds, check)?;
+    let env = env_integral * projected_area * scene.env_intensity as f64;
+    scene.light_power = normalize(&mut scene.lights, &weights, env, check)?;
     Ok(())
 }
 
@@ -343,7 +370,9 @@ mod tests {
             mips: vec![DecodedTextureMip {
                 width: 2,
                 height: 1,
-                rgba8: vec![255, 255, 255, 255, 0, 0, 0, 255],
+                pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![
+                    255, 255, 255, 255, 0, 0, 0, 255,
+                ]),
             }],
         });
         let out = prepare(&s).unwrap();
@@ -366,7 +395,7 @@ mod tests {
             mips: vec![DecodedTextureMip {
                 width: 256,
                 height: 256,
-                rgba8: rgba,
+                pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(rgba),
             }],
         });
         sparse.environment = TraceEnvironment {

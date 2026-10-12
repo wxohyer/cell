@@ -58,10 +58,10 @@ pub fn build_render_resources<'a>(
                             .map_err(|e| e.to_string())?,
                     )
                 };
-                if value.rgba8.len() as u64 > 64 * 1024 * 1024 - texture_bytes {
+                if value.bytes().len() as u64 > 64 * 1024 * 1024 - texture_bytes {
                     return Err("特效贴图超过CPU工作集预算".into());
                 }
-                texture_bytes += value.rgba8.len() as u64;
+                texture_bytes += value.bytes().len() as u64;
                 decoded.insert(v, value.clone());
                 value
             };
@@ -156,9 +156,9 @@ pub fn build_render_resources<'a>(
 }
 fn include(bounds: &mut Option<WorldBounds>, p: [f64; 3], radius: f64) {
     let value = bounds.get_or_insert(WorldBounds { min: p, max: p });
-    for i in 0..3 {
-        value.min[i] = value.min[i].min(p[i] - radius);
-        value.max[i] = value.max[i].max(p[i] + radius);
+    for (i, coordinate) in p.into_iter().enumerate() {
+        value.min[i] = value.min[i].min(coordinate - radius);
+        value.max[i] = value.max[i].max(coordinate + radius);
     }
 }
 pub fn program_bounds(

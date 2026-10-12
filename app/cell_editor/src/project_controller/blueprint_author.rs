@@ -126,7 +126,7 @@ pub(super) enum BlueprintTaskEvent {
         generation: u64,
         label: String,
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
-        delivery: Option<Result<BlueprintEditDelivery, ProjectSessionPortError>>,
+        delivery: Option<Box<Result<BlueprintEditDelivery, ProjectSessionPortError>>>,
         submission: Option<BlueprintSubmissionReceipt>,
     },
     #[cfg(feature = "memory-authoring-test")]
@@ -1182,10 +1182,10 @@ impl ProjectController {
         if self.blueprint_key().is_none() {
             return "从 Projects 打开 Blueprint 资源".into();
         }
-        if self.blueprint_author.attempted == self.blueprint_key() {
-            if let Some(error) = &self.blueprint_author.error {
-                return error.clone();
-            }
+        if self.blueprint_author.attempted == self.blueprint_key()
+            && let Some(error) = &self.blueprint_author.error
+        {
+            return error.clone();
         }
         match self.blueprint_snapshot() {
             Some(s) => format!(
@@ -1344,21 +1344,19 @@ impl ProjectController {
         mut event: BlueprintTaskEvent,
     ) -> ProjectControllerOutcome {
         #[cfg(all(test, feature = "memory-authoring-test"))]
-        if self.blueprint_author.fail_next_submission_delivery {
-            if let BlueprintTaskEvent::SessionEdited {
+        if self.blueprint_author.fail_next_submission_delivery
+            && let BlueprintTaskEvent::SessionEdited {
                 delivery, result, ..
             } = &mut event
-            {
-                if result.as_ref().is_ok_and(|result| {
-                    result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession
-                }) {
-                    *delivery = Some(Err(blueprint_failure(
-                        ProjectSessionErrorCode::Busy,
-                        "deterministic first presentation read failure",
-                    )));
-                    self.blueprint_author.fail_next_submission_delivery = false;
-                }
-            }
+            && result.as_ref().is_ok_and(|result| {
+                result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession
+            })
+        {
+            *delivery = Some(Err(blueprint_failure(
+                ProjectSessionErrorCode::Busy,
+                "deterministic first presentation read failure",
+            )));
+            self.blueprint_author.fail_next_submission_delivery = false;
         }
         let submission = match &mut event {
             BlueprintTaskEvent::Edited { submission, .. } => submission.take(),
@@ -1369,7 +1367,7 @@ impl ProjectController {
         let mut outcome = self.apply_blueprint_event_inner(event);
         if let Some(receipt) = submission {
             outcome.discard_submitted_edit |= receipt.result == BlueprintSubmissionResult::Rejected;
-            outcome.blueprint_submission = Some(receipt);
+            outcome.blueprint_submission = Some(Box::new(receipt));
         }
         outcome
     }
@@ -1608,7 +1606,7 @@ impl ProjectController {
                     && result
                         .as_ref()
                         .is_ok_and(|r| r.status == ProjectCommandStatus::Applied)
-                    && let Some(Ok(delivery)) = delivery
+                    && let Some(Ok(delivery)) = delivery.map(|delivery| *delivery)
                 {
                     let (mut snapshot, model_changed) = match delivery {
                         BlueprintEditDelivery::Full {
@@ -1749,23 +1747,22 @@ impl ProjectController {
                     self.blueprint_author.selected =
                         self.blueprint_author.selected_nodes.last().copied();
                 }
-                if let Some((context, previous)) = self.blueprint_author.created_selection.take() {
-                    if context.project == snapshot.project
-                        && context.asset == snapshot.asset
-                        && context.graph == snapshot.graph
-                        && context.document_revision < snapshot.document_revision
-                    {
-                        let nodes = snapshot
-                            .document
-                            .nodes
-                            .iter()
-                            .map(|n| n.id)
-                            .filter(|id| !previous.contains(id))
-                            .collect::<Vec<_>>();
-                        if !nodes.is_empty() {
-                            self.blueprint_author.selected = nodes.last().copied();
-                            self.blueprint_author.selected_nodes = nodes;
-                        }
+                if let Some((context, previous)) = self.blueprint_author.created_selection.take()
+                    && context.project == snapshot.project
+                    && context.asset == snapshot.asset
+                    && context.graph == snapshot.graph
+                    && context.document_revision < snapshot.document_revision
+                {
+                    let nodes = snapshot
+                        .document
+                        .nodes
+                        .iter()
+                        .map(|n| n.id)
+                        .filter(|id| !previous.contains(id))
+                        .collect::<Vec<_>>();
+                    if !nodes.is_empty() {
+                        self.blueprint_author.selected = nodes.last().copied();
+                        self.blueprint_author.selected_nodes = nodes;
                     }
                 }
                 self.blueprint_author.snapshot = Some(snapshot);
@@ -2937,10 +2934,10 @@ impl ProjectController {
         let mut outcome = self.apply_behavior_author_request_inner(context, request, label);
         if matches!(outcome.error_code, Some(ProjectControllerErrorCode::Session(code)) if definite_blueprint_rejection(code))
         {
-            outcome.blueprint_submission = Some(BlueprintSubmissionReceipt {
+            outcome.blueprint_submission = Some(Box::new(BlueprintSubmissionReceipt {
                 request: request_id,
                 result: BlueprintSubmissionResult::Rejected,
-            });
+            }));
             outcome.discard_submitted_edit = true;
         }
         outcome
@@ -3315,7 +3312,7 @@ impl ProjectController {
                         })
                     }),
                     result,
-                    delivery,
+                    delivery: delivery.map(Box::new),
                 })
             },
             "正在更新 Blueprint…".into(),
@@ -3474,7 +3471,7 @@ impl ProjectController {
         );
         let session = self.session.as_ref().unwrap().clone();
         let label = label.to_owned();
-        let outcome = self.dispatch_session_save(
+        self.dispatch_session_save(
             move || async move {
                 let result = session
                     .save_document_session_edits(
@@ -3493,8 +3490,7 @@ impl ProjectController {
                 })
             },
             "正在保存 Blueprint 会话…".into(),
-        );
-        outcome
+        )
     }
 }
 

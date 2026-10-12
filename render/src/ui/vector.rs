@@ -548,7 +548,7 @@ impl VectorRenderer {
         pixels: Arc<[u8]>,
         width: u32,
         height: u32,
-        mut batch_pins: Option<&mut FramePins>,
+        batch_pins: Option<&mut FramePins>,
     ) -> Result<Arc<PreparedVector>, VectorGpuError> {
         if self
             .scope
@@ -585,7 +585,7 @@ impl VectorRenderer {
         let allocation = self.allocate(ResourceClass::Texture, bytes)?;
         self.reserve_texture(true, bytes)?;
         let prepared = Arc::new(self.create_texture(ctx, width, height, allocation));
-        if let Some(pins) = batch_pins.as_deref_mut().or(own_pins.as_mut()) {
+        if let Some(pins) = batch_pins.or(own_pins.as_mut()) {
             prepared.pin_frame(pins)?;
         }
         ctx.queue().write_texture(
@@ -1066,6 +1066,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "requires a native GPU"]
+    #[cfg(not(target_arch = "wasm32"))]
     fn managed_vector_raster_allocations_remain_charged_through_retirement() {
         use crate::core::resource_budget::{ConsumerBudgetLimits, ConsumerKind};
         let ctx = offscreen_context();
@@ -1136,6 +1137,8 @@ mod tests {
         assert!(validate_geometry(&geometry).is_err());
     }
 
+    // These GPU tests synchronously poll/map on a native host. Keep the shared
+    // geometry validation test available to wasm without a blocking executor.
     #[cfg(not(target_arch = "wasm32"))]
     fn offscreen_context() -> RenderContext<'static> {
         pollster::block_on(async {
@@ -1245,8 +1248,10 @@ mod tests {
             .chunks_exact(stride as usize)
             .flat_map(|row| {
                 row[..image.width as usize * 4]
-                    .chunks_exact(4)
-                    .map(|pixel| <[u8; 4]>::try_from(pixel).unwrap())
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .copied()
             })
             .collect();
         drop(data);
@@ -1257,6 +1262,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "requires a native GPU adapter; run with --ignored"]
+    #[cfg(not(target_arch = "wasm32"))]
     fn gradient_pixels_match_raster_and_reuse_geometry() {
         use cell_graphics::svg::SvgDocument;
         let ctx = offscreen_context();
@@ -1346,6 +1352,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "requires a native GPU adapter; run with --ignored"]
+    #[cfg(not(target_arch = "wasm32"))]
     fn vector_offscreen_msaa_color_cache_and_limits() {
         let ctx = offscreen_context();
         let mut renderer = backend(&ctx);

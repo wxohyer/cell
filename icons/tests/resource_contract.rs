@@ -579,10 +579,18 @@ fn png_original_preserves_color_and_transparency_without_premultiplied_darkening
     assert!(
         resized
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|p| p[3] > 0 && p[3] < 255)
     );
-    for p in resized.pixels.chunks_exact(4).filter(|p| p[3] != 0) {
+    for p in resized
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[3] != 0)
+    {
         assert_eq!(
             &p[..3],
             &[255, 0, 0],
@@ -658,7 +666,7 @@ fn original_png_resampling_retains_low_alpha_color_and_interpolates_coverage() {
     let raster = registry
         .prepare_raster(&key("test/low-alpha"), 8, 4, 8)
         .unwrap();
-    for p in raster.pixels.chunks_exact(4) {
+    for p in raster.pixels.as_chunks::<4>().0 {
         assert!((1..=7).contains(&p[3]));
         for (actual, expected) in p[..3].iter().zip([64u8, 128, 192]) {
             assert!(
@@ -669,7 +677,14 @@ fn original_png_resampling_retains_low_alpha_color_and_interpolates_coverage() {
     }
     assert_eq!(pixel(&raster, 0, 0)[3], 1);
     assert_eq!(pixel(&raster, 7, 0)[3], 7);
-    assert!(raster.pixels.chunks_exact(4).any(|p| p[3] > 1 && p[3] < 7));
+    assert!(
+        raster
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] > 1 && p[3] < 7)
+    );
 }
 
 #[test]
@@ -773,7 +788,7 @@ fn manifest_entry(name: &str, path: &str) -> serde_json::Value {
 }
 
 fn manifest_json(entries: Vec<serde_json::Value>, aliases: serde_json::Value) -> String {
-    serde_json::json!({"format_generation":"cell-baseline-1","schema_id":"cell.icon_pack","schema_version":1,"namespace":"test","icons":entries,"aliases":aliases})
+    serde_json::json!({"schema_id":"cell.icon_pack","schema_version":1,"namespace":"test","icons":entries,"aliases":aliases})
         .to_string()
 }
 
@@ -1027,7 +1042,9 @@ fn supported_svg_inheritance_percent_opacity_and_local_gradient_paints_remain_va
         assert!(
             prepare(&mut registry, "test/valid")
                 .pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|p| p[3] > 0)
         );
     }
@@ -1149,13 +1166,12 @@ fn manifest_baseline_headers_reject_before_resolving_any_source() {
     let current: serde_json::Value =
         serde_json::from_str(include_str!("../packs/test/manifest.json")).unwrap();
     let mut invalids = Vec::new();
-    for field in ["format_generation", "schema_id", "schema_version"] {
+    for field in ["schema_id", "schema_version"] {
         let mut v = current.clone();
         v.as_object_mut().unwrap().remove(field);
         invalids.push(v);
     }
     for (field, value) in [
-        ("format_generation", serde_json::json!("old")),
         ("schema_id", serde_json::json!("cell.material")),
         ("schema_version", serde_json::json!(2)),
     ] {

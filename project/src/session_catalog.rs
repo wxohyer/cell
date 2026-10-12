@@ -249,8 +249,9 @@ pub(super) fn validate_catalog_transition(
             return Err(Error::Validation);
         }
     }
-    if !structural && before.working_copies != after.working_copies {
-        if capability != "project.resource.create"
+    if !structural
+        && before.working_copies != after.working_copies
+        && (capability != "project.resource.create"
             || before
                 .working_copies
                 .iter()
@@ -268,10 +269,9 @@ pub(super) fn validate_catalog_transition(
                             .is_some_and(|record| record.current_revision.is_none())
                         || copy.revision != 0
                         || !copy.dirty
-                })
-        {
-            return Err(Error::Validation);
-        }
+                }))
+    {
+        return Err(Error::Validation);
     }
     if structural {
         for asset in before

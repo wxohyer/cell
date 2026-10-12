@@ -1,0 +1,14 @@
+   Compiling db v0.1.0 (/Volumes/App/worktrees/ca75/Cell/db)
+   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/ca75/Cell/project)
+    Finished `test` profile [unoptimized] target(s) in 9.23s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/cell_project-fb30b6615d87a88d)
+
+running 5 tests
+test store::desktop::tests::admitted_global_refusal_before_future_or_raw_read_preserves_registry_and_files ... ok
+test store::desktop::tests::admitted_head_quota_is_not_a_publication_recovery_failure ... ok
+test store::desktop::tests::admitted_open_known_callbacks_are_outside_locks_and_none_authority_matches ... ok
+test store::desktop::tests::admitted_registry_does_not_retag_old_or_foreign_handle_sessions ... ok
+test store::desktop::tests::admitted_writable_request_is_rejected_before_any_callback_or_write ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 181 filtered out; finished in 1.25s
+

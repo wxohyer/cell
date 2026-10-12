@@ -261,7 +261,7 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         let prefab = self.decode(bytes)?;
         let scene = &prefab.scene;
 
-        crate::attachment::validate_resolved(asset, &scene, true, descriptors)
+        crate::attachment::validate_resolved(asset, scene, true, descriptors)
     }
     fn query_snapshot_with_sources(
         &self,
@@ -273,10 +273,10 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
         let prefab = self.decode(bytes)?;
         let scene = &prefab.scene;
-        let source = crate::attachment::resolved_source(&scene, descriptors)?;
+        let source = crate::attachment::resolved_source(scene, descriptors)?;
         let resolved = crate::attachment::borrowed_source(source.as_ref());
         let mut snapshot = self.snapshot_with_source(asset, &prefab, revision, resolved)?;
-        crate::attachment::enrich_query(&mut snapshot, project, asset, &scene, source.as_ref());
+        crate::attachment::enrich_query(&mut snapshot, project, asset, scene, source.as_ref());
         Ok(snapshot)
     }
     fn prepare_extraction(
@@ -672,7 +672,7 @@ mod tests {
         assert!(
             std::str::from_utf8(&pretty)
                 .unwrap()
-                .starts_with("{\n  \"format_generation\": \"cell-baseline-1\",")
+                .starts_with("{\n  \"schema_id\": \"cell.prefab\",")
         );
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&compact).unwrap(),

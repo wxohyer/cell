@@ -55,7 +55,6 @@ flowchart LR
     p46["ui_editor_frontend"]
     p47["ui_showcase"]
     p48["widgets"]
-    p0 -->|"normal"| p12
     p0 -->|"normal"| p39
     p1 -->|"normal"| p38
     p2 -->|"normal"| p1
@@ -68,6 +67,7 @@ flowchart LR
     p3 -->|"normal"| p17
     p3 -->|"dev"| p19
     p3 -->|"normal"| p20
+    p3 -->|"normal"| p22
     p3 -->|"normal"| p23
     p3 -->|"normal"| p25
     p3 -->|"normal"| p26
@@ -85,7 +85,6 @@ flowchart LR
     p5 -->|"normal"| p17
     p6 -->|"normal"| p4
     p6 -->|"normal"| p5
-    p6 -->|"normal"| p12
     p6 -->|"normal"| p17
     p6 -->|"dev"| p19
     p6 -->|"normal"| p20
@@ -160,7 +159,6 @@ flowchart LR
     p14 -->|"normal"| p38
     p15 -->|"normal"| p38
     p16 -->|"normal"| p15
-    p18 -->|"normal"| p12
     p19 -->|"normal"| p17
     p20 -->|"normal"| p17
     p20 -->|"normal"| p19
@@ -207,7 +205,6 @@ flowchart LR
     p32 -->|"normal"| p25
     p32 -->|"normal"| p29
     p32 -->|"normal"| p30
-    p33 -->|"normal"| p12
     p33 -->|"normal"| p29
     p33 -->|"normal"| p36
     p33 -->|"normal"| p38
@@ -228,12 +225,10 @@ flowchart LR
     p35 -->|"normal"| p39
     p36 -->|"normal optional: ecs"| p12
     p36 -->|"normal"| p38
-    p37 -->|"normal"| p12
     p37 -->|"normal"| p29
     p37 -->|"normal"| p33
     p37 -->|"normal"| p38
     p39 -->|"normal"| p8
-    p39 -->|"normal"| p12
     p39 -->|"normal"| p15
     p39 -->|"dev"| p17
     p39 -->|"dev"| p25
@@ -290,7 +285,6 @@ flowchart LR
     p43 -->|"normal"| p38
     p43 -->|"normal"| p39
     p43 -->|"normal"| p41
-    p44 -->|"normal"| p12
     p44 -->|"normal"| p39
     p45 -->|"normal"| p5
     p45 -->|"normal"| p6
@@ -322,7 +316,6 @@ flowchart LR
     p47 -->|"normal"| p33
     p47 -->|"normal"| p36
     p47 -->|"normal"| p38
-    p48 -->|"normal"| p12
     p48 -->|"normal"| p29
     p48 -->|"normal"| p30
     p48 -->|"normal"| p33
@@ -331,5 +324,6 @@ flowchart LR
 
 ## Reviewed edge reasons
 
+- `asset_preview -> cell_semantics`: Material Inspector emits typed semantic requests with complete frozen author identity; ProjectSession remains the only writer.
 - `cell_editor -> cell_audio`: Application composition binds authorized frozen audio bytes to device output, audition and runtime Owner lifecycle; author and project crates do not own devices.
 - `scene_editor_frontend -> cell_semantics`: Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain.

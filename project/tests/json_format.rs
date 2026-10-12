@@ -38,7 +38,7 @@ fn compact_fixture() -> CompactFixture {
         .unwrap();
         let catalog = serde_json::to_vec(&ResourceCatalog::new(project, &manifest.name)).unwrap();
         let session = serde_json::to_vec(&serde_json::json!({
-            "format_generation": db::CELL_FORMAT_GENERATION, "schema_version": 1, "revision": 0, "folders": [], "tombstones": [],
+            "schema_version": 1, "revision": 0, "folders": [], "tombstones": [],
             "entrypoints": {}, "working_copies": {},
         }))
         .unwrap();
@@ -277,8 +277,9 @@ fn initial_install_publishes_current_readable_metadata_without_legacy_barriers()
             assert!(image.contains(&b'\n'), "{relative}");
             assert_eq!(image.last(), Some(&b'\n'));
             let value: serde_json::Value = serde_json::from_slice(&image).unwrap();
-            assert_eq!(value["format_generation"], db::CELL_FORMAT_GENERATION);
-            if relative != "project.json" {
+            if relative == "project.json" {
+                assert_eq!(value["format_version"], 1);
+            } else {
                 assert_eq!(value["schema_version"], 1);
             }
         }

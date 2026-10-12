@@ -15,6 +15,15 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, Weak},
 };
 
+mod cpu_metadata;
+#[cfg(test)]
+mod peak_tests;
+pub use cpu_metadata::{
+    CpuMetadataCoverageGaps, CpuMetadataFootprint, CpuMetadataForecast,
+    CpuMetadataForecastCoverage, CpuMetadataWorkloadLimits, DeviceBudgetCpuMetadata,
+    FramePinsCpuMetadata, RetiringFrameCpuMetadata,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PhysicalKey {
     pub digest: [u8; 32],
@@ -101,6 +110,29 @@ impl Default for ConsumerBudgetLimits {
     }
 }
 
+/// Coherent scalar observation from one ledger lock; no trees or retained owner.
+/// This is not an admission permit and does not include pending/open CPU owners.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceBudgetUsageSummary {
+    pub physical_bytes: u64,
+    pub submitted_frames: usize,
+}
+
+/// Lifetime high-water marks for this device ledger, updated at admitted mutations.
+/// Each field has an independent maximum; the maxima need not occur together.
+/// Physical bytes include reservations and all live keyed leases, counted once
+/// per physical key. These are declared managed bytes, not driver/VRAM readings;
+/// an opaque resource charged as zero has unknown backend bytes, not zero cost.
+/// Rollback, completion, owner drops and invalidation never clear this history.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DeviceBudgetPeaks {
+    pub physical_bytes: u64,
+    pub reserved_bytes: u64,
+    pub resident_bytes: u64,
+    pub physical_resources: usize,
+    pub submitted_frames: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceBudgetStats {
     pub generation: u64,
@@ -173,10 +205,23 @@ struct State {
     physical_bytes: u64,
     reserved_bytes: u64,
     resident_bytes: u64,
+    peaks: DeviceBudgetPeaks,
     reservations: usize,
     physical: BTreeMap<PhysicalKey, PhysicalRecord>,
     consumers: BTreeMap<ConsumerId, ConsumerRecord>,
     frames: BTreeMap<SubmissionId, FrameRecord>,
+    cpu_retiring: RetiringFrameCpuMetadata,
+    cpu_metadata_overflow: bool,
+}
+impl State {
+    /// Called under the original ledger lock only after a successful upward mutation.
+    fn record_peaks(&mut self) {
+        self.peaks.physical_bytes = self.peaks.physical_bytes.max(self.physical_bytes);
+        self.peaks.reserved_bytes = self.peaks.reserved_bytes.max(self.reserved_bytes);
+        self.peaks.resident_bytes = self.peaks.resident_bytes.max(self.resident_bytes);
+        self.peaks.physical_resources = self.peaks.physical_resources.max(self.physical.len());
+        self.peaks.submitted_frames = self.peaks.submitted_frames.max(self.frames.len());
+    }
 }
 struct PhysicalRecord {
     serial: u64,
@@ -257,6 +302,55 @@ struct FrameRecord {
     resources: BTreeMap<(ConsumerId, PhysicalKey), ResourceLease>,
     physical: BTreeMap<PhysicalKey, PhysicalLease>,
 }
+enum RetiredFramePayload {
+    One(FrameRecord),
+    Many(BTreeMap<SubmissionId, FrameRecord>),
+}
+/// Real moved pin owners stay outside the ledger lock. Metadata is not released
+/// until the trees and their strong leases have actually finished dropping.
+struct RetiredFramePins {
+    payload: Option<RetiredFramePayload>,
+    inner: Arc<Ledger>,
+    charge: Option<RetiringFrameCpuMetadata>,
+}
+impl RetiredFramePins {
+    fn new(inner: Arc<Ledger>, state: &mut State, payload: RetiredFramePayload) -> Self {
+        let charge = cpu_metadata::retirement_charge(&payload)
+            .ok()
+            .filter(|charge| {
+                if let Some(total) = state.cpu_retiring.checked_add(*charge) {
+                    state.cpu_retiring = total;
+                    true
+                } else {
+                    false
+                }
+            });
+        if charge.is_none() {
+            // Accounting overflow must not stop original receipt cleanup or
+            // change GPU admission; queries fail explicitly instead of undercounting.
+            state.cpu_metadata_overflow = true;
+        }
+        Self {
+            payload: Some(payload),
+            inner,
+            charge,
+        }
+    }
+}
+impl Drop for RetiredFramePins {
+    fn drop(&mut self) {
+        // Resource destructors can re-enter the same ledger. Never hold its lock here.
+        drop(self.payload.take());
+        if let Some(charge) = self.charge.take() {
+            let mut state = lock(&self.inner.state);
+            if let Some(total) = state.cpu_retiring.checked_sub(charge) {
+                state.cpu_retiring = total;
+            } else {
+                state.cpu_metadata_overflow = true;
+            }
+        }
+    }
+}
 /// Dropping this handle intentionally does not release submitted pins. The host binds complete()
 /// to this submission's real GPU completion, or invalidates after confirmed terminal device loss.
 #[derive(Clone)]
@@ -299,10 +393,13 @@ impl DeviceBudget {
                     physical_bytes: 0,
                     reserved_bytes: 0,
                     resident_bytes: 0,
+                    peaks: DeviceBudgetPeaks::default(),
                     reservations: 0,
                     physical: BTreeMap::new(),
                     consumers: BTreeMap::new(),
                     frames: BTreeMap::new(),
+                    cpu_retiring: RetiringFrameCpuMetadata::default(),
+                    cpu_metadata_overflow: false,
                 }),
             }),
         }
@@ -321,6 +418,15 @@ impl DeviceBudget {
     }
     pub fn is_valid(&self) -> bool {
         lock(&self.inner.state).valid
+    }
+    /// Observed submitted records only; excludes unsubmitted pins and explicit
+    /// retiring owners. Does not allocate the temporary trees used by stats().
+    /// This is not an admission reservation; submit still checks the limits.
+    pub fn submitted_frame_count(&self) -> usize {
+        lock(&self.inner.state).frames.len()
+    }
+    pub fn has_pending_frames(&self) -> bool {
+        self.submitted_frame_count() != 0
     }
     pub fn owns_consumer(&self, lease: &ConsumerLease) -> bool {
         Arc::ptr_eq(&self.inner, &lease.owner.inner)
@@ -448,6 +554,7 @@ impl DeviceBudget {
             );
             state.physical_bytes = physical_bytes;
             state.reserved_bytes += info.bytes;
+            state.record_peaks();
             allocation_hold = Some(allocation);
         }
         if new_member {
@@ -466,6 +573,24 @@ impl DeviceBudget {
             ticket,
             active: true,
         })
+    }
+
+    /// Read only the two report counters under the same lock. No class/pin
+    /// collection is constructed, and no lease or capacity is acquired.
+    pub fn usage_summary(&self) -> DeviceBudgetUsageSummary {
+        let state = lock(&self.inner.state);
+        DeviceBudgetUsageSummary {
+            physical_bytes: state.physical_bytes,
+            submitted_frames: state.frames.len(),
+        }
+    }
+
+    /// Copy the mutation-recorded maxima under one lock, without containers,
+    /// owner retention, clocks or GPU queries. This is not an admission permit.
+    /// The platform mutex may initialize private storage on its first lock;
+    /// this method does not add a query allocation or change that runtime behavior.
+    pub fn peaks(&self) -> DeviceBudgetPeaks {
+        lock(&self.inner.state).peaks
     }
 
     pub fn stats(&self) -> DeviceBudgetStats {
@@ -501,12 +626,17 @@ impl DeviceBudget {
     /// Only for confirmed terminal device loss/destruction. Business/pool leases remain charged
     /// until released. Submitted pins may retire because that device can no longer execute them.
     pub fn invalidate(&self) {
-        let frames = {
+        let retired = {
             let mut state = lock(&self.inner.state);
             state.valid = false;
-            std::mem::take(&mut state.frames)
+            let frames = std::mem::take(&mut state.frames);
+            RetiredFramePins::new(
+                self.inner.clone(),
+                &mut state,
+                RetiredFramePayload::Many(frames),
+            )
         };
-        drop(frames);
+        drop(retired);
     }
 }
 
@@ -664,6 +794,7 @@ impl Reservation {
             if becoming_resident {
                 state.reserved_bytes -= self.info().bytes;
                 state.resident_bytes += self.info().bytes;
+                state.record_peaks();
             }
             state.reservations -= 1;
             self.active = false;
@@ -679,12 +810,11 @@ impl Drop for Reservation {
         if self.active {
             let mut state = lock(&self.binding.allocation.inner.state);
             state.reservations -= 1;
-            if let Some(record) = state.physical.get_mut(&self.key()) {
-                if let Phase::Reserved { owner } = &mut record.phase {
-                    if *owner == Some(self.ticket) {
-                        *owner = None;
-                    }
-                }
+            if let Some(record) = state.physical.get_mut(&self.key())
+                && let Phase::Reserved { owner } = &mut record.phase
+                && *owner == Some(self.ticket)
+            {
+                *owner = None;
             }
         }
         // The binding field is released after this destructor's mutex guard is gone.
@@ -797,6 +927,7 @@ impl FramePins {
                 physical: std::mem::take(&mut self.physical),
             },
         );
+        state.record_peaks();
         Ok(FrameSubmission {
             inner: self.inner.clone(),
             id,
@@ -815,10 +946,19 @@ impl FrameSubmission {
         Arc::ptr_eq(&self.inner, &budget.inner)
     }
     pub fn complete(self) -> bool {
-        let frame = lock(&self.inner.state).frames.remove(&self.id);
-        let completed = frame.is_some();
-        drop(frame);
+        let retired = self.take_retired();
+        let completed = retired.is_some();
+        drop(retired);
         completed
+    }
+    fn take_retired(self) -> Option<RetiredFramePins> {
+        let mut state = lock(&self.inner.state);
+        let frame = state.frames.remove(&self.id)?;
+        Some(RetiredFramePins::new(
+            self.inner.clone(),
+            &mut state,
+            RetiredFramePayload::One(frame),
+        ))
     }
 }
 
@@ -927,6 +1067,106 @@ mod tests {
             .unwrap()
     }
 
+    #[test]
+    fn usage_summary_follows_original_ledger_and_retirement_without_stats_trees() {
+        let budget = device(8);
+        let owner = consumer(&budget, 8);
+        let value = resource(&budget, &owner, 1, 4);
+        let check = |physical_bytes, submitted_frames| {
+            let summary = budget.usage_summary();
+            assert_eq!(
+                summary,
+                DeviceBudgetUsageSummary {
+                    physical_bytes,
+                    submitted_frames
+                }
+            );
+            let full = budget.stats();
+            assert_eq!(summary.physical_bytes, full.physical_bytes);
+            assert_eq!(summary.submitted_frames, full.submitted_frames);
+        };
+        check(4, 0);
+        let mut pins = FramePins::new(&budget).unwrap();
+        pins.retain_resource(&value).unwrap();
+        check(4, 0);
+        let receipt = pins.submit().unwrap();
+        drop(value);
+        check(4, 1);
+        let retired = receipt.clone().take_retired().unwrap();
+        check(4, 0); // removed record still owns actual retiring physical pins
+        drop(retired);
+        check(0, 0);
+        budget.invalidate();
+        check(0, 0);
+        assert!(!receipt.complete());
+    }
+    #[test]
+    fn narrow_frame_counters_follow_real_submission_completion_and_retirement() {
+        let budget = device(8);
+        let owner = consumer(&budget, 8);
+        let value = resource(&budget, &owner, 1, 4);
+        let check = |expected| {
+            assert_eq!(budget.submitted_frame_count(), expected);
+            assert_eq!(budget.has_pending_frames(), expected != 0);
+            assert_eq!(budget.stats().submitted_frames, expected);
+        };
+        check(0);
+        let mut open = FramePins::new(&budget).unwrap();
+        open.retain_resource(&value).unwrap();
+        check(0);
+        let first = open.submit().unwrap();
+        let first_duplicate = first.clone();
+        check(1);
+        let second = FramePins::new(&budget).unwrap().submit().unwrap();
+        check(2);
+        // A removed record is no longer submitted, while its real retiring
+        // pins and physical owners can still be held outside the lock.
+        let retired = first.take_retired().unwrap();
+        check(1);
+        assert_eq!(budget.cpu_metadata().unwrap().retiring.frames, 1);
+        assert!(!first_duplicate.complete());
+        check(1);
+        drop(retired);
+        assert_eq!(budget.cpu_metadata().unwrap().retiring.frames, 0);
+        let second_duplicate = second.clone();
+        assert!(second.complete());
+        check(0);
+        assert!(!second_duplicate.complete());
+        check(0);
+        let pending = FramePins::new(&budget).unwrap().submit().unwrap();
+        check(1);
+        budget.invalidate();
+        check(0);
+        assert!(!budget.is_valid());
+        assert!(!pending.complete());
+        check(0);
+    }
+    #[test]
+    fn narrow_count_does_not_reserve_or_relax_frame_admission() {
+        let budget = DeviceBudget::new(
+            107,
+            DeviceBudgetLimits {
+                max_inflight_frames: 1,
+                ..DeviceBudgetLimits::default()
+            },
+        );
+        let first = FramePins::new(&budget).unwrap().submit().unwrap();
+        assert_eq!(budget.submitted_frame_count(), 1);
+        // Creating/opening an encoder's pins is distinct from actual submit.
+        let second = FramePins::new(&budget).unwrap();
+        assert_eq!(budget.submitted_frame_count(), 1);
+        assert!(matches!(
+            second.submit(),
+            Err(ResourceBudgetError::LimitExceeded(_))
+        ));
+        assert_eq!(
+            budget.submitted_frame_count(),
+            budget.stats().submitted_frames
+        );
+        assert_eq!(budget.submitted_frame_count(), 1);
+        assert!(first.complete());
+        assert!(!budget.has_pending_frames());
+    }
     #[test]
     fn same_key_is_physical_once_but_each_consumer_pays_its_full_unique_working_set() {
         let budget = device(8);

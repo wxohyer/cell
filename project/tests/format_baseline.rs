@@ -83,7 +83,6 @@ fn new_project_publishes_current_head_directly_and_reopens_readonly_without_writ
         serde_json::from_slice(&std::fs::read(root.join(publication::PROJECT_HEAD_PATH)).unwrap())
             .unwrap();
     assert_eq!(head.schema_version, 1);
-    assert_eq!(head.format_generation, db::CELL_FORMAT_GENERATION);
     assert_eq!(head.generation, 0);
     assert!(!root.join(".cell/migrations").exists());
     assert!(!root.join(".cell/domain-migrations").exists());
@@ -106,22 +105,22 @@ fn old_or_mixed_format_is_rejected_before_a_writer_lease_or_recovery_writes() {
         create(&root);
         match case {
             0 => update_json(&root.join("project.json"), |v| {
-                v.as_object_mut().unwrap().remove("format_generation");
+                v.as_object_mut().unwrap().remove("format_version");
             }),
             1 => update_json(&root.join("project.json"), |v| {
-                v["format_generation"] = "old".into()
+                v["format"] = "unsupported".into()
             }),
             2 => update_json(&root.join(publication::PROJECT_HEAD_PATH), |v| {
-                v.as_object_mut().unwrap().remove("format_generation");
+                v.as_object_mut().unwrap().remove("schema_version");
             }),
             3 => update_json(&root.join(publication::PROJECT_HEAD_PATH), |v| {
                 v["schema_version"] = 16.into()
             }),
             4 => damage_object(&root, "catalog_hash", |v| {
-                v.as_object_mut().unwrap().remove("format_generation");
+                v.as_object_mut().unwrap().remove("schema_version");
             }),
             5 => damage_object(&root, "session_hash", |v| {
-                v.as_object_mut().unwrap().remove("format_generation");
+                v.as_object_mut().unwrap().remove("schema_version");
             }),
             6 => {
                 let archive = root.join(".cell/publication/archive");
@@ -136,7 +135,7 @@ fn old_or_mixed_format_is_rejected_before_a_writer_lease_or_recovery_writes() {
                     .join(entry.file_name().unwrap());
                 std::fs::write(&journal, std::fs::read(&entry).unwrap()).unwrap();
                 update_json(&journal, |v| {
-                    v.as_object_mut().unwrap().remove("format_generation");
+                    v.as_object_mut().unwrap().remove("schema_version");
                 });
             }
             7 => update_json(&root.join("project.json"), |v| {

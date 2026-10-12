@@ -10,14 +10,26 @@
 //! it. Dropping that leader Future abandons this flight and lets followers retry transparently.
 //! CancellationToken has no wake registration; after cancelling caller tokens, the host must call
 //! `wake_cancelled_waiters`. No timer, polling thread or self-waking busy loop is installed here.
+//!
+//! Optional ManagedCacheScope is a same-domain admission foundation, not a full
+//! source-loader qualification. It conservatively retains every admitted value,
+//! scratch and known typed-control amount until the final cache/strict keeper
+//! owner drops, including failed, cancelled and evicted preparations. Bare Arc
+//! escape, weak tails, caller/provider/executor/waker and arbitrary error heaps
+//! remain separate contracts; callers must retain the cache/scope appropriately.
 
 use std::{
+    alloc::Layout,
     collections::BTreeMap,
     future::{Future, poll_fn},
     sync::{Arc, Mutex, MutexGuard},
     task::{Poll, Waker},
 };
 
+use crate::managed_source_admission::{
+    ManagedSourceAdmission, ManagedSourceAdmissionError, ManagedSourceReceipt,
+    ManagedSourceSnapshot,
+};
 use cell_3d::{
     asset::{VerifiedBlob, VerifiedPrimitive, VerifiedTextureMips},
     gaussian::{GaussianCloud, MAX_GAUSSIANS},
@@ -25,6 +37,144 @@ use cell_3d::{
 use cell_project::{ProjectSessionErrorCode as Code, ProjectSessionPortError as Error};
 use cell_storage::{CancellationToken, OperationContext};
 use db::BlobId;
+
+/// A conservative numerical envelope shared by the strict cache and its caller
+/// owners. It exposes neither Arc/Weak nor a payload or permission capability.
+/// All admitted producer value, scratch and typed control remain charged until
+/// this keeper's final owner drops; clear/cancel/eviction never refund that amount.
+/// Caller/executor/waker/error heaps and escaped bare payload aliases still need
+/// their own proven bounds. This handle does not certify a complete source loader.
+#[derive(Clone)]
+pub struct ManagedCacheScope {
+    inner: Arc<ManagedCacheKeeper>,
+}
+struct ManagedCacheKeeper {
+    admission: ManagedSourceAdmission,
+    receipt: Mutex<ManagedSourceReceipt>,
+    gate: Mutex<()>,
+    metadata_bytes: u64,
+}
+impl std::fmt::Debug for ManagedCacheScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ManagedCacheScope")
+            .field("snapshot", &self.snapshot())
+            .finish()
+    }
+}
+impl ManagedCacheScope {
+    pub fn same_domain(&self, domain: &ManagedSourceAdmission) -> bool {
+        self.inner.admission.same_domain(domain)
+    }
+    pub fn snapshot(&self) -> Result<ManagedSourceSnapshot, ManagedSourceAdmissionError> {
+        self.inner.admission.snapshot()
+    }
+    /// The actual Arc header+keeper layout, excluding the already independently
+    /// admitted domain control and allocator bookkeeping. Count once per keeper.
+    pub fn metadata_upper_bytes(&self) -> u64 {
+        self.inner.metadata_bytes
+    }
+    pub fn reserved_bytes(&self) -> Result<u64, ManagedSourceAdmissionError> {
+        self.inner
+            .receipt
+            .lock()
+            .map(|r| r.reserved_bytes())
+            .map_err(|_| ManagedSourceAdmissionError::Poisoned)
+    }
+    pub fn grow_cover(&self, peak: u64) -> Result<(), ManagedSourceAdmissionError> {
+        let retired = {
+            let mut receipt = self
+                .inner
+                .receipt
+                .lock()
+                .map_err(|_| ManagedSourceAdmissionError::Poisoned)?;
+            let replacement = self
+                .inner
+                .admission
+                .cover_owned(std::slice::from_mut(&mut *receipt), peak)?;
+            std::mem::replace(&mut *receipt, replacement)
+        };
+        drop(retired); // Consumed receipt and its domain Arc, outside keeper lock.
+        Ok(())
+    }
+    /// Reserve a caller-declared additional known layout in this same envelope.
+    /// The current receipt amount is read and checked under its one mutex; no
+    /// snapshot/add race can lose concurrent read/future reservations. This does
+    /// not infer a JSON/output heap forecast or remove any incomplete bound.
+    pub fn atomic_add_known(&self, additional: u64) -> Result<(), ManagedSourceAdmissionError> {
+        let retired = {
+            let mut receipt = self
+                .inner
+                .receipt
+                .lock()
+                .map_err(|_| ManagedSourceAdmissionError::Poisoned)?;
+            let total = receipt
+                .reserved_bytes()
+                .checked_add(additional)
+                .ok_or(ManagedSourceAdmissionError::Overflow)?;
+            let replacement = self
+                .inner
+                .admission
+                .cover_owned(std::slice::from_mut(&mut *receipt), total)?;
+            std::mem::replace(&mut *receipt, replacement)
+        };
+        drop(retired); // Consumed receipt/domain handle, after the keeper mutex.
+        Ok(())
+    }
+    fn cover_with(
+        &self,
+        entry: &mut ManagedSourceReceipt,
+        peak: u64,
+    ) -> Result<(), ManagedSourceAdmissionError> {
+        let retired = {
+            let mut receipt = self
+                .inner
+                .receipt
+                .lock()
+                .map_err(|_| ManagedSourceAdmissionError::Poisoned)?;
+            let replacement = self
+                .inner
+                .admission
+                .cover_refs(&mut [&mut *receipt, entry], peak)?;
+            std::mem::replace(&mut *receipt, replacement)
+        };
+        drop(retired);
+        Ok(())
+    }
+    // The admission gate caller retains the consumed witness until the gate is
+    // also unlocked; even inactive receipt Arcs are not dropped under that gate.
+    fn absorb_temporary(
+        &self,
+        entry: &mut ManagedSourceReceipt,
+    ) -> Result<ManagedSourceReceipt, ManagedSourceAdmissionError> {
+        let mut receipt = self
+            .inner
+            .receipt
+            .lock()
+            .map_err(|_| ManagedSourceAdmissionError::Poisoned)?;
+        let total = receipt
+            .reserved_bytes()
+            .checked_add(entry.reserved_bytes())
+            .ok_or(ManagedSourceAdmissionError::Overflow)?;
+        let replacement = self
+            .inner
+            .admission
+            .cover_refs(&mut [&mut *receipt, entry], total)?;
+        Ok(std::mem::replace(&mut *receipt, replacement))
+    }
+}
+fn arc_layout_bytes<T>() -> Result<u64, Error> {
+    let (layout, _) = Layout::new::<[std::sync::atomic::AtomicUsize; 2]>()
+        .extend(Layout::new::<T>())
+        .map_err(|_| budget_error())?;
+    u64::try_from(layout.pad_to_align().size()).map_err(|_| budget_error())
+}
+fn source_admission_error(failure: ManagedSourceAdmissionError) -> Error {
+    match failure {
+        ManagedSourceAdmissionError::Overflow
+        | ManagedSourceAdmissionError::LimitExceeded { .. } => budget_error(),
+        _ => error(Code::Internal, "managed resource cache admission failed"),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ResourceCacheClass {
@@ -183,6 +333,7 @@ pub struct ResourceCacheStats {
 pub struct ResourceCache {
     limits: ResourceCacheLimits,
     state: Mutex<CacheState>,
+    managed: Option<ManagedCacheScope>,
 }
 
 impl std::fmt::Debug for ResourceCache {
@@ -226,6 +377,12 @@ impl ReadyEntry {
 struct PreparedCacheValue {
     value: ResourceCacheValue,
     raw_proof: Option<VerifiedBlob>,
+}
+// Keep both bounded scratch vectors alive through strict preflight/commit so
+// even their backing allocations retire after the cache/gate locks are gone.
+struct ReservationPlan {
+    victims: Vec<ResourceCacheKey>,
+    _candidates: Vec<(ResourceCacheKey, u64, u64)>,
 }
 
 struct Flight {
@@ -296,7 +453,123 @@ impl ResourceCache {
         Self {
             limits,
             state: Mutex::new(CacheState::default()),
+            managed: None,
         }
+    }
+    /// Optional same-domain foundation. Local caps/LRU remain authoritative.
+    /// Control upper bounds are reserved before constructing this cache/keeper;
+    /// producer amounts are conservatively retained until the final scope owner.
+    pub fn new_with_managed_admission(
+        limits: ResourceCacheLimits,
+        admission: ManagedSourceAdmission,
+    ) -> Result<Self, Error> {
+        let control = Self::managed_control_upper_bytes(limits)?;
+        let metadata = arc_layout_bytes::<ManagedCacheKeeper>()?;
+        let receipt = admission.reserve(control).map_err(source_admission_error)?;
+        Ok(Self {
+            limits,
+            state: Mutex::new(CacheState::default()),
+            managed: Some(ManagedCacheScope {
+                inner: Arc::new(ManagedCacheKeeper {
+                    admission,
+                    receipt: Mutex::new(receipt),
+                    gate: Mutex::new(()),
+                    metadata_bytes: metadata,
+                }),
+            }),
+        })
+    }
+    pub fn managed_scope(&self) -> Option<ManagedCacheScope> {
+        self.managed.clone()
+    }
+    /// Atomically cover the real cache receipt and the caller's entry receipt.
+    /// Failure preserves both. Success consumes entry without a refund gap, and
+    /// cache/Inspection/Trace/failure may retain aliases of the one same keeper.
+    pub fn cover_managed_with(
+        &self,
+        entry: &mut ManagedSourceReceipt,
+        peak: u64,
+    ) -> Result<ManagedCacheScope, ManagedSourceAdmissionError> {
+        let scope = self
+            .managed
+            .as_ref()
+            .ok_or(ManagedSourceAdmissionError::WrongDomain)?;
+        scope.cover_with(entry, peak)?;
+        Ok(scope.clone())
+    }
+    /// Locked Rust B=6 tree controls, bounded local transient vectors, Flight/
+    /// Waiter layouts and proof wrappers. This is a conservative upfront control
+    /// reserve, not actual occupancy/RSS or an opaque executor bound.
+    pub fn managed_control_upper_bytes(limits: ResourceCacheLimits) -> Result<u64, Error> {
+        use std::mem::size_of;
+        let add = |a: u64, b: u64| a.checked_add(b).ok_or_else(budget_error);
+        let mul = |a: u64, b: u64| a.checked_mul(b).ok_or_else(budget_error);
+        fn node<K, V>() -> Result<u64, Error> {
+            let alignment = std::mem::align_of::<K>()
+                .max(std::mem::align_of::<V>())
+                .max(std::mem::align_of::<usize>()) as u64;
+            ((std::mem::size_of::<K>() + std::mem::size_of::<V>()) as u64)
+                .checked_mul(11)
+                .and_then(|v| v.checked_add(13 * std::mem::size_of::<usize>() as u64 + 4))
+                .and_then(|v| v.checked_add(8 * alignment))
+                .ok_or_else(budget_error)
+        }
+        let ready = u64::try_from(limits.max_entries).map_err(|_| budget_error())?;
+        let flights = u64::try_from(limits.max_inflight).map_err(|_| budget_error())?;
+        let waiters = u64::try_from(limits.max_waiters_per_key).map_err(|_| budget_error())?;
+        let trees = add(
+            mul(add(ready, 1)?, node::<ResourceCacheKey, ReadyEntry>()?)?,
+            mul(add(flights, 1)?, node::<ResourceCacheKey, Arc<Flight>>()?)?,
+        )?;
+        let flight_controls = mul(
+            flights,
+            add(
+                arc_layout_bytes::<Flight>()?,
+                add(
+                    mul(add(waiters, 1)?, node::<u64, Waiter>()?)?,
+                    mul(add(waiters, 1)?, 4 * size_of::<usize>() as u64)?,
+                )?,
+            )?,
+        )?;
+        let proof = [
+            size_of::<VerifiedPrimitive>(),
+            size_of::<VerifiedTextureMips>(),
+            size_of::<VerifiedGaussian>(),
+            size_of::<VerifiedBlob>(),
+        ]
+        .into_iter()
+        .max()
+        .unwrap() as u64;
+        let wrappers = mul(ready, add(2 * proof, 8 * size_of::<usize>() as u64)?)?;
+        // Locked RawVec growth is bounded by max(4,2*n), including tiny caches.
+        // strict gate serializes LRU planning and clear/query mutation.
+        let vector_capacity = mul(ready, 2)?.max(4);
+        let local_vectors = mul(
+            vector_capacity,
+            (size_of::<(ResourceCacheKey, u64, u64)>()
+                + 2 * size_of::<ResourceCacheKey>()
+                + size_of::<ReadyEntry>()) as u64,
+        )?;
+        let per_flight_wake = mul(
+            flights,
+            mul(mul(waiters, 2)?.max(4), size_of::<Waker>() as u64)?,
+        )?;
+        let whole_wake = mul(
+            mul(mul(flights, waiters)?, 2)?.max(4),
+            size_of::<Waker>() as u64,
+        )?;
+        let flight_scan = mul(mul(flights, 2)?.max(4), size_of::<Arc<Flight>>() as u64)?;
+        let wake_vectors = add(add(per_flight_wake, whole_wake)?, flight_scan)?;
+        add(
+            add(
+                arc_layout_bytes::<Self>()?,
+                arc_layout_bytes::<ManagedCacheKeeper>()?,
+            )?,
+            add(
+                add(trees, flight_controls)?,
+                add(wrappers, add(local_vectors, wake_vectors)?)?,
+            )?,
+        )
     }
 
     /// A ready immutable generated payload is an optimization after a host has authorized the
@@ -305,6 +578,7 @@ impl ResourceCache {
         &self,
         fingerprint: BlobId,
     ) -> Option<(u32, cell_3d::parametric::GeneratedMesh)> {
+        let _gate = self.managed.as_ref().map(|scope| lock(&scope.inner.gate));
         let mut state = lock(&self.state);
         state.tick = state.tick.wrapping_add(1);
         let tick = state.tick;
@@ -329,8 +603,124 @@ impl ResourceCache {
         stats
     }
 
+    /// Conservative managed residency of a settled cache, including ready-map
+    /// nodes and control owners. Payload may overlap a snapshot's own accounting;
+    /// callers must retain this cache and must not infer a free overlap discount.
+    /// Running flights are rejected: opaque executor/waker heaps are not covered.
+    /// This is a point-in-time upper bound, not admission for future preparations
+    /// and not allocator/driver/process RSS. BTree node layout assumes locked Rust B=6.
+    pub fn settled_residency_upper_bytes(&self) -> Result<u64, Error> {
+        use std::mem::{align_of, size_of};
+        let state = lock(&self.state);
+        let stats = &state.stats;
+        if !state.flights.is_empty()
+            || stats.reserved_raw_bytes != 0
+            || stats.reserved_decoded_bytes != 0
+            || stats.scratch_bytes != 0
+        {
+            return Err(error(
+                Code::Busy,
+                "resource cache residency requires settled preparation",
+            ));
+        }
+        let add = |a: u64, b: u64| a.checked_add(b).ok_or_else(budget_error);
+        let mul = |a: u64, b: u64| a.checked_mul(b).ok_or_else(budget_error);
+        let arc = 4 * size_of::<usize>() as u64;
+        let alignment = align_of::<ResourceCacheKey>()
+            .max(align_of::<ReadyEntry>())
+            .max(align_of::<usize>()) as u64;
+        let node = add(
+            mul(
+                (size_of::<ResourceCacheKey>() + size_of::<ReadyEntry>()) as u64,
+                11,
+            )?,
+            add(13 * size_of::<usize>() as u64 + 4, mul(8, alignment)?)?,
+        )?;
+        // An empty Rust BTreeMap may retain a leaf root after removal. Reserve
+        // one root for both maps even before either has allocated it.
+        let ready_tree = mul(add(state.ready.len() as u64, 1)?, node)?;
+        let flight_alignment = align_of::<ResourceCacheKey>()
+            .max(align_of::<Arc<Flight>>())
+            .max(align_of::<usize>()) as u64;
+        let flight_root = add(
+            mul(
+                (size_of::<ResourceCacheKey>() + size_of::<Arc<Flight>>()) as u64,
+                11,
+            )?,
+            add(
+                13 * size_of::<usize>() as u64 + 4,
+                mul(8, flight_alignment)?,
+            )?,
+        )?;
+        let trees = add(ready_tree, flight_root)?;
+        let proof = [
+            size_of::<VerifiedPrimitive>(),
+            size_of::<VerifiedTextureMips>(),
+            size_of::<VerifiedGaussian>(),
+            size_of::<VerifiedBlob>(),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0) as u64;
+        // Each decoded mip has a separate shared allocation/control header.
+        // Inline proof bytes may be counted again by retained_bytes.
+        let owners = state.ready.values().try_fold(0, |total, entry| {
+            let count = match &entry.value {
+                ResourceCacheValue::Raw(_) => 1,
+                ResourceCacheValue::Geometry(_) | ResourceCacheValue::Gaussian(_) => 2,
+                ResourceCacheValue::Mips(value) => add(value.len() as u64, 1)?,
+            };
+            add(total, add(mul(count, arc)?, mul(2, proof)?)?)
+        })?;
+        add(
+            add(
+                add(stats.raw_bytes, stats.decoded_bytes)?,
+                add(size_of::<Self>() as u64, arc)?,
+            )?,
+            add(
+                add(trees, owners)?,
+                self.managed
+                    .as_ref()
+                    .map_or(0, |scope| scope.metadata_upper_bytes()),
+            )?,
+        )
+    }
+
     /// Reclaims only values no longer retained by any consumer or completed flight.
     pub fn clear_unused(&self) {
+        if let Some(scope) = &self.managed {
+            let mut retired_entries = Vec::new();
+            let mut keys = Vec::new();
+            let gate = lock(&scope.inner.gate);
+            // Full bounded capacities are covered by constructor controls.
+            // Refuse before mutation if either scratch allocation fails.
+            if retired_entries
+                .try_reserve_exact(self.limits.max_entries)
+                .is_err()
+                || keys.try_reserve_exact(self.limits.max_entries).is_err()
+            {
+                return;
+            }
+            {
+                let mut state = lock(&self.state);
+                keys.extend(
+                    state
+                        .ready
+                        .iter()
+                        .filter(|(_, entry)| entry.unreferenced())
+                        .map(|(key, _)| *key),
+                );
+                for key in &keys {
+                    if let Some(entry) = take_ready(&mut state, *key) {
+                        retired_entries.push(entry);
+                    }
+                }
+            }
+            drop(gate);
+            drop(retired_entries);
+            drop(keys);
+            return;
+        }
         let mut state = lock(&self.state);
         let keys: Vec<_> = state
             .ready
@@ -349,7 +739,7 @@ impl ResourceCache {
         let flights: Vec<_> = lock(&self.state).flights.values().cloned().collect();
         let mut wake = Vec::new();
         for flight in flights {
-            let state = lock(&flight.state);
+            let mut state = lock(&flight.state);
             if state
                 .waiters
                 .values()
@@ -362,7 +752,13 @@ impl ResourceCache {
                 {
                     flight.context.cancellation.cancel();
                 }
-                wake.extend(state.waiters.values().filter_map(|w| w.waker.clone()));
+                if self.managed.is_some() {
+                    let taken = waiter_wakers(&mut state, true);
+                    drop(state);
+                    wake.extend(taken);
+                } else {
+                    wake.extend(state.waiters.values().filter_map(|w| w.waker.clone()));
+                }
             }
         }
         for waker in wake {
@@ -494,6 +890,7 @@ impl ResourceCache {
     /// Returns a content proof for this exact retained allocation, not permission
     /// to use it for a particular asset or typed role.
     pub fn raw_proof(&self, digest: BlobId, bytes: &Arc<[u8]>) -> Option<VerifiedBlob> {
+        let _gate = self.managed.as_ref().map(|scope| lock(&scope.inner.gate));
         lock(&self.state)
             .ready
             .get(&ResourceCacheKey {
@@ -520,7 +917,7 @@ impl ResourceCache {
             if caller.cancellation.is_cancelled() {
                 return Err(cancelled());
             }
-            match self.admit(key, budget, &caller)? {
+            match self.admit(key, budget, &caller, std::mem::size_of::<F>())? {
                 Admission::Ready(value) => {
                     return if caller.cancellation.is_cancelled() {
                         Err(cancelled())
@@ -530,9 +927,8 @@ impl ResourceCache {
                 }
                 Admission::Flight(guard) if !guard.leader => {
                     let outcome = poll_fn(|cx| {
-                        let mut flight = lock(&guard.flight.state);
-                        flight.waiters.get_mut(&guard.waiter).unwrap().waker =
-                            Some(cx.waker().clone());
+                        guard.register_waker(cx.waker());
+                        let flight = lock(&guard.flight.state);
                         if caller.cancellation.is_cancelled() {
                             return Poll::Ready(FlightOutcome::Finished(Err(cancelled())));
                         }
@@ -560,9 +956,8 @@ impl ResourceCache {
                     let mut future = Box::pin(producer(guard.flight.context.clone()));
                     let result = poll_fn(|cx| {
                         let interested = {
-                            let mut state = lock(&guard.flight.state);
-                            state.waiters.get_mut(&guard.waiter).unwrap().waker =
-                                Some(cx.waker().clone());
+                            guard.register_waker(cx.waker());
+                            let state = lock(&guard.flight.state);
                             let interested = state
                                 .waiters
                                 .values()
@@ -651,6 +1046,185 @@ impl ResourceCache {
         key: ResourceCacheKey,
         budget: ResourcePrepareBudget,
         caller: &OperationContext,
+        future_bytes: usize,
+    ) -> Result<Admission<'_>, Error> {
+        let Some(scope) = &self.managed else {
+            return self.admit_local(key, budget, caller);
+        };
+        // Declare witnesses before the gate so every error/panic drops the gate
+        // before receipts. No lock is held across the caller producer or await.
+        let mut temporary;
+        let retired;
+        let mut plan = ReservationPlan {
+            victims: Vec::new(),
+            _candidates: Vec::new(),
+        };
+        let mut retired_entries = Vec::new();
+        let gate = lock(&scope.inner.gate);
+        {
+            let mut state = lock(&self.state);
+            if state.ready.contains_key(&key) || state.flights.contains_key(&key) {
+                state.tick = state.tick.wrapping_add(1);
+                let tick = state.tick;
+                if let Some(entry) = state.ready.get_mut(&key) {
+                    entry.used = tick;
+                    let value = entry.value.clone();
+                    state.stats.cache_hits = state.stats.cache_hits.wrapping_add(1);
+                    return Ok(Admission::Ready(value));
+                }
+                let waiter = state.next_waiter.checked_add(1).ok_or_else(budget_error)?;
+                let flight = state.flights.get(&key).unwrap().clone();
+                {
+                    let mut f = lock(&flight.state);
+                    if flight.context.cancellation.is_cancelled() {
+                        return Err(error(Code::Busy, "cancelled preparation is still exiting"));
+                    }
+                    if f.waiters.len() >= self.limits.max_waiters_per_key {
+                        return Err(budget_error());
+                    }
+                    f.waiters.insert(
+                        waiter,
+                        Waiter {
+                            cancellation: caller.cancellation.clone(),
+                            waker: None,
+                        },
+                    );
+                }
+                state.next_waiter = waiter;
+                state.stats.shared_waits = state.stats.shared_waits.wrapping_add(1);
+                return Ok(Admission::Flight(ReadGuard {
+                    cache: self,
+                    key,
+                    flight,
+                    waiter,
+                    leader: false,
+                }));
+            }
+            if self.limits.max_waiters_per_key == 0
+                || state.flights.len() >= self.limits.max_inflight
+            {
+                return Err(budget_error());
+            }
+            state.next_waiter.checked_add(1).ok_or_else(budget_error)?;
+        }
+        let mut amount = budget
+            .value_bytes
+            .checked_add(budget.scratch_bytes)
+            .ok_or_else(budget_error)?;
+        amount = amount
+            .checked_add(future_bytes as u64)
+            .and_then(|v| v.checked_add(std::mem::size_of::<ReadGuard<'_>>() as u64))
+            .and_then(|v| v.checked_add(std::mem::size_of::<PreparedCacheValue>() as u64))
+            .ok_or_else(budget_error)?;
+        // Every sealed mip includes a nonzero inline DecodedTextureMip in its
+        // retained_bytes, bounding its extra shared-allocation controls.
+        if key.class == ResourceCacheClass::Mips {
+            let headers = budget.value_bytes
+                / (std::mem::size_of::<cell_3d::asset::DecodedTextureMip>() as u64);
+            amount = amount
+                .checked_add(
+                    headers
+                        .checked_mul(4 * std::mem::size_of::<usize>() as u64)
+                        .ok_or_else(budget_error)?,
+                )
+                .ok_or_else(budget_error)?;
+        }
+        temporary = scope
+            .inner
+            .admission
+            .reserve(amount)
+            .map_err(source_admission_error)?;
+        plan._candidates
+            .try_reserve_exact(self.limits.max_entries)
+            .map_err(|_| budget_error())?;
+        plan.victims
+            .try_reserve_exact(self.limits.max_entries)
+            .map_err(|_| budget_error())?;
+        let (mut projected, mut entries) = {
+            let state = lock(&self.state);
+            plan._candidates.extend(
+                state
+                    .ready
+                    .iter()
+                    .filter(|(_, entry)| entry.unreferenced())
+                    .map(|(key, entry)| (*key, entry.used, entry.bytes)),
+            );
+            (state.stats, state.ready.len() + state.flights.len() + 1)
+        };
+        add_reservation(&mut projected, key.class, budget)?;
+        // A total (tick,key) order exactly matches the original stable tick sort
+        // of BTreeMap-ordered unique keys; the strict sorter has no heap scratch.
+        plan._candidates
+            .sort_unstable_by_key(|(key, used, _)| (*used, *key));
+        for &(key, _, bytes) in &plan._candidates {
+            if self.fits(&projected, entries) {
+                break;
+            }
+            subtract_resident(&mut projected, key.class, bytes);
+            entries -= 1;
+            plan.victims.push(key);
+        }
+        if !self.fits(&projected, entries) {
+            return Err(budget_error());
+        }
+        retired_entries
+            .try_reserve_exact(plan.victims.len())
+            .map_err(|_| budget_error())?;
+        retired = scope
+            .absorb_temporary(&mut temporary)
+            .map_err(source_admission_error)?;
+        // Gate prevents a new leader or ready alias. Existing completions only
+        // reduce reservation totals/entry count, so this preflight cannot worsen.
+        let result = {
+            let mut state = lock(&self.state);
+            for victim in &plan.victims {
+                if let Some(entry) = take_ready(&mut state, *victim) {
+                    retired_entries.push(entry);
+                }
+            }
+            add_reservation(&mut state.stats, key.class, budget)?;
+            state.tick = state.tick.wrapping_add(1);
+            let waiter = state.next_waiter.checked_add(1).ok_or_else(budget_error)?;
+            state.next_waiter = waiter;
+            let mut context = OperationContext::default().with_priority(caller.priority);
+            context.byte_budget = caller.byte_budget;
+            let flight = Arc::new(Flight {
+                budget,
+                context,
+                state: Mutex::new(FlightState {
+                    outcome: FlightOutcome::Preparing,
+                    waiters: BTreeMap::from([(
+                        waiter,
+                        Waiter {
+                            cancellation: caller.cancellation.clone(),
+                            waker: None,
+                        },
+                    )]),
+                }),
+            });
+            state.flights.insert(key, flight.clone());
+            state.stats.preparations = state.stats.preparations.wrapping_add(1);
+            Admission::Flight(ReadGuard {
+                cache: self,
+                key,
+                flight,
+                waiter,
+                leader: true,
+            })
+        };
+        drop(gate);
+        drop(retired_entries);
+        drop(plan);
+        drop(retired);
+        drop(temporary);
+        Ok(result)
+    }
+
+    fn admit_local(
+        &self,
+        key: ResourceCacheKey,
+        budget: ResourcePrepareBudget,
+        caller: &OperationContext,
     ) -> Result<Admission<'_>, Error> {
         let mut state = lock(&self.state);
         state.tick = state.tick.wrapping_add(1);
@@ -720,12 +1294,12 @@ impl ResourceCache {
         }))
     }
 
-    fn reserve(
+    fn reservation_plan(
         &self,
-        state: &mut CacheState,
+        state: &CacheState,
         class: ResourceCacheClass,
         budget: ResourcePrepareBudget,
-    ) -> Result<(), Error> {
+    ) -> Result<ReservationPlan, Error> {
         let mut projected = state.stats;
         add_reservation(&mut projected, class, budget)?;
         let mut entries = state.ready.len() + state.flights.len() + 1;
@@ -737,7 +1311,7 @@ impl ResourceCache {
             .collect();
         candidates.sort_by_key(|(_, used, _)| *used);
         let mut victims = Vec::new();
-        for (key, _, bytes) in candidates {
+        for &(key, _, bytes) in &candidates {
             if self.fits(&projected, entries) {
                 break;
             }
@@ -748,8 +1322,19 @@ impl ResourceCache {
         if !self.fits(&projected, entries) {
             return Err(budget_error());
         }
-        // Commit eviction only after proving the whole admission can succeed.
-        for key in victims {
+        Ok(ReservationPlan {
+            victims,
+            _candidates: candidates,
+        })
+    }
+    fn reserve(
+        &self,
+        state: &mut CacheState,
+        class: ResourceCacheClass,
+        budget: ResourcePrepareBudget,
+    ) -> Result<(), Error> {
+        let plan = self.reservation_plan(state, class, budget)?;
+        for key in plan.victims {
             remove_ready(state, key);
         }
         add_reservation(&mut state.stats, class, budget)?;
@@ -774,6 +1359,7 @@ impl ResourceCache {
         mut result: Result<ResourceCacheValue, Error>,
         raw_proof: Option<VerifiedBlob>,
     ) -> Result<ResourceCacheValue, Error> {
+        let mut retired_result = None;
         let wake = {
             let mut state = lock(&self.state);
             let mut flight = lock(&guard.flight.state);
@@ -790,7 +1376,11 @@ impl ResourceCache {
                 .all(|w| w.cancellation.is_cancelled())
             {
                 guard.flight.context.cancellation.cancel();
-                result = Err(cancelled());
+                if self.managed.is_some() {
+                    retired_result = Some(std::mem::replace(&mut result, Err(cancelled())));
+                } else {
+                    result = Err(cancelled());
+                }
             }
             state.flights.remove(&guard.key);
             subtract_reservation(&mut state.stats, guard.key.class, guard.flight.budget);
@@ -812,12 +1402,9 @@ impl ResourceCache {
                 );
             }
             flight.outcome = FlightOutcome::Finished(result.clone());
-            flight
-                .waiters
-                .values()
-                .filter_map(|w| w.waker.clone())
-                .collect::<Vec<_>>()
+            waiter_wakers(&mut flight, self.managed.is_some())
         };
+        drop(retired_result);
         for waker in wake {
             waker.wake();
         }
@@ -825,12 +1412,56 @@ impl ResourceCache {
     }
 }
 
+impl ReadGuard<'_> {
+    fn register_waker(&self, waker: &Waker) {
+        if self.cache.managed.is_some() {
+            let fresh = waker.clone();
+            let retired = {
+                let mut state = lock(&self.flight.state);
+                state
+                    .waiters
+                    .get_mut(&self.waiter)
+                    .unwrap()
+                    .waker
+                    .replace(fresh)
+            };
+            drop(retired); // arbitrary RawWaker Drop occurs outside flight/cache locks
+        } else {
+            lock(&self.flight.state)
+                .waiters
+                .get_mut(&self.waiter)
+                .unwrap()
+                .waker = Some(waker.clone());
+        }
+    }
+}
+fn waiter_wakers(state: &mut FlightState, strict: bool) -> Vec<Waker> {
+    if strict {
+        state
+            .waiters
+            .values_mut()
+            .filter_map(|w| w.waker.take())
+            .collect()
+    } else {
+        state
+            .waiters
+            .values()
+            .filter_map(|w| w.waker.clone())
+            .collect()
+    }
+}
+
 impl Drop for ReadGuard<'_> {
     fn drop(&mut self) {
+        let mut retired_waiter = None;
         let wake = {
             let mut state = lock(&self.cache.state);
             let mut flight = lock(&self.flight.state);
-            flight.waiters.remove(&self.waiter);
+            if self.cache.managed.is_some() {
+                retired_waiter = flight.waiters.remove(&self.waiter);
+            } else {
+                flight.waiters.remove(&self.waiter);
+            }
             if flight
                 .waiters
                 .values()
@@ -852,12 +1483,9 @@ impl Drop for ReadGuard<'_> {
                 }
                 flight.outcome = FlightOutcome::Abandoned;
             }
-            flight
-                .waiters
-                .values()
-                .filter_map(|w| w.waker.clone())
-                .collect::<Vec<_>>()
+            waiter_wakers(&mut flight, self.cache.managed.is_some())
         };
+        drop(retired_waiter);
         for waker in wake {
             waker.wake();
         }
@@ -922,11 +1550,15 @@ fn subtract_resident(stats: &mut ResourceCacheStats, class: ResourceCacheClass, 
     }
 }
 
+fn take_ready(state: &mut CacheState, key: ResourceCacheKey) -> Option<ReadyEntry> {
+    let entry = state.ready.remove(&key)?;
+    subtract_resident(&mut state.stats, key.class, entry.bytes);
+    state.stats.evictions = state.stats.evictions.wrapping_add(1);
+    Some(entry)
+}
 fn remove_ready(state: &mut CacheState, key: ResourceCacheKey) {
-    if let Some(entry) = state.ready.remove(&key) {
-        subtract_resident(&mut state.stats, key.class, entry.bytes);
-        state.stats.evictions = state.stats.evictions.wrapping_add(1);
-    }
+    // Original None path keeps its original immediate local retirement.
+    drop(take_ready(state, key));
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -937,6 +1569,565 @@ mod tests {
         sync::atomic::{AtomicBool, AtomicUsize, Ordering},
         task::{Context, Wake},
     };
+
+    fn managed_limits() -> ResourceCacheLimits {
+        ResourceCacheLimits {
+            max_raw_bytes: 8,
+            max_decoded_bytes: 4096,
+            max_scratch_bytes: 64,
+            max_total_bytes: 8192,
+            max_entries: 4,
+            max_inflight: 2,
+            max_waiters_per_key: 4,
+        }
+    }
+    fn managed_cache(extra: u64) -> (ResourceCache, ManagedSourceAdmission) {
+        let limits = managed_limits();
+        let control = ResourceCache::managed_control_upper_bytes(limits).unwrap();
+        let domain = ManagedSourceAdmission::new(
+            ManagedSourceAdmission::control_layout_bytes().unwrap() + control + extra,
+        )
+        .unwrap();
+        (
+            ResourceCache::new_with_managed_admission(limits, domain.clone()).unwrap(),
+            domain,
+        )
+    }
+    #[test]
+    fn managed_atomic_add_known_exact_quota_and_overflow_preserve_receipt() {
+        let (cache, domain) = managed_cache(17);
+        let scope = cache.managed_scope().unwrap();
+        let initial = scope.snapshot().unwrap();
+        scope.atomic_add_known(17).unwrap();
+        let full = scope.snapshot().unwrap();
+        assert_eq!(full.live_reserved_bytes, initial.live_reserved_bytes + 17);
+        assert_eq!(full.active_receipts, initial.active_receipts);
+        let amount = scope.reserved_bytes().unwrap();
+        assert!(matches!(
+            scope.atomic_add_known(1),
+            Err(ManagedSourceAdmissionError::LimitExceeded { .. })
+        ));
+        assert_eq!(scope.snapshot().unwrap(), full);
+        assert_eq!(scope.reserved_bytes().unwrap(), amount);
+        assert_eq!(
+            scope.atomic_add_known(u64::MAX),
+            Err(ManagedSourceAdmissionError::Overflow)
+        );
+        assert_eq!(scope.snapshot().unwrap(), full);
+        assert!(scope.same_domain(&domain));
+    }
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn managed_atomic_add_known_real_concurrent_calls_never_lose_amounts() {
+        let (cache, domain) = managed_cache(16);
+        let scope = cache.managed_scope().unwrap();
+        let initial = scope.snapshot().unwrap();
+        let start = Arc::new(std::sync::Barrier::new(17));
+        let workers: Vec<_> = (0..16)
+            .map(|_| {
+                let (scope, start) = (scope.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    scope.atomic_add_known(1)
+                })
+            })
+            .collect();
+        start.wait();
+        for worker in workers {
+            worker.join().unwrap().unwrap();
+        }
+        let full = domain.snapshot().unwrap();
+        assert_eq!(full.live_reserved_bytes, initial.live_reserved_bytes + 16);
+        assert_eq!(full.active_receipts, initial.active_receipts);
+        assert!(scope.atomic_add_known(1).is_err());
+        assert_eq!(scope.snapshot().unwrap(), full);
+    }
+
+    #[test]
+    fn managed_constructor_controls_precede_allocation_and_none_keeps_local_behavior() {
+        let limits = managed_limits();
+        let bytes = ResourceCache::managed_control_upper_bytes(limits).unwrap();
+        let domain = ManagedSourceAdmission::new(
+            ManagedSourceAdmission::control_layout_bytes().unwrap() + bytes - 1,
+        )
+        .unwrap();
+        let before = domain.snapshot().unwrap();
+        assert_eq!(
+            ResourceCache::new_with_managed_admission(limits, domain.clone())
+                .unwrap_err()
+                .code(),
+            Code::BudgetExceeded
+        );
+        assert_eq!(domain.snapshot().unwrap(), before);
+        let (cache, domain) = managed_cache(1024);
+        let scope = cache.managed_scope().unwrap();
+        assert!(scope.same_domain(&domain));
+        assert_eq!(scope.reserved_bytes().unwrap(), bytes);
+        assert_eq!(
+            scope.metadata_upper_bytes(),
+            arc_layout_bytes::<ManagedCacheKeeper>().unwrap()
+        );
+        let plain = ResourceCache::new(limits);
+        assert!(plain.managed_scope().is_none());
+        assert_eq!(
+            cache.settled_residency_upper_bytes().unwrap()
+                - plain.settled_residency_upper_bytes().unwrap(),
+            scope.metadata_upper_bytes()
+        );
+        let overflow = ResourceCacheLimits {
+            max_entries: usize::MAX,
+            ..limits
+        };
+        assert_eq!(
+            ResourceCache::managed_control_upper_bytes(overflow)
+                .unwrap_err()
+                .code(),
+            Code::BudgetExceeded
+        );
+    }
+    #[test]
+    fn managed_same_key_real_leader_and_follower_charge_one_envelope() {
+        let (cache, domain) = managed_cache(4096);
+        let before = domain.snapshot().unwrap();
+        let gate = Gate::default();
+        let wake = Arc::new(WakeCount::default());
+        let mut first = Box::pin(cache.get_or_prepare(
+            raw_key(b"data"),
+            reservation(4, 3),
+            OperationContext::default(),
+            |cx| gated(&gate, cx),
+        ));
+        let mut second = Box::pin(cache.get_or_prepare(
+            raw_key(b"data"),
+            reservation(4, 7),
+            OperationContext::default(),
+            |_| async { panic!("follower producer") },
+        ));
+        assert!(poll_once(first.as_mut(), &wake).is_pending());
+        let admitted = domain.snapshot().unwrap();
+        assert!(admitted.live_reserved_bytes >= before.live_reserved_bytes + 7);
+        assert_eq!(admitted.active_receipts, 1);
+        assert!(poll_once(second.as_mut(), &wake).is_pending());
+        assert_eq!(domain.snapshot().unwrap(), admitted);
+        gate.release();
+        let a = ready(poll_once(first.as_mut(), &wake)).unwrap();
+        let b = ready(poll_once(second.as_mut(), &wake)).unwrap();
+        assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(cache.stats().shared_waits, 1);
+        let hit = pollster::block_on(cache.get_or_prepare(
+            raw_key(b"data"),
+            reservation(4, 0),
+            OperationContext::default(),
+            |_| async { panic!("cache hit producer") },
+        ))
+        .unwrap();
+        assert_eq!(domain.snapshot().unwrap(), admitted);
+        drop((a, b, hit, first, second));
+        cache.clear_unused();
+        assert_eq!(cache.stats().entries, 0);
+        assert_eq!(
+            domain.snapshot().unwrap(),
+            admitted,
+            "scratch/value envelope is deliberately retained after eviction"
+        );
+        drop(cache);
+        assert_eq!(
+            domain.snapshot().unwrap().live_reserved_bytes,
+            before.control_reserve_bytes
+        );
+    }
+    #[test]
+    fn managed_global_refusal_does_not_evict_or_change_the_local_lru() {
+        let (cache, domain) = managed_cache(4096);
+        for bytes in [b"aaaa", b"bbbb"] {
+            drop(
+                pollster::block_on(cache.get_or_prepare(
+                    raw_key(bytes),
+                    reservation(4, 0),
+                    OperationContext::default(),
+                    |_| async { Ok(raw(bytes)) },
+                ))
+                .unwrap(),
+            );
+        }
+        let before_cache = cache.stats();
+        let before_keys = {
+            let state = lock(&cache.state);
+            state
+                .ready
+                .iter()
+                .map(|(k, v)| (*k, v.used))
+                .collect::<Vec<_>>()
+        };
+        let snap = domain.snapshot().unwrap();
+        let _fill = domain
+            .reserve(snap.limit_bytes - snap.live_reserved_bytes)
+            .unwrap();
+        let full = domain.snapshot().unwrap();
+        let denied = pollster::block_on(cache.get_or_prepare(
+            raw_key(b"cccc"),
+            reservation(4, 0),
+            OperationContext::default(),
+            |_| async { panic!("global refusal must precede producer") },
+        ));
+        assert_eq!(denied.unwrap_err().code(), Code::BudgetExceeded);
+        assert_eq!(cache.stats(), before_cache);
+        assert_eq!(domain.snapshot().unwrap(), full);
+        assert_eq!(
+            {
+                let state = lock(&cache.state);
+                state
+                    .ready
+                    .iter()
+                    .map(|(k, v)| (*k, v.used))
+                    .collect::<Vec<_>>()
+            },
+            before_keys
+        );
+    }
+    #[test]
+    fn managed_local_refusal_retires_temporary_receipt_outside_mutexes() {
+        let (cache, domain) = managed_cache(4096);
+        let before = domain.snapshot().unwrap();
+        let refused = pollster::block_on(cache.get_or_prepare(
+            raw_key(b"too large"),
+            reservation(9, 0),
+            OperationContext::default(),
+            |_| async { panic!("local limit") },
+        ));
+        assert_eq!(refused.unwrap_err().code(), Code::BudgetExceeded);
+        let after = domain.snapshot().unwrap();
+        assert_eq!(after.live_reserved_bytes, before.live_reserved_bytes);
+        assert_eq!(after.active_receipts, before.active_receipts);
+        assert_eq!(cache.stats().total_bytes, 0);
+        assert_eq!(cache.stats().preparations, 0);
+        assert!(cache.state.try_lock().is_ok());
+        assert!(
+            cache
+                .managed
+                .as_ref()
+                .unwrap()
+                .inner
+                .gate
+                .try_lock()
+                .is_ok()
+        );
+        assert!(
+            cache
+                .managed
+                .as_ref()
+                .unwrap()
+                .inner
+                .receipt
+                .try_lock()
+                .is_ok()
+        );
+    }
+    #[test]
+    fn managed_tiny_control_vectors_and_lru_retirement_keep_exact_authority() {
+        for count in [1usize, 2] {
+            let limits = ResourceCacheLimits {
+                max_entries: count,
+                max_inflight: 1,
+                max_waiters_per_key: 1,
+                max_raw_bytes: 4 * count as u64,
+                ..managed_limits()
+            };
+            let control = ResourceCache::managed_control_upper_bytes(limits).unwrap();
+            let vectors = 4
+                * (std::mem::size_of::<(ResourceCacheKey, u64, u64)>()
+                    + 2 * std::mem::size_of::<ResourceCacheKey>()
+                    + std::mem::size_of::<ReadyEntry>()) as u64;
+            assert!(control >= vectors);
+            let domain = ManagedSourceAdmission::new(
+                ManagedSourceAdmission::control_layout_bytes().unwrap() + control + 8192,
+            )
+            .unwrap();
+            let cache = ResourceCache::new_with_managed_admission(limits, domain.clone()).unwrap();
+            for bytes in [b"aaaa", b"bbbb"].into_iter().take(count) {
+                drop(
+                    pollster::block_on(cache.get_or_prepare(
+                        raw_key(bytes),
+                        reservation(4, 0),
+                        OperationContext::default(),
+                        |_| async { Ok(raw(bytes)) },
+                    ))
+                    .unwrap(),
+                );
+            }
+            let live = domain.snapshot().unwrap().live_reserved_bytes;
+            drop(
+                pollster::block_on(cache.get_or_prepare(
+                    raw_key(b"cccc"),
+                    reservation(4, 0),
+                    OperationContext::default(),
+                    |_| async {
+                        assert!(cache.state.try_lock().is_ok());
+                        assert!(
+                            cache
+                                .managed
+                                .as_ref()
+                                .unwrap()
+                                .inner
+                                .gate
+                                .try_lock()
+                                .is_ok()
+                        );
+                        assert!(
+                            cache
+                                .managed
+                                .as_ref()
+                                .unwrap()
+                                .inner
+                                .receipt
+                                .try_lock()
+                                .is_ok()
+                        );
+                        assert!(
+                            !lock(&cache.state).ready.contains_key(&raw_key(b"aaaa")),
+                            "same original LRU victim"
+                        );
+                        Ok(raw(b"cccc"))
+                    },
+                ))
+                .unwrap(),
+            );
+            assert_eq!(cache.stats().evictions, 1);
+            assert_eq!(cache.stats().entries, count);
+            assert!(domain.snapshot().unwrap().live_reserved_bytes > live);
+            cache.clear_unused();
+            assert_eq!(cache.stats().entries, 0);
+            assert_eq!(cache.stats().total_bytes, 0);
+            assert!(
+                domain.snapshot().unwrap().live_reserved_bytes > live,
+                "clear only retires payload; aggregate stays held"
+            );
+        }
+    }
+    struct ManagedDropProbe<'a> {
+        domain: ManagedSourceAdmission,
+        cache: &'a ResourceCache,
+        base: u64,
+        saw: &'a AtomicBool,
+    }
+    impl Future for ManagedDropProbe<'_> {
+        type Output = Result<ResourceCacheValue, Error>;
+        fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
+            Poll::Pending
+        }
+    }
+    impl Drop for ManagedDropProbe<'_> {
+        fn drop(&mut self) {
+            assert!(self.domain.snapshot().unwrap().live_reserved_bytes >= self.base + 4 + 32);
+            assert!(self.cache.state.try_lock().is_ok());
+            assert!(
+                self.cache
+                    .managed
+                    .as_ref()
+                    .unwrap()
+                    .inner
+                    .gate
+                    .try_lock()
+                    .is_ok()
+            );
+            self.saw.store(true, Ordering::SeqCst);
+        }
+    }
+    #[test]
+    fn managed_forced_drop_and_cancellation_keep_charge_through_real_producer_drop() {
+        for cancel in [false, true] {
+            let (cache, domain) = managed_cache(8192);
+            let base = domain.snapshot().unwrap().live_reserved_bytes;
+            let saw = AtomicBool::new(false);
+            let wake = Arc::new(WakeCount::default());
+            let caller = OperationContext::default();
+            let d = domain.clone();
+            let c = &cache;
+            let mut future = Box::pin(cache.get_or_prepare(
+                raw_key(b"data"),
+                reservation(4, 32),
+                caller.clone(),
+                |_| ManagedDropProbe {
+                    domain: d,
+                    cache: c,
+                    base,
+                    saw: &saw,
+                },
+            ));
+            assert!(poll_once(future.as_mut(), &wake).is_pending());
+            let admitted = domain.snapshot().unwrap().live_reserved_bytes;
+            if cancel {
+                caller.cancellation.cancel();
+                cache.wake_cancelled_waiters();
+                assert_eq!(
+                    ready(poll_once(future.as_mut(), &wake)).unwrap_err().code(),
+                    Code::Cancelled
+                );
+            }
+            drop(future);
+            assert!(saw.load(Ordering::SeqCst));
+            assert_eq!(cache.stats().inflight, 0);
+            assert_eq!(domain.snapshot().unwrap().live_reserved_bytes, admitted);
+            drop(cache);
+            assert_eq!(
+                domain.snapshot().unwrap().live_reserved_bytes,
+                domain.snapshot().unwrap().control_reserve_bytes
+            );
+        }
+    }
+    struct ManagedReenterWake {
+        cache: std::sync::Weak<ResourceCache>,
+        saw: Arc<AtomicBool>,
+    }
+    #[expect(
+        clippy::manual_noop_waker,
+        reason = "The owned waker's Drop probes lock release; the static noop waker cannot exercise that invariant"
+    )]
+    impl Wake for ManagedReenterWake {
+        fn wake(self: Arc<Self>) {}
+    }
+    impl Drop for ManagedReenterWake {
+        fn drop(&mut self) {
+            let cache = self.cache.upgrade().unwrap();
+            assert!(
+                cache.state.try_lock().is_ok(),
+                "RawWaker destructor must be outside cache lock"
+            );
+            assert!(
+                cache
+                    .managed
+                    .as_ref()
+                    .unwrap()
+                    .inner
+                    .gate
+                    .try_lock()
+                    .is_ok()
+            );
+            assert!(
+                cache
+                    .managed
+                    .as_ref()
+                    .unwrap()
+                    .inner
+                    .receipt
+                    .try_lock()
+                    .is_ok()
+            );
+            self.saw.store(true, Ordering::SeqCst);
+        }
+    }
+    #[test]
+    fn managed_forced_guard_drop_runs_last_waker_destructor_outside_all_cache_locks() {
+        let (cache, domain) = managed_cache(8192);
+        let cache = Arc::new(cache);
+        let saw = Arc::new(AtomicBool::new(false));
+        let waker = Waker::from(Arc::new(ManagedReenterWake {
+            cache: Arc::downgrade(&cache),
+            saw: saw.clone(),
+        }));
+        let mut future = Box::pin(cache.get_or_prepare(
+            raw_key(b"data"),
+            reservation(4, 0),
+            OperationContext::default(),
+            |_| std::future::pending(),
+        ));
+        assert!(
+            future
+                .as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        let admitted = domain.snapshot().unwrap().live_reserved_bytes;
+        drop(waker);
+        assert!(!saw.load(Ordering::SeqCst));
+        drop(future);
+        assert!(saw.load(Ordering::SeqCst));
+        assert_eq!(domain.snapshot().unwrap().live_reserved_bytes, admitted);
+    }
+
+    #[test]
+    fn managed_failed_producer_retains_conservative_reservation_and_can_retry() {
+        let (cache, domain) = managed_cache(8192);
+        let before = domain.snapshot().unwrap().live_reserved_bytes;
+        let failure = pollster::block_on(cache.get_or_prepare(
+            raw_key(b"data"),
+            reservation(4, 32),
+            OperationContext::default(),
+            |_| async { Err(error(Code::InvalidRequest, "producer failed")) },
+        ));
+        assert_eq!(failure.unwrap_err().code(), Code::InvalidRequest);
+        let failed = domain.snapshot().unwrap().live_reserved_bytes;
+        assert!(failed > before);
+        assert_eq!(cache.stats().total_bytes, 0);
+        drop(
+            pollster::block_on(cache.get_or_prepare(
+                raw_key(b"data"),
+                reservation(4, 0),
+                OperationContext::default(),
+                |_| async { Ok(raw(b"data")) },
+            ))
+            .unwrap(),
+        );
+        assert!(domain.snapshot().unwrap().live_reserved_bytes > failed);
+        assert_eq!(cache.stats().preparations, 2);
+    }
+    #[test]
+    fn managed_entry_atomic_cover_and_last_scope_owner_keep_all_amounts() {
+        let (cache, domain) = managed_cache(4096);
+        let scope = cache.managed_scope().unwrap();
+        let mut entry = domain.reserve(64).unwrap();
+        let before = domain.snapshot().unwrap();
+        let merged = cache
+            .cover_managed_with(&mut entry, scope.reserved_bytes().unwrap())
+            .unwrap();
+        assert!(!entry.is_active());
+        assert_eq!(
+            domain.snapshot().unwrap().live_reserved_bytes,
+            before.live_reserved_bytes
+        );
+        assert_eq!(domain.snapshot().unwrap().active_receipts, 1);
+        drop(entry);
+        let held = domain.snapshot().unwrap().live_reserved_bytes;
+        drop(cache);
+        drop(scope);
+        assert_eq!(domain.snapshot().unwrap().live_reserved_bytes, held);
+        let wanted = merged.reserved_bytes().unwrap() + 100;
+        merged.grow_cover(wanted).unwrap();
+        assert_eq!(merged.reserved_bytes().unwrap(), wanted);
+        drop(merged);
+        assert_eq!(
+            domain.snapshot().unwrap().live_reserved_bytes,
+            before.control_reserve_bytes
+        );
+    }
+    #[test]
+    fn managed_cover_failure_is_atomic_for_cache_entry_and_foreign_domain() {
+        let (cache, domain) = managed_cache(1024);
+        let mut entry = domain.reserve(8).unwrap();
+        let before = domain.snapshot().unwrap();
+        let old = cache.managed_scope().unwrap().reserved_bytes().unwrap();
+        assert!(matches!(
+            cache.cover_managed_with(&mut entry, u64::MAX),
+            Err(ManagedSourceAdmissionError::Overflow
+                | ManagedSourceAdmissionError::LimitExceeded { .. })
+        ));
+        assert!(entry.is_active());
+        assert_eq!(entry.reserved_bytes(), 8);
+        assert_eq!(domain.snapshot().unwrap(), before);
+        assert_eq!(
+            cache.managed_scope().unwrap().reserved_bytes().unwrap(),
+            old
+        );
+        let other = ManagedSourceAdmission::new(512).unwrap();
+        let mut foreign = other.reserve(1).unwrap();
+        let other_before = other.snapshot().unwrap();
+        assert!(matches!(
+            cache.cover_managed_with(&mut foreign, old),
+            Err(ManagedSourceAdmissionError::WrongDomain)
+        ));
+        assert_eq!(other.snapshot().unwrap(), other_before);
+        assert_eq!(domain.snapshot().unwrap(), before);
+    }
 
     #[test]
     fn gaussian_decode_is_shared_only_for_the_same_proven_source_and_format() {
@@ -1089,6 +2280,116 @@ mod tests {
     }
     fn raw(bytes: &[u8]) -> ResourceCacheValue {
         ResourceCacheValue::Raw(Arc::from(bytes))
+    }
+    #[test]
+    fn settled_residency_includes_ready_management_and_keeps_payload_charged() {
+        let cache = ResourceCache::default();
+        let empty = cache.settled_residency_upper_bytes().unwrap();
+        assert!(empty >= std::mem::size_of::<ResourceCache>() as u64);
+        let value = pollster::block_on(cache.get_or_prepare(
+            raw_key(b"data"),
+            reservation(4, 0),
+            OperationContext::default(),
+            |_| async { Ok(raw(b"data")) },
+        ))
+        .unwrap();
+        let occupied = cache.settled_residency_upper_bytes().unwrap();
+        assert!(occupied > empty + cache.stats().total_bytes);
+        cache.clear_unused();
+        assert_eq!(cache.settled_residency_upper_bytes().unwrap(), occupied);
+        drop(value);
+        cache.clear_unused();
+        assert_eq!(cache.settled_residency_upper_bytes().unwrap(), empty);
+    }
+    #[test]
+    fn settled_residency_rejects_a_real_inflight_then_recovers_after_drain() {
+        let cache = ResourceCache::default();
+        let gate = Gate::default();
+        let wake = Arc::new(WakeCount::default());
+        let mut pending = Box::pin(cache.get_or_prepare(
+            raw_key(b"data"),
+            reservation(4, 2),
+            OperationContext::default(),
+            |context| gated(&gate, context),
+        ));
+        assert!(poll_once(pending.as_mut(), &wake).is_pending());
+        assert_eq!(
+            cache.settled_residency_upper_bytes().unwrap_err().code(),
+            Code::Busy
+        );
+        gate.release();
+        let _value = ready(poll_once(pending.as_mut(), &wake)).unwrap();
+        assert_eq!(cache.stats().inflight, 0);
+        assert!(cache.settled_residency_upper_bytes().is_ok());
+    }
+    #[test]
+    fn settled_residency_checked_sum_does_not_wrap_payload_accounting() {
+        let cache = ResourceCache::default();
+        let mut state = lock(&cache.state);
+        state.stats.raw_bytes = u64::MAX;
+        state.stats.decoded_bytes = 1;
+        drop(state);
+        assert_eq!(
+            cache.settled_residency_upper_bytes().unwrap_err().code(),
+            Code::BudgetExceeded
+        );
+    }
+    #[test]
+    fn settled_residency_includes_each_verified_mip_control_owner() {
+        use cell_3d::asset::{
+            BlobSpan, DataBlock, PixelFormat, PixelOrigin, TextureAsset, TextureMip,
+        };
+        let pixels = vec![255u8; 84];
+        let texture = TextureAsset {
+            format: PixelFormat::Rgba8Unorm,
+            origin: PixelOrigin::TopLeft,
+            blocks: vec![DataBlock {
+                role: "pixels".into(),
+                blob: BlobId::for_bytes(&pixels),
+                len: 84,
+            }],
+            mips: [(4, 0, 64), (2, 64, 16), (1, 80, 4)]
+                .into_iter()
+                .map(|(edge, offset, len)| TextureMip {
+                    width: edge,
+                    height: edge,
+                    chunks: vec![BlobSpan {
+                        role: "pixels".into(),
+                        offset,
+                        len,
+                    }],
+                })
+                .collect(),
+        };
+        let cache = ResourceCache::default();
+        let key = ResourceCacheKey {
+            class: ResourceCacheClass::Mips,
+            digest: texture.mip_fingerprint().unwrap(),
+        };
+        let value = pollster::block_on(cache.get_or_prepare(
+            key,
+            reservation(4096, 0),
+            OperationContext::default(),
+            |_| async {
+                Ok(ResourceCacheValue::Mips(Arc::new(
+                    texture
+                        .decode_verified_mips(84, |_| Some(pixels.as_slice()))
+                        .unwrap(),
+                )))
+            },
+        ))
+        .unwrap();
+        let ResourceCacheValue::Mips(mips) = &value else {
+            panic!()
+        };
+        assert_eq!(mips.len(), 3);
+        let upper = cache.settled_residency_upper_bytes().unwrap();
+        assert!(
+            upper
+                >= cache.stats().total_bytes
+                    + std::mem::size_of::<ResourceCache>() as u64
+                    + 5 * 4 * std::mem::size_of::<usize>() as u64
+        );
     }
     fn tiny_cache() -> ResourceCache {
         ResourceCache::new(ResourceCacheLimits {

@@ -117,6 +117,8 @@ pub enum EffectRenderError {
     Budget(&'static str),
     #[error("missing effect snapshot resource: {0}")]
     Missing(String),
+    #[error("unsupported effect texture: {0}")]
+    UnsupportedTexture(String),
     #[error("invalid frozen effect frame, camera or resource: {0}")]
     Invalid(&'static str),
 }
@@ -356,16 +358,16 @@ impl EffectRenderer {
                 .map(|p| &p.output)
                 .chain(input.frame.surfaces.iter().map(|s| &s.output))
             {
-                if let Some(source) = input.resources.textures.get(&output.texture) {
-                    if texture_keys.insert(Arc::as_ptr(source) as usize) {
-                        let bytes = u64::from(source.width)
-                            .checked_mul(u64::from(source.height))
-                            .and_then(|n| n.checked_mul(4))
-                            .ok_or(EffectRenderError::Budget("texture dimensions"))?;
-                        texture_bytes = texture_bytes
-                            .checked_add(bytes)
-                            .ok_or(EffectRenderError::Budget("effect textures"))?;
-                    }
+                if let Some(source) = input.resources.textures.get(&output.texture)
+                    && texture_keys.insert(Arc::as_ptr(source) as usize)
+                {
+                    let bytes = u64::from(source.width)
+                        .checked_mul(u64::from(source.height))
+                        .and_then(|n| n.checked_mul(4))
+                        .ok_or(EffectRenderError::Budget("texture dimensions"))?;
+                    texture_bytes = texture_bytes
+                        .checked_add(bytes)
+                        .ok_or(EffectRenderError::Budget("effect textures"))?;
                 }
             }
             if texture_keys.len() > 32 || texture_bytes > 64 * 1024 * 1024 {
@@ -446,12 +448,10 @@ impl EffectRenderer {
                     return Err(EffectRenderError::Invalid("particle size"));
                 }
                 let mut matrix = identity();
-                for axis in 0..3 {
-                    matrix[0][axis] = camera.right[axis] * particle.size;
-                    matrix[1][axis] = camera.up[axis] * particle.size;
-                    matrix[2][axis] = -camera.scene.forward[axis] * particle.size;
-                    matrix[3][axis] = particle.position[axis];
-                }
+                matrix[0][..3].copy_from_slice(&camera.right.map(|v| v * particle.size));
+                matrix[1][..3].copy_from_slice(&camera.up.map(|v| v * particle.size));
+                matrix[2][..3].copy_from_slice(&camera.scene.forward.map(|v| -v * particle.size));
+                matrix[3][..3].copy_from_slice(&particle.position);
                 let texture = self.texture(queue, &particle.output, input.resources, &mut stats)?;
                 let geometry = self.geometry(
                     &SurfaceGeometry::Quad { size: [1., 1.] },
@@ -482,9 +482,10 @@ impl EffectRenderer {
                 let geometry = self.geometry(&surface.geometry, input.resources, &mut stats)?;
                 let mut matrix = surface.transform;
                 if let SurfaceGeometry::Quad { size } = surface.geometry {
-                    for axis in 0..3 {
-                        matrix[0][axis] *= size[0];
-                        matrix[1][axis] *= size[1];
+                    for (row, scale) in matrix[..2].iter_mut().zip(size) {
+                        for value in &mut row[..3] {
+                            *value *= scale;
+                        }
                     }
                 }
                 let instance = gpu_instance(
@@ -618,6 +619,12 @@ impl EffectRenderer {
             .get(&output.texture)
             .ok_or_else(|| EffectRenderError::Missing(format!("texture {:?}", output.texture)))?;
         let key = Arc::as_ptr(source) as usize;
+        if source.format() != cell_3d::asset::PixelFormat::Rgba8Unorm {
+            return Err(EffectRenderError::UnsupportedTexture(format!(
+                "{:?}: RGBA16F is outside the effect color/alpha profile",
+                output.texture
+            )));
+        }
         atlas_bounds(output.frame.as_ref(), source.width, source.height)?;
         if let Some(found) = self.textures.get(&key) {
             return Ok(found.clone());
@@ -626,7 +633,7 @@ impl EffectRenderer {
             .checked_mul(u64::from(source.height))
             .and_then(|bytes| bytes.checked_mul(4))
             .ok_or(EffectRenderError::Budget("texture dimensions"))?;
-        if source.width == 0 || source.height == 0 || bytes != source.rgba8.len() as u64 {
+        if source.width == 0 || source.height == 0 || bytes != source.bytes().len() as u64 {
             return Err(EffectRenderError::Invalid("RGBA8 dimensions"));
         }
         if source.width.max(source.height)
@@ -664,7 +671,7 @@ impl EffectRenderer {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            &source.rgba8,
+            source.bytes(),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(source.width * 4),
@@ -881,6 +888,13 @@ struct CpuDraw {
     id: (u64, SortId),
     blend: BlendMode,
 }
+struct CpuDrawContext<'a> {
+    resources: &'a EffectRenderResources,
+    camera: EffectCamera,
+    limits: EffectRenderLimits,
+    managed: &'a ManagedRenderer,
+}
+
 struct CpuFrame {
     defer_geometry: bool,
     textures: BTreeMap<PhysicalKey, TexturePlan>,
@@ -933,6 +947,12 @@ impl CpuFrame {
             .get(&output.texture)
             .ok_or_else(|| EffectRenderError::Missing(format!("texture {:?}", output.texture)))?;
         let verified = resources.verified_textures.get(&output.texture);
+        if source.format() != cell_3d::asset::PixelFormat::Rgba8Unorm {
+            return Err(EffectRenderError::UnsupportedTexture(format!(
+                "{:?}: RGBA16F is outside the effect color/alpha profile",
+                output.texture
+            )));
+        }
         if verified.is_some_and(|v| v.first().is_none_or(|base| !Arc::ptr_eq(base, source))) {
             return Err(EffectRenderError::Invalid(
                 "verified texture must retain its canonical base mip Arc",
@@ -949,7 +969,7 @@ impl CpuFrame {
             .checked_mul(u64::from(source.height))
             .and_then(|n| n.checked_mul(4))
             .ok_or(EffectRenderError::Budget("texture dimensions"))?;
-        if source.width == 0 || source.height == 0 || base_bytes != source.rgba8.len() as u64 {
+        if source.width == 0 || source.height == 0 || base_bytes != source.bytes().len() as u64 {
             return Err(EffectRenderError::Invalid("RGBA8 dimensions"));
         }
         if source.width.max(source.height)
@@ -1154,21 +1174,25 @@ impl CpuFrame {
     fn push(
         &mut self,
         shape: &SurfaceGeometry,
-        resources: &EffectRenderResources,
         output: &EvaluatedOutput,
         mut matrix: [[f64; 4]; 4],
         color: [f32; 4],
         id: (u64, SortId),
-        camera: EffectCamera,
-        limits: EffectRenderLimits,
-        managed: &ManagedRenderer,
+        context: CpuDrawContext<'_>,
     ) -> Result<PhysicalKey, EffectRenderError> {
+        let CpuDrawContext {
+            resources,
+            camera,
+            limits,
+            managed,
+        } = context;
         let texture = self.texture(resources, output, limits, managed.resources.device())?;
         let geometry = self.geometry(shape, resources, limits, managed)?;
         if let SurfaceGeometry::Quad { size } = shape {
-            for axis in 0..3 {
-                matrix[0][axis] *= size[0];
-                matrix[1][axis] *= size[1];
+            for (row, scale) in matrix[..2].iter_mut().zip(size) {
+                for value in &mut row[..3] {
+                    *value *= scale;
+                }
             }
         }
         let instance = gpu_instance(
@@ -1276,22 +1300,22 @@ impl EffectRenderer {
                     return Err(EffectRenderError::Invalid("particle size"));
                 }
                 let mut matrix = identity();
-                for axis in 0..3 {
-                    matrix[0][axis] = camera.right[axis] * particle.size;
-                    matrix[1][axis] = camera.up[axis] * particle.size;
-                    matrix[2][axis] = -camera.scene.forward[axis] * particle.size;
-                    matrix[3][axis] = particle.position[axis];
-                }
+                matrix[0][..3].copy_from_slice(&camera.right.map(|v| v * particle.size));
+                matrix[1][..3].copy_from_slice(&camera.up.map(|v| v * particle.size));
+                matrix[2][..3].copy_from_slice(&camera.scene.forward.map(|v| -v * particle.size));
+                matrix[3][..3].copy_from_slice(&particle.position);
                 texture_keys.insert(cpu.push(
                     &SurfaceGeometry::Quad { size: [1., 1.] },
-                    input.resources,
                     &particle.output,
                     matrix,
                     particle.color,
                     (input.instance_id, SortId::Particle(particle.id.clone())),
-                    camera,
-                    self.limits,
-                    managed,
+                    CpuDrawContext {
+                        resources: input.resources,
+                        camera,
+                        limits: self.limits,
+                        managed,
+                    },
                 )?);
             }
             for surface in &input.frame.surfaces {
@@ -1300,14 +1324,16 @@ impl EffectRenderer {
                 }
                 texture_keys.insert(cpu.push(
                     &surface.geometry,
-                    input.resources,
                     &surface.output,
                     surface.transform,
                     surface.color,
                     (input.instance_id, SortId::Surface(surface.id.clone())),
-                    camera,
-                    self.limits,
-                    managed,
+                    CpuDrawContext {
+                        resources: input.resources,
+                        camera,
+                        limits: self.limits,
+                        managed,
+                    },
                 )?);
             }
             let bytes = texture_keys

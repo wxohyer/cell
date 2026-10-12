@@ -274,8 +274,10 @@ fn cold_glyph_deferred_preparation_recovers_without_input_or_author_change() {
         wait(&ctx);
         assert_eq!(recovered, pixels(&ctx, &reference));
         let changed = recovered
-            .chunks_exact(4)
-            .zip(blank.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(blank.as_chunks::<4>().0.iter())
             .filter(|(a, b)| a != b)
             .count();
         assert!(

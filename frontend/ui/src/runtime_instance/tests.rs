@@ -463,7 +463,7 @@ fn current_ui_materializes_without_writing_author_bytes_or_losing_slots() {
 }
 
 #[test]
-fn runtime_preparation_rejects_pre_baseline_and_unknown_headers() {
+fn runtime_preparation_rejects_missing_and_unknown_headers() {
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
     let asset = SystemIdGenerator.generate();
     let adapter = ui_editor::UiProjectAdapter::new();
@@ -472,13 +472,12 @@ fn runtime_preparation_rejects_pre_baseline_and_unknown_headers() {
     let current = String::from_utf8(before.clone()).unwrap();
     let missing = current
         .lines()
-        .filter(|line| !line.contains("format_generation"))
+        .filter(|line| !line.contains("schema_id"))
         .collect::<Vec<_>>()
         .join("\n");
-    let wrong_generation = current.replace("cell-baseline-1", "cell-baseline-old");
     let unknown_version = current.replace("\"schema_version\": 1", "\"schema_version\": 99");
     let wrong_kind = current.replace("\"cell.ui\"", "\"cell.scene\"");
-    for rejected in [missing, wrong_generation, unknown_version, wrong_kind] {
+    for rejected in [missing, unknown_version, wrong_kind] {
         assert_ne!(rejected.as_bytes(), before);
         assert!(
             PreparedUiDocument::decode(

@@ -1,0 +1,75 @@
+{
+  "baseline": "f33f4c28d2a8f1585bfebedb2e0f493684998861",
+  "owned_files": [
+    {
+      "path": "project/src/store.rs",
+      "bytes": 67336,
+      "sha256": "d01ad5480177e07b18b7b063655383097c72b076236fce2af7c88b4e461691d8"
+    },
+    {
+      "path": "project/src/registry.rs",
+      "bytes": 4093,
+      "sha256": "c9dfb86181e2a1264d7e1d3df69ffd8e00f8bf8ed5f7d030dbcc690897eb171b"
+    },
+    {
+      "path": "project/src/open.rs",
+      "bytes": 66889,
+      "sha256": "b2fd498cda2b299c0fb5710a392660ec31266d00b7bcc2782470405e07aa34fe"
+    },
+    {
+      "path": "project/src/publication.rs",
+      "bytes": 59147,
+      "sha256": "98422afc0771d9a45f9db3310606069c1aed36a1339b326985bd7f4f1dd0d162"
+    },
+    {
+      "path": "project/src/managed.rs",
+      "bytes": 2816,
+      "sha256": "921b1935e81551bf4c09113650dd43490bb24d19198646ec864582bc59d9a2f2"
+    },
+    {
+      "path": "project/docs/managed-read-admission.md",
+      "bytes": 3838,
+      "sha256": "325c1e99ebe2d2f761c01aa9d2c002abc9af6c3aae49744bd59082d8cdebcdb7"
+    }
+  ],
+  "patch_sha256": "10c53edfc7566258e1898fc5b860328280d3828556462ace8c1809421cfa6e83",
+  "scope": "V06a2.1 Project fiveproductionfiles/tests+oneProjectdoc; port/db/App/typedCommitclassifier ownedbyotheragents",
+  "api": {
+    "provider": "new_with_read_admission(handle)->Result<Self,ProjectStoreError>; rawSelf/inlineRegistry+conservativeArc controls before new_inner",
+    "entry": "open_project_with_read_admission(locator,mode,OptionHandle)->Result<ProjectStoreFuture,ProjectStoreError>; Noneoriginal/SomeReadonly matchingCtorhandle; no unadmitted errorFuturebox",
+    "future": "actualunboxed sizeof_val+fatBoxhandle beforeBox::pin",
+    "registry": "SomeSession actualsamehandle only; oldNone/foreign reject; callbacksbeforelocking; loserexisting check/drop outsideRegistrylock",
+    "session": "read_admission lastfield; actual reusedSession retainsport untillaststrongOwner",
+    "workspace": "Root genericreader callback enters uniqueoriginaltopology/serde/validate; noManifest64Ki gate",
+    "head": "original64Ki Somebeforeknownrawread; Publisher viaoriginalStorage security/context path; directbefore/revalidationfd helper",
+    "error": "port denied/overflow typedReadAdmission BudgetExceeded, unavailableUnsupported; nestedCommit doesnot becomeRecovery; originalHeadInputCap remains RecoveryRequired format/policy rejection"
+  },
+  "checks": {
+    "affected_package_lib": "186passed project-lib-tests-final-01.log",
+    "final_targeted": "5passed project-admitted-tests-final-02.log; strengthenedactualSessionportlifetimeassertion onlytestbody addedafterfull186; productionidentical",
+    "earlier_targeted": "5passed project-admitted-tests-01.log",
+    "fmt": "passed",
+    "diff_check": "passed",
+    "Cargo": "--locked--offline, rt5sharedtarget, TMPDIRv06a21; windowreleased",
+    "gpu": "notrunbythisagent",
+    "wasm": "portowner priorcell_projectlib wasmcheck passed; Rootfinaljointcoverage pending"
+  },
+  "logs": [
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/project-lib-tests-final-01.log",
+      "sha256": "4e52c9eef728266c7fbac4f91c79003226c4ac1ea00dc562d37cf4482fa7ea07"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/project-admitted-tests-final-02.log",
+      "sha256": "ebe06b5958bd2088b85434559edbe9bb0283a4bec26ae8c9cbdd6ac0db3502de"
+    }
+  ],
+  "limitations": [
+    "Noallregistryclosed: BTreegrowth/canonicalPath/platformdataRoot stillMissing",
+    "selectedinitialmanifest/headraw only; otherSessioninternalHead rereads/catalog/session/journal/recovery remainMissing",
+    "serde/validation/clones notinputlenandneverbudget0",
+    "NativeSomeReadonly only; WebSomeUnsupported/JS/asynctail notclaimed",
+    "publicbareArc/Weak owner tails andwhole512MiCPURSS notclosed",
+    "Knowncontrolport retainscallerexistingkeeper, noProjectledger orProjectdep oneditorresources/render/App"
+  ]
+}

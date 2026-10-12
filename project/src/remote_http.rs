@@ -211,7 +211,6 @@ impl RemoteProjectGateway for HttpRemoteProjectGateway {
                 Some(locator) => return Err(ProjectStoreError::InvalidLocator(locator)),
             };
             let body = RemoteCreateProjectRequest {
-                format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                 schema_version: REMOTE_PROJECT_API_VERSION,
                 client_request_id: self.next_request_id()?,
                 name: request.name,
@@ -235,7 +234,6 @@ impl RemoteProjectGateway for HttpRemoteProjectGateway {
     ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
         Box::pin(async move {
             let body = RemoteOpenSessionRequest {
-                format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                 schema_version: REMOTE_PROJECT_API_VERSION,
                 client_request_id: self.next_request_id()?,
                 access_mode,
@@ -297,7 +295,6 @@ impl RemoteProjectGateway for HttpRemoteProjectGateway {
         let key = key.to_owned();
         Box::pin(async move {
             let body = RemoteUserStateRequest {
-                format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                 schema_version: REMOTE_PROJECT_API_VERSION,
                 bytes,
             };
@@ -444,7 +441,6 @@ impl ProjectSessionCommandPort for HttpRemoteProjectSession {
                 ));
             }
             let request = RemotePrepareCommandRequest {
-                format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                 schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
                 command_id: SystemIdGenerator.generate(),
                 expected_revision,
@@ -513,7 +509,6 @@ impl ProjectSessionCommandPort for HttpRemoteProjectSession {
                 ));
             }
             let request = RemoteApplyPreparedRequest {
-                format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                 schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
                 token,
                 binding,
@@ -577,7 +572,6 @@ impl ProjectSessionCommandPort for HttpRemoteProjectSession {
                 })?
                 .generate();
             let body = RemoteCommandRequest {
-                format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                 schema_version: REMOTE_PROJECT_API_VERSION,
                 client_command_id,
                 label,
@@ -621,7 +615,6 @@ impl ProjectSessionExternalPort for HttpRemoteProjectSession {
                     encode_segment(&self.session_id)
                 ),
                 Some(&RemoteEmptyRequest {
-                    format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                     schema_version: REMOTE_PROJECT_API_VERSION,
                 }),
             )
@@ -665,14 +658,12 @@ pub struct RemoteProjectSummary {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteProjectListResponse {
-    pub format_generation: String,
     pub schema_version: u32,
     pub projects: Vec<RemoteProjectSummary>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteCreateProjectRequest {
-    pub format_generation: String,
     pub schema_version: u32,
     pub client_request_id: ProjectCommandId,
     pub name: String,
@@ -681,7 +672,6 @@ pub struct RemoteCreateProjectRequest {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteOpenSessionRequest {
-    pub format_generation: String,
     pub schema_version: u32,
     pub client_request_id: ProjectCommandId,
     pub access_mode: ProjectAccessMode,
@@ -689,7 +679,6 @@ pub struct RemoteOpenSessionRequest {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteOpenSessionResponse {
-    pub format_generation: String,
     pub schema_version: u32,
     pub session_id: String,
     pub remote_id: String,
@@ -708,7 +697,6 @@ pub struct RemoteSessionState {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteCommandRequest {
-    pub format_generation: String,
     pub schema_version: u32,
     pub client_command_id: ProjectCommandId,
     pub label: String,
@@ -718,7 +706,6 @@ pub struct RemoteCommandRequest {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteCommandResponse {
-    pub format_generation: String,
     pub schema_version: u32,
     pub result: ProjectCommandResult,
     pub state: RemoteSessionState,
@@ -726,40 +713,34 @@ pub struct RemoteCommandResponse {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteStateResponse {
-    pub format_generation: String,
     pub schema_version: u32,
     pub state: RemoteSessionState,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteUserStateRequest {
-    pub format_generation: String,
     pub schema_version: u32,
     pub bytes: Vec<u8>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteUserStateResponse {
-    pub format_generation: String,
     pub schema_version: u32,
     pub bytes: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteEmptyRequest {
-    pub format_generation: String,
     pub schema_version: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteEmptyResponse {
-    pub format_generation: String,
     pub schema_version: u32,
 }
 impl Default for RemoteEmptyResponse {
     fn default() -> Self {
         Self {
-            format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
             schema_version: REMOTE_PROJECT_API_VERSION,
         }
     }
@@ -778,16 +759,7 @@ async fn request_store_json<B: Serialize + ?Sized, R: DeserializeOwned>(
     body: Option<&B>,
 ) -> Result<R, ProjectStoreError> {
     let body = body
-        .map(|value| {
-            let mut encoded = serde_json::to_value(value)?;
-            if let Some(object) = encoded.as_object_mut() {
-                object.insert(
-                    "format_generation".into(),
-                    db::CELL_FORMAT_GENERATION.into(),
-                );
-            }
-            serde_json::to_vec(&encoded)
-        })
+        .map(serde_json::to_vec)
         .transpose()
         .map_err(|error| {
             ProjectStoreError::provider_with_code(
@@ -829,16 +801,7 @@ async fn request_session_json<B: Serialize + ?Sized, R: DeserializeOwned>(
     body: Option<&B>,
 ) -> Result<R, ProjectSessionPortError> {
     let body = body
-        .map(|value| {
-            let mut encoded = serde_json::to_value(value)?;
-            if let Some(object) = encoded.as_object_mut() {
-                object.insert(
-                    "format_generation".into(),
-                    db::CELL_FORMAT_GENERATION.into(),
-                );
-            }
-            serde_json::to_vec(&encoded)
-        })
+        .map(serde_json::to_vec)
         .transpose()
         .map_err(|error| internal_session_error("encode remote request", error.to_string()))?
         .unwrap_or_default();
@@ -855,14 +818,6 @@ fn decode_store_response<R: DeserializeOwned>(
     if !(200..300).contains(&response.status) {
         return Err(store_status_error(response));
     }
-    let header: serde_json::Value = serde_json::from_slice(&response.body).unwrap_or_default();
-    if header["format_generation"] != db::CELL_FORMAT_GENERATION {
-        return Err(ProjectStoreError::provider_with_code(
-            ProjectStoreErrorCode::Unsupported,
-            "decode remote response",
-            "unsupported Cell format generation",
-        ));
-    }
     serde_json::from_slice(&response.body).map_err(|error| {
         ProjectStoreError::provider_with_code(
             ProjectStoreErrorCode::Transport,
@@ -877,14 +832,6 @@ fn decode_session_response<R: DeserializeOwned>(
 ) -> Result<R, ProjectSessionPortError> {
     if !(200..300).contains(&response.status) {
         return Err(session_status_error(response));
-    }
-    let header: serde_json::Value = serde_json::from_slice(&response.body).unwrap_or_default();
-    if header["format_generation"] != db::CELL_FORMAT_GENERATION {
-        return Err(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::Unsupported,
-            "decode remote response",
-            "unsupported Cell format generation",
-        ));
     }
     serde_json::from_slice(&response.body).map_err(|error| {
         ProjectSessionPortError::new(
@@ -991,6 +938,7 @@ fn store_to_session_error(error: ProjectStoreError) -> ProjectSessionPortError {
             ProjectSessionErrorCode::InvalidRequest
         }
         ProjectStoreErrorCode::NotFound => ProjectSessionErrorCode::NotFound,
+        ProjectStoreErrorCode::BudgetExceeded => ProjectSessionErrorCode::BudgetExceeded,
         ProjectStoreErrorCode::LeaseBusy => ProjectSessionErrorCode::LeaseBusy,
         ProjectStoreErrorCode::PermissionDenied => ProjectSessionErrorCode::PermissionDenied,
         ProjectStoreErrorCode::StorageUnavailable => ProjectSessionErrorCode::StorageUnavailable,
@@ -1060,13 +1008,6 @@ fn remote_session_handle(
     transport: RemoteHttpTransportHandle,
     opened: RemoteOpenSessionResponse,
 ) -> Result<ProjectSessionHandle, ProjectStoreError> {
-    if opened.format_generation != db::CELL_FORMAT_GENERATION {
-        return Err(ProjectStoreError::provider_with_code(
-            ProjectStoreErrorCode::Unsupported,
-            "open remote session",
-            "unsupported Cell format generation",
-        ));
-    }
     require_protocol(opened.schema_version)?;
     let session: ProjectSessionHandle = Arc::new(HttpRemoteProjectSession {
         handle_id: cell_id::IdGenerator::next_raw(&mut SystemIdGenerator),
@@ -1085,13 +1026,6 @@ fn remote_session_handle(
     transport: RemoteHttpTransportHandle,
     opened: RemoteOpenSessionResponse,
 ) -> Result<ProjectSessionHandle, ProjectStoreError> {
-    if opened.format_generation != db::CELL_FORMAT_GENERATION {
-        return Err(ProjectStoreError::provider_with_code(
-            ProjectStoreErrorCode::Unsupported,
-            "open remote session",
-            "unsupported Cell format generation",
-        ));
-    }
     require_protocol(opened.schema_version)?;
     let session: ProjectSessionHandle = std::rc::Rc::new(HttpRemoteProjectSession {
         handle_id: cell_id::IdGenerator::next_raw(&mut SystemIdGenerator),
@@ -1368,7 +1302,6 @@ fn default_transport(
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemotePrepareCommandRequest {
-    pub format_generation: String,
     pub schema_version: u32,
     pub command_id: crate::ProjectCommandId,
     pub expected_revision: crate::ProjectRevision,
@@ -1377,7 +1310,6 @@ pub struct RemotePrepareCommandRequest {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemotePrepareCommandResponse {
-    pub format_generation: String,
     pub schema_version: u32,
     pub token: String,
     pub binding: db::BlobId,
@@ -1385,7 +1317,6 @@ pub struct RemotePrepareCommandResponse {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteApplyPreparedRequest {
-    pub format_generation: String,
     pub schema_version: u32,
     pub token: String,
     pub binding: db::BlobId,
@@ -1400,6 +1331,18 @@ mod tests {
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
     use super::*;
+
+    #[test]
+    fn caller_read_budget_keeps_its_session_error_category() {
+        let error = store_to_session_error(ProjectStoreError::ReadAdmission(
+            crate::ProjectReadAdmissionError::BudgetExceeded,
+        ));
+        assert_eq!(error.code(), ProjectSessionErrorCode::BudgetExceeded);
+        let error = store_to_session_error(ProjectStoreError::ReadAdmission(
+            crate::ProjectReadAdmissionError::Unavailable,
+        ));
+        assert_eq!(error.code(), ProjectSessionErrorCode::Unsupported);
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     struct MockTransport {
@@ -1511,7 +1454,6 @@ mod tests {
                     Ok(RemoteHttpResponse {
                         status: 200,
                         body: serde_json::to_vec(&RemotePrepareCommandResponse {
-                            format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                             schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
                             token: "one-use-server-plan".into(),
                             binding: if self.bad_binding {
@@ -1613,7 +1555,6 @@ mod tests {
         let mut ids = SequenceIdGenerator::default();
         let project = ids.generate();
         let response = RemoteProjectListResponse {
-            format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
             schema_version: REMOTE_PROJECT_API_VERSION,
             projects: vec![RemoteProjectSummary {
                 remote_id: "tenant/cell".into(),
@@ -1694,7 +1635,6 @@ mod tests {
             external_changes: ProjectSessionExternalState::Unchanged,
         };
         let opened = RemoteOpenSessionResponse {
-            format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
             schema_version: REMOTE_PROJECT_API_VERSION,
             session_id: "session-1".into(),
             remote_id: "tenant/cell".into(),
@@ -1717,7 +1657,6 @@ mod tests {
             RemoteHttpResponse {
                 status: 200,
                 body: serde_json::to_vec(&RemoteCommandResponse {
-                    format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                     schema_version: REMOTE_PROJECT_API_VERSION,
                     result: result.clone(),
                     state: applied_state,
@@ -1792,17 +1731,16 @@ mod tests {
     }
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn numeric_v1_peer_response_without_baseline_is_rejected() {
+    fn numeric_v1_peer_response_is_accepted() {
         let peer = Arc::new(MockTransport::new([RemoteHttpResponse {
             status: 200,
             body: br#"{"schema_version":1,"projects":[]}"#.to_vec(),
         }]));
         let gateway = HttpRemoteProjectGateway::with_transport(peer);
-        assert_eq!(
+        assert!(
             pollster::block_on(gateway.list_projects())
-                .unwrap_err()
-                .code(),
-            ProjectStoreErrorCode::Unsupported
+                .unwrap()
+                .is_empty()
         );
     }
 

@@ -43,10 +43,10 @@ pub fn validate_embedded_blueprint_delta(
                 definition: target, ..
             },
         )) = scoped
+            && owner == asset.into_raw()
+            && target == definition
         {
-            if owner == asset.into_raw() && target == definition {
-                return Ok(());
-            }
+            return Ok(());
         }
         Err(invalid(
             "embedded delta requires exact owning definition Ref",
@@ -166,13 +166,12 @@ pub fn validate_embedded_blueprint_delta(
     if parse_node_target(&node.target).is_none() {
         return Err(invalid("node delta requires complete node Ref"));
     }
-    if let FieldDelta::Property { before, after } = &node.edit {
-        if !scalar(before)
+    if let FieldDelta::Property { before, after } = &node.edit
+        && (!scalar(before)
             || !scalar(after)
-            || std::mem::discriminant(before) != std::mem::discriminant(after)
-        {
-            return Err(invalid("node cannot change binding/reference/kind"));
-        }
+            || std::mem::discriminant(before) != std::mem::discriminant(after))
+    {
+        return Err(invalid("node cannot change binding/reference/kind"));
     }
     Ok(())
 }

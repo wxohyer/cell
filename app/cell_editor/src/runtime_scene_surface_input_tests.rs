@@ -63,13 +63,13 @@ fn setup() -> (
     };
     view.borrow_mut().bind_owner(Some(owner));
     view.borrow_mut().install_camera_plan(
-        scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(
+        scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(Box::new(
             scene_editor_frontend::scene_camera::EditorViewSnapshot::from_observer(
                 OrbitCamera::default(),
                 SIZE,
             )
             .unwrap(),
-        ),
+        )),
     );
     let id = WidgetId::from_u128(100_999);
     let mut scene = UiScene::new(Outer {

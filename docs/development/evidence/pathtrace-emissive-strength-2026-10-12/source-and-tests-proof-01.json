@@ -1,0 +1,76 @@
+{
+  "initial_task_head": "8f68da12fdc41eff48405c4ec45bf49165d7fbbc",
+  "current_head": "f07c87bf1fab9a9b171e03c851812f5c757e79a2",
+  "scope": "V05a exact emissive strength source conversion; no material schema/shader/render changes; parent unrelated changes retained",
+  "owned_files": [
+    "three_d_tools/src/material.rs",
+    "three_d_tools/src/material_extensions.rs",
+    "three_d_tools/src/source.rs",
+    "three_d_tools/tests/material_import.rs",
+    "three_d_tools/README.md",
+    "arena/raytrace/tools/gltf-prep/convert.mjs",
+    "arena/raytrace/tools/gltf-prep/convert.test.mjs",
+    "arena/raytrace/tools/gltf-prep/README.md"
+  ],
+  "source_sha256": {
+    "three_d_tools/src/material.rs": "d78ca1b8c142a11237e485801906f79457957907e6395e0016c734b368473184",
+    "three_d_tools/src/material_extensions.rs": "b29761e1f3d59c9fbf6a3e277a595a44b36076ed0deef87b4ac95aa6b3622782",
+    "three_d_tools/src/source.rs": "8d77cc2f8256d465919c797d68a89b424e1a9cbad7f34dc496d2125451495e3e",
+    "three_d_tools/tests/material_import.rs": "12a3aa8bf6959a0471353e4d036d1b571ed7b5b73ac3f868fa7d646e8216cf70",
+    "three_d_tools/README.md": "24562a360cf131a56219460a193af0dde262cc27cc0601736f76a3b04a038a07",
+    "arena/raytrace/tools/gltf-prep/convert.mjs": "a10b624a8fa9296f4cd57ab5a22c3c2a061516b7e9b52f9cf532a77b81635950",
+    "arena/raytrace/tools/gltf-prep/convert.test.mjs": "c9b01bfa91a9a8a87415c4bbf6a5e78fd397323d9d1a021017a0ae45dc482bdd",
+    "arena/raytrace/tools/gltf-prep/README.md": "932b4b3464555f6df2709788a0a803a01c52dbbb606a568227d59f38a7324c74"
+  },
+  "implementation": "generic raw f64 factor*strength, default1, no clamp; old no-extension HDRfactor unchanged; source bothcomponents retained; required delegated only at validated Material location",
+  "diagnostics": "finite/nonnegative scalar and components, product overflow or positive underflow, unknown members/shape, unlit incompatibility, other library validation preserved; transmission/volume optional losses and required refusal unchanged",
+  "dependency_versions_changed": false,
+  "Cargo_lock_diff_empty": true,
+  "cache": "production key and PreparationReceipt already include converter/lock/package SHA; new script invalidates old key automatically, source proof cache-key-source-proof-01.json; no cache/profile/asset_prep edit",
+  "test_results": {
+    "tools_cpu_total_passed": 96,
+    "tools_cpu_ignored": 1,
+    "tools_cpu_failed": 0,
+    "breakdown": {
+      "lib": 28,
+      "hdr_texture": 16,
+      "material_import": 23,
+      "static_import": 29
+    },
+    "new_material_import_tests": 5,
+    "node_total_passed": 9,
+    "node_new_tests": 3,
+    "node_failed": 0,
+    "real_original_veach_CPU_Node_convert": "passed; raw2strength/factors exact, transmission and emptyvolume retained, sourceSHA unchanged",
+    "fmt_check": "exit0",
+    "diff_check": "exit0"
+  },
+  "execution_logs": {
+    "tools-all-tests-final-02.log": {
+      "sha256": "48fa5d98dbdc48f59678827727982e8551cf014c93983ab603e5dc73c4802c41",
+      "result_lines": [
+        "test result: ok. 28 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s",
+        "test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+        "test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      ]
+    },
+    "node-tests-final-02.log": {
+      "sha256": "c05cb98dd135ac0ec9122daddeca9e628807d7fe60865f6584733719ef9ae372",
+      "result_lines": [
+        "ℹ tests 9",
+        "ℹ pass 9",
+        "ℹ fail 0",
+        "ℹ skipped 0"
+      ]
+    }
+  },
+  "execution_scope": "CPU Cargo/Node only; shared target used after Root authorization and normal Cargo lock; no GPU/commit",
+  "not_yet_verified": [
+    "caller/full Editor/wasm checks delegated to Root",
+    "actual GPU radiometry/light power after canonical import",
+    "true public prepare_model old-cache rejection/new-cold/subsequent-warm runtime (key/source proof only)",
+    "Veach overall still Unsupported from transmission/volume/general transport capability"
+  ]
+}

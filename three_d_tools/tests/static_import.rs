@@ -120,7 +120,7 @@ fn triangle() -> (Value, Vec<u8>) {
 
 fn glb(document: &Value, bin: &[u8]) -> Vec<u8> {
     let mut json = serde_json::to_vec(document).unwrap();
-    while json.len() % 4 != 0 {
+    while !json.len().is_multiple_of(4) {
         json.push(b' ');
     }
     let padded_bin_len = (bin.len() + 3) & !3;
@@ -1088,7 +1088,7 @@ fn current_complete_sidecar_replay_preserves_all_ids_without_allocating() {
     assert_eq!(replay.mappings, first.mappings);
     assert_eq!(replay.outcomes, first.outcomes);
     for mut old in [legacy_sidecar(&first.sidecar), first.sidecar.clone()] {
-        old.format_generation.clear();
+        old.schema_id.clear();
         options.sidecar = Some(old);
         let mut sink = MemorySink::default();
         assert!(with_ids(&root, &options, &mut sink, &mut ids).is_err());

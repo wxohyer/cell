@@ -211,7 +211,7 @@ fn decode_splat(bytes: &[u8], limits: LoadLimits) -> LoadResult<GaussianCloud> {
         return Err(invalid("SPLAT data length must be a multiple of 32 bytes"));
     }
     let mut builder = CloudBuilder::new(bytes.len() / 32, SourceFormat::Splat, limits)?;
-    for (point, row) in bytes.chunks_exact(32).enumerate() {
+    for (point, row) in bytes.as_chunks::<32>().0.iter().enumerate() {
         let quaternion = |axis: usize| (f32::from(row[28 + axis]) - 128.0) / 128.0;
         builder.push(
             Gaussian {

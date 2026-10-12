@@ -61,8 +61,6 @@ pub struct SemanticNode {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SemanticSnapshot {
-    #[serde(deserialize_with = "baseline_generation")]
-    pub format_generation: String,
     #[serde(deserialize_with = "semanticsnapshot_schema")]
     pub schema_id: String,
     #[serde(deserialize_with = "baseline_version")]
@@ -77,7 +75,6 @@ pub struct SemanticSnapshot {
 impl SemanticSnapshot {
     pub fn new(domain: SemanticName, revision: u64) -> Self {
         Self {
-            format_generation: "cell-baseline-1".into(),
             schema_id: "cell.semantic_snapshot".into(),
             schema_version: SEMANTIC_SCHEMA_VERSION,
             domain,
@@ -114,16 +111,6 @@ fn semanticsnapshot_schema<'de, D: serde::Deserializer<'de>>(de: D) -> Result<St
     Ok(value)
 }
 
-fn baseline_generation<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
-    let value = <String as serde::Deserialize>::deserialize(de)?;
-    if value != "cell-baseline-1" {
-        return Err(serde::de::Error::custom(
-            "unsupported Cell format generation",
-        ));
-    }
-    Ok(value)
-}
-
 fn baseline_version<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u32, D::Error> {
     let value = <u32 as serde::Deserialize>::deserialize(de)?;
     if value != 1 {
@@ -136,14 +123,14 @@ fn baseline_version<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u32, D::E
 mod baseline_tests {
     use super::*;
     #[test]
-    fn snapshot_headers_reject_missing_generation_wrong_family_and_unknown_version() {
+    fn snapshot_headers_reject_missing_identity_wrong_family_and_unknown_version() {
         let snapshot = SemanticSnapshot::new("cell.scene".parse().unwrap(), 7);
         let current = serde_json::to_value(&snapshot).unwrap();
         assert_eq!(
             serde_json::from_value::<SemanticSnapshot>(current.clone()).unwrap(),
             snapshot
         );
-        for field in ["format_generation", "schema_id", "schema_version"] {
+        for field in ["schema_id", "schema_version"] {
             let mut invalid = current.clone();
             invalid.as_object_mut().unwrap().remove(field);
             assert!(
@@ -152,7 +139,6 @@ mod baseline_tests {
             );
         }
         for (field, value) in [
-            ("format_generation", serde_json::json!("old")),
             ("schema_id", serde_json::json!("cell.control_settings")),
             ("schema_version", serde_json::json!(2)),
         ] {

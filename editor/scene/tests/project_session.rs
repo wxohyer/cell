@@ -895,18 +895,35 @@ fn prepared_action_applies_reviewed_identity_and_rejects_stale_or_other_sessions
         let other_plan = fixture.session.prepare_command(&request).await.unwrap();
         let mut other = Fixture::new().await;
         let other_before = other.session.state().clone();
+        let other_revision = other.session.revision();
+        let other_history = other.session.history_state();
+        // Opaque preparation ownership is checked before Head/revision matching.
+        // A foreign Session must reject this ticket, rather than treat it as its
+        // own reviewed command with a stale revision.
+        let rejected = other.session.apply_prepared(other_plan).await;
+        assert_eq!(rejected.status, ProjectCommandStatus::Rejected);
         assert_eq!(
-            other.session.apply_prepared(other_plan).await.status,
-            ProjectCommandStatus::Conflict
+            rejected.diagnostics[0].code,
+            cell_project::ProjectErrorCode::InvalidTarget
         );
+        assert!(rejected.diff.changes.is_empty());
         assert_eq!(other.session.state(), &other_before);
+        assert_eq!(other.session.revision(), other_revision);
+        assert_eq!(other.session.history_state(), other_history);
         fixture.execute(command, None).await;
         let after = fixture.session.state().clone();
+        let after_revision = fixture.session.revision();
+        let after_history = fixture.session.history_state();
+        let conflict = fixture.session.apply_prepared(stale).await;
+        assert_eq!(conflict.status, ProjectCommandStatus::Conflict);
         assert_eq!(
-            fixture.session.apply_prepared(stale).await.status,
-            ProjectCommandStatus::Conflict
+            conflict.diagnostics[0].code,
+            cell_project::ProjectErrorCode::RevisionConflict
         );
+        assert!(conflict.diff.changes.is_empty());
         assert_eq!(fixture.session.state(), &after);
+        assert_eq!(fixture.session.revision(), after_revision);
+        assert_eq!(fixture.session.history_state(), after_history);
     });
 }
 
@@ -917,7 +934,7 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
         let mut f = Fixture::new().await;
         let query = ProjectDomainQuery::new(f.scene);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
-        // Includes current physical lights, Camera and active-state operations.
+        // Includes shared authoring, physical lights, Camera, active-state and Audio operations.
         assert_eq!(before.schema.operations.len(), 97);
         assert_current_host_operation_inventory(&before.schema, false);
         for operation in [
@@ -925,6 +942,12 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
             "scene.entities_delete",
             "scene.entities_clone",
             "scene.fragment_paste",
+            "scene.audio_source_create",
+            "scene.audio_source_add",
+            "scene.audio_source_set",
+            "scene.audio_listener_add",
+            "scene.audio_listener_set",
+            "scene.audio_listener_main_set",
         ] {
             assert!(
                 before.schema.operations.iter().any(|candidate| candidate
@@ -1020,6 +1043,24 @@ fn prefab_definition_single_root_edit_copy_history_and_reopen_are_separate_from_
         // Prefab excludes Scene-only placement while retaining shared typed operations.
         assert_eq!(before.schema.operations.len(), 94);
         assert_current_host_operation_inventory(&before.schema, true);
+        for operation in [
+            "prefab.audio_source_create",
+            "prefab.audio_source_add",
+            "prefab.audio_source_set",
+            "prefab.audio_listener_add",
+            "prefab.audio_listener_set",
+        ] {
+            assert!(
+                before.schema.operations.iter().any(|candidate| candidate
+                    .action
+                    .operation
+                    .as_str()
+                    == operation)
+            );
+        }
+        assert!(!before.schema.operations.iter().any(
+            |operation| operation.action.operation.as_str() == "prefab.audio_listener_main_set"
+        ));
         assert!(
             before
                 .schema

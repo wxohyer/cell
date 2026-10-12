@@ -4,12 +4,22 @@
 Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /
 Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote Gateway。
 
+可选的 [Project 读取布局准入端口](src/read_admission.rs) 只转发调用方已有的
+数值预算；opaque handle 按真实 Arc 所有权比较，既不授 Project 权限，也不自建账本。
+Native 严格原始文件读取在 Vec 分配前准入 FD 长度与已知控制布局，并拒绝增长、截断
+和非普通文件；Manifest 不新增 64 KiB 上限，Head 沿调用方原有限额。默认 None 保持
+原读取入口。JSON／catalog／session 及平台私有堆仍没有由此获得完整预算资格。
+
 ## 边界
 
 - 依赖 `cell_id`、`cell_permission`、`cell_storage`、`cell_semantics` 和 `db`；
 - 不依赖 `eui`、`eui_components`、`eui_winit`、渲染、应用或具体领域实现；
-- 领域文档能力通过 `ProjectDomainAdapter` 注册；`ProjectResourceAdapter`/`ProjectOperation` 是更低层资源契约；
+- 领域文档能力通过 `ProjectDomainAdapter` 注册；资源变更由 `ProjectResourceOperation` 与 `ProjectChangeSet` 统一提交；
 - `db` 继续拥有 Catalog、Revision、Blob、Checkpoint 和可逆历史内核。
+
+领域创建操作可显式请求 Project 分配本次候选的局部身份 nonce；
+`ProjectDomainActionContext` 提供真实项目与提交版本，客户端参数不能冒充该上下文。
+既有 source-aware reducer 默认行为保持，细节见[命令执行与审阅后应用](docs/architecture.md#命令执行与审阅后应用)。
 
 所有 Editor / GUI / Agent / CLI 的作品修改遵守
 [Input、Command 与作品权威契约](../docs/architecture/editor-interaction-command-contract.md)。
@@ -84,6 +94,32 @@ Desktop/Web 共用资源会话实现和其绑定 Principal，先检查 `asset.vi
 `current_catalog` / `current_explorer_snapshot` / `current_browser_snapshot` 仍是可信宿主视图，
 外部端点不能把它们当成此授权 API 的回退。Remote 尚未实现该枚举协议，明确返回 Unsupported。
 
+`has_unsaved_author_changes` 从会话权威 WorkingCopy 查询是否仍有 dirty 作者修改，
+不读取正文、不把 Undo 可用或 Explorer 状态当 dirty 证明。Desktop/Web 为窄同步查询；
+不支持的 provider 返回 Unsupported，恢复调用方不得据此假定项目干净。
+
+`ProjectStoreProvider::open_project_readonly_recovery` 是用户显式选择的独立只读恢复视图：
+Desktop 使用同一正式 Project 打开、身份和权限校验，核对预期 ProjectId；
+不替换 Registry 的 writer、不自动重载、不释放旧租约、不复制原会话 Undo 历史。
+旧 writer 及未知命令见证由调用方保活，确定核实后才退休。普通 open 的同项目复用规则保持；
+Web/Remote 默认 Unsupported。此能力只提供读取资格，不宣称自动完成存储发布恢复。
+
+`recover_failed_publication_and_reset_history(expected_revision)` 是另一项显式恢复能力：
+原 writable Session 确认存在 publication fault、基线未变且无 dirty 作者修改后，
+沿既有 publication journal 恢复并完整读取已验证的 Head。成功才安装状态并清除原已保存
+Undo/Redo；失败保留旧状态和恢复标记。Native 检查原租约健康，Web 保留在途写保护；
+普通 reload 的保护条件不变，健康会话不能把此入口当任意清历史操作。
+
+`prepared.outcome_ticket()` 返回可 Clone、不可序列化且绑定原 Session/具体准备/Principal 的票据。
+`prepared_command_outcome(&ticket)` 从最多32条、64 KiB的实际Core回执查询 Applied / NotApplied / Unknown，
+重新校验 `project.view`，不读取正文或完整Diff。发布不确定仅在用户显式writer恢复后，凭结构化commit ID、
+完整原Head及已终结journal/真实安装Head确证；证据不足或过期继续Unknown，不自动重试。详见
+[Prepared终态查询](docs/prepared-outcomes.md)。Remote/default provider保守Unsupported。
+
+`retire_import_if_not_published` 使用原 Session 的 opaque ImportRun、绑定 Principal、
+完整原 Head 及 settled intent 证明未发布，再退休暂存 manifest，包含已消费但未发布的 seal。
+它不凭路径缺失或仅相同 revision 推断结果，不删除任何发布字节，false/错误仍为未知。
+
 `read_asset_metadata(project, asset, expected_revision)` 提供同 Principal 的点查：先验证
 `asset.view` 再返回同一 `AuthorizedAssetEntry`，不要求资源拥有领域 Adapter。它保留原项目版本并
 核验读取前后的权威 Head，可用于打开缓存视图前的授权预检；Host 在预检返回后的安全调度点仍须
@@ -135,7 +171,7 @@ requirements 推断；受限代理首期须持完整项目 write grant 才能调
 - `HttpRemoteProjectGateway` / `RemoteProjectStoreProvider`：Desktop `ureq`、Web Fetch 的 REST v1
   客户端；支持 Bearer Token、列表、创建、打开、删除、命令、刷新和用户状态，并允许测试注入
   `RemoteHttpTransport`；未配置生产 Gateway 时不虚构联网能力；
-- `DesktopProjectSession::open`：只读预检后取得写租约并恢复当前事务，受管读取验证 Head、Catalog 与 Session；只读打开不进行恢复写入；
+- `DesktopProjectSession::open`：只读预检后取得写租约并恢复当前事务，受管读取验证 Head、Catalog 与 Session；只读打开不进行恢复写入。每个已打开会话都持有 `ProjectResourceSession`，当前 Catalog、Explorer/Browser、历史和 Revision 均从同一内核查询，不保留打开时的独立作者快照；
 - `DesktopProjectSessionRegistry`：同一进程中一个规范化工程路径只返回一个 Session Handle；
 - `WebProjectSessionRegistry`：使用独立的 `user://` IndexedDB 项目索引按逻辑 `ProjectId`
   创建、列举和重新打开浏览器项目，并在同一页面复用 Session Handle；项目 Session 使用
@@ -156,7 +192,9 @@ requirements 推断；受限代理首期须持完整项目 write grant 才能调
 - `ProjectResourceState`：M4A 的隔离资源工作状态，保存显式目录、可恢复 tombstone 和入口映射；
   `project_explorer_snapshot_from_resource_state` 可投影包括空目录在内的树。
 - `ProjectPublisher`：通过唯一 Head 发布不可变 Catalog/Session；Prepared 与 Applying 分离，
-  恢复验证父 Head 链，避免旧日志倒写新内容。旧格式 staging 已删除。
+  恢复验证父 Head 链，避免旧日志倒写新内容。未接入的 Delta Journal 实验协议已退役；
+  `.cell/session/delta-journal.json` 只视为无权威的历史旁车文件，打开不会重放、改写或删除它。
+  当前发布恢复与 `session_recovery` 的作者恢复帧继续使用各自现行协议。
 - `ProjectDomainAdapter` / `ProjectWorkingCopy`：领域编辑器提供编码、Action 和提交校验，
   ProjectSession 统一提供权限、Revision、Diff、Undo/Redo 和保存发布；领域适配器不拥有第二套历史。
   Adapter 可显式启用[跨资源关系校验](docs/domain-relations.md)，对保存描述中的成员身份执行
@@ -207,7 +245,7 @@ Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session �
 该契约仅适用于 Desktop 启动打开，不改变 Web 或之后的菜单打开行为。
 Desktop 创建在隐藏 staging 内初始化 Workspace、Catalog 并验证 reopen，然后一次发布到最终路径。
 macOS/Linux 使用不覆盖目标的原子 rename；发布前失败清理 staging，发布后打开失败仍保留有效项目。
-`ProjectResourceSession` 只接受必填 `format_generation: "cell-baseline-1"` 的当前格式。
+`ProjectResourceSession` 只接受由固定角色、版本和完整正文校验的当前格式，不写入格式代际标记。
 Manifest、Catalog、Head、Session 与 publication journal 的文件版本均为 1。
 新建直接发布当前 Head；旧工程和旧独立文件明确拒绝，不提供转换或升级入口。
 打开在任何写租约与恢复之前只读检查 Manifest、Head、Catalog、Session、pending journal 与恢复帧，

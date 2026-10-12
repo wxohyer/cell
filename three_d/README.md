@@ -1,8 +1,8 @@
 # cell_3d
 
 `cell_3d` 拥有平台无关的三维作者数据、确定性派生与纯校验。所有 Cell 自有三维描述
-以当前完整结构为唯一基线：必填 `format_generation: "cell-baseline-1"`、明确格式身份及
-资源描述使用 `schema_version: 1`，Scene/Prefab 作者信封使用 schema 2。缺基线、错误身份或非当前版本会被拒绝；正常 codec 不隐式转换旧正文。
+以当前完整结构为唯一基线：必填明确格式身份，资源描述与 Scene/Prefab 作者信封统一使用
+`schema_version: 1`，不写入格式代际标记。缺失必填字段、错误身份或非当前版本会被拒绝；正常 codec 不隐式转换旧正文。
 
 `SceneDocument::new` / `PrefabDocument::new` 直接创建完整当前格式。Scene 包含稳定 Entity、
 Component 和 Prefab instance ID，唯一 Transform、层级、真实资源引用、稳定材质绑定、
@@ -45,13 +45,19 @@ Bézier / NURBS 分别提供互斥 Circle/Free 作者模式和稳定 `CurvePoint
 应用完整 ProjectedEntityId 的临时 Transform/Active overrides，再执行同一投影；空覆盖等于
 静态结果，非法候选拒绝，作者 Scene/Prefab 不被重写。Run/Owner 资格属于调用方。
 契约见[静态快照](../editor/scene/docs/static-scene-snapshot.md)。
+`project_static_model_from_asset`借用不可变Model描述，复用同一校验与层级计算，
+不为调用投影深复制完整描述；调用方仍保留真实owner和版本资格。
+`project_static_model_and_lights_from_asset`在同一次层级准备中返回几何与声明灯光，
+灯光保留原Model/node/light身份与f64世界变换，无合成Scene组件或新作者格式。
+独立灯光表的分配由调用方计入准备预算；大坐标进入GPU前须先以f64减明确原点。
 
 `display` 提供 GPU 无关的临时显示请求。`picking` 提供射线、AABB 和三角形最近命中，
 见[拾取](docs/picking.md)。`gaussian` 保存各向异性高斯与球谐颜色的纯数据和预算，来源
 见[模型预览器](../docs/development/model-previewer.md)。这些模块不拥有作品写入或运行时钟。
 
 `render_recipe` 提供当前渲染请求的纯参数DTO、临时工作室灯光与展示构件、8灯组／8展示预设和有界几何生成。
-它不拥有项目写入、资源 locator 或独立文件 envelope；见[展示配方](docs/render-recipes.md)。
+它还提供独立 `RenderRecipeAsset` 作者 envelope 与稳定 Model/环境 AssetRef，settings 复用五组已有参数，
+不保存 prepared material index；它不拥有项目写入、资源 locator 或会话。见[展示与作者配方](docs/render-recipes.md)。
 
 ## 资源与运行
 
@@ -60,6 +66,25 @@ lighting、Spot、skinning 和 typed streams 的完整能力；能力不同不�
 真实 `PunctualLight` 继续服务 Model/glTF。可选 lighting 可缺省，但显式 null 被拒绝；
 其他当前可空字段保持既定语义。原始 Blob 不套 JSON 信封，由描述验证布局、摘要和预算。
 正式字段和预算见[资源格式](docs/asset-format-v1.md)。
+`PbrClearcoat` 提供清漆权重、粗糙度、IOR 与线性 RGB 染色的 f64 作者参数；
+关闭时保留已设置值，默认块省略。活动权重由 Trace 与 Raster 按各自支持范围验证；
+字段、完整定义与导入边界见[清漆作者合同](../editor/scene/docs/material-clearcoat-authoring.md)。
+`PbrAnisotropy` 保存 [0,1] 强度和 [-π,π] 弧度旋转，均为有限 f64；全默认省略，关闭时
+保留非默认方向。首版活动渲染限于无贴图的受控纯金属组合，作者可保存范围与渲染准入
+见[各向异性作者合同](../editor/scene/docs/material-anisotropy-authoring.md)。
+
+`PbrTransmission` 保存薄片/实体 profile 与权重，`PbrVolume` 保存世界距离处的透过色。
+实体玻璃的粗糙度和 IOR 复用基础材质；有限渲染准入不改变可保存作者值。
+见[透射与体积作者合同](../editor/scene/docs/material-transmission-authoring.md)及
+[实体玻璃能力](../render/docs/solid-glass.md)。
+
+`PbrSheen` 保存布料微纤维光泽权重、粗糙度和线性染色；完整作者与来源边界见
+[布料光泽作者合同](../editor/scene/docs/material-sheen-authoring.md)。
+`PbrSubsurface` 提供次表面权重、RGB 平均自由程、尺度和方向性；默认块省略，关闭保留参数。
+作者与命令规则见[次表面作者合同](../editor/scene/docs/material-subsurface-authoring.md)。
+Texture 同时有显式 RGBA8 与线性 RGBA16F 格式。浮点像素按8字节完整pixel分块，
+little-endian half通道拒绝NaN／Infinity；与RGBA8共享同一Blob、typed验证与sealed mip证明。
+中性signed存储不自动授权所有渲染角色，具体消费者须明确验证或拒绝；正式环境引用仍在后续接入。
 
 `decode_primitive` / `decode_mip(s)` 在输出预算内校验元数据、Blob 长度/摘要及 typed 内容。
 `VerifiedPrimitive` / `VerifiedTextureMips` 只能由规范 decoder 构造不可变证明；不能从数组
@@ -97,5 +122,5 @@ voices 上限/溢出策略与淡入淡出均有有限值和范围校验。姿态
 Prefab 不可拥有主监听器。删除组件/实体清除主引用，复制与资源包重映射完整身份。
 设备、解码 PCM、播放游标和句柄不写入文档。
 
-Scene 与 Prefab 作者信封当前使用 schema 2；其他三维格式仍按其正式版本常量读取。
-版本登记与显式迁移合同见[格式基线](../docs/architecture/format-baseline.md)。
+所有三维格式统一以当前完整结构的 schema 1 为起点，不保留旧版文档迁移或兼容读取入口。
+版本登记与当前结构合同见[格式基线](../docs/architecture/format-baseline.md)。

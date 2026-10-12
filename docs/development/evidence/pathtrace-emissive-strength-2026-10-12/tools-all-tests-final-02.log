@@ -1,0 +1,129 @@
+   Compiling cell_3d_tools v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d_tools)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.32s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/cell_3d_tools-c989bf91fa8a71e0)
+
+running 29 tests
+test gaussian::tests::ksplat_downloaded_materials_and_ficus_decode_with_expected_counts ... ignored, requires Gaussian Arena reference models downloaded by fetch_models.py
+test gaussian::tests::ksplat_legacy_rejects_malformed_layout_before_allocation ... ok
+test gaussian::tests::ksplat_half_values_preserve_subnormals_sign_and_nonfinite_validation ... ok
+test gaussian::ksplat_v1::tests::ksplat_v1_rejects_incomplete_invalid_and_over_budget_input ... ok
+test gaussian::ksplat_v1::tests::ksplat_v1_rejects_nonfinite_scales_zero_rotation_and_handles_transparency ... ok
+test gaussian::tests::ksplat_legacy_decodes_compression_buckets_padding_opacity_and_rotation ... ok
+test gaussian::tests::splat_layout_normalizes_rotation_and_rejects_nan_and_zero_quaternion ... ok
+test gaussian::tests::allocation_preflight_rejects_unbounded_and_truncated_headers ... ok
+test gaussian::ksplat_v1::tests::ksplat_v1_decodes_sections_partial_buckets_all_compressions_and_sh_bands ... ok
+test gaussian::tests::rejects_truncation_extra_data_count_budget_and_plain_point_cloud ... ok
+test preview_geometry::tests::canonical_preview_rejects_limits_malformed_streams_and_cancels ... ok
+test preview_geometry::tests::canonical_preview_roundtrip_preserves_all_static_attributes ... ok
+test transform::tests::absent_trs_uses_identity_but_malformed_values_are_rejected ... ok
+test transform::tests::column_major_rotation_and_nonuniform_scale_are_preserved ... ok
+test transform::tests::extreme_finite_scales_do_not_overflow_or_underflow_the_norm ... ok
+test transform::tests::half_turns_and_all_scale_sign_combinations_reconstruct ... ok
+test animation::tests::embedded_glb_translation_channel_becomes_a_valid_clip ... ok
+test transform::tests::matrix_and_any_explicit_trs_field_are_mutually_exclusive ... ok
+test transform::tests::oblique_half_turn_with_negative_scale_preserves_rotation ... ok
+test transform::tests::names_clean_controls_and_apply_a_nonempty_bounded_fallback ... ok
+test transform::tests::perspective_and_zero_scale_are_rejected ... ok
+test animation::tests::static_fixture_has_no_animation_channels ... ok
+test transform::tests::shear_cannot_hide_behind_a_large_translation_or_another_scale ... ok
+test transform::tests::trs_retains_original_f64_components ... ok
+test hdr_texture::half::tests::every_nonnegative_finite_half_roundtrips_and_signed_zero_is_preserved ... ok
+test preview_geometry::tests::permissive_host_limit_cannot_exceed_the_canonical_single_block_size ... ok
+test gaussian::tests::ascii_binary_all_sh_degrees_match_and_rest_is_channel_major ... ok
+test hdr_texture::half::tests::every_half_midpoint_rounds_to_even_with_adjacent_f32_on_both_sides ... ok
+test preview_geometry::tests::every_shared_stage_part_packages_through_the_canonical_decoder ... ok
+
+test result: ok. 28 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/hdr_texture.rs (/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/hdr_texture-361739c754ebd992)
+
+running 16 tests
+test cancellation_and_sink_failures_return_no_partial_candidate ... ok
+test quantization_and_opaque_environment_alpha_are_explicit_provenance_losses ... ok
+test admission_checks_all_limits_before_decode_or_sink_and_splits_only_complete_pixels ... ok
+test exr_preflight_rejects_bombs_unsupported_layouts_and_malformed_headers_before_output ... ok
+test real_half_exr_preserves_subnormal_signed_zero_and_65504 ... ok
+test rgbe_profile_rejects_nonstandard_color_and_orientation_without_tonemapping ... ok
+test real_rle_positive_negative_tokens_and_raw_fallback_decode_without_expansion ... ok
+test invalid_radiance_is_rejected_before_any_sink_output ... ok
+test source_record_helper_rejects_mismatched_source_target_profile_and_chunk_metadata ... ok
+test typed_optional_metadata_cannot_expand_beyond_header_admission ... ok
+test real_rgbe_and_float_exr_preserve_hdr_values_linear_le_and_original_sources ... ok
+test real_piz_reserves_fixed_huffman_tables_before_decoder_and_preserves_hdr ... ok
+test malformed_rle_cannot_overshoot_declared_pixels_before_decoder_allocation ... ok
+test source_record_draft_preserves_real_file_chunks_and_resolves_one_exact_texture_slot ... ok
+test exr_scanline_compression_profiles_accept_the_specified_raw_fallback ... ok
+test multi_block_hdr_emits_at_most_four_mib_with_no_pixel_split ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+     Running tests/material_import.rs (/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/material_import-a34720b084c2b3e8)
+
+running 23 tests
+test emissive_strength_required_delegate_does_not_hide_location_or_other_validation ... ok
+test absent_uv_set_is_rejected_before_any_output ... ok
+test delegated_required_extensions_do_not_hide_other_validation_or_unknown_required_errors ... ok
+test emissive_strength_never_swallows_transmission_or_volume_losses_or_required_failure ... ok
+test actual_specular_binding_locators_are_charged_to_the_source_identity_budget ... ok
+test emissive_strength_required_exact_hdr_and_texture_identity_preserve_original_source ... ok
+test mismatched_mime_and_high_precision_image_are_rejected ... ok
+test generic_pbr_extension_scalars_preserve_f64_shadow_values_without_f32_clamping ... ok
+test gltf_transmission_and_volume_do_not_become_cell_thin_sheet ... ok
+test optional_extension_loss_is_explicit_and_required_extension_fails ... ok
+test jpeg_remains_rgba8_and_hdr_codec_features_do_not_expand_gltf_texture_policy ... ok
+test emissive_strength_bad_payload_factor_product_and_unlit_reject_before_sink ... ok
+test one_actual_specular_map_allocates_only_that_new_locator ... ok
+test unlit_uses_base_color_and_ignores_lighting_inputs_per_gltf_semantics ... ok
+test pixel_budget_is_checked_before_decode_output ... ok
+test optional_scalar_sheen_maps_with_model_loss_and_required_or_textured_stays_explicit ... ok
+test pbr_texture_semantics_precision_sampler_uv_and_pixels_survive ... ok
+test pbr_extension_neutral_import_identity_and_canonical_baseline ... ok
+test emissive_strength_defaults_zero_precision_and_existing_hdr_factor_path ... ok
+test pbr_payload_location_conflicts_nested_declarations_and_missing_uv_are_rejected ... ok
+test required_pbr_extensions_map_exact_values_roles_uv_sampler_pixels_and_source_ids ... ok
+test unsupported_optional_material_payloads_mark_material_approximate_and_known_only_stays_exact ... ok
+test pbr_extension_null_wrong_ranges_shadow_uv_and_bad_indices_fail_before_output ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/static_import.rs (/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/static_import-b8d574982305f2c2)
+
+running 29 tests
+test cancellation_before_work_or_after_dependency_read_never_publishes_a_draft ... ok
+test buffer_views_and_accessor_ranges_must_fit_the_supplied_bytes ... ok
+test aliased_unused_sparse_accessors_consume_cumulative_validation_budget ... ok
+test cumulative_input_includes_external_bytes_and_enforces_resolver_admission ... ok
+test decoded_and_output_budgets_stop_conversion_at_the_declared_limit ... ok
+test gltf_spot_light_imports_as_typed_model_light ... ok
+test fresh_current_sidecar_rejects_colliding_generator_before_emitting_any_source ... ok
+test animated_glb_publishes_a_node_trs_animation_asset ... ok
+test changed_external_bytes_conflict_with_sidecar_before_any_sink_write ... ok
+test external_source_chunks_and_sidecar_reassemble_without_changing_bytes ... ok
+test exact_snapshot_sidecar_reuses_all_source_and_local_identities ... ok
+test image_source_one_of_and_buffer_view_mime_are_checked_before_library_access ... ok
+test malformed_glb_headers_chunks_and_declared_lengths_are_rejected ... ok
+test out_of_range_position_is_rejected_before_third_party_validation_hook ... ok
+test current_complete_sidecar_replay_preserves_all_ids_without_allocating ... ok
+test out_of_range_triangle_indices_and_nonfinite_positions_are_rejected ... ok
+test material_model_and_prefab_require_three_asset_slots_before_any_sink_write ... ok
+test prefab_name_uses_the_same_unicode_safe_cleanup_as_resource_names ... ok
+test selected_scene_emits_one_independent_prefab_with_exact_mapping_and_full_statistics ... ok
+test wider_than_u32_references_and_enums_cannot_wrap_to_another_object ... ok
+test tiny_glb_converts_to_valid_canonical_triangle_and_retains_exact_source ... ok
+test prefab_counts_toward_asset_object_and_retained_sidecar_budgets ... ok
+test sparse_indices_must_be_strictly_increasing_and_in_range ... ok
+test shared_png_is_decoded_once_and_keeps_rgba_pixel_order ... ok
+test skinned_glb_publishes_current_joint_and_weight_streams ... ok
+test switching_selected_scene_uses_its_preallocated_distinct_prefab_identity ... ok
+test two_nodes_share_one_converted_mesh_and_keep_f64_author_translation ... ok
+test malformed_old_and_current_sidecars_reject_before_allocating_or_emitting ... ok
+test unsafe_dependency_uris_are_rejected_without_calling_the_resolver ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests cell_3d_tools
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

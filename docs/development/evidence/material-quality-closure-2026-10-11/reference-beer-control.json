@@ -1,0 +1,15 @@
+{
+  "analytic_mean_rgb": [
+    0.0519696384230115,
+    0.07745761951005233,
+    0.08998854178391909
+  ],
+  "cycles_mean_rgb": [
+    0.05198252294236846,
+    0.07746465093057764,
+    0.08999339319812158
+  ],
+  "max_difference": 1.2884519356957946e-05,
+  "paths": 982528,
+  "source": "Beer pure absorption analytic exact box with original orthographic camera and HDR"
+}

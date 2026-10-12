@@ -1,0 +1,19 @@
+{
+  "baseline": "8ae4a8393e38f882ec0d362335d2fed54024edb4",
+  "source_sha256": {
+    "arena/raytrace/src/batch_diagnostics.rs": "213edeb6446bcd12f06bc5453bae9ffe365c06df01d78191cf0405f7452f1000",
+    "arena/raytrace/src/bin/headless.rs": "ca28db767b1f61d99ad52db39361166ee5fbb35977eec52a5d853b3ba12817ca",
+    "arena/raytrace/src/job.rs": "7a4d7ae1718675d6a91c13bfe4fdbfe9e798a65807dff330c6cefe948baa07c0",
+    "arena/raytrace/src/lib.rs": "cced75eb5b4cbb46f8ecb5b1be3f836c9eb05faacdae402a399f2256c8bd6283",
+    "arena/raytrace/src/work_diagnostics.rs": "5ce25f9fb8d8efe78f185a645dccbe58d4d144748929c87e7c3a7b6b8cf4fed2",
+    "render/src/pathtrace/job.rs": "a650da2d446383500bd0afdfcfdfc26994ec18cddad53f9d88f8bb703bace85a",
+    "render/src/pathtrace/job_work.rs": "ff7eefd1fe41d3bc56fe9cf831e4907699c1fb5d928c9dde02e3b321a4eb0b8f",
+    "render/src/pathtrace/mod.rs": "2c206f2708eb94643341b39f377d3e4282edeed1b083f3f2f7f4f8069a4e8857",
+    "render/src/pathtrace/tracer.rs": "e6fd94a1165a338e849efb4ce6a0decd6273b446fe2065ce80dc562b2c0461fb",
+    "render/src/pathtrace/tracer/instance_refit.rs": "d9161b16c41235f9ea8395aea189b3eb0ae3fae73a18afc6dffd416686b27214"
+  },
+  "shader_files_changed": false,
+  "gpu_abi_changed": false,
+  "additional_callbacks_or_polls_or_readbacks": false,
+  "artifact_root": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03b"
+}

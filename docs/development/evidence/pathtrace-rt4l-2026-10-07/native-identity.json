@@ -1,0 +1,14 @@
+[
+  {
+    "bundle": "/Volumes/App/codex/Cell-raytrace-qa/rt4l/Cell-Raytrace-Compact.app",
+    "sha256": "3f6b6dcd9f3befab827463fc4eff568a8c97c08dfed325ce7a7d404b2002aada",
+    "baseline": "27a6249f",
+    "requested_abi": "compact4"
+  },
+  {
+    "bundle": "/Volumes/App/codex/Cell-raytrace-qa/rt4l/Cell-Raytrace-Extended.app",
+    "sha256": "3f6b6dcd9f3befab827463fc4eff568a8c97c08dfed325ce7a7d404b2002aada",
+    "baseline": "27a6249f",
+    "requested_abi": "extended8"
+  }
+]

@@ -13,7 +13,6 @@ const MAX_ANIMATION_BINDINGS: u32 = 256;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrefabImportDraft {
-    pub format_generation: String,
     pub schema_id: String,
     pub schema_version: u32,
     pub name: String,
@@ -24,7 +23,6 @@ pub struct PrefabImportDraft {
 impl PrefabImportDraft {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
-            format_generation: crate::FORMAT_GENERATION.into(),
             schema_id: "cell.prefab_import".into(),
             schema_version: 1,
             name: name.into(),
@@ -34,7 +32,6 @@ impl PrefabImportDraft {
     pub fn new_animated(name: impl Into<String>, animation_count: usize) -> AssetResult<Self> {
         let animation_count = u32::try_from(animation_count).map_err(|_| AssetError::Budget)?;
         let draft = Self {
-            format_generation: crate::FORMAT_GENERATION.into(),
             schema_id: "cell.prefab_import".into(),
             schema_version: crate::CURRENT_SCHEMA_VERSION,
             name: name.into(),
@@ -47,8 +44,7 @@ impl PrefabImportDraft {
         format!("{PREFAB_ANIMATION_BINDING_PREFIX}{index:04}")
     }
     pub fn validate(&self) -> AssetResult<()> {
-        if self.format_generation != crate::FORMAT_GENERATION
-            || self.schema_id != "cell.prefab_import"
+        if self.schema_id != "cell.prefab_import"
             || self.schema_version != crate::CURRENT_SCHEMA_VERSION
         {
             return Err(AssetError::Unsupported);

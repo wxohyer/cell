@@ -216,11 +216,11 @@ UI behavior testing belongs to the Host and runs the complete current UI continu
 
 ## Graph identity
 
-The Host supplies `BlueprintEditContext.graph: GraphTarget` and the matching
-`BlueprintRunTarget.graph`. The sole target,
+The Host supplies `BlueprintEditContext.graph: GraphTarget`. Graph trials resolve the
+same author identity through the application RunSession. The sole target,
 `Definition { definition, graph }`, identifies a specific owned definition graph.
-Canvas, Inspector rows, palette drops, pending edits and delayed execution retain
-that complete identity. A same-asset graph switch retires old input, geometry,
+Canvas, Inspector rows, palette drops and pending edits retain that complete identity.
+Execution keeps its independently frozen source; author navigation does not stop a run. A same-asset graph switch retires old input, geometry,
 zoom requests and presentation receipts; already dispatched Project results remain
 owned and consumed by the Host.
 

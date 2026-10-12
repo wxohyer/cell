@@ -1,0 +1,43 @@
+warning: struct `SharedGpuCreation` is never constructed
+  --> render/src/core/shared_gpu_pool.rs:69:19
+   |
+69 | pub(crate) struct SharedGpuCreation {
+   |                   ^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: enum `SharedGpuStage` is never used
+  --> render/src/core/shared_gpu_pool.rs:75:17
+   |
+75 | pub(crate) enum SharedGpuStage<T> {
+   |                 ^^^^^^^^^^^^^^
+
+warning: methods `reserve_staged` and `finish_creation` are never used
+   --> render/src/core/shared_gpu_pool.rs:235:19
+    |
+118 | impl<T> SharedGpuPool<T> {
+    | ------------------------ methods in this implementation
+...
+235 |     pub(crate) fn reserve_staged(
+    |                   ^^^^^^^^^^^^^^
+...
+300 |     pub(crate) fn finish_creation(
+    |                   ^^^^^^^^^^^^^^^
+
+warning: `render` (lib) generated 3 warnings
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.64s
+     Running tests/pathtrace_radiometry.rs (/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/pathtrace_radiometry-99d6394b1f864a76)
+
+running 3 tests
+test centered_orthographic_square_has_known_pixel_coverage_and_centroid ... pathtrace radiometry adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test known_primary_emission_is_exact_hdr_and_encodes_one_srgb_transfer ... pathtrace radiometry adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test rectangle_and_emissive_triangles_match_independent_lambert_integral ... pathtrace radiometry adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+radiometry analytic rectangle: n=8 mean=0.5542589667 SEM=0.0005177295 expected=0.5541264240 deterministic_budget=0.0001637723 tolerance=0.0032701495 per_seed=[0.5514598235022277, 0.5538738546893001, 0.5546959987841547, 0.5555838402360678, 0.5529969744384289, 0.5547095671063289, 0.5547472715843469, 0.556004403391853]
+radiometry two emissive triangles: n=8 mean=0.5538626422 SEM=0.0005549402 expected=0.5541264240 deterministic_budget=0.0001637723 tolerance=0.0034934136 per_seed=[0.5512106225360185, 0.5533938321750611, 0.5529601334128529, 0.5562714830739424, 0.554315778426826, 0.5529866545693949, 0.5544766096863896, 0.5552860235329717]
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.56s
+

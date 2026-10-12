@@ -9,11 +9,10 @@ cell_id::define_id!(pub struct SceneEntityId("sceneentity"));
 cell_id::define_id!(pub struct SceneComponentId("scenecomponent"));
 cell_id::define_id!(pub struct PrefabInstanceId("prefabinstance"));
 
-pub const SCENE_DOCUMENT_SCHEMA_VERSION: u32 = 2;
+pub const SCENE_DOCUMENT_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneDocument {
-    pub format_generation: String,
     pub schema_id: String,
     pub schema_version: u32,
     pub name: String,
@@ -30,7 +29,6 @@ pub struct SceneDocument {
 impl SceneDocument {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
-            format_generation: crate::FORMAT_GENERATION.into(),
             schema_id: "cell.scene".into(),
             schema_version: SCENE_DOCUMENT_SCHEMA_VERSION,
             name: name.into(),
@@ -434,7 +432,7 @@ impl SceneDocument {
     }
 
     fn validate_inner(&self, verify_geometry: bool) -> Result<(), SceneDocumentError> {
-        if self.format_generation != crate::FORMAT_GENERATION || self.schema_id != "cell.scene" {
+        if self.schema_id != "cell.scene" {
             return Err(SceneDocumentError::UnsupportedFormat);
         }
         if self.schema_version != SCENE_DOCUMENT_SCHEMA_VERSION {
@@ -607,12 +605,12 @@ impl SceneDocument {
         }) {
             return Err(SceneDocumentError::InvalidMainAudioListener);
         }
-        if let Some(main) = self.main_camera {
-            if !self.components.get(&main).is_some_and(|component| {
+        if let Some(main) = self.main_camera
+            && !self.components.get(&main).is_some_and(|component| {
                 matches!(component.kind, SceneComponentKind::Camera { .. })
-            }) {
-                return Err(SceneDocumentError::InvalidMainCamera);
-            }
+            })
+        {
+            return Err(SceneDocumentError::InvalidMainCamera);
         }
         Ok(())
     }
@@ -937,17 +935,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn schema_two_requires_exact_header_and_rejects_schema_one_without_mutation() {
+    fn current_schema_requires_exact_header_and_rejects_unknown_versions_without_mutation() {
         let scene = SceneDocument::new("Schema boundary");
         let bytes = serde_json::to_vec(&scene).unwrap();
         let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(original["schema_version"], 2);
-        assert_eq!(original["format_generation"], "cell-baseline-1");
+        assert_eq!(original["schema_version"], 1);
         assert_eq!(
             serde_json::from_slice::<SceneDocument>(&bytes).unwrap(),
             scene
         );
-        for field in ["format_generation", "schema_id", "schema_version"] {
+        for field in ["schema_id", "schema_version"] {
             let mut missing = original.clone();
             missing.as_object_mut().unwrap().remove(field);
             assert!(
@@ -955,7 +952,7 @@ mod tests {
                 "missing {field}"
             );
         }
-        for version in [0, 1, 3, u32::MAX] {
+        for version in [0, 2, 3, u32::MAX] {
             let mut invalid = original.clone();
             invalid["schema_version"] = version.into();
             assert!(serde_json::from_value::<SceneDocument>(invalid).is_err());
@@ -972,7 +969,6 @@ mod tests {
             assert!(serde_json::to_vec(&typed).is_err());
         }
         for (field, wrong) in [
-            ("format_generation", serde_json::json!("cell-baseline-2")),
             ("schema_id", serde_json::json!("cell.prefab")),
             ("schema_version", serde_json::Value::Null),
             ("schema_epoch", serde_json::json!(2)),

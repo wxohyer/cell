@@ -21,14 +21,13 @@ use blueprint_editor::{BlueprintNodeId as AuthorNodeId, DefinitionId, GraphId};
 use db::{AssetId, ProjectId};
 use serde::{Deserialize, Serialize};
 
-pub(crate) const USER_STATE_KEY: &str = "cell-baseline-1.blueprint-breakpoints.v1";
+pub(crate) const USER_STATE_KEY: &str = "cell.blueprint-breakpoints.v1";
 pub(crate) const MAX_PROJECT_BREAKPOINTS: usize = 4096;
 pub(crate) const MAX_DEFINITION_BREAKPOINTS: usize = 1024;
 /// Applies to input bytes and the complete canonical JSON configuration.
 pub(crate) const MAX_CONFIG_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_PAGE_RECORDS: usize = 256;
 pub(crate) const MAX_PAGE_BYTES: usize = 128 * 1024;
-const FORMAT_GENERATION: &str = "cell-baseline-1";
 const SCHEMA_ID: &str = "cell.blueprint_breakpoints";
 const SCHEMA_VERSION: u32 = 1;
 
@@ -136,7 +135,6 @@ pub(crate) struct BreakpointPage {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredConfiguration {
-    format_generation: String,
     schema_id: String,
     schema_version: u32,
     project: ProjectId,
@@ -215,6 +213,7 @@ impl BreakpointConfiguration {
 
     /// Atomic batch replacement. Duplicate identities are errors even when their
     /// enabled values agree. Input iteration stops at the first invalid record.
+    #[cfg(test)]
     pub(crate) fn replace(
         &mut self,
         project: ProjectId,
@@ -284,10 +283,7 @@ impl BreakpointConfiguration {
         check_bytes(bytes.len(), MAX_CONFIG_BYTES)?;
         let stored: StoredConfiguration = serde_json::from_slice(bytes)
             .map_err(|error| BreakpointError::InvalidJson(error.to_string()))?;
-        if stored.format_generation != FORMAT_GENERATION
-            || stored.schema_id != SCHEMA_ID
-            || stored.schema_version != SCHEMA_VERSION
-        {
+        if stored.schema_id != SCHEMA_ID || stored.schema_version != SCHEMA_VERSION {
             return Err(BreakpointError::UnsupportedFormat);
         }
         check_project(self.project, stored.project)?;
@@ -386,7 +382,6 @@ fn json_bytes(value: &impl Serialize) -> Result<Vec<u8>, BreakpointError> {
 
 fn encode_records(project: ProjectId, records: &Records) -> Result<Vec<u8>, BreakpointError> {
     let bytes = json_bytes(&StoredConfiguration {
-        format_generation: FORMAT_GENERATION.into(),
         schema_id: SCHEMA_ID.into(),
         schema_version: SCHEMA_VERSION,
         project,
@@ -628,11 +623,7 @@ mod tests {
         model.set(0, record).unwrap();
         let before = model.clone();
         let good = stored_value(&model);
-        for (key, value) in [
-            ("format_generation", json!("old")),
-            ("schema_id", json!("other")),
-            ("schema_version", json!(2)),
-        ] {
+        for (key, value) in [("schema_id", json!("other")), ("schema_version", json!(2))] {
             let mut bad = good.clone();
             bad[key] = value;
             assert_eq!(

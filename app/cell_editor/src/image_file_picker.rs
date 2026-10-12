@@ -32,6 +32,14 @@ const IMAGES: SourcePolicy = SourcePolicy {
     max_batch_bytes: MAX_BATCH_BYTES,
 };
 
+const HDR_TEXTURE: SourcePolicy = SourcePolicy {
+    title: "导入 HDR 纹理 · 选择一个 HDR 或 EXR 文件",
+    label: "HDR 纹理来源",
+    extensions: &["hdr", "exr"],
+    max_files: 1,
+    max_file_bytes: MAX_FILE_BYTES,
+    max_batch_bytes: MAX_BATCH_BYTES,
+};
 const GAUSSIAN: SourcePolicy = SourcePolicy {
     title: "导入高斯模型 · 选择一个 PLY、SPLAT 或 KSPLAT 文件",
     label: "高斯模型来源",
@@ -79,6 +87,12 @@ impl Default for SourcePicker {
 }
 
 impl SourcePicker {
+    pub fn hdr_texture() -> Self {
+        Self {
+            state: Rc::default(),
+            policy: HDR_TEXTURE,
+        }
+    }
     pub fn audio() -> Self {
         Self {
             state: Rc::default(),
@@ -92,6 +106,12 @@ impl SourcePicker {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn complete_cancel_for_test(&self) {
+        let mut state = self.state.borrow_mut();
+        state.pending = true;
+        state.result = Some(Ok(None));
+    }
     pub fn is_pending(&self) -> bool {
         self.state.borrow().pending
     }
@@ -432,7 +452,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let source = directory.path().join("capture.ksplat");
         std::fs::write(&source, b"opaque source bytes").unwrap();
-        let files = read_native_sources(&[source.clone()], GAUSSIAN).unwrap();
+        let files = read_native_sources(std::slice::from_ref(&source), GAUSSIAN).unwrap();
         assert_eq!(
             files,
             vec![ProjectImportFile {

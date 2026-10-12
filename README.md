@@ -26,6 +26,11 @@ cargo test --locked --workspace --all-targets
 桌面与 Web 目标的当前入口和验证方式见
 [开发指南](docs/development/desktop-and-web.md)。
 
+应用默认使用光栅；可选 `pathtrace` 提供 RenderRecipe 光追预览与 Native 单配方出图。
+当前入口和材质限制见[可选光追基础版支持表](docs/development/path-tracing-closeout-plan-2026-10-12.md)，
+本版交付与Native/Web实际验收见[收尾记录](docs/development/path-tracing-closeout-status-2026-10-12.md)，
+使用方式见[配方作者编辑](app/cell_editor/README.md#渲染配方作者编辑)与[无窗口配方命令](app/cell_editor/docs/render-recipe-cli.md)。
+
 ## 工作区
 
 | 区域 | 职责 |
@@ -66,7 +71,7 @@ cargo test --locked --workspace --all-targets
 | `arena/` | 实验、原型和回归验证程序 |
 
 `db/` 提供资源与存储基础，`cell_project` 拥有项目发布、作者状态与恢复权威。
-当前文件采用 `cell-baseline-1`。Blueprint Program/Library、UI、Scene/Prefab 作者信封使用 schema 2，其他格式版本以机器登记为准。旧作者文件通过显式迁移生成候选，正常 codec 不兼容旧版本。项目级文档位于 `docs/`。
+当前登记的 Cell 自有文件与协议统一使用版本 1；格式身份与完整字段由所属 codec 校验，不再写入格式代际标记。旧项目和旧作者文件不受支持，不提供转换或迁移入口。项目级文档位于 `docs/`。
 
 ## 文档导航
 

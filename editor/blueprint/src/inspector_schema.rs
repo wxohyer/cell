@@ -504,13 +504,12 @@ pub fn fields_with_context(node: &BlueprintNode, ctx: &InspectorContext) -> Vec<
         if field.editor == FieldEditorKind::Reference {
             if !context_valid(ctx) {
                 field.editor = FieldEditorKind::ReadOnly;
-            } else if let Some(value) = field_value(node, field.field, ctx) {
-                if let Some(choice) = choices(node, field.field, ctx)
+            } else if let Some(value) = field_value(node, field.field, ctx)
+                && let Some(choice) = choices(node, field.field, ctx)
                     .iter()
                     .find(|c| c.value == value)
-                {
-                    field.value = choice.label.clone();
-                }
+            {
+                field.value = choice.label.clone();
             }
         }
     }
@@ -543,23 +542,24 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
     }
     match field {
         Field::ReceiverEvent => {
-            if let P::PublicInterface(ref p) = node.property {
-                if let Some(import) = d.imports.iter().find(|i| Some(i.id) == p.import) {
-                    result.extend(
-                        d.events
-                            .iter()
-                            .filter(|e| {
-                                e.parameters.len() == import.signature.inputs.len()
-                                    && e.parameters.iter().zip(&import.signature.inputs).all(
-                                        |(a, b)| a.name == b.name && a.data_type == b.data_type,
-                                    )
-                            })
-                            .map(|e| ReferenceChoice {
-                                label: e.name.clone(),
-                                value: member("events", &e.id),
-                            }),
-                    );
-                }
+            if let P::PublicInterface(ref p) = node.property
+                && let Some(import) = d.imports.iter().find(|i| Some(i.id) == p.import)
+            {
+                result.extend(
+                    d.events
+                        .iter()
+                        .filter(|e| {
+                            e.parameters.len() == import.signature.inputs.len()
+                                && e.parameters
+                                    .iter()
+                                    .zip(&import.signature.inputs)
+                                    .all(|(a, b)| a.name == b.name && a.data_type == b.data_type)
+                        })
+                        .map(|e| ReferenceChoice {
+                            label: e.name.clone(),
+                            value: member("events", &e.id),
+                        }),
+                );
             }
         }
         Field::CollectionType
@@ -610,73 +610,71 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
                     );
                 }
             } else if field == Field::CollectionBody {
-                if let Some(ty) = p.ty {
-                    if let Ok(crate::TypeDeclaration {
+                if let Some(ty) = p.ty
+                    && let Ok(crate::TypeDeclaration {
                         body: crate::TypeDeclarationKind::Array { element, .. },
                         ..
                     }) = d.type_declaration(ty)
-                    {
-                        let element = match (ty, *element) {
-                            (
-                                crate::PinType::ImportedType { import, .. },
-                                crate::PinType::NamedType(type_id),
-                            ) => crate::PinType::ImportedType { import, type_id },
-                            _ => *element,
-                        };
-                        result.extend(
-                            d.interfaces
-                                .iter()
-                                .filter(|e| {
-                                    matches!(
-                                        e.kind,
-                                        crate::InterfaceKind::Function | crate::InterfaceKind::Task
-                                    ) && e.inputs.len() == 2
-                                        && e.outputs.is_empty()
-                                        && e.inputs[0].name == "item"
-                                        && e.inputs[0].data_type == element
-                                        && e.inputs[1].name == "index"
-                                        && e.inputs[1].data_type == crate::PinType::Integer
-                                })
-                                .map(|e| ReferenceChoice {
-                                    label: e.name.clone(),
-                                    value: member("interfaces", &e.id),
-                                }),
-                        );
-                    }
-                }
-            } else if let Some(ty) = p.ty {
-                if let Ok(declaration) = d.type_declaration(ty) {
-                    let (asset, definition) = match ty {
-                        crate::PinType::ImportedType { import, .. } => {
-                            let Some(source) = d
-                                .imports
-                                .iter()
-                                .find(|i| i.id == import)
-                                .and_then(|i| i.signature.declaration_source)
-                            else {
-                                return result;
-                            };
-                            (source.asset, source.definition)
-                        }
-                        _ => (ctx.document, d.id),
-                    };
-                    match (&declaration.body, field) {
-                        (crate::TypeDeclarationKind::Struct { fields }, Field::CollectionField) => {
-                            result.extend(fields.iter().map(|f| ReferenceChoice {
-                                label: f.name.clone(),
-                                value: V::Reference(Box::new(crate::type_authoring::member_ref(
-                                    asset,
-                                    definition,
-                                    declaration.id,
-                                    "fields",
-                                    f.id,
-                                ))),
-                            }))
-                        }
+                {
+                    let element = match (ty, *element) {
                         (
-                            crate::TypeDeclarationKind::Enum { variants },
-                            Field::CollectionVariant,
-                        ) => result.extend(variants.iter().map(|v| ReferenceChoice {
+                            crate::PinType::ImportedType { import, .. },
+                            crate::PinType::NamedType(type_id),
+                        ) => crate::PinType::ImportedType { import, type_id },
+                        _ => *element,
+                    };
+                    result.extend(
+                        d.interfaces
+                            .iter()
+                            .filter(|e| {
+                                matches!(
+                                    e.kind,
+                                    crate::InterfaceKind::Function | crate::InterfaceKind::Task
+                                ) && e.inputs.len() == 2
+                                    && e.outputs.is_empty()
+                                    && e.inputs[0].name == "item"
+                                    && e.inputs[0].data_type == element
+                                    && e.inputs[1].name == "index"
+                                    && e.inputs[1].data_type == crate::PinType::Integer
+                            })
+                            .map(|e| ReferenceChoice {
+                                label: e.name.clone(),
+                                value: member("interfaces", &e.id),
+                            }),
+                    );
+                }
+            } else if let Some(ty) = p.ty
+                && let Ok(declaration) = d.type_declaration(ty)
+            {
+                let (asset, definition) = match ty {
+                    crate::PinType::ImportedType { import, .. } => {
+                        let Some(source) = d
+                            .imports
+                            .iter()
+                            .find(|i| i.id == import)
+                            .and_then(|i| i.signature.declaration_source)
+                        else {
+                            return result;
+                        };
+                        (source.asset, source.definition)
+                    }
+                    _ => (ctx.document, d.id),
+                };
+                match (&declaration.body, field) {
+                    (crate::TypeDeclarationKind::Struct { fields }, Field::CollectionField) => {
+                        result.extend(fields.iter().map(|f| ReferenceChoice {
+                            label: f.name.clone(),
+                            value: V::Reference(Box::new(crate::type_authoring::member_ref(
+                                asset,
+                                definition,
+                                declaration.id,
+                                "fields",
+                                f.id,
+                            ))),
+                        }))
+                    }
+                    (crate::TypeDeclarationKind::Enum { variants }, Field::CollectionVariant) => {
+                        result.extend(variants.iter().map(|v| ReferenceChoice {
                             label: v.name.clone(),
                             value: V::Reference(Box::new(crate::type_authoring::member_ref(
                                 asset,
@@ -685,9 +683,9 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
                                 "variants",
                                 v.id,
                             ))),
-                        })),
-                        _ => {}
+                        }))
                     }
+                    _ => {}
                 }
             }
         }
@@ -863,14 +861,14 @@ pub fn field_value(
             if let P::Local(local) = node.property {
                 return Some(
                     local
-                        .and_then(|id| {
+                        .map(|id| {
                             let crate::GraphTarget::Definition { definition, graph } = ctx.graph;
-                            Some(V::Reference(Box::new(crate::local_authoring::local_ref(
+                            V::Reference(Box::new(crate::local_authoring::local_ref(
                                 ctx.document,
                                 definition,
                                 graph,
                                 id,
-                            ))))
+                            )))
                         })
                         .unwrap_or(V::Null),
                 );

@@ -1,21 +1,147 @@
 //! Optional portable software path tracing. Hosts own source reads, submission and polling.
+mod anisotropy_energy;
+mod bsdf_coat_fresnel_energy_data;
+mod bsdf_correlated_energy_data;
 mod bsdf_energy_data;
+mod bsdf_layer_diffuse_energy_data;
 mod camera;
+mod controlled_rough;
+mod rough_lambert;
+mod rough_pbr;
+mod solid;
 pub use camera::{CameraClipAdjustment, CameraSnapshot};
 #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
 pub mod denoise_oidn;
+pub mod environment_texture;
 pub mod input;
+pub mod input_layout;
 pub mod job;
+pub mod job_work;
+mod managed_plan;
+pub use managed_plan::{
+    RendererManagedExclusion, RendererManagedInlineLayouts, RendererManagedKnownSubset,
+    RendererManagedMissingBound, RendererManagedMissingBounds, RendererManagedPlan,
+    StaticRecipeProfileEvidence,
+};
+pub mod material_input;
+pub mod model_bridge;
 pub mod normal_filter;
+mod pipelines;
+pub use pipelines::{TracePipelinePoolStats, TracePipelinePreparation};
 pub mod prepare;
+pub mod recipe_input;
+pub mod recipe_lighting;
+pub mod recipe_plan;
 pub mod tracer;
+pub use tracer::{TraceDiagnosticSummary, validate_scene_settings};
 
 pub(super) const INTEGRATOR_SOURCE: &str = concat!(
     include_str!("../three_d/grounded_background.wgsl"),
     include_str!("shaders/normal_filter.wgsl"),
+    include_str!("shaders/types.wgsl"),
+    include_str!("shaders/bindings_compact4.wgsl"),
     include_str!("shaders/trace.wgsl"),
     include_str!("shaders/sampling.wgsl"),
-    include_str!("shaders/bsdf.wgsl")
+    include_str!("shaders/bsdf.wgsl"),
+    include_str!("../anisotropy.wgsl"),
+    include_str!("../sheen/ltc_table.wgsl"),
+    include_str!("../sheen/ltc.wgsl"),
+    include_str!("shaders/sheen.wgsl"),
+    include_str!("shaders/thin_transmission.wgsl"),
+    include_str!("shaders/thin_bsdf.wgsl"),
+    include_str!("shaders/thin_optical_paths.wgsl"),
+    include_str!("shaders/clearcoat_rough_dot.wgsl"),
+    include_str!("shaders/clearcoat_rough_pair.wgsl"),
+    include_str!("shaders/clearcoat_lambert_rough.wgsl"),
+    include_str!("shaders/clearcoat_pbr_rough.wgsl"),
+    include_str!("shaders/solid_precision.wgsl"),
+    include_str!("shaders/solid_bsdf.wgsl"),
+    include_str!("shaders/clearcoat_smooth.wgsl"),
+    include_str!("shaders/subsurface.wgsl"),
+    include_str!("shaders/solid_integrate.wgsl"),
+    include_str!("shaders/clearcoat_integrate.wgsl")
+);
+
+pub(super) const EXTENDED_INTEGRATOR_SOURCE: &str = concat!(
+    include_str!("../three_d/grounded_background.wgsl"),
+    include_str!("shaders/normal_filter.wgsl"),
+    include_str!("shaders/types.wgsl"),
+    include_str!("shaders/bindings_extended8.wgsl"),
+    include_str!("shaders/trace.wgsl"),
+    include_str!("shaders/sampling.wgsl"),
+    include_str!("shaders/bsdf.wgsl"),
+    include_str!("../anisotropy.wgsl"),
+    include_str!("../sheen/ltc_table.wgsl"),
+    include_str!("../sheen/ltc.wgsl"),
+    include_str!("shaders/sheen.wgsl"),
+    include_str!("shaders/thin_transmission.wgsl"),
+    include_str!("shaders/thin_bsdf.wgsl"),
+    include_str!("shaders/thin_optical_paths.wgsl"),
+    include_str!("shaders/clearcoat_rough_dot.wgsl"),
+    include_str!("shaders/clearcoat_rough_pair.wgsl"),
+    include_str!("shaders/clearcoat_lambert_rough.wgsl"),
+    include_str!("shaders/clearcoat_pbr_rough.wgsl"),
+    include_str!("shaders/solid_precision.wgsl"),
+    include_str!("shaders/solid_bsdf.wgsl"),
+    include_str!("shaders/clearcoat_smooth.wgsl"),
+    include_str!("shaders/subsurface.wgsl"),
+    include_str!("shaders/solid_integrate.wgsl"),
+    include_str!("shaders/clearcoat_integrate.wgsl")
+);
+
+pub(super) const CONTROLLED_R1_COMPACT_SOURCE: &str = concat!(
+    include_str!("../three_d/grounded_background.wgsl"),
+    include_str!("shaders/normal_filter.wgsl"),
+    include_str!("shaders/types.wgsl"),
+    include_str!("shaders/bindings_compact4.wgsl"),
+    include_str!("shaders/trace.wgsl"),
+    include_str!("shaders/sampling.wgsl"),
+    include_str!("shaders/bsdf.wgsl"),
+    include_str!("../anisotropy.wgsl"),
+    include_str!("../sheen/ltc_table.wgsl"),
+    include_str!("../sheen/ltc.wgsl"),
+    include_str!("shaders/sheen.wgsl"),
+    include_str!("shaders/thin_transmission.wgsl"),
+    include_str!("shaders/thin_bsdf.wgsl"),
+    include_str!("shaders/thin_optical_paths.wgsl"),
+    include_str!("shaders/clearcoat_rough_dot.wgsl"),
+    include_str!("shaders/clearcoat_rough_pair.wgsl"),
+    include_str!("shaders/clearcoat_lambert_rough.wgsl"),
+    include_str!("shaders/clearcoat_pbr_rough.wgsl"),
+    include_str!("shaders/solid_precision.wgsl"),
+    include_str!("shaders/solid_bsdf.wgsl"),
+    include_str!("shaders/clearcoat_smooth.wgsl"),
+    include_str!("shaders/subsurface.wgsl"),
+    include_str!("shaders/solid_integrate.wgsl"),
+    include_str!("shaders/clearcoat_integrate.wgsl"),
+    include_str!("shaders/clearcoat_controlled_r1.wgsl")
+);
+pub(super) const CONTROLLED_R1_EXTENDED_SOURCE: &str = concat!(
+    include_str!("../three_d/grounded_background.wgsl"),
+    include_str!("shaders/normal_filter.wgsl"),
+    include_str!("shaders/types.wgsl"),
+    include_str!("shaders/bindings_extended8.wgsl"),
+    include_str!("shaders/trace.wgsl"),
+    include_str!("shaders/sampling.wgsl"),
+    include_str!("shaders/bsdf.wgsl"),
+    include_str!("../anisotropy.wgsl"),
+    include_str!("../sheen/ltc_table.wgsl"),
+    include_str!("../sheen/ltc.wgsl"),
+    include_str!("shaders/sheen.wgsl"),
+    include_str!("shaders/thin_transmission.wgsl"),
+    include_str!("shaders/thin_bsdf.wgsl"),
+    include_str!("shaders/thin_optical_paths.wgsl"),
+    include_str!("shaders/clearcoat_rough_dot.wgsl"),
+    include_str!("shaders/clearcoat_rough_pair.wgsl"),
+    include_str!("shaders/clearcoat_lambert_rough.wgsl"),
+    include_str!("shaders/clearcoat_pbr_rough.wgsl"),
+    include_str!("shaders/solid_precision.wgsl"),
+    include_str!("shaders/solid_bsdf.wgsl"),
+    include_str!("shaders/clearcoat_smooth.wgsl"),
+    include_str!("shaders/subsurface.wgsl"),
+    include_str!("shaders/solid_integrate.wgsl"),
+    include_str!("shaders/clearcoat_integrate.wgsl"),
+    include_str!("shaders/clearcoat_controlled_r1.wgsl")
 );
 
 pub(super) const RESOLVE_SOURCE: &str = concat!(
@@ -25,13 +151,20 @@ pub(super) const RESOLVE_SOURCE: &str = concat!(
 
 /// Production shader text, also used by backend validation.
 pub fn shader_sources() -> [(&'static str, &'static str); 2] {
+    shader_sources_for_abi(TraceAbi::Compact4)
+}
+pub fn shader_sources_for_abi(abi: TraceAbi) -> [(&'static str, &'static str); 2] {
+    let integrator = match abi {
+        TraceAbi::Compact4 => INTEGRATOR_SOURCE,
+        TraceAbi::Extended8 => EXTENDED_INTEGRATOR_SOURCE,
+    };
     [
-        ("render.pathtrace.integrator", INTEGRATOR_SOURCE),
+        ("render.pathtrace.integrator", integrator),
         ("render.pathtrace.resolve", RESOLVE_SOURCE),
     ]
 }
 
-/// Baseline ABI is implemented today; eight slots are reserved for later guide/accel layouts.
+/// The default remains Compact4; Extended8 is an explicit device-qualified request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TraceAbi {
     Compact4,

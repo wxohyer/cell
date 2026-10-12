@@ -623,6 +623,7 @@ async fn import_canonical_resources(
                         emissive: [0.0; 3],
                         normal_scale: 1.0,
                         occlusion_strength: 1.0,
+                        extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
                     },
                     alpha: AlphaMode::Opaque,
                     double_sided: false,

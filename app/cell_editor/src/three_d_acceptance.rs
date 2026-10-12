@@ -104,11 +104,13 @@ pub async fn generate_petrol_engine_courseware(output: &Path, glb_path: &Path) -
     };
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        limits,
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits,
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -166,11 +168,13 @@ pub async fn generate_petrol_engine_courseware(output: &Path, glb_path: &Path) -
     register_adapters(reopened.as_ref())?;
     let restored = SceneResourceSnapshot::load(
         reopened.as_ref(),
-        project_id,
         scene,
-        saved_revision,
-        limits,
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: project_id,
+            revision: saved_revision,
+            limits,
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -188,7 +192,7 @@ pub async fn generate_petrol_engine_courseware(output: &Path, glb_path: &Path) -
     std::fs::write(
         evidence.join("project-checks.json"),
         serde_json::to_vec_pretty(&json!({
-            "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.three-d-acceptance-report","schema_version":1,
+            "schema_id":"cell.three-d-acceptance-report","schema_version":1,
             "project": "projects/Petrol_Engine.cell",
             "scene": "Main.scene",
             "source": "sources/Petrol_Engine_Reference_V3_PBR_Clips.glb",
@@ -294,11 +298,13 @@ pub async fn generate_s1(output: &Path) -> Result<PathBuf> {
     .await?;
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -335,11 +341,13 @@ pub async fn generate_s1(output: &Path) -> Result<PathBuf> {
     register_adapters(reopened.as_ref())?;
     let restored = SceneResourceSnapshot::load(
         reopened.as_ref(),
-        project_id,
         scene,
-        revision(reopened.as_ref())?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: project_id,
+            revision: revision(reopened.as_ref())?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -351,7 +359,7 @@ pub async fn generate_s1(output: &Path) -> Result<PathBuf> {
     std::fs::write(
         evidence.join("project-checks.json"),
         serde_json::to_vec_pretty(&json!({
-            "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.three-d-acceptance-report","schema_version":1,
+            "schema_id":"cell.three-d-acceptance-report","schema_version":1,
             "project": project_path, "scene": scene, "project_id": project_id,
             "checks": {"formal_import": "passed", "missing_dependency_preserves_project": "passed", "save_reopen": "passed"},
             "native_visual": "pending", "metal_pixels": "pending",
@@ -444,11 +452,13 @@ pub async fn generate_model_library(output: &Path, source_root: &Path) -> Result
     .await?;
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -477,11 +487,13 @@ pub async fn generate_model_library(output: &Path, source_root: &Path) -> Result
     register_adapters(reopened.as_ref())?;
     let restored = SceneResourceSnapshot::load(
         reopened.as_ref(),
-        project_id,
         scene,
-        saved_revision,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: project_id,
+            revision: saved_revision,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -517,7 +529,7 @@ pub async fn generate_model_library(output: &Path, source_root: &Path) -> Result
     std::fs::write(
         evidence.join("project-checks.json"),
         serde_json::to_vec_pretty(&json!({
-            "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.three-d-acceptance-report","schema_version":1,
+            "schema_id":"cell.three-d-acceptance-report","schema_version":1,
             "project": project_path,
             "scene": scene,
             "project_id": project_id,
@@ -606,11 +618,13 @@ pub async fn generate_engine_mvp(output: &Path, source_root: &Path) -> Result<Pa
     .await?;
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -642,11 +656,13 @@ pub async fn generate_engine_mvp(output: &Path, source_root: &Path) -> Result<Pa
     register_adapters(reopened.as_ref())?;
     let restored = SceneResourceSnapshot::load(
         reopened.as_ref(),
-        project_id,
         scene,
-        saved_revision,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: project_id,
+            revision: saved_revision,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -670,7 +686,7 @@ pub async fn generate_engine_mvp(output: &Path, source_root: &Path) -> Result<Pa
     std::fs::write(
         output.join("evidence/s10/project-checks.json"),
         serde_json::to_vec_pretty(&json!({
-            "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.three-d-acceptance-report","schema_version":1,
+            "schema_id":"cell.three-d-acceptance-report","schema_version":1,
             "project": project_path,
             "scene": scene,
             "model": "CELL_Engine_Animated.glb",
@@ -758,11 +774,13 @@ pub async fn generate_s5(output: &Path) -> Result<PathBuf> {
     .await?;
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -790,7 +808,7 @@ pub async fn generate_s5(output: &Path) -> Result<PathBuf> {
     std::fs::write(
         evidence.join("project-checks.json"),
         serde_json::to_vec_pretty(&json!({
-            "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.three-d-acceptance-report","schema_version":1,
+            "schema_id":"cell.three-d-acceptance-report","schema_version":1,
             "project": project_path, "scene": scene, "clip": "Four-Stroke 720°", "duration_seconds": 7.0,
             "checks": {"animated_import": "passed", "animator_binding": "passed", "save_reopen": "passed", "pose_overlay": "passed"},
             "native_visual": "pending", "metal_pixels": "pending", "webgpu": "pending",
@@ -873,11 +891,13 @@ pub async fn generate_s7(output: &Path) -> Result<PathBuf> {
     .await?;
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -915,7 +935,7 @@ pub async fn generate_s7(output: &Path) -> Result<PathBuf> {
     std::fs::write(
         evidence.join("project-checks.json"),
         serde_json::to_vec_pretty(&json!({
-            "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.three-d-acceptance-report","schema_version":1,
+            "schema_id":"cell.three-d-acceptance-report","schema_version":1,
             "project": project_path, "scene": scene, "clip": "Four-Stroke 720°", "duration_seconds": 7.0,
             "stages": ["进气", "压缩", "做功", "排气"], "checks": {"rigid_import": "passed", "720_degree_clock": "passed", "stage_sampling": "passed", "save_reopen": "passed"},
             "native_visual": "pending", "metal_pixels": "pending", "webgpu": "pending",
@@ -1003,11 +1023,13 @@ pub async fn generate_s6(output: &Path) -> Result<PathBuf> {
     .await?;
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -1051,7 +1073,7 @@ pub async fn generate_s6(output: &Path) -> Result<PathBuf> {
     std::fs::write(
         evidence.join("project-checks.json"),
         serde_json::to_vec_pretty(&json!({
-            "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.three-d-acceptance-report","schema_version":1,
+            "schema_id":"cell.three-d-acceptance-report","schema_version":1,
             "project": project_path, "scene": scene, "model": model_id,
             "checks": {"skinned_import": "passed", "model_current_baseline": "passed", "cpu_identity_skin": "passed", "save_reopen": "passed"},
             "metal_gpu_skin": "passed_by_render_static_scene_gpu_weighted_palette",
@@ -1237,18 +1259,6 @@ fn verify_import_pair(snapshot: &SceneResourceSnapshot) -> Result<()> {
         return Err("GLB and external PNG pixels differ".into());
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn native_source_packages_publish_equivalent_geometry_pixels_and_reopen() {
-        let directory = tempfile::tempdir().unwrap();
-        let project = pollster::block_on(super::generate_s1(directory.path())).unwrap();
-        assert!(project.join("project.json").is_file());
-        // A second invocation preserves the first user-owned project.
-        assert!(pollster::block_on(super::generate_s1(directory.path())).is_err());
-    }
 }
 
 fn write_new_or_same(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -1501,7 +1511,7 @@ fn sanitize_engine_mvp_glb(bytes: &[u8]) -> Result<Vec<u8>> {
 
 fn encode_glb(source: &Value, bin: &[u8]) -> Vec<u8> {
     let mut json = serde_json::to_vec(source).unwrap();
-    while json.len() % 4 != 0 {
+    while !json.len().is_multiple_of(4) {
         json.push(b' ');
     }
     let padded = (bin.len() + 3) & !3;
@@ -1612,4 +1622,16 @@ async fn import_source(port: &dyn ProjectSessionPort, path: &Path) -> Result<Ass
     )
     .await?
     .prefab)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn native_source_packages_publish_equivalent_geometry_pixels_and_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = pollster::block_on(super::generate_s1(directory.path())).unwrap();
+        assert!(project.join("project.json").is_file());
+        // A second invocation preserves the first user-owned project.
+        assert!(pollster::block_on(super::generate_s1(directory.path())).is_err());
+    }
 }

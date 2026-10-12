@@ -465,7 +465,7 @@ fn trial_id(app: &CellEditor) -> ::blueprint::RunId {
 }
 fn advance_trial(app: &mut CellEditor, seconds: f32) {
     app.update_application_run(seconds);
-    app.sync_blueprint_runtime(0.);
+    app.sync_application_output();
 }
 
 fn drag_start(app: &mut CellEditor, template: NodeTemplate) -> UiInputCollector {
@@ -1150,12 +1150,12 @@ fn split_palette_drop_rejects_other_document_old_revision_and_library_coordinate
         .with_widget(editor.editor_documents.tabs, |widget| {
             let mut point = None;
             widget.visit_all_children(&mut |child| {
-                if let Some(tabs) = child.as_any().downcast_ref::<eui::TabView>() {
-                    if let Some(page) = tabs.pages().iter().find(|p| p.key() == Some(&first_key)) {
-                        let bounds = page.content().bounds();
-                        assert!(bounds.width() > 0. && bounds.height() > 0.);
-                        point = Some((bounds.min + bounds.max) * 0.5);
-                    }
+                if let Some(tabs) = child.as_any().downcast_ref::<eui::TabView>()
+                    && let Some(page) = tabs.pages().iter().find(|p| p.key() == Some(&first_key))
+                {
+                    let bounds = page.content().bounds();
+                    assert!(bounds.width() > 0. && bounds.height() > 0.);
+                    point = Some((bounds.min + bounds.max) * 0.5);
                 }
             });
             point.unwrap()

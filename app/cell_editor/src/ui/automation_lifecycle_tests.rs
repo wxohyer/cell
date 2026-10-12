@@ -307,6 +307,9 @@ fn lifecycle_accepted_declaration_does_not_keep_background_open_draft_guard() {
         app.current_live_gate(),
         crate::application_run_control::AuthorStartGate::DraftActive
     );
+    // The writer must still be pending while the test observes the cached gate;
+    // an ordinary worker may otherwise finish inside the confirmation frame.
+    let release = app.project_controller.pause_writer_for_test();
     let confirm = field(&mut app, "member-apply");
     app.declarative
         .runtime_mut()
@@ -324,6 +327,8 @@ fn lifecycle_accepted_declaration_does_not_keep_background_open_draft_guard() {
         app.project_controller.has_pending_operation(),
         "declaration must use the real Project Command"
     );
+    assert_eq!(session.history_state().unwrap(), before_history);
+    release.send(()).unwrap();
     // Consume the accepted declaration and save through the normal controller,
     // without injecting another user input or overwriting the cached gate.
     drain_author_and_publication(&mut app);

@@ -1,0 +1,26 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized] target(s) in 5.60s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/render-1d656b6f683dd3b2)
+
+running 14 tests
+test pathtrace::prepare::refit::tests::refit_cancel_at_every_observed_checkpoint_leaves_original_graph_intact ... REFIT_CANCEL_CHECKPOINTS 254; every cancellation preserved typed/packed inputs and CPU metadata
+ok
+test pathtrace::prepare::refit::tests::refit_candidate_arc_owner_outlives_caller_and_digest_does_not_claim_base_identity ... ok
+test pathtrace::prepare::refit::tests::refit_candidate_exact_layout_and_exclusive_m46_peak_are_separate ... REFIT_CANDIDATE_LAYOUT header=192 payload=6080 scratch=800 incremental_peak=7072 base=286022
+ok
+test pathtrace::prepare::refit::tests::refit_candidate_incremental_global_and_overflow_admission_precede_payload_work ... ok
+test pathtrace::prepare::refit::tests::refit_candidate_invalid_inputs_and_every_cancel_point_never_mutate_or_retain_base ... REFIT_CANDIDATE_CANCEL changed: 258 exact checked checkpoints
+REFIT_CANDIDATE_CANCEL no-op: 24 exact checked checkpoints
+ok
+test pathtrace::prepare::refit::tests::refit_candidate_noop_contains_exact_base_payload_and_can_return_from_other_state ... ok
+test pathtrace::prepare::refit::tests::refit_candidate_uses_shared_worker_and_never_copies_static_base_payloads ... ok
+test pathtrace::prepare::refit::tests::refit_emitter_geometry_and_source_keyed_cdf_match_fresh_prepare ... ok
+test pathtrace::prepare::refit::tests::refit_fixed_large_origin_accepts_small_motion_and_rejects_rebase_requirement ... ok
+test pathtrace::prepare::refit::tests::refit_large_scale_on_zero_extent_axis_remains_legal ... ok
+test pathtrace::prepare::refit::tests::refit_multiple_rounds_do_not_accumulate_tlas_padding_or_change_input_ids ... ok
+test pathtrace::prepare::refit::tests::refit_noop_preserves_every_gpu_input_and_reports_zero_work ... ok
+test pathtrace::prepare::refit::tests::refit_peak_one_byte_short_and_invalid_inputs_leave_snapshot_atomic ... ok
+test pathtrace::prepare::refit::tests::refit_source_order_shared_blas_reflections_and_packed_records_stay_coherent ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 200 filtered out; finished in 0.19s
+

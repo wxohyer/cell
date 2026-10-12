@@ -8,6 +8,76 @@ use db::AssetId;
 use std::sync::Arc;
 
 impl PreviewProjectPort for ProjectController {
+    #[cfg(feature = "pathtrace")]
+    fn request_render_recipe_trace_preview(&mut self, asset: AssetId) -> bool {
+        self.request_trace_recipe_preview(asset)
+    }
+    #[cfg(feature = "pathtrace")]
+    fn clear_render_recipe_trace_preview(&mut self, asset: AssetId) {
+        self.clear_trace_recipe_preview_for_asset(asset);
+    }
+    #[cfg(feature = "pathtrace")]
+    fn render_recipe_trace_preview_data(
+        &self,
+        asset: AssetId,
+    ) -> Option<Arc<asset_preview::trace_recipe_data::TraceRecipePreviewData>> {
+        self.trace_recipe_preview_data(asset)
+    }
+    #[cfg(feature = "pathtrace")]
+    fn render_recipe_trace_preview_error(&self, asset: AssetId) -> Option<&str> {
+        self.trace_recipe_preview_error(asset)
+    }
+    #[cfg(feature = "pathtrace")]
+    fn set_render_recipe_trace_external_cpu_bytes(&mut self, bytes: u64) {
+        self.set_trace_recipe_external_cpu_bytes(bytes);
+    }
+    fn request_render_recipe_preview(&mut self, asset: AssetId) -> bool {
+        self.request_recipe_preview(asset)
+    }
+    fn render_recipe_preview_baseline_state(
+        &self,
+        asset: AssetId,
+    ) -> asset_preview::render_recipe_data::RecipePreviewBaselineState {
+        self.recipe_preview_baseline_state(asset)
+    }
+    fn render_recipe_preview_baseline(
+        &self,
+        asset: AssetId,
+    ) -> Option<asset_preview::render_recipe_data::RecipePreviewBaseline> {
+        self.recipe_preview_baseline(asset)
+    }
+    fn render_recipe_preview_data(
+        &self,
+        asset: AssetId,
+    ) -> Option<Arc<asset_preview::render_recipe_data::RecipePreviewData>> {
+        self.recipe_preview_data(asset)
+    }
+    fn render_recipe_preview_error(&self, asset: AssetId) -> Option<&str> {
+        self.recipe_preview_error(asset)
+    }
+
+    fn retry_render_recipe_author(
+        &mut self,
+        asset: AssetId,
+    ) -> Result<bool, cell_project::ProjectSessionPortError> {
+        self.retry_recipe_author_from_document(asset)
+    }
+    fn request_render_recipe_author(
+        &mut self,
+        asset: AssetId,
+    ) -> Result<bool, cell_project::ProjectSessionPortError> {
+        self.request_recipe_author_from_document(asset)
+    }
+    fn render_recipe_author_frame(
+        &self,
+        asset: AssetId,
+    ) -> Result<
+        Option<asset_preview::render_recipe_inspector::RecipeInspectorFrame<'_>>,
+        cell_project::ProjectSessionPortError,
+    > {
+        Ok(ProjectController::render_recipe_author_frame(self, asset))
+    }
+
     fn image_preview(&self, asset: AssetId) -> Option<&ImagePreview> {
         ProjectController::image_preview(self, asset)
     }

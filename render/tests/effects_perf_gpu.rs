@@ -71,7 +71,7 @@ async fn benchmark() {
             Arc::new(DecodedTextureMip {
                 width,
                 height,
-                rgba8,
+                pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(rgba8),
             }),
         );
     }
@@ -298,11 +298,11 @@ async fn benchmark() {
         if encoder_timestamps && query_this_frame {
             encoder.write_timestamp(query.as_ref().unwrap(), 1);
         }
-        if query_this_frame {
-            if let (Some(query), Some(resolve), Some(readback)) = (&query, &resolve, &readback) {
-                encoder.resolve_query_set(query, 0..2, resolve, 0);
-                encoder.copy_buffer_to_buffer(resolve, 0, readback, 0, 16);
-            }
+        if query_this_frame
+            && let (Some(query), Some(resolve), Some(readback)) = (&query, &resolve, &readback)
+        {
+            encoder.resolve_query_set(query, 0..2, resolve, 0);
+            encoder.copy_buffer_to_buffer(resolve, 0, readback, 0, 16);
         }
         let commands = encoder.finish();
         let start = Instant::now();
@@ -537,7 +537,9 @@ async fn visible_pixels(
         .get_mapped_range()
         .expect("GPU readback range must be mapped");
     let count = pixels
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .filter(|p| p[..6].iter().any(|b| *b != 0))
         .count();
     drop(pixels);

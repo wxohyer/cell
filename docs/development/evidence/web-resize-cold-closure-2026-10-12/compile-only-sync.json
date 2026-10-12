@@ -1,0 +1,54 @@
+{
+  "mode": "sync",
+  "stage": "failed",
+  "events": [
+    {
+      "stage": "request-adapter",
+      "time": 15.100000001490116
+    },
+    {
+      "stage": "request-device",
+      "time": 1055.4000000022352
+    },
+    {
+      "stage": "shader-module-start",
+      "time": 1338.4000000022352
+    },
+    {
+      "stage": "shader-module-return",
+      "time": 1339
+    },
+    {
+      "stage": "pipeline-start",
+      "time": 1339.1000000014901
+    },
+    {
+      "stage": "pipeline-return",
+      "time": 1339.4000000022352,
+      "elapsed": 0.30000000074505806
+    },
+    {
+      "stage": "wait-scopes",
+      "time": 1339.4000000022352
+    },
+    {
+      "stage": "lost",
+      "time": 49447.900000002235
+    },
+    {
+      "stage": "failed",
+      "time": 49448.400000002235
+    }
+  ],
+  "losses": [
+    {
+      "reason": "unknown",
+      "message": "A valid external Instance reference no longer exists.",
+      "time": 49447.900000002235
+    }
+  ],
+  "errors": [
+    "OperationError: Instance dropped in popErrorScope"
+  ],
+  "scopes": []
+}

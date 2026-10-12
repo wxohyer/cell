@@ -476,6 +476,17 @@ impl FrozenRunInput {
         role: &str,
         context: OperationContext,
     ) -> Result<Vec<u8>, ProjectSessionPortError> {
+        self.read_payload_at(session, key, role, context, None)
+            .await
+    }
+    pub(crate) async fn read_payload_at(
+        &self,
+        session: &dyn cell_project::ProjectSessionQueryPort,
+        key: FrozenAssetKey,
+        role: &str,
+        context: OperationContext,
+        expected_project_revision: Option<ProjectRevision>,
+    ) -> Result<Vec<u8>, ProjectSessionPortError> {
         if session.manifest().project_id != self.project {
             return Err(error(
                 ProjectSessionErrorCode::InvalidTarget,
@@ -510,7 +521,7 @@ impl FrozenRunInput {
             revision,
             role: role.into(),
             max_bytes: expected.bytes,
-            expected_project_revision: None,
+            expected_project_revision,
         };
         let blob = read_with_backoff(&context, || {
             session.read_resource_blob(request.clone(), context.clone())

@@ -896,7 +896,6 @@ dependencies = [
  "accesskit_macos",
  "anyhow",
  "arboard",
- "cell_core",
  "console_log",
  "env_logger",
  "eui",
@@ -2528,7 +2527,6 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "cell_3d",
- "cell_core",
  "cell_graphics",
  "eui",
  "flume",
@@ -2541,6 +2539,7 @@ dependencies = [
  "math",
  "sha2",
  "thiserror 2.0.20",
+ "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
  "windows",
@@ -3398,8 +3397,6 @@ dependencies = [
 [[package]]
 name = "wgpu"
 version = "30.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "527ccdf43dd5b2e8676eed9984ce00e2bbb0a1b85b70c1969dcb6cd2eb55ab9e"
 dependencies = [
  "arrayvec",
  "bitflags 2.13.1",

@@ -1,0 +1,1122 @@
+[
+  {
+    "request": {
+      "w": 1250,
+      "h": 800,
+      "dpr": 1.25
+    },
+    "image": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-matrix-1250-800-1.25.png",
+    "frames": [
+      {
+        "delay": 0,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1250-800-1.25-0.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 17,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1250-800-1.25-17.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 50,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1250-800-1.25-50.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 100,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1250-800-1.25-100.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 300,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1250-800-1.25-300.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 1500,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1250-800-1.25-1500.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      }
+    ],
+    "attrs": {
+      "data-eui-backend": "BrowserWebGpu",
+      "data-eui-surface-format": "Bgra8Unorm",
+      "data-eui-alpha-mode": "Opaque",
+      "data-eui-draw-calls": "17",
+      "data-eui-vertices": "8344",
+      "data-eui-indices": "12588",
+      "data-eui-resource-cpu-prepared": "0",
+      "data-eui-resource-dynamic-upload-reserved": "48",
+      "data-eui-resource-upload-staging": "0",
+      "data-eui-resource-upload-payload": "0",
+      "data-eui-logical-size": "1710x896",
+      "data-eui-physical-size": "3420x1792",
+      "data-eui-user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+      "data-eui-ready": "true"
+    },
+    "dpr": 2,
+    "css": [
+      1710,
+      896
+    ],
+    "events": [
+      {
+        "stage": "resize-observer",
+        "time": 239622,
+        "entries": [
+          {
+            "width": 1250,
+            "height": 800,
+            "device": [
+              [
+                2500,
+                1600
+              ]
+            ]
+          }
+        ],
+        "dpr": 1.25
+      },
+      {
+        "stage": "raf-start",
+        "time": 239639.29999999702,
+        "t": 239638.5
+      },
+      {
+        "stage": "canvas-set",
+        "time": 239681.1000000015,
+        "key": "width",
+        "old": 3420,
+        "value": 1563,
+        "dpr": 1.25,
+        "client": [
+          1250,
+          800
+        ]
+      },
+      {
+        "stage": "canvas-set",
+        "time": 239681.5,
+        "key": "height",
+        "old": 1792,
+        "value": 1000,
+        "dpr": 1.25,
+        "client": [
+          1250,
+          800
+        ]
+      },
+      {
+        "stage": "configure",
+        "time": 239681.5,
+        "width": 1563,
+        "height": 1000,
+        "dpr": 1.25,
+        "logical": "1710x896"
+      },
+      {
+        "stage": "raf-end",
+        "time": 239683.8999999985,
+        "t": 239638.5
+      },
+      {
+        "stage": "raf-start",
+        "time": 239686,
+        "t": 239671.9
+      },
+      {
+        "stage": "raf-end",
+        "time": 239686,
+        "t": 239671.9
+      },
+      {
+        "stage": "raf-start",
+        "time": 239697.79999999702,
+        "t": 239688.566
+      },
+      {
+        "stage": "raf-end",
+        "time": 239706.8999999985,
+        "t": 239688.566
+      },
+      {
+        "stage": "resize-observer",
+        "time": 239707.20000000298,
+        "entries": [
+          {
+            "width": 1710,
+            "height": 896,
+            "device": [
+              [
+                3420,
+                1792
+              ]
+            ]
+          }
+        ],
+        "dpr": 2
+      },
+      {
+        "stage": "raf-start",
+        "time": 239708.20000000298,
+        "t": 239705.232
+      },
+      {
+        "stage": "canvas-set",
+        "time": 239742.8999999985,
+        "key": "width",
+        "old": 1563,
+        "value": 3420,
+        "dpr": 2,
+        "client": [
+          1710,
+          896
+        ]
+      },
+      {
+        "stage": "canvas-set",
+        "time": 239743.1000000015,
+        "key": "height",
+        "old": 1000,
+        "value": 1792,
+        "dpr": 2,
+        "client": [
+          1710,
+          896
+        ]
+      },
+      {
+        "stage": "configure",
+        "time": 239743.1000000015,
+        "width": 3420,
+        "height": 1792,
+        "dpr": 2,
+        "logical": "1250.4x800"
+      },
+      {
+        "stage": "raf-end",
+        "time": 239744.3999999985,
+        "t": 239705.232
+      },
+      {
+        "stage": "raf-start",
+        "time": 239745.70000000298,
+        "t": 239736.5
+      },
+      {
+        "stage": "raf-end",
+        "time": 239745.70000000298,
+        "t": 239736.5
+      },
+      {
+        "stage": "raf-start",
+        "time": 239823.20000000298,
+        "t": 239821.866
+      },
+      {
+        "stage": "raf-end",
+        "time": 239834.20000000298,
+        "t": 239821.866
+      },
+      {
+        "stage": "raf-start",
+        "time": 239892.79999999702,
+        "t": 239888.566
+      },
+      {
+        "stage": "raf-end",
+        "time": 239901.79999999702,
+        "t": 239888.566
+      },
+      {
+        "stage": "raf-start",
+        "time": 239906.1000000015,
+        "t": 239905.232
+      },
+      {
+        "stage": "raf-end",
+        "time": 239915.29999999702,
+        "t": 239905.232
+      },
+      {
+        "stage": "raf-start",
+        "time": 239971.8999999985,
+        "t": 239971.9
+      },
+      {
+        "stage": "raf-end",
+        "time": 239987.20000000298,
+        "t": 239971.9
+      },
+      {
+        "stage": "raf-start",
+        "time": 240058.1000000015,
+        "t": 240055.23
+      },
+      {
+        "stage": "raf-end",
+        "time": 240068,
+        "t": 240055.23
+      },
+      {
+        "stage": "raf-start",
+        "time": 240155.29999999702,
+        "t": 240155.266
+      },
+      {
+        "stage": "raf-end",
+        "time": 240166.5,
+        "t": 240155.266
+      },
+      {
+        "stage": "raf-start",
+        "time": 240256,
+        "t": 240255.2
+      },
+      {
+        "stage": "raf-end",
+        "time": 240265.70000000298,
+        "t": 240255.2
+      },
+      {
+        "stage": "raf-start",
+        "time": 240557.70000000298,
+        "t": 240555.232
+      },
+      {
+        "stage": "raf-end",
+        "time": 240579.8999999985,
+        "t": 240555.232
+      },
+      {
+        "stage": "raf-start",
+        "time": 240672.79999999702,
+        "t": 240671.898
+      },
+      {
+        "stage": "raf-end",
+        "time": 240683.20000000298,
+        "t": 240671.898
+      },
+      {
+        "stage": "raf-start",
+        "time": 242171.8999999985,
+        "t": 242171.9
+      },
+      {
+        "stage": "raf-end",
+        "time": 242181.20000000298,
+        "t": 242171.9
+      }
+    ],
+    "errors": [],
+    "losses": []
+  },
+  {
+    "request": {
+      "w": 1281,
+      "h": 801,
+      "dpr": 1.5
+    },
+    "image": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-matrix-1281-801-1.5.png",
+    "frames": [
+      {
+        "delay": 0,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1281-801-1.5-0.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 17,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1281-801-1.5-17.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 50,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1281-801-1.5-50.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 100,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1281-801-1.5-100.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 300,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1281-801-1.5-300.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 1500,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1281-801-1.5-1500.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      }
+    ],
+    "attrs": {
+      "data-eui-backend": "BrowserWebGpu",
+      "data-eui-surface-format": "Bgra8Unorm",
+      "data-eui-alpha-mode": "Opaque",
+      "data-eui-draw-calls": "17",
+      "data-eui-vertices": "8344",
+      "data-eui-indices": "12588",
+      "data-eui-resource-cpu-prepared": "0",
+      "data-eui-resource-dynamic-upload-reserved": "48",
+      "data-eui-resource-upload-staging": "0",
+      "data-eui-resource-upload-payload": "0",
+      "data-eui-logical-size": "1710x896",
+      "data-eui-physical-size": "3420x1792",
+      "data-eui-user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+      "data-eui-ready": "true"
+    },
+    "dpr": 2,
+    "css": [
+      1710,
+      896
+    ],
+    "events": [
+      {
+        "stage": "resize-observer",
+        "time": 242309.79999999702,
+        "entries": [
+          {
+            "width": 1281,
+            "height": 801,
+            "device": [
+              [
+                2562,
+                1602
+              ]
+            ]
+          }
+        ],
+        "dpr": 1.5
+      },
+      {
+        "stage": "raf-start",
+        "time": 242321.8999999985,
+        "t": 242321.898
+      },
+      {
+        "stage": "canvas-set",
+        "time": 242344.5,
+        "key": "width",
+        "old": 3420,
+        "value": 1922,
+        "dpr": 2,
+        "client": [
+          1710,
+          896
+        ]
+      },
+      {
+        "stage": "canvas-set",
+        "time": 242344.5,
+        "key": "height",
+        "old": 1792,
+        "value": 1202,
+        "dpr": 2,
+        "client": [
+          1710,
+          896
+        ]
+      },
+      {
+        "stage": "configure",
+        "time": 242344.6000000015,
+        "width": 1922,
+        "height": 1202,
+        "dpr": 2,
+        "logical": "1710x896"
+      },
+      {
+        "stage": "raf-end",
+        "time": 242345.70000000298,
+        "t": 242321.898
+      },
+      {
+        "stage": "resize-observer",
+        "time": 242345.79999999702,
+        "entries": [
+          {
+            "width": 1710,
+            "height": 896,
+            "device": [
+              [
+                3420,
+                1792
+              ]
+            ]
+          }
+        ],
+        "dpr": 2
+      },
+      {
+        "stage": "raf-start",
+        "time": 242346.6000000015,
+        "t": 242338.564
+      },
+      {
+        "stage": "canvas-set",
+        "time": 242369.5,
+        "key": "width",
+        "old": 1922,
+        "value": 3420,
+        "dpr": 2,
+        "client": [
+          1710,
+          896
+        ]
+      },
+      {
+        "stage": "canvas-set",
+        "time": 242369.6000000015,
+        "key": "height",
+        "old": 1202,
+        "value": 1792,
+        "dpr": 2,
+        "client": [
+          1710,
+          896
+        ]
+      },
+      {
+        "stage": "configure",
+        "time": 242369.6000000015,
+        "width": 3420,
+        "height": 1792,
+        "dpr": 2,
+        "logical": "1281.3334x801.3333"
+      },
+      {
+        "stage": "raf-end",
+        "time": 242370.3999999985,
+        "t": 242338.564
+      },
+      {
+        "stage": "raf-start",
+        "time": 242456.1000000015,
+        "t": 242455.2
+      },
+      {
+        "stage": "raf-end",
+        "time": 242465.70000000298,
+        "t": 242455.2
+      },
+      {
+        "stage": "raf-start",
+        "time": 242488.6000000015,
+        "t": 242488.6
+      },
+      {
+        "stage": "raf-end",
+        "time": 242498.3999999985,
+        "t": 242488.6
+      },
+      {
+        "stage": "raf-start",
+        "time": 242529.5,
+        "t": 242521.8
+      },
+      {
+        "stage": "raf-end",
+        "time": 242539,
+        "t": 242521.8
+      },
+      {
+        "stage": "raf-start",
+        "time": 242640.79999999702,
+        "t": 242638.532
+      },
+      {
+        "stage": "raf-end",
+        "time": 242650.20000000298,
+        "t": 242638.532
+      },
+      {
+        "stage": "raf-start",
+        "time": 242755.29999999702,
+        "t": 242755.232
+      },
+      {
+        "stage": "raf-end",
+        "time": 242767.20000000298,
+        "t": 242755.232
+      },
+      {
+        "stage": "raf-start",
+        "time": 242856,
+        "t": 242855.2
+      },
+      {
+        "stage": "raf-end",
+        "time": 242866,
+        "t": 242855.2
+      },
+      {
+        "stage": "raf-start",
+        "time": 243156.70000000298,
+        "t": 243155.166
+      },
+      {
+        "stage": "raf-end",
+        "time": 243178.8999999985,
+        "t": 243155.166
+      },
+      {
+        "stage": "raf-start",
+        "time": 243270.79999999702,
+        "t": 243269.8
+      },
+      {
+        "stage": "raf-end",
+        "time": 243281,
+        "t": 243269.8
+      },
+      {
+        "stage": "raf-start",
+        "time": 244772.29999999702,
+        "t": 244771.9
+      },
+      {
+        "stage": "raf-end",
+        "time": 244793.29999999702,
+        "t": 244771.9
+      }
+    ],
+    "errors": [],
+    "losses": []
+  },
+  {
+    "request": {
+      "w": 1250,
+      "h": 800,
+      "dpr": 2
+    },
+    "image": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-matrix-1250-800-2.png",
+    "frames": [
+      {
+        "delay": 0,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1250-800-2-0.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 17,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1250-800-2-17.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 50,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1250-800-2-50.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 100,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1250-800-2-100.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 300,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1250-800-2-300.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 1500,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1250-800-2-1500.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      }
+    ],
+    "attrs": {
+      "data-eui-backend": "BrowserWebGpu",
+      "data-eui-surface-format": "Bgra8Unorm",
+      "data-eui-alpha-mode": "Opaque",
+      "data-eui-draw-calls": "17",
+      "data-eui-vertices": "8344",
+      "data-eui-indices": "12588",
+      "data-eui-resource-cpu-prepared": "0",
+      "data-eui-resource-dynamic-upload-reserved": "48",
+      "data-eui-resource-upload-staging": "0",
+      "data-eui-resource-upload-payload": "0",
+      "data-eui-logical-size": "1710x896",
+      "data-eui-physical-size": "3420x1792",
+      "data-eui-user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+      "data-eui-ready": "true"
+    },
+    "dpr": 2,
+    "css": [
+      1710,
+      896
+    ],
+    "events": [
+      {
+        "stage": "resize-observer",
+        "time": 244946,
+        "entries": [
+          {
+            "width": 1250,
+            "height": 800,
+            "device": [
+              [
+                2500,
+                1600
+              ]
+            ]
+          }
+        ],
+        "dpr": 2
+      },
+      {
+        "stage": "raf-start",
+        "time": 244955.29999999702,
+        "t": 244955.226
+      },
+      {
+        "stage": "canvas-set",
+        "time": 244981,
+        "key": "width",
+        "old": 3420,
+        "value": 2500,
+        "dpr": 2,
+        "client": [
+          1710,
+          896
+        ]
+      },
+      {
+        "stage": "canvas-set",
+        "time": 244981.20000000298,
+        "key": "height",
+        "old": 1792,
+        "value": 1600,
+        "dpr": 2,
+        "client": [
+          1710,
+          896
+        ]
+      },
+      {
+        "stage": "configure",
+        "time": 244981.20000000298,
+        "width": 2500,
+        "height": 1600,
+        "dpr": 2,
+        "logical": "1710x896"
+      },
+      {
+        "stage": "raf-end",
+        "time": 244982.5,
+        "t": 244955.226
+      },
+      {
+        "stage": "resize-observer",
+        "time": 244982.6000000015,
+        "entries": [
+          {
+            "width": 1710,
+            "height": 896,
+            "device": [
+              [
+                3420,
+                1792
+              ]
+            ]
+          }
+        ],
+        "dpr": 2
+      },
+      {
+        "stage": "raf-start",
+        "time": 244983.70000000298,
+        "t": 244971.5
+      },
+      {
+        "stage": "raf-end",
+        "time": 244983.70000000298,
+        "t": 244971.5
+      },
+      {
+        "stage": "canvas-set",
+        "time": 245008,
+        "key": "width",
+        "old": 2500,
+        "value": 3420,
+        "dpr": 2,
+        "client": [
+          1710,
+          896
+        ]
+      },
+      {
+        "stage": "canvas-set",
+        "time": 245008.1000000015,
+        "key": "height",
+        "old": 1600,
+        "value": 1792,
+        "dpr": 2,
+        "client": [
+          1710,
+          896
+        ]
+      },
+      {
+        "stage": "configure",
+        "time": 245008.1000000015,
+        "width": 3420,
+        "height": 1792,
+        "dpr": 2,
+        "logical": "1250x800"
+      },
+      {
+        "stage": "raf-start",
+        "time": 245009.3999999985,
+        "t": 245004.832
+      },
+      {
+        "stage": "raf-end",
+        "time": 245009.3999999985,
+        "t": 245004.832
+      },
+      {
+        "stage": "raf-start",
+        "time": 245063,
+        "t": 245053.2
+      },
+      {
+        "stage": "raf-end",
+        "time": 245072.20000000298,
+        "t": 245053.2
+      },
+      {
+        "stage": "raf-start",
+        "time": 245105.20000000298,
+        "t": 245105.2
+      },
+      {
+        "stage": "raf-end",
+        "time": 245114.29999999702,
+        "t": 245105.2
+      },
+      {
+        "stage": "raf-start",
+        "time": 245162.8999999985,
+        "t": 245155.2
+      },
+      {
+        "stage": "raf-end",
+        "time": 245172.20000000298,
+        "t": 245155.2
+      },
+      {
+        "stage": "raf-start",
+        "time": 245257.20000000298,
+        "t": 245255.2
+      },
+      {
+        "stage": "raf-end",
+        "time": 245266.3999999985,
+        "t": 245255.2
+      },
+      {
+        "stage": "raf-start",
+        "time": 245388.6000000015,
+        "t": 245388.5
+      },
+      {
+        "stage": "raf-end",
+        "time": 245402,
+        "t": 245388.5
+      },
+      {
+        "stage": "raf-start",
+        "time": 245479.70000000298,
+        "t": 245471.866
+      },
+      {
+        "stage": "raf-end",
+        "time": 245489.79999999702,
+        "t": 245471.866
+      },
+      {
+        "stage": "raf-start",
+        "time": 245788.70000000298,
+        "t": 245788.52
+      },
+      {
+        "stage": "raf-end",
+        "time": 245803.3999999985,
+        "t": 245788.52
+      },
+      {
+        "stage": "raf-start",
+        "time": 245879.6000000015,
+        "t": 245871.9
+      },
+      {
+        "stage": "raf-end",
+        "time": 245889.70000000298,
+        "t": 245871.9
+      },
+      {
+        "stage": "raf-start",
+        "time": 247388.79999999702,
+        "t": 247388.506
+      },
+      {
+        "stage": "raf-end",
+        "time": 247411.79999999702,
+        "t": 247388.506
+      }
+    ],
+    "errors": [],
+    "losses": []
+  },
+  {
+    "request": {
+      "w": 1710,
+      "h": 896,
+      "dpr": 2
+    },
+    "image": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-matrix-1710-896-2.png",
+    "frames": [
+      {
+        "delay": 0,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1710-896-2-0.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 17,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1710-896-2-17.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 50,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1710-896-2-50.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 100,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1710-896-2-100.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 300,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1710-896-2-300.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      },
+      {
+        "delay": 1500,
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/resize-final-idle-transient-1710-896-2-1500.png",
+        "size": [
+          1710,
+          896
+        ],
+        "uniform": false
+      }
+    ],
+    "attrs": {
+      "data-eui-backend": "BrowserWebGpu",
+      "data-eui-surface-format": "Bgra8Unorm",
+      "data-eui-alpha-mode": "Opaque",
+      "data-eui-draw-calls": "17",
+      "data-eui-vertices": "8344",
+      "data-eui-indices": "12588",
+      "data-eui-resource-cpu-prepared": "0",
+      "data-eui-resource-dynamic-upload-reserved": "48",
+      "data-eui-resource-upload-staging": "0",
+      "data-eui-resource-upload-payload": "0",
+      "data-eui-logical-size": "1710x896",
+      "data-eui-physical-size": "3420x1792",
+      "data-eui-user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+      "data-eui-ready": "true"
+    },
+    "dpr": 2,
+    "css": [
+      1710,
+      896
+    ],
+    "events": [
+      {
+        "stage": "raf-start",
+        "time": 247639.20000000298,
+        "t": 247638.532
+      },
+      {
+        "stage": "raf-end",
+        "time": 247649.70000000298,
+        "t": 247638.532
+      },
+      {
+        "stage": "raf-start",
+        "time": 247722.70000000298,
+        "t": 247721.9
+      },
+      {
+        "stage": "raf-end",
+        "time": 247732.29999999702,
+        "t": 247721.9
+      },
+      {
+        "stage": "raf-start",
+        "time": 247788.6000000015,
+        "t": 247788.5
+      },
+      {
+        "stage": "raf-end",
+        "time": 247798.70000000298,
+        "t": 247788.5
+      },
+      {
+        "stage": "raf-start",
+        "time": 247871.3999999985,
+        "t": 247870.5
+      },
+      {
+        "stage": "raf-end",
+        "time": 247880.70000000298,
+        "t": 247870.5
+      },
+      {
+        "stage": "raf-start",
+        "time": 247971.79999999702,
+        "t": 247971.866
+      },
+      {
+        "stage": "raf-end",
+        "time": 247984,
+        "t": 247971.866
+      },
+      {
+        "stage": "raf-start",
+        "time": 248046.29999999702,
+        "t": 248038.466
+      },
+      {
+        "stage": "raf-end",
+        "time": 248055.8999999985,
+        "t": 248038.466
+      },
+      {
+        "stage": "raf-start",
+        "time": 248370.8999999985,
+        "t": 248370.6
+      },
+      {
+        "stage": "raf-end",
+        "time": 248391.8999999985,
+        "t": 248370.6
+      },
+      {
+        "stage": "raf-start",
+        "time": 248472.8999999985,
+        "t": 248471.9
+      },
+      {
+        "stage": "raf-end",
+        "time": 248483.3999999985,
+        "t": 248471.9
+      },
+      {
+        "stage": "raf-start",
+        "time": 249972,
+        "t": 249971.8
+      },
+      {
+        "stage": "raf-end",
+        "time": 249990.29999999702,
+        "t": 249971.8
+      }
+    ],
+    "errors": [],
+    "losses": []
+  }
+]

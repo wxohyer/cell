@@ -434,17 +434,17 @@ fn texture_mips_decode_every_chunk_once_with_exact_rgba_order_and_cumulative_bud
             DecodedTextureMip {
                 width: 4,
                 height: 2,
-                rgba8: (0..32).collect()
+                pixels: cell_3d::asset::TexturePixels::Rgba8Unorm((0..32).collect())
             },
             DecodedTextureMip {
                 width: 2,
                 height: 1,
-                rgba8: (40..48).collect()
+                pixels: cell_3d::asset::TexturePixels::Rgba8Unorm((40..48).collect())
             },
             DecodedTextureMip {
                 width: 1,
                 height: 1,
-                rgba8: vec![10, 20, 30, 40]
+                pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![10, 20, 30, 40])
             },
         ]
     );

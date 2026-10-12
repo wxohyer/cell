@@ -61,7 +61,7 @@ pub(crate) struct ApplicationRunSurface {
     diagnostic: Option<String>,
 }
 impl ApplicationRunSurface {
-    pub(crate) fn new(shared: SharedApplicationRun) -> WidgetRef {
+    pub(crate) fn widget(shared: SharedApplicationRun) -> WidgetRef {
         Box::new(Self {
             id: uuid::Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -122,12 +122,11 @@ impl ApplicationRunSurface {
                 Some((entry.owner, entry.mount_generation, revision, rect))
             })
             .collect::<Vec<_>>();
-        if let Some(owner) = live.host.scene_host.active_scene() {
-            if let Ok(source) = live.host.scene_host.render_source(owner) {
-                if let Some(snapshot) = source.render_snapshot() {
-                    stamps.push((owner, 0, snapshot.sample_epoch, self.bounds));
-                }
-            }
+        if let Some(owner) = live.host.scene_host.active_scene()
+            && let Ok(source) = live.host.scene_host.render_source(owner)
+            && let Some(snapshot) = source.render_snapshot()
+        {
+            stamps.push((owner, 0, snapshot.sample_epoch, self.bounds));
         }
         (live.surface_visible, stamps)
     }
@@ -197,10 +196,10 @@ impl ApplicationRunSurface {
         // Arrange only changed region sizes: an idle arrange sends a no-pointer
         // transaction and would cancel an in-progress inner press/drag.
         for (name, rect) in &planned {
-            if self.region_sizes.get(name) != Some(&rect.size()) {
-                if live.host.set_region_size(name, rect.size()).is_ok() {
-                    self.region_sizes.insert(name.clone(), rect.size());
-                }
+            if self.region_sizes.get(name) != Some(&rect.size())
+                && live.host.set_region_size(name, rect.size()).is_ok()
+            {
+                self.region_sizes.insert(name.clone(), rect.size());
             }
         }
         if self.capture.is_some_and(|(lease, rect)| {
@@ -324,60 +323,58 @@ impl Widget for ApplicationRunSurface {
     fn update_frame(&mut self, delta_seconds: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
         self.plan_regions();
         let mut shared = self.shared.borrow_mut();
-        if let Some(live) = shared.as_mut() {
-            if self.bounds.width() > 0.
-                && self.bounds.height() > 0.
-                && live.surface_visible
-                && live.authorized
-                && live.run.observe().state == RunState::Running
-            {
-                let flush = live.flush_input;
-                for entry in live.host.renderables() {
-                    let focused = live.focused == Some(entry.owner) && live.window_focused;
-                    let animated = live
-                        .host
-                        .scene(entry.owner)
-                        .is_ok_and(|scene| scene.needs_frame());
-                    let changed = live.host.driver(entry.owner).is_ok_and(|driver| {
-                        self.painted
-                            .1
-                            .iter()
-                            .find(|(owner, _, _, _)| *owner == entry.owner)
-                            .is_none_or(|(_, mount, paint, _)| {
-                                *mount != entry.mount_generation
-                                    || *paint != driver.paint_revision()
-                            })
-                    });
-                    if !animated && !changed && !(focused && flush) {
-                        continue;
-                    }
-                    let Some(rect) = live.regions.get(&entry.owner).copied() else {
-                        continue;
-                    };
-                    let pointer = self.pointers.get(&entry.owner).copied().map(|mut pointer| {
-                        pointer.released = false;
-                        pointer
-                    });
-                    let input = UiInput {
-                        pointer,
-                        delta_seconds,
-                        window_focused: Some(focused),
-                        ..Default::default()
-                    };
-                    if let Ok(lease) = live.host.input_lease(entry.owner) {
-                        if let Ok(result) = live.host.update_with_lease(
-                            live.run.session_mut(),
-                            rect.size(),
-                            input,
-                            None,
-                            lease,
-                        ) {
-                            Self::collect_platform(live, entry.owner, rect, result.frame);
-                        }
-                    }
+        if let Some(live) = shared.as_mut()
+            && self.bounds.width() > 0.
+            && self.bounds.height() > 0.
+            && live.surface_visible
+            && live.authorized
+            && live.run.observe().state == RunState::Running
+        {
+            let flush = live.flush_input;
+            for entry in live.host.renderables() {
+                let focused = live.focused == Some(entry.owner) && live.window_focused;
+                let animated = live
+                    .host
+                    .scene(entry.owner)
+                    .is_ok_and(|scene| scene.needs_frame());
+                let changed = live.host.driver(entry.owner).is_ok_and(|driver| {
+                    self.painted
+                        .1
+                        .iter()
+                        .find(|(owner, _, _, _)| *owner == entry.owner)
+                        .is_none_or(|(_, mount, paint, _)| {
+                            *mount != entry.mount_generation || *paint != driver.paint_revision()
+                        })
+                });
+                if !animated && !changed && !(focused && flush) {
+                    continue;
                 }
-                live.flush_input = false;
+                let Some(rect) = live.regions.get(&entry.owner).copied() else {
+                    continue;
+                };
+                let pointer = self.pointers.get(&entry.owner).copied().map(|mut pointer| {
+                    pointer.released = false;
+                    pointer
+                });
+                let input = UiInput {
+                    pointer,
+                    delta_seconds,
+                    window_focused: Some(focused),
+                    ..Default::default()
+                };
+                if let Ok(lease) = live.host.input_lease(entry.owner)
+                    && let Ok(result) = live.host.update_with_lease(
+                        live.run.session_mut(),
+                        rect.size(),
+                        input,
+                        None,
+                        lease,
+                    )
+                {
+                    Self::collect_platform(live, entry.owner, rect, result.frame);
+                }
             }
+            live.flush_input = false;
         }
         drop(shared);
         self.finish_input_batch();
@@ -801,7 +798,7 @@ mod tests {
         let reference = prepared.resources[0];
         let host = RuntimeUiHost::new(
             prepared.clone(),
-            Arc::new(eui::WidgetFactoryRegistry::default()),
+            eui::WidgetFactoryRegistry::default(),
             eui::FontAtlas::default_shared(),
             eui::UiTextureAtlas::default_shared(),
             eui::Theme::dark(),
@@ -831,7 +828,7 @@ mod tests {
             flush_input: false,
             authorized: true,
         })));
-        let mut scene = eui::UiScene::from_boxed(ApplicationRunSurface::new(shared.clone()));
+        let mut scene = eui::UiScene::from_boxed(ApplicationRunSurface::widget(shared.clone()));
         scene.set_root_slot_layout(true);
         let mut runtime = eui::UiRuntime::new(scene);
         runtime.update(Vec2::new(900., 500.));

@@ -166,7 +166,7 @@ impl Automation {
             if session.manifest().project_id!=completion.project||session.current_explorer_snapshot().map_err(BridgeError::from)?.generation!=expected_revision.value(){return Err(BridgeError::new("revision_conflict","permissions or author head changed during private authorization"))}
             let receipt=self.receipts.get(&completion.id);
             let host_generation=header.host_generation;
-            view(ViewIntent::Runtime{operation:completion.id.clone(),control:RuntimeIntent::Debug{control:super::super::DebugIntent::AuthorizeReadback{run:header.run,host_generation}}})?;
+            view(ViewIntent::Runtime{operation:completion.id.clone(),control:Box::new(RuntimeIntent::Debug{control:super::super::DebugIntent::AuthorizeReadback{run:header.run,host_generation}})})?;
             match receipt {
                 Some(receipt) if receipt.generation==header.generation=>Ok(json!({"operation":completion.id,"session_generation":header.generation,"receipt":receipt.state})),
                 _=>Err(BridgeError::new("acknowledged","private receipt was released while authorization was pending; original control must not replay")),
@@ -335,7 +335,6 @@ mod tests {
         (
             super::super::super::native::Incoming {
                 envelope: Envelope {
-                    format_generation: db::CELL_FORMAT_GENERATION.into(),
                     schema_id: REQUEST_SCHEMA_ID.into(),
                     version: PROTOCOL_VERSION,
                     request_id: uuid::Uuid::new_v4().to_string(),
@@ -399,14 +398,14 @@ mod tests {
             assert!(matches!(
                 intent,
                 ViewIntent::Runtime {
-                    control: RuntimeIntent::Debug {
+                    control,
+                    ..
+                } if matches!(*control, RuntimeIntent::Debug {
                         control: super::super::super::DebugIntent::AuthorizeReadback {
                             host_generation: Some(7),
                             ..
                         }
-                    },
-                    ..
-                }
+                    })
             ));
             probes += 1;
             Ok(json!({"authorized":true}))

@@ -2,7 +2,7 @@
 
 当前 Scene/Prefab 权威文档与纯校验位于 [`cell_3d::document`](../../three_d/README.md)，
 Project Adapter、语义发现与编辑位于 [`scene_editor`](../../editor/scene/README.md)。
-当前唯一格式为 `cell-baseline-1` / schema 1，使用[当前稳定材质绑定](../../three_d/docs/material-bindings.md)。
+当前唯一格式为 schema 1，使用[当前稳定材质绑定](../../three_d/docs/material-bindings.md)。
 完整参数化几何、四灯、Camera 与控制器均属于当前基线，旧格式/转换/epoch 门禁已删除。
 [格式登记与相机运行合同](format-baseline.md)给出当前支持边界。
 

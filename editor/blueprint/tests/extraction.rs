@@ -1,9 +1,12 @@
 //! Execution acceptance for the extraction planner. Deliberately independent of
 //! frontend wiring and Project transaction integration owned by the main worker.
 use blueprint::*;
+#[path = "support/current.rs"]
+mod current;
 use blueprint_definition::{NodeId as AuthorNodeId, NodeTemplate as T, *};
-use blueprint_editor::program_compiler::{self, CompileModuleKind, CompileProgramInput};
+use blueprint_editor::program_compiler::{self, CompileDefinitionInput, CompileModuleKind};
 use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
+use current::fixture_source;
 use std::{collections::BTreeMap, sync::Arc};
 
 use blueprint_editor::extraction::*;
@@ -112,11 +115,12 @@ impl Fixture {
     }
     fn compile(&self, def: &BlueprintDefinition) -> Arc<CompiledProgram> {
         Arc::new(
-            program_compiler::compile_program(CompileProgramInput {
+            program_compiler::compile_definition(CompileDefinitionInput {
                 owner: self.owner,
                 definition: def,
-                initial_values: &BTreeMap::new(),
-                bindings: &BTreeMap::new(),
+                source: fixture_source(self.owner),
+                imports: &BTreeMap::new(),
+                required_bindings: &BTreeMap::new(),
                 host_specs: &builtin_operation_specs(),
                 module: CompileModuleKind::Blueprint {
                     main_graph: self.graph,

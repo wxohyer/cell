@@ -1,0 +1,51 @@
+{
+  "latest": {
+    "minSpp": 64,
+    "maxSpp": 64,
+    "invalid": 0,
+    "mask": 0,
+    "epoch": 1,
+    "mixedEpoch": false,
+    "finite": true,
+    "nonnegative": true,
+    "byteLength": 1310720
+  },
+  "last": {
+    "minSpp": 64,
+    "maxSpp": 64,
+    "invalid": 0,
+    "mask": 0,
+    "epoch": 1,
+    "mixedEpoch": false,
+    "finite": true,
+    "nonnegative": true,
+    "byteLength": 1310720
+  },
+  "readbacks": 64,
+  "pipelineCount": 1,
+  "errors": [],
+  "losses": [],
+  "scopes": [
+    null,
+    null
+  ],
+  "resizeErrors": [],
+  "timeline": [
+    {
+      "stage": "pipeline-async-start",
+      "time": 557803.3000000007,
+      "entry": "trace_main"
+    },
+    {
+      "stage": "pipeline-async-resolved",
+      "time": 557966.3999999985,
+      "entry": "trace_main"
+    }
+  ],
+  "formal_async_elapsed_ms": 163.09999999776483,
+  "source_logs": {
+    "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/cold-first-trace-status-01.log": "e41bdedfb2650a880397c4326f08d62aafbf2d99b3f786353e455a30e9267d63",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/cold-trace-start-01.log": "eeaa8b902d4cc5c257d8b45267112d045a8a977d818527449d2f79024b31a95d"
+  },
+  "scope_note": "two observed null scope returns are not a formal three-filter Trace scope report"
+}

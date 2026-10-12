@@ -13,7 +13,8 @@
 蓝图作者读取的来源校验、有界重试与缓存租约见[读取租约契约](docs/blueprint-read-leases.md)。
 个人断点的用户状态、写入回执、离线 Agent 入口与冻结代码绑定见
 [个人断点配置契约](../../docs/architecture/blueprint-personal-breakpoints.md)。
-当前 Cell 自有文件与协议采用 `cell-baseline-1`，各格式版本统一为 1，generation 必填。
+当前 Cell 自有文件与协议不写入格式代际标记，已登记格式统一使用版本 1，身份与完整正文仍须校验。
+Blueprint Program/Library、UI、Scene/Prefab 使用当前完整作者模型，版本数字不表示兼容旧正文。
 旧项目和旧作者文件已退出支持范围，必须重新创建；不提供旧 decoder、版本转换、迁移或升级菜单。
 稳定 ID、Revision、Undo/Redo、权限、精确资源引用与当前事务恢复保持原语义。
 格式边界见[当前格式基线](../../docs/architecture/format-baseline.md)，本次自动验证与窗口验收限制见
@@ -64,6 +65,64 @@ Logic 左侧的“图目录”列出内嵌定义的全部图与节点/连线数�
 相关入口为 `ui/project_settings.rs`、`ui/run_targets.rs`、`ui/titlebar.rs` 与
 `project_controller/entrypoints.rs`；运行冻结和实际 Host 仍由 `ui/application_run.rs` 组合。
 
+## 渲染配方作者编辑
+
+正式 Native 无窗口入口 `cell_render_recipe` 通过只读 Session 冻结已保存配方并检查 CPU 准备与
+完整来源资格；`inspect` 输出有界检查报告，`render` 复用共享 Job 输出 PNG 或线性 HDR EXR 与完成报告。
+CLI 支持保存配方的 `off`、`oidn`、`oidn_prefiltered`；后两者需开启可选
+`pathtrace-denoise-oidn` feature 并通过 `--oidn-library` 提供 Native CPU OIDN 库。
+缺少能力或库时明确拒绝，不自动改为 Off。完整 CPU 管理元数据预算门仍未关闭。
+参数、预算、取消与不覆盖输出规则见[无窗口配方命令](docs/render-recipe-cli.md)。
+
+可选 `pathtrace` feature 提供[冻结配方的 Trace CPU 输入工厂](docs/trace-recipe-input.md)，
+复用同一 Session 读取的来源、模型桥和正式 prepare；相机／追踪参数小变化复用准备结果。
+Controller 通过现有冻结读取接入有界 CPU 派生任务，安装前重新校验 Session、完整候选、
+作者基线与依赖权限。文档默认光栅，光追按钮只改变临时视图状态；EditorDocuments 汇总所有
+保留配方页的 CPU 上界并排空隐藏页回执，GPU 编码与提交复用共享 Host 帧。
+这些路径不写作品，实际 Native/Web 渲染、交互和性能仍分别验收。
+
+应用默认使用光栅，`pathtrace` 默认关闭。当前正式 GUI 光追入口为 RenderRecipe 预览，
+仅执行 Denoise Off；GUI 尚未接入 OIDN 与完整文件输出。普通 Model／Material／Scene 视口的
+光追、正式 Compare、Trace 缩略图／批量和 Bake 仍属后续范围。
+逐材质支持域、光栅近似与入口限制见[当前支持表与收尾计划](../../docs/development/path-tracing-closeout-plan-2026-10-12.md)。
+
+Recipe 预览安装与取图均重新授权冻结的 Recipe／完整依赖资源集合；小参数派生复用同一
+去重 ID 数组，取图不每帧重建该列表。冻结集合不是当前权限令牌，撤回权限仍会拒绝显示。
+
+完整材质 Draft 的只读输入包装见
+[Material Draft 输入合同](docs/material-draft-input.md)：原会话与缓存归属、真实历史 pin、
+累计描述预算和零 IO 派生由封闭输入负责；窗口安装、迟到结果与当前权限仍由 Host 核实。
+
+文件菜单“创建渲染配方”通过正式 CreateAsset 创建 `.cellrenderrecipe` Custom资源，默认正文由
+已注册 RenderRecipeProjectAdapter 提供。打开后在右侧“渲染配方”编辑授权的保存版 Model、
+HDR环境候选及相机/输出/追踪参数。Model/环境列表按当前Principal与同PR授权读取，候选每类
+最多256项；HDR仅接RGBA16F TopLeft descriptor，累计descriptor读取8MiB。该列表不代替像素或GPU资格。
+
+作者正文经原ProjectSession读取（256KiB预算），完整PR/作者revision/cursor/session-view lease
+与options generation冻结；连续输入仅保留前端完整Definition Draft，取消不改项目历史。
+默认内存作者模式下，“应用配方”将一次 `definition_set` 交给 `prepare_session_edit` 与
+`apply_prepared_session_edit`，返回 `AcceptedInSession`，保留未显示的追踪/展示参数；
+显式保存才沿统一 SaveAll 发布。保存及 Undo/Redo 后，原作者读取通道会重新取得配方正文、
+cursor、saved revision 和 dirty 状态，不能继续使用只按 Published revision 判断的旧投影。
+Doc首次挂载完成真实view身份后再次绑定，避免首个Draft被安装期间的租约变化取消。
+主题切换与统一Cancel沿现Input逻辑边界；显式“重新读取”退休作者/候选投影，普通frame sync复用缓存。
+
+已知 prepare 失败与提交未知结果分开：未知保留原 session/command/version/lease，给前端 Unknown
+反馈并禁止盲重试。内存接受结果未知时不制造 durable outcome ticket，也不能执行发布恢复或
+重置历史；迟到的 `AcceptedInSession` 仍由原会话消费。
+仅在明确采用 PublishedOnly 的发布分支，prepare 消耗前才保存原 Session 的 opaque
+outcome ticket；文件菜单“核实配方写入结果”沿正式 Core 元数据证据确认 Applied/确定未应用，
+随后刷新真实作者/历史，不按正文相似或blob存在推断，也不伪造完整Diff。PublicationUncertain时
+必须明确选择“恢复配方发布（重置撤销历史）”，沿原writer/冻结PR并拒绝dirty；已知恢复成功
+即使核实仍Unknown也消费并刷新，不能重复恢复或重放。Default/Remote无ticket继续保守保留。
+
+配方预览沿原read lane和同Session/cache解析完整保存版Model/HDR闭包，安装前重新核对
+author/cursor/hash/当前权限、session-view lease/options generation/candidate generation。
+同完整基线和Model/environment引用的scalar Draft从封闭输入快速派生，复用Model/环境/Prepared
+Arc，不重读作者/资源、hash、解码或预过滤；基线/引用变化才重新冻结。当前光栅消费固定相机、
+模型、真实HDR/内置中性或黑环境、背景与曝光。Stage/Studio/自定义灯组等未消费会明确Unavailable
+并清旧输出；SPP/降噪/追踪质量只保存，光栅不执行。CPU资格和安装不等于实际GPU/窗口验收。
+
 ## Scene / Prefab 作者表面
 
 Scene 与 Prefab 标签页由 App 组合内容表面和所属资源的 Logic 表面。
@@ -110,7 +169,7 @@ Project Command；取消、无变化或失效来源不增加作者历史。光�
 
 正式注册使用 `BlueprintProjectAdapter::new()`、`BlueprintLibraryProjectAdapter::new()`、
 `UiProjectAdapter::new()`、`SceneProjectAdapter::new()` 和 `PrefabProjectAdapter::new()`。
-这些 Adapter 只读写完整 `cell-baseline-1` v1；主事件画布、事件参数输出、共享行为和类型化声明
+这些 Adapter 只读写完整当前 schema 1；主事件画布、事件参数输出、共享行为和类型化声明
 均属于当前格式，不通过 epoch、opt-in 或历史 schema 选择不同作者能力。
 UI、Scene、Prefab 的可选定义或共享来源与所属资产一起
 保存、撤销与复制；公开行为及图命令由所属 Adapter 处理，不建立隐藏 Blueprint 资产。
@@ -214,12 +273,88 @@ EditorRegistry 按 AssetKind 路由：
 - Custom(`ui`) → `UiProjectAdapter`；
 - Scene → `SceneProjectAdapter`；Prefab Definition → 独立 `PrefabProjectAdapter`；
 - Image / Texture → 中央图片浏览器；Cell Texture 经描述与像素块读取；
-- Material → 双击打开中央材质预览器；默认球体，可切圆柱或项目模型；
+- Material → 双击打开中央材质预览器与完整 PBR Inspector；默认球体，可切圆柱或项目模型；
 - Model / Gaussian 来源 → 单击打开中央模型预览器，双击固定；保留原材质或高斯外观，支持模型自带动画；
 - 其它资源 → 通用 Asset Inspector。
 
+材质 Inspector 从当前唯一 ProjectSession 授权读取作者正文，编辑基础 PBR、光学扩展、
+Alpha、双面及纹理绑定。纹理选项由同版本的授权资产元数据生成，最多 256 个资产，
+分别提供浮动引用和精确保存版本；选项、作者正文与视图租约变化拒绝旧请求。
+字段编辑与取消只改变临时 Draft；完整定义确认将 `material.definition_set` 交给原会话的
+`prepare_session_edit` / `apply_prepared_session_edit`，一次返回 `AcceptedInSession`，
+保留未修改的扩展和绑定元数据。原基础 PBR 请求仍共用此队列和会话。
+无变化不产生历史；显式保存才发布，保存和 Undo/Redo 沿用项目入口并使材质作者投影重新读取。
+作者编辑不依赖渲染像素已经就绪，
+不可预览时保留完整作者数据并说明原因。
+
+Host 缓存完整作者版本、cursor、saved revision、dirty 状态和一次读取时计算的正文指纹，
+绑定会话／视图租约与授权选项代次。确认前后复核完整基线；准备阶段短暂 Busy 最多
+等待 8 次、每次 10ms，始终使用原冻结请求，权限或版本错误立即终止。实际 apply 只调用一次。
+连续 Draft 不逐次读取、哈希或比较作者正文。无兴趣的作者面板不查询活动会话，
+确认 worker 执行时显示投影使用缓存并禁止新写入。中央预览从独立授权作者闭包派生，区分保存、作者、Draft、提交等待与
+不可用来源，取消恢复作者参数。参数超出渲染能力时明确报告不可用，不以旧保存闭包冒充作者。
+
+内存作者提交异常、RecoveryRequired 或故障会话返回未知结果时，保留原会话、请求和命令，
+保持提交状态并禁止重放，不伪造 durable ticket，也不允许通过发布恢复重置历史。
+仅 PublishedOnly 分支在实际提交前保留 opaque prepared outcome ticket；
+“核实材质写入结果”仅查询 Core 的实际
+终态证据，确证后刷新真实 Project 状态，不把元数据伪造为完整 Diff。显式“恢复材质发布
+（重置撤销历史）”沿原 writer 恢复，拒绝未保存作者修改和健康会话；已知恢复完成后即使
+核实仍失败也刷新当前视图，并禁止重复恢复。跨会话迟到成功仍消费原回执，保留当前项目投影。
+完整材质 Draft 通过独立只读 `material_draft_preview` 任务获取纹理依赖，Root 与视图基线、
+原会话／缓存、选项和候选代次同时匹配后才安装。开始时有完整作者输入便冻结整个原对象，
+开始时无像素来源则保持无来源，通过实际作者 Anchor 和当前候选依赖独立核实，不捕获后来
+到达的作者对象。同贴图引用的首次派生复用封闭作者闭包；连续参数变化复用 Anchor、依赖
+和原模型，不逐帧读取正文、像素或模型。换贴图引用才启动有预算的冷读取；同引用的在途
+读取继续完成，再派生最新参数，旧候选不安装。取消或写入前协作取消并排空回执，已完成
+的权限等待也沿纯排空通道退休，不能永久堵住确认。首次来源失败锁存到取消，不能通过
+更新候选代次换对象补资格。模型只取开始时冻结的模型输入；UI、Agent、CLI的实际写入
+仍共用一次 Project Command。
+接入源码在 `ui/material_author.rs`、`ui/material_overlay.rs`、
+`project_controller/material_author.rs` 与 `project_controller/material_author_preview.rs`；
+完整 Draft 和输入租约归 `asset_preview::material_definition_inspector`，闭包与临时渲染来源
+属于正式 Scene 资源证明及材质预览器。
+
 切换编辑器不会重新打开项目、复制 Browser 状态或重建 Undo 历史。Blueprint、UI 和 Scene 的
 正式工作流都通过此应用组合；领域模型分别由 `blueprint_editor`、`ui_editor` 和 `scene_editor` 提供。
+
+文件菜单“导入 HDR 纹理…”只接受一个 HDR/EXR 来源，按原64 MiB单来源／128 MiB选择批预算读取。
+公开 Controller 计划与 picker 共用稳定来源身份和一次命名政策，冻结目录、两输出路径与项目版本，
+再由 `ProjectHdrTextureImport` 准备 Texture+真实来源记录。默认内存作者模式冻结原作者 cursor，
+对同一准备计划调用 `accept_prepared_session_edit`，一次 `AcceptedInSession` 纳入项目作者状态与历史，
+显式保存才发布。GUI 与无窗口 Controller 共用此路径；取消信号仍消费原任务，迟到成功不丢弃。
+未知会话接受或清理失败保留原会话/暂存/命令证据，拒绝 HDR 盲重试。会话接受未知时，未推进
+持久 Head 不代表未接受；核实不能因此退休暂存，也不能执行发布恢复来重置作者历史。
+
+以下核实与发布恢复规则适用于 PublishedOnly 的发布结果。文件菜单“核实 HDR 导入结果”
+及公开 `verify_hdr_import_result` 核对 prepare 时冻结的两个
+Asset/Revision、当前授权 Catalog/Explorer 中的 kind/path、Texture/来源记录闭包和来源 SHA。
+旧历史 blob 存在不作为发布证明；缺输出、权限失败、版本变化和未保存作者修改继续保留 owner。
+缺输出时只能沿原 opaque ImportRun 请求 Project 核实：意图均 settled、完整当前 Head 等于
+该 run 的原 Head，且再次复核成立，才能退休暂存、释放未知 owner。false/错误继续保留；
+已发布后 Undo 或其它命令推进 Head 不能据此猜成“从未发布”，也不重放原导入。
+原会话内核实成功刷新当前视图并释放 owner，不重放命令、不自动 reload，也不清除 Undo 历史。
+非 Applied 回执带 RecoveryRequired/FaultedSession 时仍归未知结果，不能按 Rejected 自动取消。
+Desktop 原会话故障时，可显式使用“只读重开 HDR 导入项目…”选择原项目，再核实；
+该入口调用既有 provider ReadOnly 打开，检查 ProjectId，原会话未保存数据或查询失败时拒绝切换。
+核实重新检查新会话的绑定权限；原 job 仅保留为证据，确证已发布后不取消已消费 seal。
+若 Applying 意图尚未 settled，只读查看会被正式 Project preflight 拒绝，必须显式选择
+“恢复 HDR 发布（重置撤销历史）”。公开 `recover_hdr_publication_and_reset_history` 使用原
+writer、原 lease 与冻结 PR；Project 拒绝 dirty、健康会话或无 writer 权限。
+恢复成功后重新读授权 exact 见证；核实失败仍保留 owner，并说明已保存 Undo/Redo 已重置。
+不会自动触发恢复，也不会重放导入。原 writer 恢复回执到达后退役旧作者/预览投影并刷新真实状态。
+只读查看不恢复写入权限；该显式重开产生新会话，不继承原 Undo 历史，文件选择器明确显示此影响。
+完成核实释放原 owner 后，旧会话及其历史随生命周期退役；可使用既有“打开项目”重新取得可写会话。
+核实读取共享取消信号，累计 128 MiB、来源容量 64 MiB、单块容量 4 MiB；来源 span 和输出块数量
+以原请求冻结的 `max_output_blocks` 为上限（原工具最高4096），兼容合法的16字节小分块来源。
+取消仍消费任务并保留 owner。Web 当前 provider 未提供此本机只读重开入口。
+原 writer 恢复执行由正式端口完成；取消信号对其前后核实读取生效，已经完成的恢复回执仍须消费。
+这一步尚未建立正式环境引用或 RenderRecipe 资产。
+
+规范 RGBA16Float Texture 根显示从当前权限／Revision校验的原始半浮点块派生屏幕RGBA8，
+固定0 EV、Reinhard→sRGB并显示来源Asset/Revision。原16F字节、保存版本与源SHA保持；
+像素读取前按格式准入来源块、metadata容量、8B/像素解码及显示／缩放重叠峰值，实际容量再复核，
+不提高原256 MiB／64M像素限制。RGBA8原显示字节路径保持。此CPU资格及构建不等于Native窗口/GPU验收。
 
 文件菜单“保存项目”与 Cmd/Ctrl+S 通过正式 `SaveAll` 一次发布本会话全部已确认的 dirty 作者文档，
 包括非活动及已关闭页签的 WorkingCopy。单个编辑器的保存按钮仍保存该文档。
@@ -275,8 +410,9 @@ Project 备份与历史归档。选项按快照身份缓存，旧下拉菜单与
 只读、忙碌与失败预览禁用写入。展开的材质下拉框支持方向键和 Home/End 移动高亮，
 Enter 提交；失效鼠标手势释放后可直接恢复键盘操作。材质标签与字段分行以适应窄属性区。设计见[材质绑定属性区](../../design/products/cell-editor-family/screens/scene-material-bindings-v1.md)。
 工具栏支持创建/删除实体、将 Browser 中选中的 Prefab 放置到原点、保存和有界自包含 GLB 导入。
-Mac“导入模型”现在也支持 `.gltf` 与包内相对 `.bin`/图片；来源根目录由已打开句柄绑定，
-拒绝目录外路径、符号链接和非普通文件。“取消导入”等待当前任务返回及清理，不丢弃已发布结果。
+Mac / Windows“导入模型”支持 `.gltf` 与包内相对 `.bin`/图片；来源根目录由已打开句柄绑定，
+逐组件按目录句柄读取，拒绝目录外路径、符号链接、Windows 重解析点和非普通文件。Windows 在来源句柄有效期内禁止来源目录改名。
+“取消导入”等待当前任务返回及清理，不丢弃已发布结果。
 项目创建与验收生成共用 `ProjectLifecycleCommands`；已创建但未打开的工程保留明确回执。
 可写项目的文件夹节点右键可选择“导入 3D 资源…”。Desktop 支持 `.gltf`（同目录依赖）与 `.glb`，Web 仅支持自包含 `.glb`；文件选择器保留选择时的项目与目标文件夹，返回后再次核对目标，不会在目录失效时改投项目根目录。导入复用场景的有界暂存、单次 Project Command 和撤销路径；取消不改工程，导入后只选中新 Prefab，不自动放入场景。
 带节点 TRS 动画的来源自动使用动画导入配置；导入期间显示持续提示，完成或失败时以可关闭的消息展示结果，而不只占用状态栏。
@@ -547,9 +683,13 @@ cd app/cell_editor && trunk serve
 ```
 
 默认 feature `memory-first-authoring` 为生产 GUI 与无窗口 Command 共同启用真实
-Blueprint/UI/Scene Adapter 的内存接受、统一历史、独立保存发布与恢复。
+Blueprint/UI/Scene、Material、RenderRecipe 与 HDR 导入的内存接受、统一历史、独立保存发布与恢复。
 `memory-authoring-test` 是现有集成调用方和 cfg 的兼容别名，不是运行时测试开关。
 会话接受使用 `AcceptedInSession`，不得当作耐久发布的 `Applied`；保存与重开需单独验证。
+Material/RenderRecipe 通过 `prepare_session_edit` / `apply_prepared_session_edit` 确认，
+HDR 对正式准备计划使用 `accept_prepared_session_edit`；显式保存后才推进持久发布。
+保存及 Undo/Redo 自动退休 Material/Recipe 的旧作者投影，由原授权读取通道刷新正文与来源。
+未知会话结果保留原会话、命令和证明，不冒充 durable outcome ticket，不允许发布恢复重置或盲重试。
 生产路径见[正式作者接入](production-authoring.md)，验证命令见
 [内存优先施工记录](../../docs/development/editor-memory-first-implementation.md)。
 
@@ -871,3 +1011,11 @@ Native/wasm 全目标编译已通过，不代替浏览器交互、GPU 像素或 
 旧等待自动清理、声明拒绝后恢复及保存冷重开通过。默认忽略项、环境 LFS 提示和
 历史作者基线限制见[P6 验收记录](../../docs/development/blueprint-debugging-p6-acceptance-2026-10-12.md)，
 运行与作者权威边界见[执行内核说明](../../docs/architecture/blueprint-execution-kernel.md)。
+
+## 冻结行为绑定与统一运行
+
+蓝图图试跑与正式运行统一由 `ApplicationRun` / `RunSession` 推进，前端只展示共享输出和消息，
+没有独立的文档运行器或文档 toolbar 状态。TitleBar 是运行、停止和文档命令的呈现入口。
+正式冻结输入中，每个行为程序必须具有同键的 `InstanceBindingPlan` 和匹配的精确代码来源；
+缺失计划直接拒绝，不再回退到具体绑定登记。静态 UI/Scene/Prefab 没有行为程序时仍可准备、
+绑定对象和公开 UI slots。构造公开属性只消费已登记的类型化签名；不猜测标量兼容类型。

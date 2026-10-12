@@ -509,7 +509,7 @@ fn lab(with_grandchild: bool) -> Lab {
 fn running(lab: &Lab) -> (ApplicationRun, ApplicationRuntimeHost) {
     let ui = RuntimeUiHost::new(
         lab.input.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::default(),

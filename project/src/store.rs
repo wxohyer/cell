@@ -54,6 +54,8 @@ pub enum ProjectStoreError {
     OutcomeUnknown(Box<ProjectStoreError>),
     #[error("project store does not support {operation}")]
     Unsupported { operation: &'static str },
+    #[error(transparent)]
+    ReadAdmission(#[from] crate::ProjectReadAdmissionError),
     #[error("project locator is invalid for this provider: {0:?}")]
     InvalidLocator(ProjectLocator),
     #[error("project store {operation} failed: {message}")]
@@ -68,6 +70,7 @@ pub enum ProjectStoreError {
 #[serde(rename_all = "snake_case")]
 pub enum ProjectStoreErrorCode {
     InvalidRequest,
+    BudgetExceeded,
     InvalidLocator,
     NotFound,
     AlreadyExists,
@@ -99,6 +102,13 @@ impl ProjectStoreError {
         match self {
             Self::PublishedNeedsOpen { error, .. } | Self::OutcomeUnknown(error) => error.code(),
             Self::Unsupported { .. } => ProjectStoreErrorCode::Unsupported,
+            Self::ReadAdmission(
+                crate::ProjectReadAdmissionError::BudgetExceeded
+                | crate::ProjectReadAdmissionError::Overflow,
+            ) => ProjectStoreErrorCode::BudgetExceeded,
+            Self::ReadAdmission(crate::ProjectReadAdmissionError::Unavailable) => {
+                ProjectStoreErrorCode::Unsupported
+            }
             Self::InvalidLocator(_) => ProjectStoreErrorCode::InvalidLocator,
             Self::Provider { code, .. } => *code,
         }
@@ -132,6 +142,38 @@ pub trait ProjectStoreProvider {
         access_mode: ProjectAccessMode,
     ) -> ProjectStoreFuture<'_, ProjectSessionHandle>;
 
+    /// Optional known-layout admission. Unsupported providers must not silently
+    /// ignore a strict request. A synchronous refusal creates no boxed future.
+    fn open_project_with_read_admission(
+        &self,
+        locator: ProjectLocator,
+        access_mode: ProjectAccessMode,
+        admission: Option<crate::ProjectReadAdmissionHandle>,
+    ) -> Result<ProjectStoreFuture<'_, ProjectSessionHandle>, ProjectStoreError> {
+        if admission.is_some() {
+            Err(ProjectStoreError::Unsupported {
+                operation: "admitted project open",
+            })
+        } else {
+            Ok(self.open_project(locator, access_mode))
+        }
+    }
+
+    /// Explicitly open a separate read-only recovery view of the selected project.
+    /// It does not replace, reload or release an existing writer, nor carry its
+    /// in-memory Undo history. The caller retains unknown-operation evidence.
+    fn open_project_readonly_recovery(
+        &self,
+        _locator: ProjectLocator,
+        _expected_project: ProjectId,
+    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "open read-only recovery view",
+            })
+        })
+    }
+
     fn delete_project(&self, _locator: ProjectLocator) -> ProjectStoreFuture<'_, ()> {
         Box::pin(async {
             Err(ProjectStoreError::Unsupported {
@@ -157,13 +199,11 @@ pub trait ProjectStoreProvider {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredUserState {
-    format_generation: String,
     schema_version: u32,
     bytes: Vec<u8>,
 }
 fn encode_user_state(bytes: Vec<u8>) -> Result<Vec<u8>, ProjectStoreError> {
     serde_json::to_vec(&StoredUserState {
-        format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
         schema_version: 1,
         bytes,
     })
@@ -183,7 +223,7 @@ fn decode_user_state(bytes: &[u8]) -> Result<Vec<u8>, ProjectStoreError> {
             e,
         )
     })?;
-    if state.format_generation != db::CELL_FORMAT_GENERATION || state.schema_version != 1 {
+    if state.schema_version != 1 {
         return Err(ProjectStoreError::provider_with_code(
             ProjectStoreErrorCode::Unsupported,
             "read user state",
@@ -318,6 +358,7 @@ mod desktop {
         registry: DesktopProjectSessionRegistry,
         user_state_root: Option<PathBuf>,
         user_state_storage: OnceLock<Arc<DesktopFsStorage>>,
+        read_admission: Option<crate::ProjectReadAdmissionHandle>,
     }
 
     impl DesktopProjectStoreProvider {
@@ -327,11 +368,32 @@ mod desktop {
         }
 
         pub fn new() -> Self {
+            Self::new_inner(None)
+        }
+        fn new_inner(read_admission: Option<crate::ProjectReadAdmissionHandle>) -> Self {
             Self {
                 registry: DesktopProjectSessionRegistry::new(),
                 user_state_root: platform_data_root(),
                 user_state_storage: OnceLock::new(),
+                read_admission,
             }
+        }
+        /// Known inline provider/registry plus conservative caller Arc controls.
+        /// Platform path discovery/allocator/runtime heaps remain outside this witness.
+        pub fn read_admission_control_layout_bytes() -> Result<u64, crate::ProjectReadAdmissionError>
+        {
+            (std::mem::size_of::<Self>() as u64)
+                .checked_add(4 * std::mem::size_of::<usize>() as u64)
+                .ok_or(crate::ProjectReadAdmissionError::Overflow)
+        }
+        pub fn new_with_read_admission(
+            admission: crate::ProjectReadAdmissionHandle,
+        ) -> Result<Self, ProjectStoreError> {
+            admission.reserve_known_layout(
+                crate::ProjectReadAdmissionPhase::ProviderControl,
+                Self::read_admission_control_layout_bytes()?,
+            )?;
+            Ok(Self::new_inner(Some(admission)))
         }
 
         pub fn with_user_state_root(root: impl Into<PathBuf>) -> Self {
@@ -339,6 +401,7 @@ mod desktop {
                 registry: DesktopProjectSessionRegistry::new(),
                 user_state_root: Some(root.into()),
                 user_state_storage: OnceLock::new(),
+                read_admission: None,
             }
         }
 
@@ -533,6 +596,36 @@ mod desktop {
     }
 
     impl ProjectStoreProvider for DesktopProjectStoreProvider {
+        fn open_project_readonly_recovery(
+            &self,
+            locator: ProjectLocator,
+            expected_project: ProjectId,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(async move {
+                let ProjectLocator::DesktopPath(root) = locator else {
+                    return Err(ProjectStoreError::InvalidLocator(locator));
+                };
+                // Normal open retains its one-session-per-project registry contract.
+                // This explicit view uses the same validated, permission-bound Project
+                // reader, without registering a second writer or downgrading the first.
+                let session =
+                    crate::DesktopProjectSession::open(&root, ProjectAccessMode::ReadOnly)
+                        .await
+                        .map_err(|error| {
+                            desktop_open_error("open read-only recovery view", error)
+                        })?;
+                if session.manifest().project_id != expected_project {
+                    return Err(ProjectStoreError::provider_with_code(
+                        ProjectStoreErrorCode::InvalidLocator,
+                        "open read-only recovery view",
+                        "selected project does not match the recovery evidence",
+                    ));
+                }
+                let session: ProjectSessionHandle = Arc::new(session);
+                Ok(session)
+            })
+        }
+
         fn capabilities(&self) -> ProjectStoreCapabilities {
             ProjectStoreCapabilities {
                 create: true,
@@ -571,6 +664,52 @@ mod desktop {
                 let session: ProjectSessionHandle = session;
                 Ok(session)
             })
+        }
+
+        fn open_project_with_read_admission(
+            &self,
+            locator: ProjectLocator,
+            access_mode: ProjectAccessMode,
+            admission: Option<crate::ProjectReadAdmissionHandle>,
+        ) -> Result<ProjectStoreFuture<'_, ProjectSessionHandle>, ProjectStoreError> {
+            let Some(admission) = admission else {
+                return Ok(self.open_project(locator, access_mode));
+            };
+            if access_mode != ProjectAccessMode::ReadOnly {
+                return Err(ProjectStoreError::Unsupported {
+                    operation: "admitted writable project open",
+                });
+            }
+            if !self
+                .read_admission
+                .as_ref()
+                .is_some_and(|own| own.same_handle(&admission))
+            {
+                return Err(crate::ProjectReadAdmissionError::Unavailable.into());
+            }
+            // The future is constructed inline, its actual layout is admitted,
+            // and only then allocated. On refusal there is no error-future Box.
+            let retained = admission.clone();
+            let future = async move {
+                let ProjectLocator::DesktopPath(root) = locator else {
+                    return Err(ProjectStoreError::InvalidLocator(locator));
+                };
+                let session = self
+                    .registry
+                    .open_with_read_admission(root, access_mode, Some(retained))
+                    .await
+                    .map_err(|error| desktop_open_error("open admitted project", error))?;
+                let session: ProjectSessionHandle = session;
+                Ok(session)
+            };
+            let upper = (std::mem::size_of_val(&future) as u64)
+                .checked_add(
+                    std::mem::size_of::<ProjectStoreFuture<'_, ProjectSessionHandle>>() as u64,
+                )
+                .ok_or(crate::ProjectReadAdmissionError::Overflow)?;
+            admission
+                .reserve_known_layout(crate::ProjectReadAdmissionPhase::ProviderControl, upper)?;
+            Ok(Box::pin(future))
         }
 
         fn read_user_state(
@@ -711,6 +850,28 @@ mod desktop {
                 ProjectStoreErrorCode::LeaseBusy
             }
             DesktopProjectOpenError::Permission(_) => ProjectStoreErrorCode::PermissionDenied,
+            DesktopProjectOpenError::ReadAdmission(
+                crate::ProjectReadAdmissionError::BudgetExceeded
+                | crate::ProjectReadAdmissionError::Overflow,
+            ) => ProjectStoreErrorCode::BudgetExceeded,
+            DesktopProjectOpenError::ReadAdmission(
+                crate::ProjectReadAdmissionError::Unavailable,
+            ) => ProjectStoreErrorCode::Unsupported,
+            DesktopProjectOpenError::ResourceSession(
+                crate::ProjectResourceSessionError::Commit(
+                    crate::ProjectCommitError::ReadAdmission(
+                        crate::ProjectReadAdmissionError::BudgetExceeded
+                        | crate::ProjectReadAdmissionError::Overflow,
+                    ),
+                ),
+            ) => ProjectStoreErrorCode::BudgetExceeded,
+            DesktopProjectOpenError::ResourceSession(
+                crate::ProjectResourceSessionError::Commit(
+                    crate::ProjectCommitError::ReadAdmission(
+                        crate::ProjectReadAdmissionError::Unavailable,
+                    ),
+                ),
+            ) => ProjectStoreErrorCode::Unsupported,
             DesktopProjectOpenError::ExistingSessionReadOnly
             | DesktopProjectOpenError::ProjectIdentityMismatch { .. } => {
                 ProjectStoreErrorCode::Conflict
@@ -772,6 +933,264 @@ mod desktop {
         };
 
         use super::*;
+
+        #[derive(Default)]
+        struct ReadProbe {
+            reject: std::sync::Mutex<Option<crate::ProjectReadAdmissionPhase>>,
+            phases: std::sync::Mutex<Vec<crate::ProjectReadAdmissionPhase>>,
+            provider: std::sync::Mutex<std::sync::Weak<DesktopProjectStoreProvider>>,
+            bytes: std::sync::atomic::AtomicU64,
+        }
+        impl crate::ProjectReadAdmission for ReadProbe {
+            fn reserve_known_layout(
+                &self,
+                phase: crate::ProjectReadAdmissionPhase,
+                bytes: u64,
+            ) -> Result<(), crate::ProjectReadAdmissionError> {
+                if let Some(provider) = self.provider.lock().unwrap().upgrade() {
+                    assert!(
+                        provider.registry.admission_lock_is_free(),
+                        "quota callback underregistrylock"
+                    );
+                }
+                self.phases.lock().unwrap().push(phase);
+                if self.reject.lock().unwrap().as_ref() == Some(&phase) {
+                    return Err(crate::ProjectReadAdmissionError::BudgetExceeded);
+                }
+                self.bytes
+                    .fetch_add(bytes, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
+        }
+        fn create_read_fixture() -> (tempfile::TempDir, PathBuf) {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("Admitted.cell");
+            let creator =
+                DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+            drop(
+                pollster::block_on(creator.create_project(ProjectCreateRequest {
+                    name: "Admitted".into(),
+                    locator: Some(ProjectLocator::DesktopPath(root.clone())),
+                }))
+                .unwrap(),
+            );
+            (temp, root)
+        }
+        fn read_handle(probe: Arc<ReadProbe>) -> crate::ProjectReadAdmissionHandle {
+            crate::ProjectReadAdmissionHandle::new(probe)
+        }
+        #[test]
+        fn admitted_open_known_callbacks_are_outside_locks_and_none_authority_matches() {
+            let (_temp, root) = create_read_fixture();
+            let before_manifest = fs::read(root.join("project.json")).unwrap();
+            let before_head = fs::read(root.join(".cell/HEAD.json")).unwrap();
+            let probe = Arc::new(ReadProbe::default());
+            let handle = read_handle(probe.clone());
+            let provider = Arc::new(
+                DesktopProjectStoreProvider::new_with_read_admission(handle.clone()).unwrap(),
+            );
+            *probe.provider.lock().unwrap() = Arc::downgrade(&provider);
+            let first = pollster::block_on(
+                provider
+                    .open_project_with_read_admission(
+                        ProjectLocator::DesktopPath(root.clone()),
+                        ProjectAccessMode::ReadOnly,
+                        Some(handle.clone()),
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+            let second = pollster::block_on(
+                provider
+                    .open_project_with_read_admission(
+                        ProjectLocator::DesktopPath(root.clone()),
+                        ProjectAccessMode::ReadOnly,
+                        Some(handle),
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(Arc::ptr_eq(&first, &second));
+            let plain = DesktopProjectStoreProvider::new();
+            let none = pollster::block_on(
+                plain
+                    .open_project_with_read_admission(
+                        ProjectLocator::DesktopPath(root.clone()),
+                        ProjectAccessMode::ReadOnly,
+                        None,
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(first.manifest(), none.manifest());
+            assert_eq!(
+                first.current_explorer_snapshot().unwrap().generation,
+                none.current_explorer_snapshot().unwrap().generation
+            );
+            assert_eq!(
+                fs::read(root.join("project.json")).unwrap(),
+                before_manifest
+            );
+            assert_eq!(fs::read(root.join(".cell/HEAD.json")).unwrap(), before_head);
+            let phases = probe.phases.lock().unwrap();
+            assert!(phases.contains(&crate::ProjectReadAdmissionPhase::WorkspaceManifestBytes));
+            assert!(phases.contains(&crate::ProjectReadAdmissionPhase::HeadBytes));
+            drop(phases);
+            let witness = Arc::downgrade(&probe);
+            drop(probe);
+            drop(provider);
+            drop(first);
+            assert!(
+                witness.upgrade().is_some(),
+                "actual reused Session still pins original port"
+            );
+            drop(second);
+            assert!(
+                witness.upgrade().is_none(),
+                "port retires only after last admitted Session owner"
+            );
+        }
+        #[test]
+        fn admitted_global_refusal_before_future_or_raw_read_preserves_registry_and_files() {
+            let (_temp, root) = create_read_fixture();
+            let manifest = fs::read(root.join("project.json")).unwrap();
+            let head = fs::read(root.join(".cell/HEAD.json")).unwrap();
+            let probe = Arc::new(ReadProbe::default());
+            let handle = read_handle(probe.clone());
+            let provider =
+                DesktopProjectStoreProvider::new_with_read_admission(handle.clone()).unwrap();
+            *probe.reject.lock().unwrap() = Some(crate::ProjectReadAdmissionPhase::ProviderControl);
+            let error = provider
+                .open_project_with_read_admission(
+                    ProjectLocator::DesktopPath(root.clone()),
+                    ProjectAccessMode::ReadOnly,
+                    Some(handle.clone()),
+                )
+                .err()
+                .unwrap();
+            assert_eq!(error.code(), ProjectStoreErrorCode::BudgetExceeded);
+            assert_eq!(provider.registry.live_session_count(), 0);
+            *probe.reject.lock().unwrap() =
+                Some(crate::ProjectReadAdmissionPhase::WorkspaceManifestBytes);
+            let error = pollster::block_on(
+                provider
+                    .open_project_with_read_admission(
+                        ProjectLocator::DesktopPath(root.clone()),
+                        ProjectAccessMode::ReadOnly,
+                        Some(handle),
+                    )
+                    .unwrap(),
+            )
+            .err()
+            .unwrap();
+            assert_eq!(error.code(), ProjectStoreErrorCode::BudgetExceeded);
+            assert_eq!(provider.registry.live_session_count(), 0);
+            assert_eq!(fs::read(root.join("project.json")).unwrap(), manifest);
+            assert_eq!(fs::read(root.join(".cell/HEAD.json")).unwrap(), head);
+        }
+        #[test]
+        fn admitted_head_quota_is_not_a_publication_recovery_failure() {
+            let (_temp, root) = create_read_fixture();
+            let before = fs::read(root.join(".cell/HEAD.json")).unwrap();
+            let probe = Arc::new(ReadProbe::default());
+            let handle = read_handle(probe.clone());
+            let provider =
+                DesktopProjectStoreProvider::new_with_read_admission(handle.clone()).unwrap();
+            *probe.reject.lock().unwrap() = Some(crate::ProjectReadAdmissionPhase::HeadBytes);
+            let failure = pollster::block_on(
+                provider
+                    .open_project_with_read_admission(
+                        ProjectLocator::DesktopPath(root.clone()),
+                        ProjectAccessMode::ReadOnly,
+                        Some(handle),
+                    )
+                    .unwrap(),
+            )
+            .err()
+            .unwrap();
+            assert_eq!(failure.code(), ProjectStoreErrorCode::BudgetExceeded);
+            assert_eq!(provider.registry.live_session_count(), 0);
+            assert_eq!(fs::read(root.join(".cell/HEAD.json")).unwrap(), before);
+            assert!(!failure.to_string().contains("requires recovery"));
+        }
+
+        #[test]
+        fn admitted_registry_does_not_retag_old_or_foreign_handle_sessions() {
+            let (_temp, root) = create_read_fixture();
+            let probe = Arc::new(ReadProbe::default());
+            let handle = read_handle(probe);
+            let provider =
+                DesktopProjectStoreProvider::new_with_read_admission(handle.clone()).unwrap();
+            let old = pollster::block_on(provider.open_project(
+                ProjectLocator::DesktopPath(root.clone()),
+                ProjectAccessMode::ReadOnly,
+            ))
+            .unwrap();
+            let refused = pollster::block_on(
+                provider
+                    .open_project_with_read_admission(
+                        ProjectLocator::DesktopPath(root.clone()),
+                        ProjectAccessMode::ReadOnly,
+                        Some(handle.clone()),
+                    )
+                    .unwrap(),
+            )
+            .err()
+            .unwrap();
+            assert_eq!(refused.code(), ProjectStoreErrorCode::Unsupported);
+            assert_eq!(provider.registry.live_session_count(), 1);
+            drop(old);
+            let first = pollster::block_on(
+                provider
+                    .open_project_with_read_admission(
+                        ProjectLocator::DesktopPath(root.clone()),
+                        ProjectAccessMode::ReadOnly,
+                        Some(handle),
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+            let foreign = read_handle(Arc::new(ReadProbe::default()));
+            assert_eq!(
+                provider
+                    .open_project_with_read_admission(
+                        ProjectLocator::DesktopPath(root),
+                        ProjectAccessMode::ReadOnly,
+                        Some(foreign)
+                    )
+                    .err()
+                    .unwrap()
+                    .code(),
+                ProjectStoreErrorCode::Unsupported
+            );
+            assert_eq!(provider.registry.live_session_count(), 1);
+            drop(first);
+        }
+        #[test]
+        fn admitted_writable_request_is_rejected_before_any_callback_or_write() {
+            let (_temp, root) = create_read_fixture();
+            let probe = Arc::new(ReadProbe::default());
+            let handle = read_handle(probe.clone());
+            let provider =
+                DesktopProjectStoreProvider::new_with_read_admission(handle.clone()).unwrap();
+            let before = probe.phases.lock().unwrap().len();
+            let head = fs::read(root.join(".cell/HEAD.json")).unwrap();
+            assert_eq!(
+                provider
+                    .open_project_with_read_admission(
+                        ProjectLocator::DesktopPath(root.clone()),
+                        ProjectAccessMode::Writable,
+                        Some(handle)
+                    )
+                    .err()
+                    .unwrap()
+                    .code(),
+                ProjectStoreErrorCode::Unsupported
+            );
+            assert_eq!(probe.phases.lock().unwrap().len(), before);
+            assert_eq!(fs::read(root.join(".cell/HEAD.json")).unwrap(), head);
+            assert_eq!(provider.registry.live_session_count(), 0);
+        }
 
         #[test]
         fn provider_reuses_one_user_state_storage_across_concurrent_callers() {

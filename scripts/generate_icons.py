@@ -41,8 +41,7 @@ def source_schema(source):
 
 def validate_manifest(manifest):
     """Check runtime structural contracts before reading any source bytes."""
-    fields(manifest, ("format_generation", "schema_id", "schema_version", "namespace", "icons"), ("aliases",))
-    assert manifest["format_generation"] == "cell-baseline-1"
+    fields(manifest, ("schema_id", "schema_version", "namespace", "icons"), ("aliases",))
     assert manifest["schema_id"] == "cell.icon_pack"
     assert type(manifest["schema_version"]) is int and manifest["schema_version"] == 1
     assert re.fullmatch(r"[a-z0-9-]+", manifest["namespace"])

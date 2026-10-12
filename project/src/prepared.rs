@@ -7,6 +7,7 @@ use crate::{
 /// This value is consumed on apply; it cannot be deserialized or edited by a caller.
 pub struct PreparedProjectCommand<G = cell_id::SystemIdGenerator> {
     pub(crate) request: ProjectCommandRequest,
+    pub(crate) outcome_ticket: crate::ProjectPreparedOutcomeTicket,
     pub(crate) change: ProjectChangeSet,
     pub(crate) next_ids: G,
     pub(crate) head: crate::publication::ProjectHead,
@@ -17,6 +18,9 @@ pub struct PreparedProjectCommand<G = cell_id::SystemIdGenerator> {
     pub(crate) import: Option<crate::import_graph::PreparedImport>,
 }
 impl<G> PreparedProjectCommand<G> {
+    pub fn outcome_ticket(&self) -> crate::ProjectPreparedOutcomeTicket {
+        self.outcome_ticket.clone()
+    }
     pub fn command_id(&self) -> crate::ProjectCommandId {
         self.request.command_id
     }
@@ -73,6 +77,19 @@ pub(crate) enum PreparedCommandBody {
     },
 }
 impl ProjectPreparedCommand {
+    /// Keep this opaque ticket and the original session if an apply reply is lost.
+    pub fn outcome_ticket(
+        &self,
+    ) -> Result<crate::ProjectPreparedOutcomeTicket, crate::ProjectSessionPortError> {
+        match &self.body {
+            PreparedCommandBody::Local(plan) => Ok(plan.outcome_ticket()),
+            PreparedCommandBody::Remote { .. } => Err(crate::ProjectSessionPortError::new(
+                crate::ProjectSessionErrorCode::Unsupported,
+                "prepared outcome ticket",
+                "remote provider has no local prepared outcome evidence",
+            )),
+        }
+    }
     pub fn preview(&self) -> &ProjectCommandPreview {
         &self.preview
     }

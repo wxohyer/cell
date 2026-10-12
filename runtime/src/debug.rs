@@ -297,17 +297,15 @@ impl RunSession {
                 "another invocation owns this Owner's active synchronous segment",
             ));
         }
-        if !self.scheduler.active.contains_key(&scope.owner.owner) {
-            if let Some(queue) = self.scheduler.ready.get(&scope.owner.owner) {
-                if queue.iter().any(|work| work.task == task.task)
-                    && queue.front().is_none_or(|work| work.task != task.task)
-                {
-                    return Err(RuntimeError::new(
-                        RuntimeErrorKind::NotReady,
-                        "debugging cannot reorder the Owner FIFO",
-                    ));
-                }
-            }
+        if !self.scheduler.active.contains_key(&scope.owner.owner)
+            && let Some(queue) = self.scheduler.ready.get(&scope.owner.owner)
+            && queue.iter().any(|work| work.task == task.task)
+            && queue.front().is_none_or(|work| work.task != task.task)
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::NotReady,
+                "debugging cannot reorder the Owner FIFO",
+            ));
         }
         self.debug.generation = self.debug.generation.checked_add(1).ok_or_else(|| {
             RuntimeError::new(RuntimeErrorKind::Budget, "debug generation exhausted")
@@ -509,14 +507,14 @@ impl RunSession {
         let resume = self
             .take_debug_call_work(lease.scope)
             .map(|work| work.resume);
-        if let Some(Some(payload)) = &resume {
-            if let Err(error) = self.validate_resume_references(payload) {
-                self.retain_debug_task_failure(id, &error.message);
-                self.finish_public_vm(id, Err(error.to_string()));
-                self.cancel_runtime_task(id, host);
-                self.diagnose(error.clone());
-                return Err(error);
-            }
+        if let Some(Some(payload)) = &resume
+            && let Err(error) = self.validate_resume_references(payload)
+        {
+            self.retain_debug_task_failure(id, &error.message);
+            self.finish_public_vm(id, Err(error.to_string()));
+            self.cancel_runtime_task(id, host);
+            self.diagnose(error.clone());
+            return Err(error);
         }
         let mut task = self.scheduler.tasks.remove(&id).ok_or_else(|| {
             RuntimeError::new(RuntimeErrorKind::InvalidHandle, "debug task retired")
@@ -524,8 +522,8 @@ impl RunSession {
         if let Some(Some(payload)) = resume {
             if let Err(message) = task.vm.resume(payload.clone()) {
                 let mut error = RuntimeError::new(RuntimeErrorKind::Protocol, message.clone());
-                error.scope = Some(task.scope);
-                error.source = task.vm.source_location();
+                error.scope = Some(Box::new(task.scope));
+                error.source = task.vm.source_location().map(Box::new);
                 self.diagnose(error.clone());
                 self.scheduler.tasks.insert(id, task);
                 self.retain_debug_task_failure(id, &message);
@@ -541,17 +539,17 @@ impl RunSession {
                 _ => None,
             };
             self.scheduler.tasks.insert(id, task);
-            if let Some(ticket) = ticket {
-                if let Some(report) = self.transfer_sync_debug_call(lease.scope, ticket, 0)? {
-                    return Ok(report);
-                }
+            if let Some(ticket) = ticket
+                && let Some(report) = self.transfer_sync_debug_call(lease.scope, ticket, 0)?
+            {
+                return Ok(report);
             }
             let mut task = self.scheduler.tasks.remove(&id).unwrap();
-            if task.vm.debug_pause().is_none() {
-                if let Err(message) = task.vm.debug_request_pause() {
-                    self.scheduler.tasks.insert(id, task);
-                    return Err(RuntimeError::new(RuntimeErrorKind::Protocol, message));
-                }
+            if task.vm.debug_pause().is_none()
+                && let Err(message) = task.vm.debug_request_pause()
+            {
+                self.scheduler.tasks.insert(id, task);
+                return Err(RuntimeError::new(RuntimeErrorKind::Protocol, message));
             }
             self.debug.selected.as_mut().unwrap().core_pause =
                 task.vm.debug_pause().map(|pause| pause.generation);
@@ -652,7 +650,7 @@ impl RunSession {
             InvocationState::Suspended(reason) => {
                 self.scheduler.active.remove(&owner);
                 let synchronous = matches!(reason, Suspension::HostTask { ticket }
-                    if self.public.sync_receipts.get(&ticket) == Some(&task.scope));
+                    if self.public.sync_receipts.get(ticket) == Some(&task.scope));
                 if !synchronous {
                     task.vm
                         .debug_request_pause()
@@ -701,10 +699,10 @@ impl RunSession {
                             values: values.clone(),
                         });
                 }
-                if let Some(return_step) = return_step {
-                    if let Some(report) = self.restore_sync_debug_caller(return_step, steps)? {
-                        return Ok(report);
-                    }
+                if let Some(return_step) = return_step
+                    && let Some(report) = self.restore_sync_debug_caller(return_step, steps)?
+                {
+                    return Ok(report);
                 }
                 self.clear_debug_selection();
                 return Ok(DebugAdvanceReport {
@@ -732,8 +730,8 @@ impl RunSession {
                 let return_step = self.debug.cross_steps.remove(&id);
                 self.finish_public_vm(id, Err(message.clone()));
                 let mut error = RuntimeError::new(RuntimeErrorKind::Host, message.clone());
-                error.scope = Some(task.scope);
-                error.source = task.vm.source_location();
+                error.scope = Some(Box::new(task.scope));
+                error.source = task.vm.source_location().map(Box::new);
                 self.diagnose(error);
                 {
                     let mut bridge = crate::bridge::RuntimeHost {
@@ -744,10 +742,10 @@ impl RunSession {
                         task.vm.cancel(&mut bridge);
                     }));
                 }
-                if let Some(return_step) = return_step {
-                    if let Some(report) = self.restore_sync_debug_caller(return_step, steps)? {
-                        return Ok(report);
-                    }
+                if let Some(return_step) = return_step
+                    && let Some(report) = self.restore_sync_debug_caller(return_step, steps)?
+                {
+                    return Ok(report);
                 }
                 self.clear_debug_selection();
                 return Ok(DebugAdvanceReport {
@@ -853,11 +851,10 @@ impl RunSession {
                 .tasks
                 .get_mut(&record.identity.scope.task)
                 .filter(|task| task.scope == record.identity.scope)
+                && let Err(message) = task.vm.debug_ack_install(&record.identity)
             {
-                if let Err(message) = task.vm.debug_ack_install(&record.identity) {
-                    self.debug.installing = None;
-                    return Err(RuntimeError::new(RuntimeErrorKind::InvalidHandle, message));
-                }
+                self.debug.installing = None;
+                return Err(RuntimeError::new(RuntimeErrorKind::InvalidHandle, message));
             }
         } else if result.is_err() {
             // A panicking adapter has no certain installation outcome: retire the continuation,

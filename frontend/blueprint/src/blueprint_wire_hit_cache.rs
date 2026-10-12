@@ -2,6 +2,8 @@
 use super::*;
 use std::collections::BTreeMap;
 
+type WireHitQuery = (Vec2, Option<WirePreview>, Option<(NodeId, usize)>);
+
 struct HitWire {
     start: Vec2,
     end: Vec2,
@@ -21,7 +23,7 @@ pub(super) struct WireHitCache {
     moving: Vec<(NodeId, Vec2)>,
     nodes: Vec<Rect>,
     wires: Vec<HitWire>,
-    last_query: Option<(Vec2, Option<WirePreview>, Option<(NodeId, usize)>)>,
+    last_query: Option<WireHitQuery>,
     #[cfg(test)]
     pub queries: usize,
     pub builds: usize,
@@ -232,10 +234,11 @@ impl WireHitCache {
     ) -> Option<(NodeId, usize)> {
         // Hover, Down and Up commonly ask about exactly the same pixel. Reuse the
         // query as well as its curves; a changed projection or pointer invalidates it.
-        if let Some((previous, basis, result)) = self.last_query {
-            if previous == point && basis == preview {
-                return result;
-            }
+        if let Some((previous, basis, result)) = self.last_query
+            && previous == point
+            && basis == preview
+        {
+            return result;
         }
         #[cfg(test)]
         {

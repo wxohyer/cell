@@ -353,10 +353,10 @@ impl Sink {
                 rgba = [0.; 4];
                 let first = &g.stops[0];
                 let last = g.stops.last().unwrap();
-                for c in 0..4 {
-                    rgba[c] = first.rgba[c] * first.offset + last.rgba[c] * (1. - last.offset);
+                for (c, channel) in rgba.iter_mut().enumerate() {
+                    *channel = first.rgba[c] * first.offset + last.rgba[c] * (1. - last.offset);
                     for pair in g.stops.windows(2) {
-                        rgba[c] += (pair[0].rgba[c] + pair[1].rgba[c])
+                        *channel += (pair[0].rgba[c] + pair[1].rgba[c])
                             * 0.5
                             * (pair[1].offset - pair[0].offset);
                     }
@@ -384,11 +384,11 @@ impl Sink {
         if start == end {
             return Ok(());
         }
-        if let Some(last) = self.spans.last_mut() {
-            if last.paint == paint {
-                last.end = end;
-                return Ok(());
-            }
+        if let Some(last) = self.spans.last_mut()
+            && last.paint == paint
+        {
+            last.end = end;
+            return Ok(());
         }
         if self.spans.len() >= 4096 {
             return Err(SvgError::Budget("vector paint spans".into()));

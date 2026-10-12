@@ -472,6 +472,7 @@ mod tests {
             "source-lights",
             "light-height",
             "samples",
+            "buffer-abi",
             "model",
             "environment-map",
         ] {

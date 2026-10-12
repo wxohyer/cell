@@ -120,10 +120,7 @@ impl ProjectExplorerHarness {
             let (storage, path) = self.view_state.as_ref()?;
             let bytes = storage.read(path, &OperationContext::default()).ok()?;
             let state = serde_json::from_slice::<StoredExplorerViewState>(&bytes).ok()?;
-            if state.format_generation != db::CELL_FORMAT_GENERATION
-                || state.schema_id != "cell.explorer_view_state"
-                || state.schema_version != 1
-            {
+            if state.schema_id != "cell.explorer_view_state" || state.schema_version != 1 {
                 return None;
             }
             Some(TreeViewState {
@@ -139,7 +136,6 @@ impl ProjectExplorerHarness {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some((storage, path)) = &self.view_state {
             let bytes = serde_json::to_vec(&StoredExplorerViewState {
-                format_generation: db::CELL_FORMAT_GENERATION.into(),
                 schema_id: "cell.explorer_view_state".into(),
                 schema_version: 1,
                 selected_key: _state.selected_key.clone(),
@@ -493,7 +489,6 @@ fn model_from_session(session: &DesktopProjectSession) -> ProjectExplorerModel {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredExplorerViewState {
-    format_generation: String,
     schema_id: String,
     schema_version: u32,
     selected_key: Option<String>,
@@ -571,7 +566,7 @@ mod tests {
         let original: serde_json::Value =
             serde_json::from_slice(&storage.read(path, &OperationContext::default()).unwrap())
                 .unwrap();
-        for field in ["format_generation", "schema_id", "schema_version"] {
+        for field in ["schema_id", "schema_version"] {
             let mut missing = original.clone();
             missing.as_object_mut().unwrap().remove(field);
             let bytes = serde_json::to_vec(&missing).unwrap();
@@ -585,7 +580,6 @@ mod tests {
             );
         }
         for (field, value) in [
-            ("format_generation", serde_json::json!("old")),
             ("schema_id", serde_json::json!("cell.input_config")),
             ("schema_version", serde_json::json!(2)),
         ] {

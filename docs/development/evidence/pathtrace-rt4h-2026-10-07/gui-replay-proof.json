@@ -1,0 +1,68 @@
+{
+  "source_baseline": "c4a09af2",
+  "device": "Apple M4 / Metal",
+  "output": [
+    768,
+    768
+  ],
+  "target_spp": 64,
+  "comparisons": {
+    "png": {
+      "gui_file": "native-extended8.png",
+      "cli_file": "cli-extended8.png",
+      "bytes_equal": true,
+      "sha256": "0af9c1e3b8bf9ea568fe162671dce50036cb15bc84b94a705cf23c1a9da38910"
+    },
+    "recipe.json": {
+      "gui_file": "native-extended8-recipe.json",
+      "cli_file": "cli-extended8-recipe.json",
+      "bytes_equal": true,
+      "sha256": "058b3e70c0c93996df6076cbc12c043221c39c531d6e14f284112d819dc26ede"
+    }
+  },
+  "buffer_layout": {
+    "device_max_storage_buffers_per_shader_stage": 8,
+    "request_source": "strict-recipe",
+    "requested": "extended8",
+    "resolved": "extended8",
+    "scene_buffer_count": 7,
+    "scene_buffers": [
+      {
+        "binding": 1,
+        "buffer_descriptor_bytes": 636480,
+        "payload_bytes": 636480
+      },
+      {
+        "binding": 2,
+        "buffer_descriptor_bytes": 66288,
+        "payload_bytes": 66288
+      },
+      {
+        "binding": 3,
+        "buffer_descriptor_bytes": 1120,
+        "payload_bytes": 1120
+      },
+      {
+        "binding": 4,
+        "buffer_descriptor_bytes": 2240,
+        "payload_bytes": 2240
+      },
+      {
+        "binding": 5,
+        "buffer_descriptor_bytes": 240,
+        "payload_bytes": 240
+      },
+      {
+        "binding": 6,
+        "buffer_descriptor_bytes": 131072,
+        "payload_bytes": 131072
+      },
+      {
+        "binding": 7,
+        "buffer_descriptor_bytes": 266256,
+        "payload_bytes": 266256
+      }
+    ],
+    "storage_buffer_count": 8
+  }
+}

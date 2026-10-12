@@ -1,7 +1,12 @@
+#[path = "support/current.rs"]
+mod current;
 use blueprint::{CompiledProgram, EntryKey, ProgramInvocation, SourceOwner};
 use blueprint_definition::*;
-use blueprint_editor::{CompileModuleKind, CompileProgramInput, author_signature, compile_program};
+use blueprint_editor::{
+    CompileDefinitionInput, CompileModuleKind, author_signature, compile_definition,
+};
 use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
+use current::fixture_source;
 use std::collections::BTreeMap;
 
 struct Fixture {
@@ -161,11 +166,12 @@ impl Fixture {
         self.wire(value, "value", ret, &self.output.to_string());
     }
     fn compile(&self) -> Result<CompiledProgram, blueprint_editor::ProgramCompileError> {
-        compile_program(CompileProgramInput {
+        compile_definition(CompileDefinitionInput {
             owner: self.owner,
             definition: &self.definition,
-            initial_values: &BTreeMap::new(),
-            bindings: &BTreeMap::new(),
+            source: fixture_source(self.owner),
+            imports: &BTreeMap::new(),
+            required_bindings: &BTreeMap::new(),
             host_specs: &blueprint::builtin_operation_specs(),
             module: CompileModuleKind::Utility,
         })
@@ -480,38 +486,53 @@ fn stale_public_projection_cannot_import_a_now_private_authorized_declaration() 
         resource: fixture.ids.next_raw(),
         definition: caller.id,
     };
-    let bindings = BTreeMap::from([(binding, blueprint::CompiledBinding::Resource(resource))]);
-    let values = BTreeMap::new();
-    let input = || CompileProgramInput {
-        owner,
-        definition: &caller,
-        initial_values: &values,
-        bindings: &bindings,
-        host_specs: &[],
-        module: CompileModuleKind::Utility,
+    let bindings = BTreeMap::from([(
+        binding,
+        blueprint::CompiledBindingRequirement::Resource {
+            resource_kind: resource.kind,
+        },
+    )]);
+    let freeze_catalog = |definition: &BlueprintDefinition| {
+        let program = compile_definition(CompileDefinitionInput {
+            owner: fixture.owner,
+            source: blueprint::DefinitionSourceKey {
+                resource,
+                definition: definition.id,
+            },
+            definition,
+            required_bindings: &BTreeMap::new(),
+            imports: &BTreeMap::new(),
+            host_specs: &[],
+            module: CompileModuleKind::Utility,
+        })
+        .unwrap();
+        program
+            .public_signatures
+            .get(&qualified.export)
+            .cloned()
+            .map(|signature| BTreeMap::from([(import, signature)]))
+            .unwrap_or_default()
     };
-    let freeze_catalog =
-        |source: &BlueprintDefinition| -> blueprint_editor::ResolvedPublicInterfaceCatalog {
-            blueprint_editor::public_interface::public_interface_catalog(
-                fixture.owner.project,
-                fixture.owner.resource,
-                source,
-            )
-            .into_iter()
-            .map(|(qualified, signature)| ((resource, qualified), signature))
-            .collect()
-        };
-    blueprint_editor::compile_program_with_interfaces(
-        input(),
-        &freeze_catalog(&fixture.definition),
-    )
-    .unwrap();
+    let compile_caller = |imports: &BTreeMap<ImportId, blueprint::CompiledPublicSignature>| {
+        compile_definition(CompileDefinitionInput {
+            owner,
+            source: fixture_source(owner),
+            definition: &caller,
+            required_bindings: &bindings,
+            imports,
+            host_specs: &[],
+            module: CompileModuleKind::Utility,
+        })
+    };
+    compile_caller(&freeze_catalog(&fixture.definition)).unwrap();
     fixture.definition.interfaces[0].visibility = InterfaceVisibility::Private;
     let catalog = freeze_catalog(&fixture.definition);
-    assert!(!catalog.contains_key(&(resource, qualified)));
-    let failure = blueprint_editor::compile_program_with_interfaces(input(), &catalog).unwrap_err();
+    assert!(!catalog.contains_key(&import));
+    let failure = compile_caller(&catalog).unwrap_err();
     assert!(
-        failure.message.contains("exact authorized frozen catalog"),
+        failure
+            .message
+            .contains("resolved code import contract missing"),
         "{failure}"
     );
 }

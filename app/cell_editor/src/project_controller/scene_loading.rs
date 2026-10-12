@@ -81,14 +81,16 @@ impl ProjectController {
                     }
                     None => SceneLoadPlan::describe_with_reader(
                         &reader,
-                        key.project,
                         key.scene,
-                        revision,
-                        SceneSnapshotLimits {
-                            max_resource_bytes: scene_payload_limit(),
-                            ..Default::default()
+                        scene_editor::SceneSnapshotRequest {
+                            project: key.project,
+                            revision,
+                            limits: SceneSnapshotLimits {
+                                max_resource_bytes: scene_payload_limit(),
+                                ..Default::default()
+                            },
+                            context,
                         },
-                        context,
                         demand,
                         Some(cache),
                     )
@@ -112,7 +114,10 @@ impl ProjectController {
                         Ok((plan, progress))
                     }),
                 };
-                ProjectTaskEvent::SceneLoadAdvanced { key, result }
+                ProjectTaskEvent::SceneLoadAdvanced {
+                    key,
+                    result: Box::new(result),
+                }
             },
             "正在读取场景资源…".into(),
         );

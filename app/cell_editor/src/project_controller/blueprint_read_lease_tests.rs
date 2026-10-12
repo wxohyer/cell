@@ -453,13 +453,13 @@ impl Fixture {
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            if let Some(outcome) = self.controller.poll_async() {
-                if code == ProjectSessionErrorCode::Busy {
-                    assert!(
-                        !outcome.discard_submitted_edit,
-                        "Busy must retain submitted Draft: {outcome:?}"
-                    );
-                }
+            if let Some(outcome) = self.controller.poll_async()
+                && code == ProjectSessionErrorCode::Busy
+            {
+                assert!(
+                    !outcome.discard_submitted_edit,
+                    "Busy must retain submitted Draft: {outcome:?}"
+                );
             }
             assert!(
                 completed_reads.load(Ordering::SeqCst) <= maximum,

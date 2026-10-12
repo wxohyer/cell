@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrefabDocument {
-    pub format_generation: String,
     pub schema_id: String,
     pub schema_version: u32,
     pub root: SceneEntityId,
@@ -42,7 +41,6 @@ impl PrefabDocument {
             },
         );
         Self {
-            format_generation: crate::FORMAT_GENERATION.into(),
             schema_id: "cell.prefab".into(),
             schema_version: super::SCENE_DOCUMENT_SCHEMA_VERSION,
             root,
@@ -58,8 +56,7 @@ impl PrefabDocument {
         self.validate_inner(false)
     }
     fn validate_inner(&self, verify_geometry: bool) -> Result<(), PrefabDocumentError> {
-        if self.format_generation != crate::FORMAT_GENERATION
-            || self.schema_id != "cell.prefab"
+        if self.schema_id != "cell.prefab"
             || self.schema_version != super::SCENE_DOCUMENT_SCHEMA_VERSION
             || self.schema_version != self.scene.schema_version
         {
@@ -116,17 +113,15 @@ mod tests {
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
     #[test]
-    fn schema_two_is_required_for_both_prefab_and_nested_scene_headers() {
+    fn current_schema_is_required_for_both_prefab_and_nested_scene_headers() {
         let prefab =
             PrefabDocument::new(SequenceIdGenerator::default().generate(), "Schema boundary");
         prefab.validate().unwrap();
         prefab.validate_metadata().unwrap();
         let bytes = serde_json::to_vec(&prefab).unwrap();
         let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(original["schema_version"], 2);
-        assert_eq!(original["scene"]["schema_version"], 2);
-        assert_eq!(original["format_generation"], "cell-baseline-1");
-        assert_eq!(original["scene"]["format_generation"], "cell-baseline-1");
+        assert_eq!(original["schema_version"], 1);
+        assert_eq!(original["scene"]["schema_version"], 1);
         let accepted = |value: serde_json::Value| {
             serde_json::from_value::<PrefabDocument>(value).is_ok_and(|document| {
                 document.validate().is_ok() && document.validate_metadata().is_ok()
@@ -138,7 +133,7 @@ mod tests {
             prefab
         );
         for nested in [false, true] {
-            for version in [0, 1, 3, u32::MAX] {
+            for version in [0, 2, 3, u32::MAX] {
                 let mut invalid = original.clone();
                 let header = if nested {
                     &mut invalid["scene"]
@@ -162,7 +157,7 @@ mod tests {
                     Err(PrefabDocumentError::UnsupportedFormat)
                 );
             }
-            for field in ["format_generation", "schema_id", "schema_version"] {
+            for field in ["schema_id", "schema_version"] {
                 let mut invalid = original.clone();
                 let header = if nested {
                     &mut invalid["scene"]
@@ -173,7 +168,6 @@ mod tests {
                 assert!(!accepted(invalid), "nested={nested} missing {field}");
             }
             for (field, wrong) in [
-                ("format_generation", serde_json::json!("cell-baseline-2")),
                 ("schema_id", serde_json::json!("cell.ui")),
                 ("schema_version", serde_json::Value::Null),
                 ("schema_epoch", serde_json::json!(2)),
@@ -188,10 +182,10 @@ mod tests {
                 assert!(!accepted(invalid), "nested={nested} invalid {field}");
             }
         }
-        let mut both_old = original;
-        both_old["schema_version"] = 1.into();
-        both_old["scene"]["schema_version"] = 1.into();
-        assert!(!accepted(both_old));
+        let mut both_unknown = original;
+        both_unknown["schema_version"] = 2.into();
+        both_unknown["scene"]["schema_version"] = 2.into();
+        assert!(!accepted(both_unknown));
         assert_eq!(serde_json::to_vec(&prefab).unwrap(), bytes);
     }
 }

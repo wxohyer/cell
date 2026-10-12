@@ -1,0 +1,17 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized] target(s) in 5.51s
+     Running tests/pathtrace_pipeline_timing.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/pathtrace_pipeline_timing-f8cce6697d0c1132)
+
+running 1 test
+test cold_and_repeated_same_device_constructors ... pipeline timing adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+PIPELINE_POOL_STATS Compact4 TracePipelinePoolStats { trace: SharedGpuPoolStats { hits: 5, allocations: 1, adoptions: 0, evictions: 0, resources: 1, bytes: 0 }, display: SharedGpuPoolStats { hits: 5, allocations: 1, adoptions: 0, evictions: 0, resources: 1, bytes: 0 } }
+PIPELINE_TIMING {"abi":"Compact4","constructor_seconds":[0.178025208, 0.000446291, 0.000441, 0.000293375, 0.000272667, 0.000370666],"size":[32,32],"scene":"single canonical triangle","cold_index":0,"warm_indices":[1,2,3,4,5],"same_device":true}
+PIPELINE_POOL_STATS Extended8 TracePipelinePoolStats { trace: SharedGpuPoolStats { hits: 10, allocations: 2, adoptions: 0, evictions: 0, resources: 2, bytes: 0 }, display: SharedGpuPoolStats { hits: 11, allocations: 1, adoptions: 0, evictions: 0, resources: 1, bytes: 0 } }
+PIPELINE_TIMING {"abi":"Extended8","constructor_seconds":[0.113318375, 0.000328958, 0.000251584, 0.000399875, 0.00053025, 0.000319084],"size":[32,32],"scene":"single canonical triangle","cold_index":0,"warm_indices":[1,2,3,4,5],"same_device":true}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+

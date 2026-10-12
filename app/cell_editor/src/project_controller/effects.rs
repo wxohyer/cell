@@ -178,10 +178,9 @@ impl ProjectController {
             if let Some(cursor) = author_cursor {
                 return match session.accept_prepared_session_edit(prepared, cursor).await {
                     Ok(accepted) => {
-                        if accepted.status != cell_project::ProjectSessionEditStatus::AcceptedInSession {
-                            if let Err(error) = session.cancel_import(&run, OperationContext::default()).await {
+                        if accepted.status != cell_project::ProjectSessionEditStatus::AcceptedInSession
+                            && let Err(error) = session.cancel_import(&run, OperationContext::default()).await {
                                 return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(error.code(), OP, format!("特效未被会话接受，暂存清理失败：{error}"))));
-                            }
                         }
                         ProjectTaskEvent::SessionHistoryCompleted {
                             project,
@@ -199,11 +198,10 @@ impl ProjectController {
             match session.apply_prepared(prepared).await {
                 Ok(applied)=>{
                     // Cancellation after a successful publication must not hide Applied.
-                    if applied.status!=ProjectCommandStatus::Applied {
-                        if let Err(error)=session.cancel_import(&run,OperationContext::default()).await {
+                    if applied.status!=ProjectCommandStatus::Applied
+                        && let Err(error)=session.cancel_import(&run,OperationContext::default()).await {
                             return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(error.code(),OP,format!("特效未导入，暂存清理失败：{error}"))));
                         }
-                    }
                     ProjectTaskEvent::CommandCompleted{result:applied,label,effects:CommandCompletionEffects::default()}
                 },
                 // A transport/provider error may follow publication. Retain the run for recovery,

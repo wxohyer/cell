@@ -83,10 +83,6 @@ pub(crate) struct RecoveryReconciliation {
 }
 #[cfg(feature = "memory-first-authoring")]
 impl RecoveryReconciliation {
-    /// Configure only a trusted provider/Core validator; absent support stays blocked.
-    pub(crate) fn set_core_validator(&mut self, validator: RecoveryCoreValidator) {
-        self.core_validator = Some(validator);
-    }
     fn set_waker(&self, waker: ProjectTaskCompletionWaker) {
         self.tasks.set_completion_waker(Some(waker));
     }
@@ -453,8 +449,7 @@ impl CellEditor {
     pub(super) fn recovery_prompt_needs_frame(&self) -> bool {
         #[cfg(feature = "memory-first-authoring")]
         {
-            return self.recovery_prompt.needs_frame()
-                || self.recovery_reconciliation.needs_frame();
+            self.recovery_prompt.needs_frame() || self.recovery_reconciliation.needs_frame()
         }
         #[cfg(not(feature = "memory-first-authoring"))]
         {
@@ -522,18 +517,17 @@ impl CellEditor {
                 continue;
             }
             if !verified.registered {
-                if let Some(report) = &verified.report {
-                    if self
+                if let Some(report) = &verified.report
+                    && self
                         .project_controller
                         .register_restored_session(request.project, request.session.clone(), report)
                         .is_err()
-                    {
-                        self.finish_recovery_query_failure(
-                            &verified.read,
-                            ProjectSessionErrorCode::RecoveryRequired,
-                        );
-                        continue;
-                    }
+                {
+                    self.finish_recovery_query_failure(
+                        &verified.read,
+                        ProjectSessionErrorCode::RecoveryRequired,
+                    );
+                    continue;
                 }
                 verified.registered = true;
             }

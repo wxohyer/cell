@@ -27,7 +27,6 @@ fn current_scene_prefab_attachment_supports_advanced_behavior() {
         };
         let bytes = adapter.create_document(asset).unwrap();
         let header: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(header["format_generation"], "cell-baseline-1");
         assert_eq!(
             header["schema_version"],
             cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
@@ -499,10 +498,10 @@ fn unsupported_target_event_stale_revision_and_permission_keep_confirmed_state_a
                     ),
                 ]),
             );
-            if variant == 1 {
-                if let ProjectCommand::ApplySemanticAction { request, .. } = &mut request.command {
-                    request.expected_revision = Some(0);
-                }
+            if variant == 1
+                && let ProjectCommand::ApplySemanticAction { request, .. } = &mut request.command
+            {
+                request.expected_revision = Some(0);
             }
             if variant == 2 {
                 request.principal = PrincipalContext::new(f.ids.generate());
@@ -569,7 +568,6 @@ fn current_saved_and_dirty_images_remain_distinct_with_the_same_local_ids() {
                 saved.entities.keys().collect::<Vec<_>>(),
                 f.scene().entities.keys().collect::<Vec<_>>()
             );
-            assert_eq!(saved.format_generation, "cell-baseline-1");
         }
     });
 }

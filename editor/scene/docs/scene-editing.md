@@ -78,7 +78,7 @@ Prefab/entity/component/Model/slot。槽位序号只用于显示，不参与持�
 Material 种类、精确 revision 归属和完整目标关系沿用 Project 的读取、准备、发布与历史校验。
 每次成功修改形成一个 Undo 步骤；保存和重开不采用 UI 的派生显示状态。
 
-`cell-baseline-1` 的 Scene/Prefab v1 直接包含稳定材质绑定，通过上述正式 Action 编辑。
+当前 Scene/Prefab v1 直接包含稳定材质绑定，通过上述正式 Action 编辑。
 新项目无须启用格式或升级；旧工程与旧作者文件不再读取或转换。
 
 属性输入必须捕获 Project/Scene/作者 Revision、实体、完整槽目标和选项映射。

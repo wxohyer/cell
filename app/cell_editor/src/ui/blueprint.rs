@@ -102,7 +102,7 @@ impl CellEditor {
 
     /// Project authorized runtime output only. ApplicationRun owns all execution and time.
     /// Changing the visible author graph must not cancel its frozen invocation.
-    pub(super) fn sync_blueprint_runtime(&mut self, _delta: f64) {
+    pub(super) fn sync_application_output(&mut self) {
         let (runtime_scope, runtime_bounds) = self
             .application_run_ui
             .shared
@@ -185,7 +185,7 @@ impl CellEditor {
             }
             _ => return,
         }
-        self.sync_blueprint_runtime(0.);
+        self.sync_application_output();
     }
 }
 

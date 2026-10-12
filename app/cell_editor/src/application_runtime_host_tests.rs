@@ -109,12 +109,9 @@ fn shared_children_fixture_with_output(
         output_handler(&mut definition, &mut ids, "ui.mount", "SHARED_UI_READY");
         output_handler(&mut definition, &mut ids, "ui.unmount", "SHARED_UI_CLOSED");
     }
-    let library = BlueprintLibraryDocument {
-        format_generation: "cell-baseline-1".into(),
-        schema_id: "cell.blueprint_library".into(),
-        schema_version: 2,
-        definition: definition.clone(),
-        requirements: LibraryRequirements::<ProjectDomainAssetReference> {
+    let library = BlueprintLibraryDocument::new(
+        definition.clone(),
+        LibraryRequirements::<ProjectDomainAssetReference> {
             host_kind: LibraryHostKind::Ui,
             bindings: BTreeMap::from([(
                 binding,
@@ -123,7 +120,7 @@ fn shared_children_fixture_with_output(
                 },
             )]),
         },
-    };
+    );
     let slot_id = ids.generate();
     let mut child = LayoutDocument::new("child", UiLayoutNode::new("VBox"));
     let public_slot = ids.generate();
@@ -292,7 +289,7 @@ fn formal_shared_ui_output_keeps_host_assets_and_library_source_after_stop() {
     let library_source = input.programs.values().next().unwrap().owner;
     let ui = RuntimeUiHost::new(
         input.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::default(),
@@ -363,7 +360,7 @@ fn formal_shared_ui_output_budget_counts_origin_and_rejects_batch_atomically() {
     let (input, _, _) = shared_children_fixture_with_output(true);
     let ui = RuntimeUiHost::new(
         input.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::default(),
@@ -423,6 +420,39 @@ fn formal_shared_ui_output_budget_counts_origin_and_rejects_batch_atomically() {
 }
 
 #[test]
+fn constructor_properties_require_the_registered_typed_signature() {
+    let (mut input, variable, _) = shared_children_fixture();
+    let key = *input.programs.keys().next().unwrap();
+    let program = &input.programs[&key];
+    let (&export, interface) = program.public_interfaces.iter().next().unwrap();
+    let mut signature = interface.signature.clone();
+    signature.qualified.owner_asset = key.asset.into_raw();
+    let properties = BTreeMap::from([(
+        export,
+        ui_editor::resource_instance::UiConstructorProperty {
+            signature,
+            value: AuthorValue::Number(11.),
+        },
+    )]);
+    let values = super::constructor_overrides(&input, key, &properties).unwrap();
+    assert_eq!(values[&variable], blueprint::Value::Float(11.));
+
+    let prepared = Arc::get_mut(&mut input).unwrap();
+    Arc::make_mut(prepared.programs.get_mut(&key).unwrap())
+        .public_signatures
+        .remove(&export);
+    assert_eq!(
+        super::constructor_overrides(&input, key, &properties).unwrap_err(),
+        "构造属性缺少类型化公开签名"
+    );
+    assert!(
+        super::constructor_overrides(&input, key, &BTreeMap::new())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn formal_shared_ui_children_install_ctor_slots_once_and_isolate_variables() {
     use crate::application_run::ApplicationHost;
     use blueprint::{RuntimeHandle, Value};
@@ -445,7 +475,7 @@ fn formal_shared_ui_children_install_ctor_slots_once_and_isolate_variables() {
     assert_ne!(code.owner.resource, child_key.asset.into_raw());
     let ui = RuntimeUiHost::new(
         input.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::default(),
@@ -542,7 +572,7 @@ fn formal_shared_ui_binding_slot_mismatch_rolls_back_all_candidates() {
     let input = Arc::new(prepared);
     let ui = RuntimeUiHost::new(
         input.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::default(),
@@ -559,7 +589,7 @@ fn debug_start_selects_actual_child_when_ui_root_has_no_behavior() {
     let (input, variable, _) = shared_children_fixture();
     let ui = RuntimeUiHost::new(
         input.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::default(),
@@ -1122,7 +1152,7 @@ fn panel(
             ui_editor::behavior::UiBehaviorTarget::Widget { node: id },
         );
         let signature = crate::run_compile::test_support::public_signature(
-            &engine
+            engine
                 .doc
                 .scene
                 .attachment
@@ -1152,7 +1182,7 @@ fn panel(
             engine_binding,
             project,
             engine_asset,
-            &engine
+            engine
                 .doc
                 .scene
                 .attachment
@@ -1273,7 +1303,7 @@ fn lesson(
         ui_resource,
         project,
         panel_asset,
-        &panel
+        panel
             .doc
             .attachment
             .as_ref()
@@ -2233,7 +2263,7 @@ fn formal_scene_prefab_and_ui_output_keeps_host_origins_after_stop() {
         let ui_asset = asset_of_kind(db::AssetKind::Custom("ui".into()));
         let ui = RuntimeUiHost::new(
             fixture.prepared.clone(),
-            Arc::new(eui::WidgetFactoryRegistry::default()),
+            eui::WidgetFactoryRegistry::default(),
             eui::FontAtlas::default_shared(),
             eui::UiTextureAtlas::default_shared(),
             eui::Theme::default(),
@@ -2317,7 +2347,7 @@ fn formal_scene_ready_ui_public_calls_control_two_engine_instances_and_preserve_
         let revision = f.session.revision();
         let ui = RuntimeUiHost::new(
             f.prepared.clone(),
-            Arc::new(eui::WidgetFactoryRegistry::default()),
+            eui::WidgetFactoryRegistry::default(),
             eui::FontAtlas::default_shared(),
             eui::UiTextureAtlas::default_shared(),
             eui::Theme::dark(),
@@ -2420,7 +2450,7 @@ fn debug_scene_ready_ui_create_install_resumes_without_paused_host_gate() {
         let fixture = fixture().await;
         let ui = RuntimeUiHost::new(
             fixture.prepared.clone(),
-            Arc::new(eui::WidgetFactoryRegistry::default()),
+            eui::WidgetFactoryRegistry::default(),
             eui::FontAtlas::default_shared(),
             eui::UiTextureAtlas::default_shared(),
             eui::Theme::dark(),

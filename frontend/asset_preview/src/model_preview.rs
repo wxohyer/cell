@@ -27,6 +27,16 @@ pub enum ModelPreviewSource<'a> {
     Gaussian(&'a Arc<GaussianPreviewResource>),
 }
 
+/// Opt-in authored fixed Raster controls; ordinary Model views keep their existing profile.
+#[derive(Clone, Debug)]
+pub struct ModelRecipeRaster {
+    pub camera: cell_3d::render_recipe::RecipeCamera,
+    pub environment: Arc<PreparedEnvironment>,
+    pub environment_settings: StudioEnvironment,
+    pub display: PreviewDisplay,
+    pub exposure: f32,
+    pub source_lights: bool,
+}
 pub struct ModelPreview {
     pub orbit: OrbitCamera,
     pub fit_requested: bool,
@@ -36,6 +46,7 @@ pub struct ModelPreview {
     environment: Option<StudioEnvironment>,
     gpu: Option<PreviewGpu>,
     deferred: bool,
+    recipe: Option<ModelRecipeRaster>,
 }
 impl Default for ModelPreview {
     fn default() -> Self {
@@ -52,6 +63,7 @@ impl Default for ModelPreview {
             }),
             gpu: None,
             deferred: false,
+            recipe: None,
         }
     }
 }
@@ -69,7 +81,7 @@ struct PreviewGpu {
 enum Subject {
     Mesh {
         snapshot: Arc<AssetResourceSnapshot>,
-        model: Versioned<ModelAsset>,
+        model: Box<Versioned<ModelAsset>>,
         rest: ModelProjection,
     },
     Gaussian(Arc<GaussianPreviewResource>),
@@ -112,6 +124,38 @@ impl ModelPreview {
     }
     pub fn set_environment(&mut self, value: Option<StudioEnvironment>) {
         self.environment = value;
+    }
+    pub fn set_recipe_raster(&mut self, value: Option<ModelRecipeRaster>) -> Result<(), String> {
+        if let Some(r) = &value {
+            let size = r.display.content_size.ok_or("配方预览缺输出比例")?;
+            fixed_camera_from_recipe(&r.camera, Vec2::new(size.0 as f32, size.1 as f32))
+                .map_err(|e| e.to_string())?;
+            if !r.exposure.is_finite()
+                || r.exposure <= 0.
+                || r.exposure > render::display::MAX_EXPOSURE_GAIN
+                || !r.environment_settings.intensity.is_finite()
+                || !(0. ..=16.).contains(&r.environment_settings.intensity)
+                || !r.environment_settings.rotation_radians.is_finite()
+            {
+                return Err("光栅配方参数超出支持范围".into());
+            }
+            self.ground = false;
+            self.fit_requested = false;
+        }
+        self.recipe = value;
+        Ok(())
+    }
+    #[cfg(test)]
+    pub(crate) fn resource_update_generation(&self) -> Option<u64> {
+        self.gpu
+            .as_ref()
+            .map(|g| g.renderer.stats().update_generation)
+    }
+    pub fn output_ready(&self) -> bool {
+        self.gpu
+            .as_ref()
+            .is_some_and(|g| !g.needs_resource_update && !g.renderer.streamed_status().pending)
+            && !self.budget_deferred()
     }
     pub fn encode(
         &mut self,
@@ -174,6 +218,11 @@ impl ModelPreview {
             frame.context.device().limits().max_texture_dimension_2d,
         )?;
         let source = source.ok_or("模型资源尚未就绪")?;
+        if self.recipe.is_some()
+            && (!matches!(source, ModelPreviewSource::Mesh(_)) || animation.is_some())
+        {
+            return Err("固定配方预览仅接受冻结静态模型".into());
+        }
         let device = frame.context.shared_device();
         let scope = match source {
             ModelPreviewSource::Mesh(snapshot) => (snapshot.project, snapshot.root.asset),
@@ -217,12 +266,8 @@ impl ModelPreview {
             };
             let view = StaticSceneView::try_new(
                 &renderer,
-                StaticViewLimits {
-                    max_instance_bytes: 4 * 1024 * 1024,
-                    max_depth_bytes: u64::from(MAX_EDGE).pow(2) * 4,
-                    max_hdr_bytes: u64::from(MAX_EDGE).pow(2) * 8,
-                    max_dimension: MAX_EDGE,
-                },
+                StaticViewLimits::for_preview(MAX_EDGE, 4 * 1024 * 1024)
+                    .map_err(|e| e.to_string())?,
             )
             .map_err(|e| e.to_string())?;
             self.gpu = Some(PreviewGpu {
@@ -289,32 +334,73 @@ impl ModelPreview {
         if !preparation.ready {
             return Ok(());
         }
-        if self.fit_requested {
+        if self.fit_requested && self.recipe.is_none() {
             self.orbit
                 .fit(prepared.current_subject_bounds, size)
                 .map_err(|error| error.to_string())?;
             self.fit_requested = false;
         }
-        gpu.view.set_shading(ShadingSettings {
-            mode: ShadingMode::MaterialPreview,
-            exposure: self.exposure,
-            tone_mapping: true,
-        });
-        gpu.view
-            .set_preview_light_intensity(self.light_intensity)
-            .map_err(|error| error.to_string())?;
-        if !gpu
-            .renderer
-            .set_studio_environment_with_budget(&mut gpu.view, self.environment, frame.resources)
-            .map_err(|error| error.to_string())?
-        {
-            self.deferred = true;
-            return Ok(());
-        }
-        let mut camera = self
-            .orbit
-            .camera_with_minimum_far(size, self.orbit.distance() * 20.)
-            .map_err(|error| error.to_string())?;
+        let mut camera = if let Some(r) = &self.recipe {
+            gpu.view.set_shading(ShadingSettings {
+                mode: ShadingMode::Scene,
+                exposure: r.exposure,
+                tone_mapping: true,
+            });
+            gpu.view
+                .set_preview_display(r.display)
+                .map_err(|e| e.to_string())?;
+            gpu.view
+                .set_transient_lights(if r.source_lights { None } else { Some(vec![]) })
+                .map_err(|e| e.to_string())?;
+            if !gpu
+                .renderer
+                .set_environment_image_with_budget(
+                    &mut gpu.view,
+                    Some((&r.environment, r.environment_settings)),
+                    frame.resources,
+                )
+                .map_err(|e| e.to_string())?
+            {
+                self.deferred = true;
+                return Ok(());
+            }
+            let size = r
+                .display
+                .content_size
+                .expect("validated recipe output ratio");
+            fixed_camera_from_recipe(&r.camera, Vec2::new(size.0 as f32, size.1 as f32))
+                .map_err(|e| e.to_string())?
+        } else {
+            gpu.view
+                .set_preview_display(PreviewDisplay::default())
+                .map_err(|e| e.to_string())?;
+            gpu.view
+                .set_transient_lights(None)
+                .map_err(|e| e.to_string())?;
+            gpu.view.set_shading(ShadingSettings {
+                mode: ShadingMode::MaterialPreview,
+                exposure: self.exposure,
+                tone_mapping: true,
+            });
+            gpu.view
+                .set_preview_light_intensity(self.light_intensity)
+                .map_err(|error| error.to_string())?;
+            if !gpu
+                .renderer
+                .set_studio_environment_with_budget(
+                    &mut gpu.view,
+                    self.environment,
+                    frame.resources,
+                )
+                .map_err(|error| error.to_string())?
+            {
+                self.deferred = true;
+                return Ok(());
+            }
+            self.orbit
+                .camera_with_minimum_far(size, self.orbit.distance() * 20.)
+                .map_err(|error| error.to_string())?
+        };
         if let Subject::Gaussian(cloud) = &prepared.subject {
             if gpu.gaussian.is_none() {
                 gpu.gaussian = Some(
@@ -384,28 +470,35 @@ impl ModelPreview {
         gpu.renderer
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
+        let clear = if self
+            .recipe
+            .as_ref()
+            .is_some_and(|r| r.display.background == Some(PreviewBackground::Transparent))
+        {
+            [0.; 4]
+        } else if self.recipe.is_some() {
+            [0., 0., 0., 1.]
+        } else {
+            [0.028, 0.033, 0.043, 1.]
+        };
         let result = if let Some(gaussian) = &gpu.gaussian {
             gaussian.pin_frame(frame.pins).map_err(|e| e.to_string())?;
             gpu.renderer
                 .encode_with_linear_overlay(
                     &mut gpu.view,
                     frame.encoder,
-                    &target,
-                    camera,
-                    [0.028, 0.033, 0.043, 1.],
+                    render::three_d::StaticSceneFrame {
+                        target: &target,
+                        camera,
+                        clear,
+                    },
                     None,
                     |pass| gaussian.encode_in_linear_pass(pass),
                 )
                 .map_err(|error| error.to_string())
         } else {
             gpu.renderer
-                .encode(
-                    &mut gpu.view,
-                    frame.encoder,
-                    &target,
-                    camera,
-                    [0.028, 0.033, 0.043, 1.],
-                )
+                .encode(&mut gpu.view, frame.encoder, &target, camera, clear)
                 .map_err(|error| error.to_string())
         };
         gpu.renderer
@@ -479,7 +572,7 @@ impl PreparedSource {
                 (
                     Subject::Mesh {
                         snapshot: snapshot.clone(),
-                        model,
+                        model: Box::new(model),
                         rest,
                     },
                     bounds,
@@ -502,6 +595,7 @@ impl PreparedSource {
                     emissive: [0.; 3],
                     normal_scale: 1.,
                     occlusion_strength: 1.,
+                    extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
                 },
                 alpha: AlphaMode::Opaque,
                 double_sided: true,

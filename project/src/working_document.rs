@@ -5,11 +5,21 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     fmt,
     ops::Deref,
-    sync::{Arc, OnceLock},
+    sync::{Arc, OnceLock, Weak},
 };
 
 #[derive(Clone)]
 pub struct ProjectDocumentBytes(Arc<Body>);
+
+/// A cache reference that does not keep the authoritative document body alive.
+#[derive(Clone)]
+pub struct WeakProjectDocumentBytes(Weak<Body>);
+
+impl WeakProjectDocumentBytes {
+    pub fn upgrade(&self) -> Option<ProjectDocumentBytes> {
+        self.0.upgrade().map(ProjectDocumentBytes)
+    }
+}
 
 struct Body {
     state: Option<Arc<dyn ProjectDomainWorkingState>>,
@@ -53,6 +63,10 @@ impl ProjectDocumentBytes {
 
     pub fn ptr_eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub fn downgrade(&self) -> WeakProjectDocumentBytes {
+        WeakProjectDocumentBytes(Arc::downgrade(&self.0))
     }
 }
 
@@ -116,5 +130,21 @@ impl Serialize for ProjectDocumentBytes {
 impl<'de> Deserialize<'de> for ProjectDocumentBytes {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Vec::<u8>::deserialize(deserializer).map(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weak_reference_preserves_identity_without_keeping_the_body_alive() {
+        let body = ProjectDocumentBytes::from(b"author document".to_vec());
+        let weak = body.downgrade();
+        let upgraded = weak.upgrade().expect("live document body");
+        assert!(body.ptr_eq(&upgraded));
+        drop(upgraded);
+        drop(body);
+        assert!(weak.upgrade().is_none());
     }
 }

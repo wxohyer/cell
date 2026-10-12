@@ -783,10 +783,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         Err(error) => return self.edit_failure(command, history_error(error)),
                     }
                 };
-                if reviewed_author {
-                    if let Err(error) = self.check_review_body_budget(&candidate) {
-                        return self.edit_failure(command, error);
-                    }
+                if reviewed_author && let Err(error) = self.check_review_body_budget(&candidate) {
+                    return self.edit_failure(command, error);
                 }
                 if let Err(error) = candidate.validate() {
                     return self.edit_failure(command, operation_error(error));
@@ -1062,9 +1060,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 &self.state,
                 &command.principal,
                 &self.domain_adapters,
-                adapter.as_ref(),
-                *asset,
-                &bytes,
+                crate::domain_relations::DomainSourceDocument {
+                    adapter: adapter.as_ref(),
+                    asset: *asset,
+                    bytes: &bytes,
+                },
                 request,
                 &cell_storage::OperationContext::default().with_budget(64 * 1024 * 1024),
             )
@@ -1169,7 +1169,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     .flatten()
                     .ok_or(RecoveryLogError::Precondition)?;
                 self.recovery_log = Some(RecoveryLog::new(RecoveryHeader {
-                    format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                     schema_version: 1,
                     project: self.state.catalog.project_id,
                     base_head,

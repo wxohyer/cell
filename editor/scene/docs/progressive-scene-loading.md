@@ -3,6 +3,8 @@
 `SceneLoadPlan` 把完整作者与 descriptor 图和后续 payload 就绪度分开。
 原有 `SceneResourceSnapshot::load/load_with_demand/load_with_cache` 保留严格全量行为，内部消费同一计划；
 任一 payload 失败仍返回错误。新宿主可按批次取得部分就绪的只读快照。
+读取入口使用 `SceneSnapshotRequest` 携带项目、发布版本、完整加载预算和取消 Context；
+显示需求、前一快照与共享缓存仍作为独立参数，不改变请求的授权和预算边界。
 
 ## 正式入口
 

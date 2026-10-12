@@ -775,12 +775,14 @@ mod inspection_tests {
             assert_eq!(intent.operation(), name);
             assert!(!intent.is_read_only());
             intent.validate().unwrap();
+            let control_wire = serde_json::to_value(&intent).unwrap();
             let view = super::super::ViewIntent::Runtime {
                 operation: "operation".into(),
-                control: intent,
+                control: Box::new(intent),
             };
-            let _: super::super::ViewIntent =
-                serde_json::from_value(serde_json::to_value(view).unwrap()).unwrap();
+            let view_wire = serde_json::to_value(view).unwrap();
+            assert_eq!(view_wire["control"], control_wire);
+            let _: super::super::ViewIntent = serde_json::from_value(view_wire).unwrap();
             let tools = super::super::mcp::tools();
             let tool = tools
                 .as_array()

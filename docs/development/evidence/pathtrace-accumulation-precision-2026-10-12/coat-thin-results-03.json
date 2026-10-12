@@ -1,0 +1,80 @@
+[
+  {
+    "name": "coat-thin-cpu",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_clearcoat_jobs",
+      "--test",
+      "pathtrace_thin_jobs",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "env": {},
+    "exit_code": 0,
+    "wall_seconds": 1.6668369770050049,
+    "log_sha256": "b1343af710a32079ffd6f2ff9d78e3c531a4ec9e0b6a17b697901f421ea5b9bd"
+  },
+  {
+    "name": "coat-positive-gpu",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_clearcoat_jobs",
+      "positive_clearcoat_jobs_validate_publish_and_retire_actual_gpu",
+      "--",
+      "--ignored",
+      "--exact",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "env": {
+      "CELL_CLEARCOAT_JOBS_RUN": "v05p-03"
+    },
+    "exit_code": 0,
+    "wall_seconds": 5.76969313621521,
+    "log_sha256": "d6eed2e6eda93f97c6816a7f2921585cfb3f71a6b3b3647c52c342feadfb0dc4"
+  },
+  {
+    "name": "thin-positive-gpu",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_thin_jobs",
+      "positive_thin_jobs_validate_publish_and_retire_actual_gpu",
+      "--",
+      "--ignored",
+      "--exact",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "env": {
+      "CELL_THIN_JOBS_RUN": "v05p-03"
+    },
+    "exit_code": 0,
+    "wall_seconds": 3.9683849811553955,
+    "log_sha256": "f61aa4456a20320551ef103320ab7ba556a1333ea33c7fb78fda26a8b14522ca"
+  }
+]

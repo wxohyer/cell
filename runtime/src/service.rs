@@ -265,13 +265,12 @@ impl RunSession {
             return Ok(ServiceCompletion::Detached);
         }
         let mut result = record.reply.take().expect("flush only accepted replies");
-        if let Ok(values) = &result {
-            if values
+        if let Ok(values) = &result
+            && values
                 .values()
                 .any(|value| self.validate_value_references(value).is_err())
-            {
-                result = Err("service result contains a retired or unfrozen reference".into());
-            }
+        {
+            result = Err("service result contains a retired or unfrozen reference".into());
         }
         match self.complete_host_task(ticket, result.clone()) {
             Ok(()) => Ok(ServiceCompletion::Delivered),

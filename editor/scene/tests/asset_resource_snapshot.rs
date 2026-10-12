@@ -141,7 +141,7 @@ impl Port {
             .or_insert_with(|| AssetRecord {
                 id: version.asset,
                 kind,
-                path: AssetPath::new(&format!("{}.asset", version.asset.as_raw())).unwrap(),
+                path: AssetPath::new(format!("{}.asset", version.asset.as_raw())).unwrap(),
                 display_name: version.asset.to_string(),
                 tags: Default::default(),
                 current_revision: None,
@@ -184,12 +184,14 @@ impl Port {
     ) -> Result<AssetResourceSnapshot, Error> {
         AssetResourceSnapshot::load(
             self,
-            self.manifest.project_id,
             root,
             kind,
-            self.revision,
-            limits,
-            context,
+            scene_editor::SceneSnapshotRequest {
+                project: self.manifest.project_id,
+                revision: self.revision,
+                limits,
+                context,
+            },
             previous,
         )
         .await
@@ -364,6 +366,12 @@ fn demand_texture_binding(version: ResourceVersion, usage: TextureUsage) -> Text
         ),
         TextureUsage::Occlusion => ("ao", ColorSpace::Linear, TextureChannels::Red),
         TextureUsage::Emissive => ("emissive", ColorSpace::Srgb, TextureChannels::Rgb),
+        TextureUsage::SpecularWeight => (
+            "specular-weight",
+            ColorSpace::Linear,
+            TextureChannels::Alpha,
+        ),
+        TextureUsage::SpecularColor => ("specular-color", ColorSpace::Srgb, TextureChannels::Rgb),
         TextureUsage::MatCap => unreachable!("PBR demand fixture"),
     };
     TextureBinding {
@@ -400,6 +408,7 @@ fn pbr_demand_document(alpha: AlphaMode, textures: Vec<TextureBinding>) -> Asset
             emissive: [0.2; 3],
             normal_scale: 1.,
             occlusion_strength: 1.,
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
         },
         alpha,
         double_sided: false,
@@ -407,7 +416,7 @@ fn pbr_demand_document(alpha: AlphaMode, textures: Vec<TextureBinding>) -> Asset
     }))
 }
 
-fn pbr_demand_fixture(alpha: AlphaMode) -> (Port, [ResourceVersion; 5]) {
+fn pbr_demand_fixture(alpha: AlphaMode) -> (Port, [ResourceVersion; 7]) {
     let mut port = Port::new();
     let mut ids = SequenceIdGenerator::new(89_000_000);
     let textures = std::array::from_fn(|index| {
@@ -436,6 +445,8 @@ fn pbr_demand_fixture(alpha: AlphaMode) -> (Port, [ResourceVersion; 5]) {
         TextureUsage::Normal,
         TextureUsage::Occlusion,
         TextureUsage::Emissive,
+        TextureUsage::SpecularWeight,
+        TextureUsage::SpecularColor,
     ]
     .into_iter()
     .zip(textures)
@@ -457,12 +468,14 @@ async fn load_model_demand(
 ) -> Result<AssetResourceSnapshot, Error> {
     AssetResourceSnapshot::load_with_demand(
         port,
-        port.manifest.project_id,
         port.root,
         AssetKind::Model,
-        port.revision,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest.project_id,
+            revision: port.revision,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         previous,
         demand,
     )
@@ -509,7 +522,7 @@ fn flat_opaque_skips_all_pbr_payloads_but_authorizes_every_descriptor() {
             .unwrap();
         assert!(payload_reads(&port).is_empty());
         assert!(snapshot.blocks.is_empty());
-        assert_eq!(snapshot.textures.len(), 5);
+        assert_eq!(snapshot.textures.len(), 7);
         assert_eq!(snapshot.stats.resource_bytes_read, 0);
         assert_eq!(snapshot.stats.unique_resource_bytes, 0);
         assert_demand_headers_authorized(&port, &textures);
@@ -542,7 +555,7 @@ fn geometry_only_skips_original_material_payloads_including_alpha_maps() {
             .unwrap();
         assert_eq!(snapshot.models.len(), 1);
         assert_eq!(snapshot.materials.len(), 1);
-        assert_eq!(snapshot.textures.len(), 5);
+        assert_eq!(snapshot.textures.len(), 7);
         assert!(snapshot.blocks.is_empty());
         assert!(payload_reads(&port).is_empty());
         assert_eq!(snapshot.stats.resource_bytes_read, 0);
@@ -569,10 +582,10 @@ fn full_demand_loads_missing_maps_and_reuses_only_requested_previous_payloads() 
             .collect();
         expected.sort();
         assert_eq!(actual, expected);
-        assert_eq!(full.blocks.len(), 5);
-        assert_eq!(full.stats.resource_bytes_read, 16);
+        assert_eq!(full.blocks.len(), 7);
+        assert_eq!(full.stats.resource_bytes_read, 24);
         assert_eq!(full.stats.reused_resource_bytes, 4);
-        assert_eq!(full.stats.unique_resource_bytes, 20);
+        assert_eq!(full.stats.unique_resource_bytes, 28);
         for (blob, bytes) in &flat.blocks {
             assert!(Arc::ptr_eq(bytes, &full.blocks[blob]));
         }
@@ -584,7 +597,7 @@ fn full_demand_loads_missing_maps_and_reuses_only_requested_previous_payloads() 
             .unwrap();
         assert!(payload_reads(&port).is_empty());
         assert_eq!(warm.stats.resource_bytes_read, 0);
-        assert_eq!(warm.stats.reused_resource_bytes, 20);
+        assert_eq!(warm.stats.reused_resource_bytes, 28);
         for (blob, bytes) in &full.blocks {
             assert!(Arc::ptr_eq(bytes, &warm.blocks[blob]));
         }
@@ -621,8 +634,8 @@ fn ignored_texture_descriptor_denial_still_rejects_a_flat_cached_load() {
                 .contains(&(textures[2], "content".into()))
         );
         assert!(payload_reads(&port).is_empty());
-        assert_eq!(previous.blocks.len(), 5);
-        assert_eq!(previous.stats.resource_bytes_read, 20);
+        assert_eq!(previous.blocks.len(), 7);
+        assert_eq!(previous.stats.resource_bytes_read, 28);
     });
 }
 
@@ -667,7 +680,7 @@ fn shared_texture_demands_merge_across_material_roles_in_either_dependency_order
                 .unwrap();
             assert_eq!(payload_reads(&port), vec![(textures[0], "pixels/0".into())]);
             assert_eq!(snapshot.materials.len(), 2);
-            assert_eq!(snapshot.textures.len(), 5);
+            assert_eq!(snapshot.textures.len(), 7);
             assert_eq!(snapshot.blocks.len(), 1);
             assert_eq!(snapshot.stats.resource_bytes_read, 4);
             assert_demand_headers_authorized(&port, &textures);
@@ -692,12 +705,14 @@ async fn load_shared_asset(
 ) -> Result<AssetResourceSnapshot, Error> {
     AssetResourceSnapshot::load_with_cache(
         port,
-        port.manifest.project_id,
         root,
         kind,
-        port.revision,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest.project_id,
+            revision: port.revision,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         previous,
         ResourceDemand::FULL,
         Some(cache.clone()),
@@ -817,7 +832,7 @@ fn shared_cpu_cache_reuses_model_material_raw_and_mips_without_previous_snapshot
                 .prepared
                 .mips(port.texture, &material.textures[&port.texture])
                 .unwrap()[0]
-                .rgba8,
+                .bytes(),
             [64, 128, 255, 255]
         );
         drop(material);
@@ -829,7 +844,7 @@ fn shared_cpu_cache_reuses_model_material_raw_and_mips_without_previous_snapshot
             "a retained mip leaf must remain charged after its snapshot closes"
         );
         assert_eq!(cache.stats().entries, 1);
-        assert_eq!(leaf.rgba8, [64, 128, 255, 255]);
+        assert_eq!(leaf.bytes(), [64, 128, 255, 255]);
         drop(leaf);
         cache.clear_unused();
         let empty = cache.stats();
@@ -932,7 +947,7 @@ fn warm_shared_cpu_cache_does_not_bypass_texture_descriptor_authorization() {
                 .prepared
                 .mips(port.texture, &first.textures[&port.texture])
                 .unwrap()[0]
-                .rgba8,
+                .bytes(),
             [64, 128, 255, 255]
         );
         port.fault = Fault::None;
@@ -1003,8 +1018,8 @@ fn shared_cpu_cache_keeps_fixed_texture_revisions_distinct_and_rechecks_pin_owne
             .mips(old_texture, &pinned.textures[&old_texture])
             .unwrap();
         assert!(!Arc::ptr_eq(&a, &b));
-        assert_eq!(a[0].rgba8, [64, 128, 255, 255]);
-        assert_eq!(b[0].rgba8, [201, 31, 17, 255]);
+        assert_eq!(a[0].bytes(), [64, 128, 255, 255]);
+        assert_eq!(b[0].bytes(), [201, 31, 17, 255]);
         port.reads.borrow_mut().clear();
         let again = load_shared_asset(&port, old_material, AssetKind::Material, &cache, None)
             .await
@@ -1026,7 +1041,7 @@ fn shared_cpu_cache_keeps_fixed_texture_revisions_distinct_and_rechecks_pin_owne
             .await
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidRequest);
-        assert_eq!(b[0].rgba8, [201, 31, 17, 255]);
+        assert_eq!(b[0].bytes(), [201, 31, 17, 255]);
     });
 }
 
@@ -1078,12 +1093,14 @@ fn shared_blob_readiness_does_not_prepare_an_unrequested_texture_layout() {
         let load = |demand| {
             AssetResourceSnapshot::load_with_cache(
                 &port,
-                port.manifest.project_id,
                 port.root,
                 AssetKind::Model,
-                port.revision,
-                SceneSnapshotLimits::default(),
-                OperationContext::default(),
+                scene_editor::SceneSnapshotRequest {
+                    project: port.manifest.project_id,
+                    revision: port.revision,
+                    limits: SceneSnapshotLimits::default(),
+                    context: OperationContext::default(),
+                },
                 None,
                 demand,
                 Some(cache.clone()),
@@ -1119,7 +1136,7 @@ fn shared_blob_readiness_does_not_prepare_an_unrequested_texture_layout() {
         let normal_mips = full.prepared.mips(normal, &full.textures[&normal]).unwrap();
         assert_eq!((normal_mips[0].width, normal_mips[0].height), (1, 2));
         assert!(!Arc::ptr_eq(&base, &normal_mips));
-        assert_eq!(normal_mips[0].rgba8, pixels);
+        assert_eq!(normal_mips[0].bytes(), pixels);
         assert_eq!(
             cache.stats().preparations,
             3,
@@ -1557,24 +1574,28 @@ fn real_project_model_and_material_preview_preserve_history_head_and_read_only_r
         let before_revision = session.revision();
         let snapshot = AssetResourceSnapshot::load(
             &session,
-            project,
             model,
             AssetKind::Model,
-            before_revision,
-            SceneSnapshotLimits::default(),
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project,
+                revision: before_revision,
+                limits: SceneSnapshotLimits::default(),
+                context: OperationContext::default(),
+            },
             None,
         )
         .await
         .unwrap();
         let material_snapshot = AssetResourceSnapshot::load(
             &session,
-            project,
             material,
             AssetKind::Material,
-            before_revision,
-            SceneSnapshotLimits::default(),
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project,
+                revision: before_revision,
+                limits: SceneSnapshotLimits::default(),
+                context: OperationContext::default(),
+            },
             None,
         )
         .await
@@ -1619,12 +1640,14 @@ fn real_project_model_and_material_preview_preserve_history_head_and_read_only_r
             .unwrap();
         let loaded = AssetResourceSnapshot::load(
             &reopened,
-            project,
             model,
             AssetKind::Model,
-            reopened.revision(),
-            SceneSnapshotLimits::default(),
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project,
+                revision: reopened.revision(),
+                limits: SceneSnapshotLimits::default(),
+                context: OperationContext::default(),
+            },
             Some(&snapshot),
         )
         .await

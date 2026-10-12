@@ -1716,16 +1716,13 @@ fn accepted_public_return_closed_before_caller_resume_never_cancels_a_platform_t
             .session
             .tick(Duration::ZERO, &mut fixture.host)
             .unwrap();
-        if fixture.session.public.requests.is_empty() {
-            if let Some(task) = fixture.session.scheduler.tasks.get(&caller_task) {
-                if let InvocationState::Suspended(Suspension::HostTask { ticket }) = task.vm.state()
-                {
-                    if fixture.session.public.sync_receipts.contains_key(ticket) {
-                        accepted_ticket = Some(*ticket);
-                        break;
-                    }
-                }
-            }
+        if fixture.session.public.requests.is_empty()
+            && let Some(task) = fixture.session.scheduler.tasks.get(&caller_task)
+            && let InvocationState::Suspended(Suspension::HostTask { ticket }) = task.vm.state()
+            && fixture.session.public.sync_receipts.contains_key(ticket)
+        {
+            accepted_ticket = Some(*ticket);
+            break;
         }
     }
     let ticket = accepted_ticket

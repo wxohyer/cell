@@ -1,7 +1,7 @@
 # 静态 GLB 预览转换
 
 供 [Raytrace](../../README.md) 的 Native 加载 worker 使用。源模型只读；派生 GLB、
-诊断与失败日志写到 `arena/raytrace/target/asset-cache/`，不上传文件、不请求远程 URI。
+诊断与失败日志由宿主写到本机生成物目录（本工作区统一为 `/Volumes/App/codex` 下的任务缓存），不上传文件、不请求远程 URI。
 转换后的字节仍交由现有 `cell_3d_tools` 规范导入器校验。
 
 ## 安装与单独运行
@@ -10,9 +10,9 @@ Node.js 22 或更新版本；依赖版本和完整性锁定在本目录 package-
 
 ```bash
 npm ci --prefix arena/raytrace/tools/gltf-prep --no-audit --no-fund
-mkdir -p arena/raytrace/target/asset-cache
+mkdir -p /Volumes/App/codex/Cell-raytrace-qa/gltf-prep
 node --max-old-space-size=1024 arena/raytrace/tools/gltf-prep/convert.mjs \
-  /absolute/source.glb arena/raytrace/target/asset-cache/preview.glb 512
+  /absolute/source.glb /Volumes/App/codex/Cell-raytrace-qa/gltf-prep/preview.glb 512
 ```
 
 末参数仅接受512／1024／2048／0，表示最大贴图边长；`0` 表示保留原始尺寸，仍受总 texel 预算限制。GUI 默认 512；
@@ -66,3 +66,30 @@ NASA `models/nasa-m2020/Perseverance.glb`：199307 三角形、29 材质；
 [真实Native结果](../../../../docs/development/evidence/pathtrace-rt3d-2026-10-06/README.md)
 包含512档原始NASA Rover、四档带源相机fixture的严格配方重放；未证明所有纹理细节或运动画质。
 Normal box保留编码向量均值，不增加方差／roughness补偿；alpha独立线性平均，无Mask coverage补偿。
+
+
+## RT6 原始参数与图片精度
+
+`gltf-prep-v4` 在NodeIO前对白名单内的原始IOR／Specular payload、两种TextureInfo及
+`KHR_texture_transform`做形状、有限数值、合法范围、索引／effective UV校验。未表示成员或
+嵌套扩展明确拒绝，不能先由SDK过滤成看似支持的输入。
+
+写出前确认原material对象数量和顺序没有变化，再恢复原始合法IOR、weight、color及两张
+TextureInfo的数值。恢复保留SDK因color/data拆分后得到的新texture index，不把原index写回。
+这防止SDK用近默认epsilon省略`[1.000001,1,1]`一类有效因子；精确signed-zero写出要求当前
+Node提供`JSON.rawJSON`，不支持时明确报错。重建仅修改JSON chunk，BIN内容保留。
+
+缩图／WebP转换只接受8bit输入；RGBA16 PNG不会静默转RGBA8。未缩图PNG仍保留原始
+编码与位深，正式importer再按既有precision policy返回Unsupported。没有增加16bit材质支持。
+原始JSON回归直接在GLB chunk中写入待测值，避免先经过SDK writer而把错误藏在fixture里；
+覆盖近默认f64、未知字段／无效形状、texCoord override、signed zero和specular-only RGBA16。
+未缩图16bit的正式导入器边界回归将在关联Core切片中单独登记。
+
+## 发光强度来源保留
+
+`KHR_materials_emissive_strength` 在 NodeIO 前检查有限非负强度、原 factor 与有限乘积，
+乘积溢出或正乘积下溢为零、未知成员和 Unlit 组合拒绝。写出时恢复原 emissiveStrength／emissiveFactor 数值与
+原 required 声明，保持两者分开；正式 importer 才乘一次写入现有 HDR emissive。
+中性／近默认数值、signed zero 和零强度不因 SDK 默认省略而丢失。
+这不新增 shader 或材质 schema，也不吞掉 transmission／volume；发光强度 Exact
+不表示 Veach 整场景或其它材质扩展已经支持。

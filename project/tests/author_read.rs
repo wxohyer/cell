@@ -73,11 +73,13 @@ enum Injection {
     ChangeHead(Vec<u8>),
 }
 
+type ReadLog = Arc<Mutex<Vec<(String, Option<u64>)>>>;
+
 /// Uses real storage behavior and injects races exactly at the saved-body read boundary.
 #[derive(Clone, Default)]
 struct ProbeStorage {
     inner: Arc<MemoryStorage>,
-    reads: Arc<Mutex<Vec<(String, Option<u64>)>>>,
+    reads: ReadLog,
     injection: Arc<Mutex<Option<Injection>>>,
 }
 impl Storage for ProbeStorage {

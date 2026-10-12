@@ -13,6 +13,7 @@ fn image() -> TraceImage {
         albedo: Some(vec![[0.2; 3]; 3]),
         normals: Some(vec![[0., 0., 1.]; 1]),
         invalid_samples: 0,
+        diagnostics: Default::default(),
         debug_mode: 0,
         background_mode: 4,
     }

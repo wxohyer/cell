@@ -31,10 +31,10 @@ fn material_reference(value: AssetRef) -> Reference {
 pub(crate) fn references(scene: &SceneDocument) -> Vec<Reference> {
     let mut refs = Vec::new();
     for component in scene.components.values() {
-        if let Some(surface) = crate::parametric_editing::surface(&component.kind) {
-            if let Some(value) = surface.material {
-                refs.push(material_reference(value));
-            }
+        if let Some(surface) = crate::parametric_editing::surface(&component.kind)
+            && let Some(value) = surface.material
+        {
+            refs.push(material_reference(value));
         }
         match &component.kind {
             C::MeshRenderer {
@@ -100,7 +100,7 @@ fn validate_slot(
     missing: &mut Vec<Reference>,
     models: &mut BTreeMap<AssetId, BTreeSet<LocalId>>,
 ) -> Result<(), ProjectCommandError> {
-    if !models.contains_key(&model) {
+    if let std::collections::btree_map::Entry::Vacant(e) = models.entry(model) {
         let Some(descriptor) = descriptors.get(model, None) else {
             missing.push(reference(model, AssetKind::Model));
             return Ok(());
@@ -114,8 +114,7 @@ fn validate_slot(
         else {
             return Err(invalid("binding target has a non-Model descriptor"));
         };
-        models.insert(
-            model,
+        e.insert(
             document
                 .material_slots
                 .into_iter()

@@ -21,7 +21,7 @@
 
 ## 快速开始
 
-配置只读写新基线 `cell-baseline-1 / cell.input_config / 1`，三个头字段必填；
+配置只读写 `schema_id = cell.input_config`、`schema_version = 1`，两个头字段必填；
 旧无头 RON、旧 Action 类型别名和未知版本明确拒绝。内存 `InputConfig` 仍只保存 Context
 配置，默认值和程序化构造不需要另建持久权威。`Serialize` 先校验并输出同一当前信封。
 
@@ -30,7 +30,6 @@
 
 ```ron
 (
-    format_generation: "cell-baseline-1",
     schema_id: "cell.input_config",
     schema_version: 1,
     contexts: [

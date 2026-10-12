@@ -283,10 +283,10 @@ impl RuntimeSceneHost {
             return;
         }
         for owner in receipt.owners {
-            if let Some(record) = self.records.get_mut(&owner).filter(|record| record.mounted) {
-                if let Some(state) = &mut record.state {
-                    state.effects_presented();
-                }
+            if let Some(record) = self.records.get_mut(&owner).filter(|record| record.mounted)
+                && let Some(state) = &mut record.state
+            {
+                state.effects_presented();
             }
         }
     }
@@ -1665,16 +1665,13 @@ impl HostDispatcher for RuntimeSceneHost {
     }
     fn retire_owner(&mut self, owner: OwnerHandle) {
         self.retire_owner_audio(owner);
-        if let Some(record) = self.records.get(&owner) {
-            if record.state.is_none() {
-                if let Some(prefix) = record.prefix {
-                    let model = record.model_owner;
-                    if let Err(error) =
-                        self.mutate_state(model, |state| state.retire_prefab(prefix))
-                    {
-                        self.diagnose(error.to_string());
-                    }
-                }
+        if let Some(record) = self.records.get(&owner)
+            && record.state.is_none()
+            && let Some(prefix) = record.prefix
+        {
+            let model = record.model_owner;
+            if let Err(error) = self.mutate_state(model, |state| state.retire_prefab(prefix)) {
+                self.diagnose(error.to_string());
             }
         }
         self.closing_prefabs.retain(|plan| plan.target != owner);
@@ -2001,10 +1998,9 @@ impl HostDispatcher for RuntimeSceneHost {
         if matches!(
             operation,
             HostOperation::SceneLoad | HostOperation::SceneReplace
-        ) {
-            if let Ok(owner) = self.application_owner(scope.owner) {
-                return HostTaskLifetime::Application(owner);
-            }
+        ) && let Ok(owner) = self.application_owner(scope.owner)
+        {
+            return HostTaskLifetime::Application(owner);
         }
         HostTaskLifetime::Invocation
     }

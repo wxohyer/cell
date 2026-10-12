@@ -1,0 +1,12 @@
+    Checking math v0.1.0 (/Volumes/App/worktrees/ca75/Cell/math)
+    Checking tempfile v3.27.0
+    Checking blueprint_definition v0.1.0 (/Volumes/App/worktrees/ca75/Cell/blueprint_definition)
+    Checking db v0.1.0 (/Volumes/App/worktrees/ca75/Cell/db)
+    Checking cell_graphics v0.1.0 (/Volumes/App/worktrees/ca75/Cell/graphics)
+    Checking input v0.1.0 (/Volumes/App/worktrees/ca75/Cell/input)
+    Checking animation v0.1.0 (/Volumes/App/worktrees/ca75/Cell/animation)
+    Checking cell_icons v0.1.0 (/Volumes/App/worktrees/ca75/Cell/icons)
+    Checking eui v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui)
+    Checking cell_3d v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d)
+    Checking render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `dev` profile [unoptimized] target(s) in 4.11s

@@ -1,0 +1,9 @@
+    Finished `test` profile [optimized] target(s) in 0.33s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/raytrace-656d421e2c227624)
+
+running 2 tests
+test app::buffer_abi_controls::gpu_tests::native_abi_rejects_device_four_and_keeps_old_job_when_shared_budget_is_full ... ok
+test app::buffer_abi_controls::gpu_tests::native_abi_reuses_prepared_and_rolls_back_material_failure_then_freezes_actual_abi ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 119 filtered out; finished in 1.16s
+

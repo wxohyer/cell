@@ -136,16 +136,14 @@ impl Storage for GateStorage {
             return Err(StorageError::InjectedFailure("document save before write"));
         }
         self.0.memory.write_atomic(p, b, c)?;
-        if self.0.gate_after_retained.load(Ordering::SeqCst) {
-            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(b) {
-                if value.get("record").is_some()
-                    && value.get("catalog").is_some()
-                    && value.get("accepted_ids").is_some()
-                {
-                    self.0.gate_after_retained.store(false, Ordering::SeqCst);
-                    self.boundary(&path(crate::publication::PROJECT_HEAD_PATH));
-                }
-            }
+        if self.0.gate_after_retained.load(Ordering::SeqCst)
+            && let Ok(value) = serde_json::from_slice::<serde_json::Value>(b)
+            && value.get("record").is_some()
+            && value.get("catalog").is_some()
+            && value.get("accepted_ids").is_some()
+        {
+            self.0.gate_after_retained.store(false, Ordering::SeqCst);
+            self.boundary(&path(crate::publication::PROJECT_HEAD_PATH));
         }
         if p.path() == crate::publication::PROJECT_HEAD_PATH {
             self.0.head_writes.fetch_add(1, Ordering::SeqCst);

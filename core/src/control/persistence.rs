@@ -7,8 +7,6 @@ pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
 /// Transport-neutral settings document handed to a storage adapter.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SettingsSnapshot {
-    #[serde(deserialize_with = "baseline_generation")]
-    pub format_generation: String,
     #[serde(deserialize_with = "settingssnapshot_schema")]
     pub schema_id: String,
     #[serde(deserialize_with = "baseline_version")]
@@ -20,7 +18,6 @@ pub struct SettingsSnapshot {
 impl SettingsSnapshot {
     pub fn new(scope: Persistence, settings: Vec<PersistedSetting>) -> Self {
         Self {
-            format_generation: "cell-baseline-1".into(),
             schema_id: "cell.control_settings".into(),
             schema_version: SETTINGS_SCHEMA_VERSION,
             scope,
@@ -51,16 +48,6 @@ fn settingssnapshot_schema<'de, D: serde::Deserializer<'de>>(de: D) -> Result<St
     Ok(value)
 }
 
-fn baseline_generation<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
-    let value = <String as serde::Deserialize>::deserialize(de)?;
-    if value != "cell-baseline-1" {
-        return Err(serde::de::Error::custom(
-            "unsupported Cell format generation",
-        ));
-    }
-    Ok(value)
-}
-
 fn baseline_version<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u32, D::Error> {
     let value = <u32 as serde::Deserialize>::deserialize(de)?;
     if value != 1 {
@@ -80,13 +67,12 @@ mod baseline_tests {
             serde_json::from_value::<SettingsSnapshot>(current.clone()).unwrap(),
             snapshot
         );
-        for field in ["format_generation", "schema_id", "schema_version"] {
+        for field in ["schema_id", "schema_version"] {
             let mut invalid = current.clone();
             invalid.as_object_mut().unwrap().remove(field);
             assert!(serde_json::from_value::<SettingsSnapshot>(invalid).is_err());
         }
         for (field, value) in [
-            ("format_generation", serde_json::json!("old")),
             ("schema_id", serde_json::json!("cell.semantic_snapshot")),
             ("schema_version", serde_json::json!(2)),
         ] {

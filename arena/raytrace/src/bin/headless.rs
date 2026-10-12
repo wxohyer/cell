@@ -52,16 +52,19 @@ async fn run() -> anyhow::Result<()> {
   --grounded height,radius,ground_y,center_x,center_z  Camera-visible dome only; relative world coordinates
   --texture-edge 512|1024|2048|0  Derived GLB texture quality; 0 preserves original
   --denoise-prefilter true|false  Optional auxiliary prefilter; requires --denoise true
+  --buffer-abi compact4|extended8  Explicit storage layout; unavailable requests are rejected
   --sampling counter-hash-v1|sobol4-shuffled-scrambled-v1  Progressive fixed-address profile
   --display-profile narkowicz-fit-srgb-v1|linear-clamp-srgb-v1  Output-only display curve
   --normal-filter renormalize-v1|unit-mean-vmf-ggx-code-v1  Experimental primary generated normal-mip profile
   --mask-filter mip-threshold-v1|primary-base-material-v1  Experimental primary Mask material base-level supersampling
   --capture-npy DIR  Optional linear beauty/coverage and guide QA buffers, before denoise
   --capture-filtered-npy DIR  Optional filtered HDR QA buffers; requires denoise
+  --instance-pose FILE  Sparse source-order absolute f64-bit instance pose; no source writes
   --recipe FILE  Replay a strict content-qualified render job snapshot
   --write-recipe NEW_FILE  Export this resolved request without overwriting a file
+  --comparison-seconds N  Raw diagnostic sampling window; pauses at a whole sweep, drains, keeps original target SPP; requires capture/report and denoise off
   --performance-report NEW_JSON  Optional wall-clock stage report; refuses overwrite; not GPU timestamps
-With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --write-recipe and --performance-report may also be supplied."
+With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --write-recipe, --performance-report and --comparison-seconds may also be supplied."
         );
         return Ok(());
     }
@@ -80,6 +83,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "--tile",
                 "--seed",
                 "--sampling",
+                "--buffer-abi",
                 "--normal-filter",
                 "--mask-filter",
                 "--display-profile",
@@ -96,8 +100,10 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "--capture-npy",
                 "--capture-filtered-npy",
                 "--recipe",
+                "--instance-pose",
                 "--write-recipe",
                 "--performance-report",
+                "--comparison-seconds",
                 "--grounded",
                 "--shadow-catcher",
             ]
@@ -109,26 +115,26 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             bail!("Duplicate option: {}", pair[0]);
         }
     }
-    if options.contains_key("--recipe")
-        && options.keys().any(|key| {
-            ![
-                "--recipe",
-                "--write-recipe",
-                "--out",
-                "--timeout",
-                "--capture-npy",
-                "--capture-filtered-npy",
-                "--performance-report",
-            ]
-            .contains(key)
-        })
+    if options.contains_key("--recipe") && options.keys().any(|key| !recipe_cli_option_allowed(key))
     {
-        bail!("A snapshot replay cannot mix current rendering flags with frozen parameters");
+        bail!(
+            "A snapshot replay cannot mix current rendering flags with frozen parameters (including --buffer-abi)"
+        );
     }
     let performance_path = options.get("--performance-report").map(PathBuf::from);
     if let Some(path) = &performance_path {
         ensure_new_performance_report(path)?;
     }
+    let comparison_limit = options
+        .get("--comparison-seconds")
+        .map(|text| raytrace::comparison::parse_comparison_seconds(text))
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    validate_comparison_request(
+        comparison_limit.is_some(),
+        performance_path.is_some(),
+        options.contains_key("--capture-npy"),
+    )?;
     let recipe_path = options.get("--recipe").map(PathBuf::from);
     let recipe = recipe_path
         .as_ref()
@@ -137,6 +143,12 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         })
         .transpose()
         .map_err(anyhow::Error::msg)?;
+    let requested_abi = if let Some(recipe) = &recipe {
+        recipe.buffer_abi().map_err(anyhow::Error::msg)?
+    } else {
+        snapshot::buffer_abi_from_key(options.get("--buffer-abi").copied().unwrap_or("compact4"))
+            .map_err(anyhow::Error::msg)?
+    };
     let get = |key, default| *options.get(key).unwrap_or(&default);
     let size: u32 = get("--size", "512").parse()?;
     let spp: u32 = get("--spp", "64").parse()?;
@@ -185,18 +197,54 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         light_key
     })
     .context("Invalid lighting")?;
+    let preparation_diagnostics = performance_path
+        .as_ref()
+        .map(|_| {
+            raytrace::preparation_diagnostics::PreparationDiagnostics::new(
+                raytrace::cpu_budget::host_cpu_budget(),
+            )
+        })
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    let observe_preparation = |event| {
+        if let Some(diagnostics) = &preparation_diagnostics {
+            diagnostics.observe(event);
+        }
+    };
+    let preparation_observer = preparation_diagnostics
+        .as_ref()
+        .map(|_| &observe_preparation as &dyn Fn(raytrace::prepare::PreparationEvent));
+    let source_diagnostics = performance_path
+        .as_ref()
+        .map(|_| {
+            raytrace::source_diagnostics::SourceDiagnostics::new(
+                raytrace::cpu_budget::host_cpu_budget(),
+            )
+        })
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    let observe_source = |event| {
+        if let Some(diagnostics) = &source_diagnostics {
+            diagnostics.observe(event);
+        }
+    };
+    let source_observer = source_diagnostics
+        .as_ref()
+        .map(|_| &observe_source as &dyn Fn(raytrace::source_observation::SourceEvent));
     let load_started = Instant::now();
     let loaded = if let (Some(recipe), Some(path)) = (&recipe, &recipe_path) {
         recipe
-            .load(
+            .load_with_observers(
                 path.parent()
                     .filter(|p| !p.as_os_str().is_empty())
                     .unwrap_or(std::path::Path::new(".")),
                 &|| false,
+                preparation_observer,
+                source_observer,
             )
             .map_err(anyhow::Error::msg)?
     } else {
-        loader::load(
+        loader::load_with_scene_choices_and_observers(
             LoadRequest {
                 texture_edge: options
                     .get("--texture-edge")
@@ -220,10 +268,44 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 },
             },
             &|| false,
+            &|_, _| {},
+            preparation_observer,
+            source_observer,
         )
         .map_err(anyhow::Error::msg)?
     };
     let load_wall_seconds = load_started.elapsed().as_secs_f64();
+    let pose_started = Instant::now();
+    let prepared_pose = if let Some(recipe) = &recipe {
+        recipe
+            .prepare_pose(&loaded, raytrace::cpu_budget::host_cpu_budget(), &|| false)
+            .map_err(anyhow::Error::msg)?
+    } else if let Some(path) = options.get("--instance-pose") {
+        let description = raytrace::snapshot::instance_pose::read_description(
+            PathBuf::from(path).as_path(),
+            raytrace::cpu_budget::host_cpu_budget(),
+            &|| false,
+        )
+        .map_err(anyhow::Error::msg)?;
+        Some(
+            description
+                .prepare_bound(&loaded, raytrace::cpu_budget::host_cpu_budget(), &|| false)
+                .map_err(anyhow::Error::msg)?,
+        )
+    } else {
+        None
+    };
+    let pose_prepare_wall_seconds = pose_started.elapsed().as_secs_f64();
+    let prepared_pose = prepared_pose
+        .map(|pose| {
+            raytrace::snapshot::instance_pose::SharedPreparedInstancePose::new(
+                pose,
+                raytrace::cpu_budget::host_cpu_budget(),
+            )
+        })
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+
     let prepared = &loaded.prepared;
     for diagnostic in prepared.diagnostics() {
         eprintln!("Scene: {diagnostic}");
@@ -359,6 +441,11 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         .as_ref()
         .map(|r| r.parameters.output.denoise)
         .unwrap_or(denoise_mode);
+    if comparison_limit.is_some() && denoise_mode != RecipeDenoise::Off {
+        bail!(
+            "Timed comparison preserves a raw sampling signal and requires the frozen denoise mode Off"
+        );
+    }
     if options.contains_key("--capture-filtered-npy") && denoise_mode == RecipeDenoise::Off {
         bail!("--capture-filtered-npy requires denoise");
     }
@@ -474,8 +561,14 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             ))
         })
         .map_err(anyhow::Error::msg)?;
+        let capture = if let Some(pose) = &prepared_pose {
+            SnapshotCapture::with_instance_pose(capture, pose.clone())
+                .map_err(anyhow::Error::msg)?
+        } else {
+            capture
+        };
         let fresh = capture
-            .freeze(raytrace::cpu_budget::host_cpu_budget())
+            .freeze_with_abi(raytrace::cpu_budget::host_cpu_budget(), requested_abi)
             .map_err(anyhow::Error::msg)?;
         if let Some(path) = options.get("--write-recipe") {
             let path = PathBuf::from(path);
@@ -510,11 +603,13 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         })
         .await?;
     let info = adapter.get_info();
-    let profile = render::core::device_profile::for_adapter(
-        &adapter,
-        render::pathtrace::gpu_requirements(true),
-    )
-    .map_err(anyhow::Error::msg)?;
+    let mut requirements = render::pathtrace::gpu_requirements(true);
+    if requested_abi == render::pathtrace::TraceAbi::Extended8 {
+        requirements.required_compute_storage_buffers = 8;
+    }
+    let required_storage_buffers = requirements.required_compute_storage_buffers;
+    let profile = render::core::device_profile::for_adapter(&adapter, requirements)
+        .map_err(anyhow::Error::msg)?;
     if let Some(reason) = &profile.fallback_reason {
         eprintln!("GPU: {reason}");
     }
@@ -525,13 +620,21 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             ..Default::default()
         })
         .await?;
+    let actual_device_max_storage_buffers = device.limits().max_storage_buffers_per_shader_stage;
+    anyhow::ensure!(
+        actual_device_max_storage_buffers >= required_storage_buffers,
+        "Requested {} layout needs {} storage buffers, but the created device provides {}",
+        snapshot::buffer_abi_key(requested_abi),
+        required_storage_buffers,
+        actual_device_max_storage_buffers
+    );
     let domain = DeviceResources::new(instance, device, queue, Default::default());
     let device_setup_wall_seconds = device_setup_started.elapsed().as_secs_f64();
     let scope = domain
         .device()
         .push_error_scope(wgpu::ErrorFilter::Validation);
     let job_new_started = Instant::now();
-    let mut job = RenderJob::new_with_priority(
+    let mut job = RenderJob::new_with_priority_and_abi(
         domain.clone(),
         prepared,
         camera,
@@ -539,9 +642,15 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         output_size.1,
         spp,
         render::core::gpu_work::GpuWorkPriority::Background,
+        requested_abi,
     )
     .map_err(anyhow::Error::msg)?;
     let job_new_wall_seconds = job_new_started.elapsed().as_secs_f64();
+    let resolved_abi = job.tracer.actual_abi();
+    anyhow::ensure!(
+        resolved_abi == requested_abi,
+        "Requested buffer ABI was not preserved"
+    );
     let pipeline_validation_started = Instant::now();
     if let Some(error) = scope.pop().await {
         bail!("GPU pipeline validation: {error}");
@@ -552,23 +661,57 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         .push_error_scope(wgpu::ErrorFilter::Validation);
     job.presentation_enabled = false;
     job.settings = settings;
+    if let Some(pose) = &prepared_pose {
+        job.set_instance_refit_tagged(pose.candidate().clone(), 1)
+            .map_err(anyhow::Error::msg)?;
+    }
+
     if !patches.is_empty() {
         job.set_material_factors(&patches)
             .map_err(anyhow::Error::msg)?;
     }
     job.tile_pixels = tile;
+    if performance_path.is_some() {
+        job.enable_batch_diagnostics().map_err(anyhow::Error::msg)?;
+    }
     eprintln!(
         "{} / {:?} · {} · {}×{} · {} SPP",
         info.name, info.backend, scene.name, job.width, job.height, spp
     );
     let mut last_spp = 0;
     let sampling_started = Instant::now();
+    let mut comparison = comparison_limit
+        .map(|limit| raytrace::comparison::ComparisonBudget::new(limit, sampling_started))
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    let mut comparison_snapshot = None;
+    let mut comparison_stop_wall_seconds = None;
     while !job.is_complete() {
         if started.elapsed() > Duration::from_secs(timeout) {
             job.cancel();
             bail!("Render timed out after {timeout} seconds");
         }
-        job.advance().map_err(anyhow::Error::msg)?;
+        if let Some(window) = comparison.as_mut() {
+            let stop = window
+                .stop_requested(Instant::now())
+                .map_err(anyhow::Error::msg)?;
+            let (_, serial) = job
+                .advance_for_comparison(stop)
+                .map_err(anyhow::Error::msg)?;
+            if let Some(serial) = serial {
+                window
+                    .record_stop_snapshot(serial)
+                    .map_err(anyhow::Error::msg)?;
+                comparison_snapshot = Some(serial);
+                comparison_stop_wall_seconds = Some(sampling_started.elapsed().as_secs_f64());
+            }
+        } else {
+            job.advance().map_err(anyhow::Error::msg)?;
+        }
+        if comparison_snapshot.is_some_and(|serial| job.snapshot_serial >= serial && !job.pending())
+        {
+            break;
+        }
         if let Some(image) = &job.image {
             if image.min_spp() != last_spp {
                 last_spp = image.min_spp();
@@ -586,12 +729,87 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
     // sampling, submission retirement and readback; these cannot be timed apart
     // here without changing the existing pump or adding lower-level timestamps.
     let sampling_and_final_readback_wall_seconds = sampling_started.elapsed().as_secs_f64();
+    let host_batch_diagnostics = if performance_path.is_some() {
+        let diagnostics = job
+            .batch_diagnostics()
+            .context("missing enabled batch diagnostics")?;
+        anyhow::ensure!(
+            diagnostics.valid,
+            "Incomplete/invalid Host batch observations: pending={}, inconsistent={}, submitted/completed/observed={}/{}/{}",
+            diagnostics.pending_count,
+            diagnostics.inconsistent_events,
+            diagnostics.submitted,
+            diagnostics.completed,
+            diagnostics.observed,
+        );
+        anyhow::ensure!(
+            diagnostics.work.enabled
+                && diagnostics.work.valid
+                && diagnostics
+                    .work
+                    .upload_first_submit_to_ready_observed_seconds
+                    .is_some()
+                && diagnostics.work.expected_scene_upload_bytes
+                    == Some(diagnostics.work.upload_bytes.observed_units)
+                && diagnostics.work.accepted_readbacks > 0
+                && diagnostics
+                    .work
+                    .last_cpu_image
+                    .is_some_and(|v| v.snapshot_serial == job.snapshot_serial),
+            "Incomplete actual upload/readback/image work observations",
+        );
+        let expected_pixels = if comparison_snapshot.is_some() {
+            job.image
+                .as_ref()
+                .context("timed comparison has no drained image")?
+                .samples
+                .iter()
+                .map(|count| u64::from(*count))
+                .sum()
+        } else {
+            job.width as u64 * job.height as u64 * spp as u64
+        };
+        anyhow::ensure!(
+            diagnostics.sample_pixels == expected_pixels,
+            "Host sampling tile work {} differs from expected {} pixels",
+            diagnostics.sample_pixels,
+            expected_pixels
+        );
+        Some(diagnostics)
+    } else {
+        None
+    };
     let completion_validation_started = Instant::now();
     if let Some(error) = scope.pop().await {
         bail!("GPU validation: {error}");
     }
     let completion_validation_wall_seconds = completion_validation_started.elapsed().as_secs_f64();
-    let image = job.image.as_ref().context("missing completed output")?;
+    if let Some(pose) = &prepared_pose {
+        let actual = job
+            .tracer
+            .applied_prepared_input_digest()
+            .map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(
+            actual == pose.candidate().render_input_digest(),
+            "Completed image does not belong to the frozen instance pose"
+        );
+    }
+    let target_complete = job.is_complete();
+    anyhow::ensure!(
+        target_complete || comparison_snapshot.is_some(),
+        "Normal output requires the completed frozen target"
+    );
+    let image = job.image.as_ref().context("missing drained output")?;
+    if comparison_snapshot.is_some() {
+        anyhow::ensure!(
+            job.paused
+                && !job.cancelled
+                && !job.pending()
+                && image.min_spp() > 0
+                && image.samples.iter().all(|count| *count == image.min_spp()),
+            "Timed comparison must be a valid paused whole-sweep image, not a cancelled/partial tile output"
+        );
+    }
     let mut raw_capture_wall_seconds = None;
     if let Some(directory) = options.get("--capture-npy") {
         let capture_started = Instant::now();
@@ -689,17 +907,22 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             .encode(raytrace::cpu_budget::host_cpu_budget())
             .map_err(anyhow::Error::msg)?;
         let frozen_recipe_sha256 = db::BlobId::for_bytes(&encoded).hex();
-        let shaders = render::pathtrace::shader_sources();
+        let shaders = render::pathtrace::shader_sources_for_abi(resolved_abi);
         let prepared = performance_prepared
             .as_ref()
             .expect("performance geometry context");
+        let bvh = prepared.bvh_statistics();
         let performance_geometry = serde_json::json!({
+            "bvh": { "nodes": bvh.nodes, "leaves": bvh.leaves, "maximum_depth": bvh.maximum_depth,
+                "sah_splits": bvh.sah_splits, "median_fallbacks": bvh.median_fallbacks,
+                "median_fallback_items": bvh.median_fallback_items, "median_sorted_items": bvh.median_sorted_items },
             "triangles": prepared.triangle_count(),
             "instances": prepared.instance_count(),
             "referenced_blas": prepared.blas_count(),
             "retained_cpu_layout_bytes": prepared.retained_cpu_bytes().map_err(anyhow::Error::msg)?,
         });
         let accounted_wall_seconds = load_wall_seconds
+            + pose_prepare_wall_seconds
             + snapshot_wall_seconds.unwrap_or(0.)
             + device_setup_wall_seconds
             + job_new_wall_seconds
@@ -711,20 +934,64 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             + filtered_capture_wall_seconds.unwrap_or(0.)
             + display_transform_wall_seconds
             + png_wall_seconds;
-        let report = serde_json::json!({
+        if let Some(diagnostics) = &preparation_diagnostics {
+            anyhow::ensure!(
+                diagnostics
+                    .snapshot()
+                    .matches_single_preparation(scene.meshes.len()),
+                "CPU preparation observations incomplete or inconsistent"
+            );
+        }
+        let source_stages = source_diagnostics.as_ref().map(|v| v.snapshot());
+        anyhow::ensure!(
+            source_stages
+                .as_ref()
+                .is_some_and(|v| v.matches_successful_load(loaded.raster.is_ok())),
+            "Incomplete or inconsistent source stage observations"
+        );
+        let managed_gpu_peaks = job.domain.budget().peaks();
+        let managed_gpu_current = job.domain.budget().usage_summary();
+        anyhow::ensure!(
+            managed_gpu_peaks.physical_bytes >= managed_gpu_current.physical_bytes,
+            "Managed device high water is lower than current charge"
+        );
+        let source_stage_scope = serde_json::json!({
+            "clock": "Synchronous borrowed Host Begin/successful or explicitly handled End clocks on actual source pipeline; importer await and Node child include existing CPU/IO/poll work",
+            "nesting": "Loader and model preparation contain child stages; parent and child durations must not be summed as disjoint costs",
+            "not_run": "ran=false and completed_wall_seconds=null: a warm cache does not run Node conversion; builtin/reuse paths do not fabricate file reads or decodes",
+            "raster_available": loaded.raster.is_ok(),
+            "raster_unavailable": "Existing independent raster preparation error ends HandledUnavailable; successful trace source load does not grant raster capability",
+            "storage": "Fixed phase slots and stack, actual inline owner size admitted; no growing event log, retained callback or extra reads",
+            "memory": "No per-stage peak inferred from boundary samples; global managed CPU/GPU high water has independent authority and incomplete physical coverage",
+        });
+        let managed_gpu_budget = serde_json::json!({
+            "current_physical_bytes": managed_gpu_current.physical_bytes,
+            "peak_physical_bytes": managed_gpu_peaks.physical_bytes,
+            "peak_reserved_bytes": managed_gpu_peaks.reserved_bytes,
+            "peak_resident_bytes": managed_gpu_peaks.resident_bytes,
+            "peak_physical_resources": managed_gpu_peaks.physical_resources,
+            "peak_submitted_frames": managed_gpu_peaks.submitted_frames,
+            "limit_physical_bytes": job.domain.budget().limits().max_physical_bytes,
+            "scope": "Exact lifetime high water of this generation ledger's unique admitted charges at authority mutations, including reserved/resident/pool/frame/overlap; not Host sampled maxima, driver physical VRAM, allocator overhead or full budget coverage",
+            "independent_maxima": "Reserved/resident/resource/frame maxima may occur at different times; do not add independent peaks",
+            "opaque_backend_pipeline_bytes": null,
+        });
+        let mut report = serde_json::json!({
             "schema_id": "cell.raytrace_headless_performance",
             "schema_version": 1,
             "profile": "wall-clock-stages-v1",
             "complete": true,
+            "complete_scope": "Performance report and diagnostic artifacts successfully published; frozen target completion is actual_output.target_complete",
             "report_limits": {
                 "argv_count": MAX_REPORT_ARGS, "argv_utf8_bytes": MAX_REPORT_ARG_BYTES,
                 "output_bytes": MAX_REPORT_BYTES, "cpu_phase_bytes": REPORT_CPU_PHASE_BYTES,
+                "host_batch_collector_managed_bytes": raytrace::batch_diagnostics::BatchDiagnostics::managed_bytes(),
             },
             "argv": args,
             "identity": {
                 "executable_path": std::env::current_exe().ok().map(|value| value.to_string_lossy().into_owned()),
-                "renderer_profile": snapshot::RENDERER_PROFILE,
-                "prepared_input_profile": raytrace::prepare::PREPARED_INPUT_PROFILE,
+                "renderer_profile": snapshot::renderer_profile(resolved_abi, job.tracer.compiled_transport()),
+                "prepared_input_profile": prepared.input_profile(),
                 "trace_shader_sha256": db::BlobId::for_bytes(shaders[0].1.as_bytes()).hex(),
                 "resolve_shader_sha256": db::BlobId::for_bytes(shaders[1].1.as_bytes()).hex(),
                 "frozen_recipe_sha256": frozen_recipe_sha256,
@@ -739,20 +1006,87 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "device_type": format!("{:?}", info.device_type),
                 "driver": info.driver, "driver_info": info.driver_info,
             },
+            "buffer_layout": {
+                "requested": snapshot::buffer_abi_key(requested_abi),
+                "resolved": snapshot::buffer_abi_key(resolved_abi),
+                "request_source": if recipe.is_some() { "strict-recipe" } else if options.contains_key("--buffer-abi") { "cli" } else { "default" },
+                "device_max_storage_buffers_per_shader_stage": actual_device_max_storage_buffers,
+                "scene_buffer_count": job.tracer.scene_buffer_count(),
+                "scene_buffers": (0..job.tracer.scene_buffer_count()).map(|index| {
+                    let (payload, allocated) = job.tracer.scene_buffer_sizes(index).expect("actual scene binding");
+                    serde_json::json!({"binding":index+1,"payload_bytes":payload,"buffer_descriptor_bytes":allocated})
+                }).collect::<Vec<_>>(),
+                "storage_buffer_count": job.tracer.storage_buffer_count(),
+            },
+            "batch_policy": {
+                "priority": "background",
+                "requested_tile_pixels": tile,
+                "priority_pixel_quantum": render::core::gpu_work::GpuWorkPriority::Background.pixel_quantum(),
+                "effective_tile_pixel_limit": tile.clamp(1, 1_048_576).min(render::core::gpu_work::GpuWorkPriority::Background.pixel_quantum()),
+                "tail_tiles": "Also limited to the remaining pixels of the current complete-image sweep",
+            },
+            "cpu_preparation": preparation_diagnostics.as_ref().map(|v| v.snapshot()),
+            "cpu_preparation_scope": {
+                "clock": "Host Instant at synchronous Core preparation Begin/End; successful builder CPU wall durations, not GPU timestamps",
+                "nesting": "Preparation includes every phase; GeometryPacking includes BLAS/TLAS. Do not add parent and child durations as disjoint costs",
+                "blas": "Aggregate of exact builder calls, retaining count and first/last source mesh ordinal in fixed storage",
+                "exclusions": "Excludes loader IO/converter/import/compose/raster, Host estimate/admission outside Core and later pose refit; no fabricated split of those scopes",
+                "incomplete": "Begun scopes without successful End remain incomplete; incomplete or inconsistent observations refuse a successful report",
+                "storage": "Eight fixed phase slots plus eight-slot nesting stack; actual sizeof includes CpuOwned lease token, excludes ledger/allocator bookkeeping under existing budget convention; no growing event list or retained callback",
+                "managed_bytes": raytrace::preparation_diagnostics::PreparationDiagnostics::managed_bytes(),
+                "expected_source_meshes": scene.meshes.len(),
+            },
+            "host_batches": host_batch_diagnostics,
+            "host_batch_scope": {
+                "encode_and_finish": "Host Instant before encoder/pins/budget setup through encode_next and encoder.finish; recorded only for successfully submitted Some guards",
+                "submit_call": "Host Instant around DeviceResources::submit_tracked; CPU call wall time, not GPU execution",
+                "submit_to_callback": "submit-call start to entry of the existing Queue completion callback; includes submit CPU work, queue work and software callback dispatch/poll delay; queue watermark can include other producer work",
+                "callback_to_observed": "callback entry to Host collector observation, normally immediately after poll; getter/fallback can also drain completion; not image decode/presentation completion or GUI input latency",
+                "submit_to_observed": "submit-call start to Host observation of that callback stamp; includes existing pending sleeps/poll cadence",
+                "sampling": "Core sampling_tile Some proves a real sample dispatch and freezes its actual pixel interval; a sampling batch can also publish a frame",
+                "non_sampling": "Some guards with no sample dispatch: may contain scene uploads, patch/readback/publication/denoise or no sampling work; not classified as upload-only",
+                "percentiles": "Inclusive upper ceilings from fixed 256-bin log2 nanoseconds / four subdivisions per exponent; final bucket capped by Duration::MAX; not exact sorted percentiles",
+                "storage": "Two fixed classes, five histograms per class and one pending scalar mailbox; CPU owner remains alive with callback clones; no per-batch growing Vec",
+            },
+            "encoded_work_scope": {
+                "source": "Copy scalar facts from actual Core encoder copy/dispatch/ticket branches; work can overlap in a batch; None sampling is not inferred as upload",
+                "units": "upload/readback/publication counters are actual encoded copy bytes; sampling counters are dispatched pixel-samples; submitted/completed/observed follow the original callback mailbox",
+                "upload": "First actual scene-copy submit to last copy Queue callback, callback observed, and original upload receipt retired ready; queue spans include CPU/poll/other producer work",
+                "readback": "Actual ticket generation/epoch/dimensions copied at encoding; submit to original Core accepted CPU image and snapshot_serial; Queue callback is not map-ready",
+                "first_cpu_image": "First accepted current ticket at original readback schedule; not first screen presentation or target completion; no extra snapshot",
+                "final_readback": "Last accepted ticket at normal target or comparison drain; its submit-to-CPU-image span, not total minus sampling",
+                "mapping_ready_separate_seconds": null,
+                "unclassified_work_path": "Counts entered refit/material patch/denoise branches without claiming their actual dispatch/copy; upload/readback/sample/publication facts remain separately recorded",
+                "overlap": "Parent spans and mixed work must not be summed as disjoint costs; fixed collector owner shares existing callback and admits actual sizeof",
+            },
             "geometry": performance_geometry,
             "actual_output": {
                 "width": image.width, "height": image.height,
-                "target_spp": spp, "min_spp": image.min_spp(), "mean_spp": image.mean_spp(),
+                "target_spp": spp, "target_complete": target_complete, "min_spp": image.min_spp(), "mean_spp": image.mean_spp(),
                 "max_spp": image.samples.iter().copied().max().unwrap_or(0),
                 "invalid_samples": image.invalid_samples, "png": out,
             },
+            "comparison": comparison_limit.map(|limit| serde_json::json!({
+                "profile":"sampling-wall-window-whole-sweep-v1", "requested_sampling_seconds":limit.as_secs_f64(),
+                "stopped_snapshot_serial":comparison_snapshot,"stop_at_sweep_seconds":comparison_stop_wall_seconds,
+                "sampling_and_drain_seconds":sampling_and_final_readback_wall_seconds,"target_complete":target_complete,
+                "budget_clock":"Host Instant begins after source/adapter/pipeline setup; includes sampling pump/upload/poll until next complete sweep, not GPU timestamps",
+                "overshoot":"Already submitted batches are not preempted; complete sweep and readback drain can exceed the requested window",
+                "frozen_target_unchanged":true,"not_a_completed_target_when_paused":true
+            })),
+            "managed_cpu_budget": { "used_bytes": raytrace::cpu_budget::host_cpu_budget().stats().map_err(anyhow::Error::msg)?.used,
+                "peak_bytes":raytrace::cpu_budget::host_cpu_budget().stats().map_err(anyhow::Error::msg)?.peak,
+                "limit_bytes":raytrace::cpu_budget::host_cpu_budget().stats().map_err(anyhow::Error::msg)?.limit,
+                "scope":"Host admitted owned layouts and reservations only; includes reporting phase; not process RSS or a complete loader/backend lifetime proof" },
             "wall_seconds": {
                 "source_load_and_prepare": load_wall_seconds,
+                "instance_pose_cpu_prepare": pose_prepare_wall_seconds,
                 "snapshot_freeze_and_optional_recipe_write": snapshot_wall_seconds,
                 "adapter_device_setup": device_setup_wall_seconds,
                 "render_job_new_host_call": job_new_wall_seconds,
                 "pipeline_validation_wait": pipeline_validation_wall_seconds,
-                "sampling_to_target_and_final_readback": sampling_and_final_readback_wall_seconds,
+                "sampling_to_target_and_final_readback": if comparison_snapshot.is_none() { Some(sampling_and_final_readback_wall_seconds) } else { None },
+                "sampling_to_comparison_and_final_readback": if comparison_snapshot.is_some() { Some(sampling_and_final_readback_wall_seconds) } else { None },
                 "completion_validation_wait": completion_validation_wall_seconds,
                 "raw_npy_capture": raw_capture_wall_seconds,
                 "oidn": oidn_wall_seconds,
@@ -761,12 +1095,14 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "png_encode_and_publish": png_wall_seconds,
                 "run_entry_to_png_publication": run_to_png_wall_seconds,
                 "other_setup_and_bookkeeping": (run_to_png_wall_seconds - accounted_wall_seconds).max(0.),
-                "final_readback_separate": null,
+                "first_complete_cpu_image_from_run_entry": host_batch_diagnostics.as_ref().and_then(|v| v.work.first_cpu_image_accepted_at).and_then(|at| at.checked_duration_since(performance_started)).map(|v| v.as_secs_f64()),
+                "first_complete_cpu_image_from_sampling_entry": host_batch_diagnostics.as_ref().and_then(|v| v.work.first_cpu_image_accepted_at).and_then(|at| at.checked_duration_since(sampling_started)).map(|v| v.as_secs_f64()),
+                "final_readback_separate": host_batch_diagnostics.as_ref().and_then(|v| v.work.last_cpu_image).map(|v| v.submit_to_accepted_cpu_image_seconds),
             },
             "stage_scope": {
                 "source_load_and_prepare": "Whole loader::load or strict recipe.load: source IO/import/conversion, composition, CPU BVH/texture/light preparation and replay validation; not pure BVH build time",
-                "render_job_new_host_call": "Whole RenderJob::new_with_priority call: GPU allocation, pipeline construction and queued buffer uploads; not GPU-completed upload time",
-                "sampling_to_target_and_final_readback": "Existing advance/is_complete pump: CPU encode/poll/admission, queued uploads, GPU execution, progressive and required final readback, progress logging and 1ms pending sleeps; no separate readback clock",
+                "render_job_new_host_call": "Whole RenderJob::new_with_priority_and_abi call: GPU allocation and device pipeline cache acquire/creation; initial scene copy encoding/submission occurs later in advance, not here",
+                "sampling_to_target_and_final_readback": "Normal advance/is_complete pump only: CPU encode/poll/admission, queued uploads, GPU execution, progressive and required final readback, progress logging and 1ms pending sleeps; null for a paused comparison",
                 "oidn": "Whole denoise_with_options call including library/backend setup, auxiliary preparation/filtering and returned image work; diagnostics may bypass filtering; null when disabled",
                 "png_encode_and_publish": "PNG encoder plus write_artifact_new staging, file sync and no-overwrite publication; excludes separately timed display/RGBA conversion",
             },
@@ -774,15 +1110,49 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "All values are host Instant wall durations, not CPU utilization, GPU timestamps, pure traversal time or pure BVH time",
                 "Run total begins at async run entry and ends after PNG publication; excludes process startup and performance report serialization/publication",
                 "Reporting freezes a strict snapshot when one was not otherwise requested; that overhead is recorded separately",
-                "No algorithm, sampling seed, batch policy, readback schedule or NPY payload is changed by this output option",
+                "Normal report-only runs preserve algorithm, seed, batch policy, readback schedule and NPY payload; explicit timed comparisons pause and request one additional whole-sweep snapshot, preserving the frozen target",
+                "Optional batch diagnostics add fixed CPU collectors and Host clock/lock observations; submit-to-callback includes CPU submission, prior queue work and callback dispatch/poll delay, not pure GPU execution or GUI input p95",
                 "Driver/pipeline/cache warmness and other system work are not controlled; compare repeated qualified runs",
                 "This report identifies compiled shader/profile content, not a cryptographic attestation of the executable file",
             ],
         });
+        let object = report
+            .as_object_mut()
+            .expect("fixed performance report object");
+        object.insert(
+            "source_stages".into(),
+            serde_json::to_value(&source_stages)?,
+        );
+        object.insert("source_stage_scope".into(), source_stage_scope);
+        object.insert("managed_gpu_budget".into(), managed_gpu_budget);
         write_performance_report_new(path, &report)?;
         println!("Performance report written {}", path.display());
     }
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn validate_comparison_request(enabled: bool, report: bool, capture: bool) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !enabled || (report && capture),
+        "--comparison-seconds requires --performance-report and --capture-npy; it is a diagnostic capture, not completed-target output"
+    );
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn recipe_cli_option_allowed(key: &str) -> bool {
+    matches!(
+        key,
+        "--recipe"
+            | "--write-recipe"
+            | "--out"
+            | "--timeout"
+            | "--capture-npy"
+            | "--capture-filtered-npy"
+            | "--performance-report"
+            | "--comparison-seconds"
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -907,6 +1277,36 @@ mod performance_report_tests {
     impl Drop for TemporaryDirectory {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn timed_comparison_requires_explicit_report_and_raw_capture() {
+        assert!(validate_comparison_request(false, false, false).is_ok());
+        assert!(validate_comparison_request(true, true, true).is_ok());
+        for (report, capture) in [(false, false), (false, true), (true, false)] {
+            assert!(validate_comparison_request(true, report, capture).is_err());
+        }
+    }
+
+    #[test]
+    fn strict_recipe_cli_allowlist_rejects_buffer_abi_overrides() {
+        for key in [
+            "--recipe",
+            "--write-recipe",
+            "--out",
+            "--timeout",
+            "--capture-npy",
+            "--capture-filtered-npy",
+            "--performance-report",
+            "--comparison-seconds",
+        ] {
+            assert!(recipe_cli_option_allowed(key), "{key}");
+        }
+        // The option is rejected before its value is considered, including an
+        // attempted override with the same layout as the frozen recipe.
+        for key in ["--buffer-abi", "--sampling", "--spp", "--unknown"] {
+            assert!(!recipe_cli_option_allowed(key), "{key}");
         }
     }
 

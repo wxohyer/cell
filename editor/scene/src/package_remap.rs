@@ -58,10 +58,10 @@ pub(crate) fn scene_exact_resources(
                 }
                 let mut result = Ok(());
                 effect.visit_targets_mut(|target| {
-                    if let Some(node) = target.model_node_mut() {
-                        if let Err(error) = remap(&mut node.model) {
-                            result = Err(error);
-                        }
+                    if let Some(node) = target.model_node_mut()
+                        && let Err(error) = remap(&mut node.model)
+                    {
+                        result = Err(error);
                     }
                 });
                 result?;
@@ -125,20 +125,18 @@ pub(crate) fn import_record_exact_resources(
             })?;
             target.asset = mapped.asset;
             target.baseline_revision = mapped.revision;
-            if identities.assets.contains_key(&original) {
-                if let Some(local) = &mut target.local_id {
-                    let namespace = cell_id::NamespacedIdGenerator::new(*mapped.asset.as_raw());
-                    if let Ok(id) = local.parse::<cell_3d::document::SceneEntityId>() {
-                        *local = namespace
-                            .derive::<cell_3d::document::SceneEntityId>(format!("entity/{id}"))
-                            .to_string();
-                    } else if let Ok(id) = local.parse::<cell_3d::document::SceneComponentId>() {
-                        *local = namespace
-                            .derive::<cell_3d::document::SceneComponentId>(format!(
-                                "component/{id}"
-                            ))
-                            .to_string();
-                    }
+            if identities.assets.contains_key(&original)
+                && let Some(local) = &mut target.local_id
+            {
+                let namespace = cell_id::NamespacedIdGenerator::new(*mapped.asset.as_raw());
+                if let Ok(id) = local.parse::<cell_3d::document::SceneEntityId>() {
+                    *local = namespace
+                        .derive::<cell_3d::document::SceneEntityId>(format!("entity/{id}"))
+                        .to_string();
+                } else if let Ok(id) = local.parse::<cell_3d::document::SceneComponentId>() {
+                    *local = namespace
+                        .derive::<cell_3d::document::SceneComponentId>(format!("component/{id}"))
+                        .to_string();
                 }
             }
             Ok(())
@@ -150,6 +148,44 @@ pub(crate) fn import_record_exact_resources(
         if let Some(target) = &mut outcome.target {
             remap(target)?;
         }
+    }
+    Ok(())
+}
+
+/// Recipe references preserve external pins; internal pins require exact owner/revision maps.
+pub(crate) fn render_recipe_exact_resources(
+    recipe: &mut cell_3d::render_recipe::RenderRecipeAsset,
+    identities: &cell_project::ProjectDocumentIdentityMap,
+) -> Result<(), ProjectCommandError> {
+    let remap = |r: AssetRef| -> Result<AssetRef, ProjectCommandError> {
+        let mapped = identities.remap(ImportAssetIdentity {
+            asset: r.asset,
+            revision: r.revision,
+        })?;
+        Ok(AssetRef {
+            asset: mapped.asset,
+            revision: mapped.revision,
+        })
+    };
+    // Resolve the complete small reference set before changing either field.
+    // A late missing pin may not leave a partially rewritten candidate.
+    let model = match recipe.source {
+        cell_3d::render_recipe::RecipeSource::Model { model } => Some(remap(model)?),
+        _ => None,
+    };
+    let texture = match recipe.environment {
+        cell_3d::render_recipe::RecipeEnvironment::Texture { texture, .. } => Some(remap(texture)?),
+        _ => None,
+    };
+    if let (Some(mapped), cell_3d::render_recipe::RecipeSource::Model { model }) =
+        (model, &mut recipe.source)
+    {
+        *model = mapped;
+    }
+    if let (Some(mapped), cell_3d::render_recipe::RecipeEnvironment::Texture { texture, .. }) =
+        (texture, &mut recipe.environment)
+    {
+        *texture = mapped;
     }
     Ok(())
 }

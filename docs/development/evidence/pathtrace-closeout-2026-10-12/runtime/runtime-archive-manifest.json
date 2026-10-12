@@ -1,0 +1,82 @@
+[
+  {
+    "path": "native-runtime-proof-03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/runtime-proof-03.json",
+    "sha256": "5d049c4a472e054a8497b132d7d26bb63bf368f14a01882fe2b4be574faf75d6"
+  },
+  {
+    "path": "native-feature-off-author-02.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/feature-off-author-proof-02.json",
+    "sha256": "4f68bc26eb925750ed259baa3845908047e0dfa48aceacb480234bcdbe052ace"
+  },
+  {
+    "path": "native-error-feedback-03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/error-feedback-runtime-03.json",
+    "sha256": "3b01bd1ee81450f3901f53961d9086e36bcba89bb0adb34d59ce25ccafb4ba57"
+  },
+  {
+    "path": "native-author-content-diff-02.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/feature-off-saved-content-diff.json",
+    "sha256": "36ff6a7d929363b5d01dd3f712af72ec692fff2792a9031f4bad383c1420102a"
+  },
+  {
+    "path": "native-texture-before.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/texture-material-before.json",
+    "sha256": "e17202c508b88249bd362d87e1592d47e88924bc6dbb95830187ad0810d8f240"
+  },
+  {
+    "path": "native-texture-after.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/texture-material-after.json",
+    "sha256": "d9b18d41be30b42bd180866973a5e0ae27e3abc1082781d381a48d4220326ca8"
+  },
+  {
+    "path": "native-build-summary-03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-03/build-summary.json",
+    "sha256": "3a4dd466e4e71f197956c77b50322862b65e8c344f7e44e53a2aa1d91d273e19"
+  },
+  {
+    "path": "native-raster-package-03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-03/raster/package-proof.json",
+    "sha256": "8cfd95241194a7ed46b722f2c3cf0cc777df450ad29e5d1385544664d8dd3e70"
+  },
+  {
+    "path": "native-trace-package-03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-03/trace/package-proof.json",
+    "sha256": "8594fecab18ef1ef4892a5168b9c7524af0bc49ceac40893e221640d117f00a3"
+  },
+  {
+    "path": "native-raster-runtime-03.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-03/raster/runtime.log",
+    "sha256": "72381303e3b7762b308f3c981bbedaa96af095aa91cfd5fdfd62cd6d152db5b8"
+  },
+  {
+    "path": "native-trace-runtime-03.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-03/trace/runtime.log",
+    "sha256": "cf32914aa0db09af452e8163d4dfaab51387ea6c8a984b155ee206673edbd887"
+  },
+  {
+    "path": "web-runtime-proof-03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-web/runtime-proof-03.json",
+    "sha256": "e3f4a0a0b2703aa2856eb69dac1b69986b4ee0e6a5eb7edf1c42ccc0b89a5d77"
+  },
+  {
+    "path": "web-build-result-03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-web/build-result.json",
+    "sha256": "0d04db157323bbefa9eec5d25d6004896262044888d96b28ccd3ae92d1d2f6ec"
+  },
+  {
+    "path": "web-saved-package-proof.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-web/saved-package-proof.json",
+    "sha256": "606729c05437d35d344f26779642bb9f33d83a6345610c3b87858992421a9a05"
+  },
+  {
+    "path": "web-package-object-integrity.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-web/package-object-integrity.json",
+    "sha256": "ad63afcbf2f4d79e243ef499cd45b8ddb0f5f5c54620f9e2f8cbc57905e0fbd0"
+  },
+  {
+    "path": "web-reopen-package-proof.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-web/reopen-package-proof.json",
+    "sha256": "0f2aa360e76e1c6bb3d3390ac06b1837933c0917267a491528c9d242afc39fa9"
+  }
+]

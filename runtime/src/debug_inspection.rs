@@ -751,13 +751,13 @@ impl RunSession {
             if retained.bytes <= planned {
                 break;
             }
-            if let Some(trace) = &mut retained.trace {
-                if !trace.events.is_empty() {
-                    trace.events.remove(0);
-                    trace.dropped = trace.dropped.saturating_add(1);
-                    trace.truncated = true;
-                    continue;
-                }
+            if let Some(trace) = &mut retained.trace
+                && !trace.events.is_empty()
+            {
+                trace.events.remove(0);
+                trace.dropped = trace.dropped.saturating_add(1);
+                trace.truncated = true;
+                continue;
             }
             if let Some(fault) = &mut retained.fault {
                 fault.truncated = true;

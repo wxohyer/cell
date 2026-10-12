@@ -160,7 +160,6 @@ fn node_move_only_edits_presentation_and_inverse_removes_missing_entry() {
 fn library_uses_same_delta_and_structural_actions_explicitly_fall_back() {
     let (asset, program) = document(4);
     let library = BlueprintLibraryDocument {
-        format_generation: blueprint_definition::FORMAT_GENERATION.into(),
         schema_id: blueprint_definition::BLUEPRINT_LIBRARY_SCHEMA_ID.into(),
         schema_version: blueprint_definition::BLUEPRINT_LIBRARY_SCHEMA_VERSION,
         definition: program.attachment.inline_definition().unwrap().clone(),
@@ -502,7 +501,7 @@ fn embedded_shell_preserves_other_host_fields_and_uses_no_warm_host_codecs() {
         definition: definition.clone(),
         calls: calls.clone(),
     });
-    let bytes = host.encode_with_definitions(&[definition.clone()]);
+    let bytes = host.encode_with_definitions(std::slice::from_ref(&definition));
     let body = open_embedded_blueprint_working_state(
         asset,
         &bytes,

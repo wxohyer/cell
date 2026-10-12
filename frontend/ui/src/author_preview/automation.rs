@@ -140,10 +140,10 @@ pub(super) fn observe(
     let mut order = Vec::new();
     let mut seen = BTreeSet::new();
     for context in &preview.display_contexts {
-        if let Some(source) = sources.get(&context.widget) {
-            if seen.insert(*source) {
-                order.push(*source);
-            }
+        if let Some(source) = sources.get(&context.widget)
+            && seen.insert(*source)
+        {
+            order.push(*source);
         }
     }
     for source in preview.widgets.keys() {

@@ -52,8 +52,7 @@ fn submitted_number_and_viewport_do_not_revert_while_payload_drains() {
     let before = revision(&f.app);
     let release = f.app.project_controller.hold_scene_payload_for_test();
     f.app.refresh_scene_ui();
-    let action = position(&f.app, 0, 25.);
-    queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![action]);
+    type_transform(&mut f.app, "scene-position-x", 25.);
     for _ in 0..4 {
         f.app.refresh_scene_ui();
         assert_eq!(field(&f.app, "scene-position-x"), (25., true, true));
@@ -92,8 +91,7 @@ fn ordinary_submission_keeps_number_through_apply_and_snapshot_read() {
     let focus = focus_position(&mut f.app);
     let before = revision(&f.app);
     let history_before = f.app.project_controller.history_state_for_test().undo_len;
-    let action = position(&f.app, 0, 25.);
-    queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![action]);
+    type_transform(&mut f.app, "scene-position-x", 25.);
     // A warm Session scalar command may be accepted synchronously. The
     // presentation contract holds across both immediate and queued acceptance.
     for _ in 0..4 {
@@ -118,6 +116,54 @@ fn ordinary_submission_keeps_number_through_apply_and_snapshot_read() {
     assert_eq!(
         f.app.declarative.runtime().scene().focused_widget(),
         Some(focus)
+    );
+    assert!(f.app.scene_ui.submitted_transform().is_none());
+    undo(&mut f.app);
+    assert_eq!(translation(&f.app, f.first), [1., 0., 0.]);
+}
+
+#[test]
+fn retiring_the_inspector_after_confirmation_still_consumes_applied_and_its_read() {
+    let mut f = Fixture::new("InspectorLateApplied");
+    let before = revision(&f.app);
+    let history = f.app.project_controller.history_state_for_test().undo_len;
+    // Keep the actual writer pending through view retirement, including when a
+    // warm Session would otherwise finish within the confirmation frame.
+    let release = f.app.project_controller.pause_writer_for_test();
+    type_transform(&mut f.app, "scene-position-x", 25.);
+    assert!(f.app.project_controller.has_pending_author_operation());
+    f.app.inspector_owner = InspectorOwner::ProjectBrowser;
+    f.app.scene_ui.cancel_author_drafts(&mut f.app.declarative);
+    f.app.refresh_scene_ui();
+    assert_eq!(
+        f.app.scene_ui.submitted_transform().unwrap().1.translation,
+        [25., 0., 0.]
+    );
+    // The write has been dispatched. Retiring the view does not drop its task/result.
+    assert_eq!(revision(&f.app), before);
+    assert_eq!(
+        f.app.project_controller.history_state_for_test().undo_len,
+        history
+    );
+    release.send(()).unwrap();
+    let applied = f
+        .app
+        .project_controller
+        .complete_pending_for_test(Default::default());
+    assert!(applied.error_code.is_none(), "{applied:?}");
+    f.app.apply_project_outcome(applied);
+    if f.app.project_controller.has_pending_author_operation() {
+        assert!(f.app.scene_ui.submitted_transform().is_some());
+    }
+    settle(&mut f.app, None);
+    f.app.inspector_owner = InspectorOwner::Editor;
+    f.app.refresh_scene_ui();
+    assert_eq!(translation(&f.app, f.first), [25., 0., 0.]);
+    assert_eq!(translation(&f.app, f.second), [100., 0., 0.]);
+    assert_eq!(revision(&f.app), before + 1);
+    assert_eq!(
+        f.app.project_controller.history_state_for_test().undo_len,
+        history + 1
     );
     assert!(f.app.scene_ui.submitted_transform().is_none());
     undo(&mut f.app);
@@ -191,8 +237,7 @@ fn unchanged_transform_does_not_dispatch_or_drop_focus() {
     let mut f = Fixture::new("InspectorNoop");
     let focus = focus_position(&mut f.app);
     let before = revision(&f.app);
-    let action = position(&f.app, 0, 1.);
-    queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![action]);
+    type_transform(&mut f.app, "scene-position-x", 1.);
     assert!(!f.app.project_controller.has_pending_operation());
     assert_eq!(revision(&f.app), before);
     assert_eq!(field(&f.app, "scene-position-x"), (1., true, false));
@@ -206,12 +251,7 @@ fn unchanged_transform_does_not_dispatch_or_drop_focus() {
 fn invalid_transform_is_rejected_without_a_submitted_ghost() {
     let mut f = Fixture::new("InspectorInvalidTransform");
     let before = revision(&f.app);
-    let action = UiAction::new(
-        input_id(&f.app, "scene-scale-x"),
-        UiActionKind::ValueChanged,
-    )
-    .with_value(UiActionValue::Number(0.));
-    queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![action]);
+    type_transform(&mut f.app, "scene-scale-x", 0.);
     assert!(!f.app.project_controller.has_pending_operation());
     assert!(f.app.scene_ui.submitted_transform().is_none());
     assert_eq!(revision(&f.app), before);

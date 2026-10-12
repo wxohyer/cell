@@ -139,7 +139,6 @@ impl Root {
     fn encode(&self) -> Result<Vec<u8>, ProjectCommandError> {
         #[derive(Serialize)]
         struct Image<'a> {
-            format_generation: &'a str,
             schema_id: &'a str,
             schema_version: u32,
             title: &'a str,
@@ -159,7 +158,6 @@ impl Root {
         let mut nodes = Vec::with_capacity(self.page.len());
         self.page.visit(&mut nodes);
         let bytes = serde_json::to_vec_pretty(&Image {
-            format_generation: crate::layout_document::UI_FORMAT_GENERATION,
             schema_id: crate::layout_document::UI_SCHEMA_ID,
             schema_version: self.schema_version,
             attachment: self.attachment.as_deref(),
@@ -430,7 +428,8 @@ mod tests {
     }
     #[test]
     fn sparse_font_edit_formats_compact_input_and_preserves_document_identity() {
-        for schema_version in [crate::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION] {
+        {
+            let schema_version = crate::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION;
             let (adapter, asset, mut doc, ids) = fixture(2);
             doc.schema_version = schema_version;
             let encoded = adapter.encode_layout(&doc).unwrap();
@@ -443,7 +442,7 @@ mod tests {
             let actual = adapter.apply_action(asset, &compact, 0, &request).unwrap();
             assert_eq!(actual, expected);
             let text = std::str::from_utf8(&actual.bytes).unwrap();
-            assert!(text.starts_with("{\n  \"format_generation\": \"cell-baseline-1\","));
+            assert!(text.starts_with("{\n  \"schema_id\": \"cell.ui\","));
             assert!(!text.ends_with('\n'));
             let reopened = adapter.decode_layout(&actual.bytes).unwrap();
             assert_eq!(reopened.root, doc.root);

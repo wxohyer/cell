@@ -1239,7 +1239,7 @@ impl LogView {
 
     /// Shared retained-UI navigation, used by normalized keyboard events and accessibility hosts.
     pub fn navigate_key(&mut self, key: eui::UiKey, repeats: u32) -> bool {
-        let repeats = repeats.max(1).min(256) as f32;
+        let repeats = repeats.clamp(1, 256) as f32;
         let row = self.style().row_height.max(1.);
         let page = (self.bounds.height() - row).max(row);
         match key {

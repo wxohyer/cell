@@ -1,15 +1,17 @@
 # Cell 当前格式基线
 
-从 2026-10-04 起，Cell 自有文件与协议使用 `cell-baseline-1`。2026-10-07 的 Blueprint
-作者模型拆分将 Program、Library、UI、Scene、Prefab 五类信封版本提高到 2；其它登记格式
-保持各自版本 1，格式登记自身仍为版本 1。
-旧项目与独立作者文件已经退出支持范围；新项目必须重新创建。旧 decoder、隐式版本转换、
-格式 opt-in 和升级菜单均不属于正常读取入口。读取失败保留原输入，不尝试其他历史解析器。
+2026-10-13 合并后，Cell 自有项目、作者文档及已登记协议统一以当前格式版本 1 为起点，
+格式登记自身也为版本 1。所有当前信封移除 `format_generation` 字段与相应的格式代际常量；
+格式由所属 schema 身份或固定角色、版本和完整正文识别。
+Program、Library、UI、Scene、Prefab 使用重置后的版本 1 和当前完整作者模型，
+版本数字重置不恢复此前版本 1 的旧正文布局。
+旧项目与独立作者文件不再支持；新项目必须重新创建，不提供旧 decoder、格式转换、
+显式迁移 API、格式 opt-in 或升级菜单。读取失败保留原输入，不尝试其他历史解析器。
 
 ## 真实登记与检查
 
 [机器登记](format-baseline-registry.json)是当前格式目录的唯一来源。
-`scripts/check_format_baseline.py --check` 核对实际 Rust header、必填 generation、版本常量、
+`scripts/check_format_baseline.py --check` 核对实际 Rust header、必填身份和版本字段、版本常量、
 身份拼写、所有生产 envelope 的覆盖，以及自动化公开的相同 JSON。
 登记的格式类数、envelope/读取投影数和实际序列化边界由检查器输出；
 同一格式的多个 codec 不重复登记为新格式。
@@ -21,17 +23,30 @@
 `cfg(any(test, feature = ...))`、未知 cfg 和不能确定边界的字段/参数属性保留生产可能性；
 inner cfg 只作用于其所属作用域，const-generic header 不能冒充函数 body。
 这是一套保守词法 inventory，不是 Rust 类型分析或完整数据流证明。`--self-test` 同时
-检查过滤/误删反例与原有的 generation、family、版本及登记缺失负向 cases；新增实际
+检查过滤/误删反例、缺失 schema 身份、未知版本、信封/内部 DTO 登记遗漏及调用边界负例；新增实际
 serializer 必须人工登记具体用途，不自动生成白名单。
+
+信封 inventory 扫描生产结构的 `schema_version / schema / format_version / version / protocol`
+整数版本字段及 schema 身份字段，不依赖格式代际标记。固定角色信封同样必须登记，内部版本化
+DTO 则必须注明非独立信封的理由；仅有 schema 身份的分发投影也纳入检查。所属 header 的
+身份/版本字段不得由 Serde 默认值补齐，未知或遗漏的序列化边界仍会使检查失败。
+
+`serialization_boundary_audit` 按源码路径、函数、Serde API 和调用次数登记实际边界。
+函数拆分或测试模块移位使扫描结果变化时，先复核解析类型、校验与编码，再更新对应记录。
+CLI/MCP 工具请求的内部 DTO 和第三方 GLB JSON 块也需登记审查理由，但不因此新增 Cell 格式类；
+GLB 的 JSON/BIN 填充、块长度与端序继续由既有编码逻辑负责。
+Material Action 的计数 Writer 只核请求编码预算；Material／TextureBinding 的 to_value
+用于完整语义投影和类型化参数，from_value 只解析有界 enum 文本。这些属于所属资源／
+语义协议内部 DTO，不另设持久 envelope；真实正文仍由 AssetDocument 唯一 codec 编解码。
 
 作者资源、剪贴板、Icon Pack、设置和性能报告通过自己的身份字段校验。
 Project Manifest 沿用 `format/format_version`，性能报告沿用 `schema`，Automation 沿用
 `version/protocol`。Project Head、Session、发布日志、租约和 Remote 请求等固定角色格式没有
 `schema_id` wire 字段；它们由唯一端口/规范路径与具体结构识别，登记以 `fixed_role` 明示，
-并独立校验 `format_generation` 和当前版本。不得把登记中的逻辑 ID 声称为并不存在的 wire 字段。
+并独立校验当前版本和完整结构。不得把登记中的逻辑 ID 声称为并不存在的 wire 字段。
 
-所有基线标识必须显式存在，Serde 不补默认 generation。缺失 generation、错误身份、未知版本
-都拒绝。新基线并不接受旧文件中恰巧相同的数字 1。正文内部的 Transform、曲线点、Slot、
+所有已声明的身份与版本字段必须显式存在，Serde 不补默认值。缺失身份/版本、错误身份、未知版本
+都拒绝。数字 1 不代表旧文件兼容承诺；读取还须通过当前完整正文校验。正文内部的 Transform、曲线点、Slot、
 资源引用、命令参数等 DTO 由所属 envelope 约束，不重复套文档头部。
 登记的Arena作业快照及其codec helper执行相同检查；只纳入显式登记的源文件，不把其它
 实验输出一并定义为当前生产格式。渲染作业快照是派生回放文件，不是Project作者资产。
@@ -39,18 +54,19 @@ Project Manifest 沿用 `format/format_version`，性能报告沿用 `schema`，
 ## 保持的作品合同
 
 Blueprint 作者节点 `NodeData` 只保存逻辑；图的 `GraphData.presentation` 持久保存按稳定
-NodeId 索引的布局。Program/Library 以及内嵌 attachment 的 UI/Scene/Prefab 都严格要求版本 2，
-即使没有行为或节点也不能接受版本 1。Prefab 外层与内嵌 Scene 的版本必须同时为 2。
+NodeId 索引的布局。Program/Library 以及内嵌 attachment 的 UI/Scene/Prefab 都严格要求版本 1，
+Prefab 外层与内嵌 Scene 的版本必须同时为 1；此前的版本 2 不再是当前读取格式。
 
-旧版本只可通过显式迁移 API 读取原始字节并返回独立候选；正常 codec 不调用迁移、不写回
-输入，也不接受缺失或未知的 metadata。调用方保留原始资源字节、Revision 和 Undo/Redo 历史，
-候选的确认与发布仍经过 ProjectSession 的正式 Command/Transaction，迁移 helper 不拥有存储。
+当前 codec 只读取完整现行模型，不调用旧布局迁移，不回写输入，不接受缺失或未知的 metadata。
+旧项目不执行升级或就地重写；本次版本重置也不删除用户已有项目文件。
 schema_version 是作者正文根字段；Memory 存储与磁盘存储遵守同一根格式，不能建立影子正文、
 独立持久化或新的历史权威。
 
-此次断代只重置格式代际。稳定 ID、AssetRevisionId、ProjectRevision、发布 generation、
+此次重置只调整格式版本和旧入口的支持范围。稳定 ID、AssetRevisionId、ProjectRevision、发布 generation、
 Undo/Redo、权限、事务日志与当前会话恢复保持原语义，不能当作文件 schema 重置。
 第三方 glTF、纹理编码、KSplat、WGSL/WGPU、算法 profile 和派生缓存版本遵守自己的规范。
+Project/db 的数据库、锁、广播与远程路由保持原访问命名；这些字符串不是文档头字段，
+也不参与格式代际校验。Editor 个人状态键和派生缓存路径以所属模块的当前定义为准。
 
 ProjectSession 是作品唯一权威。连续交互先 Draft；确认后一次 Command，准备不写权威，
 取消与无变化不增加历史。失败与未知写结果沿现行恢复/回执处理，不能以删除旧格式支持为由
@@ -78,7 +94,7 @@ ProjectSession 是作品唯一权威。连续交互先 Draft；确认后一次 C
 本机 Socket 使用正式请求/回执 envelope 与 request ID 校验。独立 CLI stdout 使用自己的只读包装：
 
 ```json
-{"format_generation":"cell-baseline-1","schema_id":"cell.automation_cli_reply","schema_version":1,"value":{"ok":true}}
+{"schema_id":"cell.automation_cli_reply","schema_version":1,"value":{"ok":true}}
 ```
 
 `value` 是该 CLI 调用的实际 JSON 结果，示例只展示包装形状。这个外层没有 instance/request ID，

@@ -18,13 +18,11 @@ pub struct BezierPreset {
     pub y2: f32,
 }
 
-pub const PRESET_FORMAT_GENERATION: &str = "cell-baseline-1";
 pub const PRESET_LIBRARY_SCHEMA_ID: &str = "cell.bezier_preset_library";
 pub const PRESET_LIBRARY_SCHEMA_VERSION: u32 = 1;
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BezierPresetLibrary {
-    format_generation: String,
     schema_id: String,
     schema_version: u32,
     presets: Vec<BezierPreset>,
@@ -33,8 +31,7 @@ struct BezierPresetLibrary {
 /// Read only the current Cell library envelope, including its explicit identity.
 pub fn load_bezier_presets(json_str: &str) -> Result<Vec<BezierPreset>, IoError> {
     let library: BezierPresetLibrary = serde_json::from_str(json_str)?;
-    if library.format_generation != PRESET_FORMAT_GENERATION
-        || library.schema_id != PRESET_LIBRARY_SCHEMA_ID
+    if library.schema_id != PRESET_LIBRARY_SCHEMA_ID
         || library.schema_version != PRESET_LIBRARY_SCHEMA_VERSION
     {
         return Err(IoError::Json(
@@ -58,7 +55,6 @@ pub fn save_bezier_presets(presets: &[BezierPreset]) -> Result<String, IoError> 
         ));
     }
     Ok(serde_json::to_string_pretty(&BezierPresetLibrary {
-        format_generation: PRESET_FORMAT_GENERATION.into(),
         schema_id: PRESET_LIBRARY_SCHEMA_ID.into(),
         schema_version: PRESET_LIBRARY_SCHEMA_VERSION,
         presets: presets.to_vec(),
@@ -84,13 +80,12 @@ mod tests {
         assert_eq!(load_bezier_presets(&current).unwrap(), presets);
         assert!(load_bezier_presets(&serde_json::to_string(&presets).unwrap()).is_err());
         let value: serde_json::Value = serde_json::from_str(&current).unwrap();
-        for field in ["format_generation", "schema_id", "schema_version"] {
+        for field in ["schema_id", "schema_version"] {
             let mut missing = value.clone();
             missing.as_object_mut().unwrap().remove(field);
             assert!(load_bezier_presets(&missing.to_string()).is_err());
         }
         for (field, bad) in [
-            ("format_generation", serde_json::json!("old")),
             ("schema_id", serde_json::json!("cell.input_config")),
             ("schema_version", serde_json::json!(2)),
         ] {

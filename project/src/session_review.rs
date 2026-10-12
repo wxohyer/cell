@@ -79,6 +79,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             domain_adapters: self.domain_adapters.clone(),
             last_publication: self.last_publication.clone(),
             imports: Default::default(),
+            prepared_outcomes: Default::default(),
+            prepared_publication_fault: None,
         }
     }
     pub(super) fn check_review_body_budget(
@@ -192,6 +194,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             domain_adapters: self.domain_adapters.clone(),
             last_publication: self.last_publication.clone(),
             imports: Default::default(),
+            prepared_outcomes: Default::default(),
+            prepared_publication_fault: None,
         };
         let history_undo = match command.command {
             ProjectCommand::Undo => Some(true),
@@ -405,6 +409,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             policy_generation: self.entrypoint_policy_generation,
             typed_bases,
             prepared: crate::PreparedProjectCommand {
+                outcome_ticket: self
+                    .prepared_outcomes
+                    .ticket(self.state.catalog.project_id, command),
                 request: command.clone(),
                 change,
                 next_ids: ids,

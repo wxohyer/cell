@@ -1,0 +1,12 @@
+[
+  {
+    "package_id": "path+file:///Volumes/App/worktrees/ca75/Cell/app/cell_editor#0.1.0",
+    "filenames": [
+      "/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/wasm32-unknown-unknown/debug/deps/cell_editor-30df8ce11e4a8b53.wasm"
+    ],
+    "executable": "/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/wasm32-unknown-unknown/debug/deps/cell_editor-30df8ce11e4a8b53.wasm",
+    "features": [
+      "pathtrace"
+    ]
+  }
+]

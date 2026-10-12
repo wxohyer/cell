@@ -1,0 +1,15 @@
+    Finished `test` profile [unoptimized] target(s) in 0.11s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/render-1d656b6f683dd3b2)
+
+running 3 tests
+test pathtrace::prepare::bvh_gpu_tests::actual_prepared_bvh_matches_brute_force_with_shared_transforms_alpha_and_ties ... BVH traversal adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+production BVH 2598 rays: hit/miss/tied/direct-BLAS=[410, 2188, 58, 151]; same-layout Mask/Blend alpha keys preserved
+ok
+test pathtrace::prepare::bvh_gpu_tests::blend_source_identity_survives_triangle_and_instance_payload_permutations ... BVH traversal adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+stable source Alpha identity: 3072 probes, source hits=[[70, 183, 269, 972], [72, 195, 245, 994]], differing closest/shadow/BLAS signatures=0
+ok
+test pathtrace::prepare::bvh_gpu_tests::simple_f64_triangle_cases_independently_anchor_gpu_distances_and_barycentrics ... BVH traversal adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 188 filtered out; finished in 0.55s
+

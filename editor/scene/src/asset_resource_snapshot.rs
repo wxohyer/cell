@@ -1,4 +1,4 @@
-//! Authorized immutable Model/Material dependency graphs for disposable previews.
+//! Authorized immutable resource dependency graphs for disposable previews.
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -8,13 +8,23 @@ use cell_project::{
     ProjectRevision, ProjectSessionErrorCode as Code, ProjectSessionPortError as Error,
     ProjectSessionQueryPort,
 };
-use cell_storage::OperationContext;
 use db::{AssetId, AssetKind, BlobId, ProjectId};
 
 use crate::{
-    SceneSnapshotLimits, SceneSnapshotStats,
+    SceneSnapshotRequest, SceneSnapshotStats,
     resource_snapshot::{Loader, Pending, check_generation},
 };
+
+/// Payload interest for an independent Texture root. Material map roles cannot
+/// stand in for environment radiance or an image consumer's pixel interest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureSnapshotDemand {
+    /// Authorize and validate the exact descriptor; read no pixel blobs or mips.
+    Metadata,
+    /// Read and validate canonical pixels, preparing sealed mips when a shared cache is supplied.
+    /// Their rendering role is checked by the consumer.
+    Pixels,
+}
 
 /// A precise saved resource version and its authorized dependencies. This never reads or creates
 /// a Scene, author working copy, session, transaction or history entry. Callers atomically replace
@@ -37,27 +47,48 @@ pub struct AssetResourceSnapshot {
 }
 
 impl AssetResourceSnapshot {
+    /// Read an independent saved Texture, using the same authorization, cache and
+    /// final root checks as Model/Material reads. A verified mip proves canonical
+    /// pixels, not an environment mapping, radiance role or current permission.
+    pub async fn load_texture(
+        port: &dyn ProjectSessionQueryPort,
+        root: ResourceVersion,
+        request: SceneSnapshotRequest,
+        previous: Option<&Self>,
+        demand: TextureSnapshotDemand,
+        cache: Option<Arc<crate::resource_cache::ResourceCache>>,
+    ) -> Result<Self, Error> {
+        let demand = match demand {
+            TextureSnapshotDemand::Metadata => cell_3d::display::ResourceDemand::GEOMETRY_ONLY,
+            TextureSnapshotDemand::Pixels => cell_3d::display::ResourceDemand::FULL,
+        };
+        Self::load_with_cache(
+            port,
+            root,
+            AssetKind::Texture,
+            request,
+            previous,
+            demand,
+            cache,
+        )
+        .await
+    }
+
     /// Load one exact Model or Material plus its complete Material/Texture dependency graph.
     /// Floating references resolve only through this load's frozen Catalog; explicit pins never
     /// fall back to a current revision. Even reused blocks require a freshly authorized header.
     pub async fn load(
         port: &dyn ProjectSessionQueryPort,
-        project: ProjectId,
         root: ResourceVersion,
         kind: AssetKind,
-        revision: ProjectRevision,
-        limits: SceneSnapshotLimits,
-        context: OperationContext,
+        request: SceneSnapshotRequest,
         previous: Option<&Self>,
     ) -> Result<Self, Error> {
         Self::load_with_demand(
             port,
-            project,
             root,
             kind,
-            revision,
-            limits,
-            context,
+            request,
             previous,
             cell_3d::display::ResourceDemand::FULL,
         )
@@ -66,58 +97,60 @@ impl AssetResourceSnapshot {
 
     pub async fn load_with_demand(
         port: &dyn ProjectSessionQueryPort,
-        project: ProjectId,
         root: ResourceVersion,
         kind: AssetKind,
-        revision: ProjectRevision,
-        limits: SceneSnapshotLimits,
-        context: OperationContext,
+        request: SceneSnapshotRequest,
         previous: Option<&Self>,
         demand: cell_3d::display::ResourceDemand,
     ) -> Result<Self, Error> {
-        Self::load_with_cache(
-            port, project, root, kind, revision, limits, context, previous, demand, None,
-        )
-        .await
+        Self::load_with_cache(port, root, kind, request, previous, demand, None).await
     }
 
     pub async fn load_with_cache(
         port: &dyn ProjectSessionQueryPort,
-        project: ProjectId,
         root: ResourceVersion,
         kind: AssetKind,
-        revision: ProjectRevision,
-        limits: SceneSnapshotLimits,
-        context: OperationContext,
+        request: SceneSnapshotRequest,
         previous: Option<&Self>,
         demand: cell_3d::display::ResourceDemand,
         cache: Option<Arc<crate::resource_cache::ResourceCache>>,
     ) -> Result<Self, Error> {
         let reader = ProjectSceneReadPort::new(port);
-        Self::load_with_reader(
-            &reader, project, root, kind, revision, limits, context, previous, demand, cache,
-        )
-        .await
+        Self::load_with_reader(&reader, root, kind, request, previous, demand, cache).await
     }
     pub async fn load_with_reader(
         port: &dyn crate::SceneSnapshotReadPort,
-        project: ProjectId,
         root: ResourceVersion,
         kind: AssetKind,
-        revision: ProjectRevision,
-        limits: SceneSnapshotLimits,
-        context: OperationContext,
+        request: SceneSnapshotRequest,
         previous: Option<&Self>,
         demand: cell_3d::display::ResourceDemand,
         cache: Option<Arc<crate::resource_cache::ResourceCache>>,
     ) -> Result<Self, Error> {
+        let SceneSnapshotRequest {
+            project,
+            revision,
+            limits,
+            context,
+        } = request;
         let error = |code, message| Error::new(code, "load asset resource snapshot", message);
-        if !matches!(kind, AssetKind::Model | AssetKind::Material)
-            && kind != crate::effect_asset_kind()
+        if !matches!(
+            kind,
+            AssetKind::Model | AssetKind::Material | AssetKind::Texture
+        ) && kind != crate::effect_asset_kind()
         {
             return Err(error(
                 Code::InvalidRequest,
-                "preview root must be Model, Material or Effect",
+                "preview root must be Model, Material, Texture or Effect",
+            ));
+        }
+        if kind == AssetKind::Texture
+            && demand != cell_3d::display::ResourceDemand::FULL
+            && demand != cell_3d::display::ResourceDemand::GEOMETRY_ONLY
+        {
+            return Err(error(
+                Code::InvalidRequest,
+                "Texture roots require explicit metadata or full pixel demand",
             ));
         }
         let mut loader = Loader::new(port, project, revision, limits, context.clone());

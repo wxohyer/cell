@@ -204,7 +204,7 @@ type Pending = RuntimeUiPlan;
 /// A single frozen closure and registered region table. All objects use runtime owner generations.
 pub struct RuntimeUiHost {
     input: Arc<PreparedRunInput>,
-    registry: Arc<WidgetFactoryRegistry>,
+    registry: WidgetFactoryRegistry,
     font: SharedFontAtlas,
     images: SharedImageAtlas,
     theme: Theme,
@@ -230,7 +230,7 @@ pub struct RuntimeUiHost {
 impl RuntimeUiHost {
     pub fn new(
         input: Arc<PreparedRunInput>,
-        registry: Arc<WidgetFactoryRegistry>,
+        registry: WidgetFactoryRegistry,
         font: SharedFontAtlas,
         images: SharedImageAtlas,
         theme: Theme,
@@ -239,7 +239,7 @@ impl RuntimeUiHost {
     }
     pub fn with_limits(
         input: Arc<PreparedRunInput>,
-        registry: Arc<WidgetFactoryRegistry>,
+        registry: WidgetFactoryRegistry,
         font: SharedFontAtlas,
         images: SharedImageAtlas,
         theme: Theme,
@@ -389,13 +389,13 @@ impl RuntimeUiHost {
         Ok(self.record(owner)?.driver.main_scene())
     }
     pub fn blur_owner(&mut self, owner: OwnerHandle) -> Result<()> {
-        if let Some(leaf) = self.focused_leaf.remove(&owner) {
-            if leaf != owner {
-                self.record_mut(leaf)?
-                    .driver
-                    .set_host_focus(false)
-                    .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
-            }
+        if let Some(leaf) = self.focused_leaf.remove(&owner)
+            && leaf != owner
+        {
+            self.record_mut(leaf)?
+                .driver
+                .set_host_focus(false)
+                .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
         }
         self.internal_capture.remove(&owner);
         self.record_mut(owner)?
@@ -872,12 +872,11 @@ impl RuntimeUiHost {
             match plan {
                 RuntimeUiPlan::Create(_) => {}
                 RuntimeUiPlan::Mount(plan) => {
-                    if let Some(region) = self.regions.get_mut(&plan.region) {
-                        if region.reserved == Some(plan.owner)
-                            && region.generation == plan.generation
-                        {
-                            region.reserved = None;
-                        }
+                    if let Some(region) = self.regions.get_mut(&plan.region)
+                        && region.reserved == Some(plan.owner)
+                        && region.generation == plan.generation
+                    {
+                        region.reserved = None;
                     }
                     if let Some(record) = self.ui.get_mut(&plan.owner) {
                         record.mount_pending = false;
@@ -1020,11 +1019,11 @@ impl RuntimeUiHost {
             .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()));
         self.end_mount_plan();
         result?;
-        if let Some(instance) = self.record(owner)?.instance {
-            if let Err(error) = session.start_startup(instance) {
-                let _ = session.destroy_owner(owner, self);
-                return Err(RuntimeUiHostError::Runtime(error.to_string()));
-            }
+        if let Some(instance) = self.record(owner)?.instance
+            && let Err(error) = session.start_startup(instance)
+        {
+            let _ = session.destroy_owner(owner, self);
+            return Err(RuntimeUiHostError::Runtime(error.to_string()));
         }
         Ok(())
     }
@@ -1185,8 +1184,10 @@ impl ApplicationHost for RuntimeUiHost {
             {
                 return Err(RuntimeUiHostError::Budget);
             }
-            let mut budget = LayoutBudget::default();
-            budget.max_nodes = 4096;
+            let budget = LayoutBudget {
+                max_nodes: 4096,
+                ..Default::default()
+            };
             let prepared = PreparedUiDocument::decode(
                 asset.key.asset,
                 &asset.bytes,
@@ -1394,10 +1395,10 @@ impl HostDispatcher for RuntimeUiHost {
         if self.owners.contains_key(&owner) {
             return Err(RuntimeUiHostError::NotReady.to_string());
         }
-        if let Some(parent) = parent {
-            if parent.run != owner.run || !self.owners.contains_key(&parent) {
-                return Err(RuntimeUiHostError::InvalidHandle.to_string());
-            }
+        if let Some(parent) = parent
+            && (parent.run != owner.run || !self.owners.contains_key(&parent))
+        {
+            return Err(RuntimeUiHostError::InvalidHandle.to_string());
         }
         self.owners.insert(owner, OwnerMeta { kind, parent });
         Ok(())

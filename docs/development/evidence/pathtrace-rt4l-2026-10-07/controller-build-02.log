@@ -1,0 +1,3 @@
+   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)
+    Finished `test` profile [optimized] target(s) in 20.78s
+  Executable unittests src/lib.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/raytrace-656d421e2c227624)

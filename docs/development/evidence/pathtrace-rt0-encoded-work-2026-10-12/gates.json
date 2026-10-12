@@ -1,0 +1,15 @@
+{
+  "root_fmt": 0,
+  "arena_fmt": 0,
+  "docs": {
+    "exit_code": 0,
+    "markdown_files": 567
+  },
+  "dependencies": 0,
+  "diff_check": 0,
+  "tracker_original_unique_ids": 128,
+  "original_plan_sha_unchanged": true,
+  "source_proof_current": true,
+  "actual_runtime_all_passed": true,
+  "logs_root": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03b"
+}

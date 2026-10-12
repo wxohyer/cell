@@ -17,12 +17,78 @@ pub struct DecodedPrimitive {
     pub indices: Vec<u32>,
 }
 
-/// One tightly packed, top-left-origin mip, retaining the canonical straight-alpha RGBA8 bytes.
+/// One canonical, tightly packed payload. Variants distinguish byte interpretation;
+/// float bytes never inhabit the RGBA8 variant and have no parallel quantized copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TexturePixels {
+    Rgba8Unorm(Vec<u8>),
+    Rgba16Float(Vec<u8>),
+}
+impl TexturePixels {
+    pub fn format(&self) -> PixelFormat {
+        match self {
+            Self::Rgba8Unorm(_) => PixelFormat::Rgba8Unorm,
+            Self::Rgba16Float(_) => PixelFormat::Rgba16Float,
+        }
+    }
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Rgba8Unorm(v) | Self::Rgba16Float(v) => v,
+        }
+    }
+    pub fn capacity_bytes(&self) -> u64 {
+        match self {
+            Self::Rgba8Unorm(v) | Self::Rgba16Float(v) => v.capacity() as u64,
+        }
+    }
+}
+/// One tightly packed, top-left-origin mip, retaining canonical straight-alpha bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecodedTextureMip {
     pub width: u32,
     pub height: u32,
-    pub rgba8: Vec<u8>,
+    pub pixels: TexturePixels,
+}
+impl DecodedTextureMip {
+    pub fn new_rgba8(width: u32, height: u32, bytes: Vec<u8>) -> Self {
+        Self {
+            width,
+            height,
+            pixels: TexturePixels::Rgba8Unorm(bytes),
+        }
+    }
+    pub fn format(&self) -> PixelFormat {
+        self.pixels.format()
+    }
+    pub fn bytes(&self) -> &[u8] {
+        self.pixels.bytes()
+    }
+    pub fn capacity_bytes(&self) -> u64 {
+        self.pixels.capacity_bytes()
+    }
+    pub fn rgba8_bytes(&self) -> Option<&[u8]> {
+        match &self.pixels {
+            TexturePixels::Rgba8Unorm(v) => Some(v),
+            _ => None,
+        }
+    }
+    pub fn rgba8_bytes_mut(&mut self) -> Option<&mut Vec<u8>> {
+        match &mut self.pixels {
+            TexturePixels::Rgba8Unorm(v) => Some(v),
+            _ => None,
+        }
+    }
+    pub fn validate(&self) -> AssetResult<()> {
+        let bytes = u64::from(self.width)
+            .checked_mul(u64::from(self.height))
+            .and_then(|v| v.checked_mul(self.format().bytes_per_pixel()))
+            .ok_or(AssetError::Budget)?;
+        require(
+            self.width > 0 && self.height > 0 && bytes == self.bytes().len() as u64,
+            "decoded mip dimensions/bytes",
+        )?;
+        self.format().validate_pixel_bytes(self.bytes())
+    }
 }
 
 impl ModelAsset {
@@ -111,7 +177,7 @@ impl ModelAsset {
 
 impl TextureAsset {
     /// Decodes one mip without reading blocks referenced only by other levels.
-    /// Metadata, the level, and this mip's complete RGBA8 output budget are checked before reads.
+    /// Metadata, the level, and this mip's complete format-specific output budget are checked before reads.
     /// Each referenced block is requested once and verified for its full length and digest.
     pub fn decode_mip<'a>(
         &self,
@@ -127,7 +193,7 @@ impl TextureAsset {
         output_bytes(
             0,
             u64::from(mip.width) * u64::from(mip.height),
-            4,
+            self.format.bytes_per_pixel(),
             max_output_bytes,
         )?;
         let roles: BTreeSet<_> = mip.chunks.iter().map(|chunk| chunk.role.as_str()).collect();
@@ -137,16 +203,15 @@ impl TextureAsset {
             .iter()
             .filter(|entry| roles.contains(entry.role.as_str()))
         {
-            blocks.insert(
-                descriptor.role.as_str(),
-                verified_block(descriptor, &block)?,
-            );
+            let bytes = verified_block(descriptor, &block)?;
+            self.validate_blob_contents(&descriptor.role, bytes)?;
+            blocks.insert(descriptor.role.as_str(), bytes);
         }
-        decode_texture_mip(mip, &blocks)
+        decode_texture_mip(self.format, mip, &blocks)
     }
 
     /// Decodes all consecutive mips without changing channel order, origin or alpha convention.
-    /// The output budget covers the sum of RGBA8 bytes across every mip and is checked before reads.
+    /// The output budget covers the sum of format-specific bytes across every mip and is checked before reads.
     pub fn decode_mips<'a>(
         &self,
         max_output_bytes: u64,
@@ -157,39 +222,42 @@ impl TextureAsset {
             output_bytes(
                 total,
                 u64::from(mip.width) * u64::from(mip.height),
-                4,
+                self.format.bytes_per_pixel(),
                 max_output_bytes,
             )
         })?;
         let mut blocks = BTreeMap::new();
         for descriptor in &self.blocks {
-            blocks.insert(
-                descriptor.role.as_str(),
-                verified_block(descriptor, &block)?,
-            );
+            let bytes = verified_block(descriptor, &block)?;
+            self.validate_blob_contents(&descriptor.role, bytes)?;
+            blocks.insert(descriptor.role.as_str(), bytes);
         }
         let mut result = output_vec(self.mips.len() as u64)?;
         for mip in &self.mips {
-            result.push(decode_texture_mip(mip, &blocks)?);
+            result.push(decode_texture_mip(self.format, mip, &blocks)?);
         }
         Ok(result)
     }
 }
 
 fn decode_texture_mip(
+    format: PixelFormat,
     mip: &TextureMip,
     blocks: &BTreeMap<&str, &[u8]>,
 ) -> AssetResult<DecodedTextureMip> {
-    let count = u64::from(mip.width) * u64::from(mip.height) * 4;
-    let mut rgba8 = output_vec(count)?;
+    let count = u64::from(mip.width) * u64::from(mip.height) * format.bytes_per_pixel();
+    let mut pixels = output_vec(count)?;
     for chunk in &mip.chunks {
-        rgba8.extend_from_slice(chunk_bytes(chunk, blocks)?);
+        pixels.extend_from_slice(chunk_bytes(chunk, blocks)?);
     }
-    require(rgba8.len() as u64 == count, "decoded mip byte count")?;
+    require(pixels.len() as u64 == count, "decoded mip byte count")?;
     Ok(DecodedTextureMip {
         width: mip.width,
         height: mip.height,
-        rgba8,
+        pixels: match format {
+            PixelFormat::Rgba8Unorm => TexturePixels::Rgba8Unorm(pixels),
+            PixelFormat::Rgba16Float => TexturePixels::Rgba16Float(pixels),
+        },
     })
 }
 
@@ -212,8 +280,8 @@ fn u16x4_stream(
     let mut output = output_vec(stream.count)?;
     for chunk in &stream.chunks {
         let bytes = chunk_bytes(chunk, blocks)?;
-        let elements = bytes.chunks_exact(8);
-        require(elements.remainder().is_empty(), "split decoded joints")?;
+        let (elements, remainder) = bytes.as_chunks::<8>();
+        require(remainder.is_empty(), "split decoded joints")?;
         for element in elements {
             output.push(std::array::from_fn(|index| {
                 u16::from_le_bytes(element[index * 2..index * 2 + 2].try_into().unwrap())
@@ -276,12 +344,8 @@ fn float_stream<const N: usize>(
         require(elements.remainder().is_empty(), "split decoded attribute")?;
         for element in elements {
             let mut value = [0.0; N];
-            for (value, bytes) in value.iter_mut().zip(element.chunks_exact(4)) {
-                *value = f32::from_le_bytes(
-                    bytes
-                        .try_into()
-                        .map_err(|_| AssetError::Invalid("float bytes"))?,
-                );
+            for (value, bytes) in value.iter_mut().zip(element.as_chunks::<4>().0) {
+                *value = f32::from_le_bytes(*bytes);
             }
             output.push(value);
         }
@@ -297,14 +361,10 @@ fn index_stream(stream: &TypedStream, blocks: &BTreeMap<&str, &[u8]>) -> AssetRe
     let mut output = output_vec(stream.count)?;
     for chunk in &stream.chunks {
         let bytes = chunk_bytes(chunk, blocks)?;
-        let elements = bytes.chunks_exact(4);
-        require(elements.remainder().is_empty(), "split decoded index")?;
+        let (elements, remainder) = bytes.as_chunks::<4>();
+        require(remainder.is_empty(), "split decoded index")?;
         for bytes in elements {
-            output.push(u32::from_le_bytes(
-                bytes
-                    .try_into()
-                    .map_err(|_| AssetError::Invalid("index bytes"))?,
-            ));
+            output.push(u32::from_le_bytes(*bytes));
         }
     }
     require(output.len() as u64 == stream.count, "decoded index count")?;

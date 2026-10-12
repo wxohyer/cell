@@ -1,5 +1,6 @@
 //! Read-only canonical Cell resources and bounded self-contained source adapters.
 use crate::input::*;
+use crate::source_observation::{SourceEvent, SourceOutcome, SourcePhase, emit};
 use crate::{
     cpu_budget::{CpuBudget, CpuReservation},
     cpu_resources as layout,
@@ -194,6 +195,7 @@ fn prepare_verified_resources(
     budget: Option<&CpuBudget>,
     containers: &mut Option<CpuReservation>,
     cancelled: &dyn Fn() -> bool,
+    observer: Option<&dyn Fn(SourceEvent)>,
 ) -> TraceResult<()> {
     let mut decoded_bytes = 0u64;
     let mut texture_versions = std::collections::BTreeSet::new();
@@ -227,11 +229,19 @@ fn prepare_verified_resources(
                     .map_err(|e| e.to_string())
                 })
                 .transpose()?;
+            emit(
+                observer,
+                SourceEvent::Begin(SourcePhase::VerifiedPrimitiveDecode),
+            );
             let proof = Arc::new(
                 model
                     .document
                     .decode_verified_primitive(&draw.geometry.primitive, bytes, |b| source.block(b))
                     .map_err(|e| e.to_string())?,
+            );
+            emit(
+                observer,
+                SourceEvent::End(SourcePhase::VerifiedPrimitiveDecode, SourceOutcome::Success),
             );
             decoded_bytes = admit(decoded_bytes, proof.retained_bytes())?;
             if let Some(p) = &mut phase {
@@ -275,10 +285,18 @@ fn prepare_verified_resources(
                 .map_err(|e| e.to_string())
             })
             .transpose()?;
+        emit(
+            observer,
+            SourceEvent::Begin(SourcePhase::VerifiedTextureDecode),
+        );
         let proof = Arc::new(
             texture
                 .decode_verified_mips(bytes, |b| source.block(b))
                 .map_err(|e| e.to_string())?,
+        );
+        emit(
+            observer,
+            SourceEvent::End(SourcePhase::VerifiedTextureDecode, SourceOutcome::Success),
         );
         decoded_bytes = admit(decoded_bytes, proof.retained_bytes())?;
         if let Some(p) = &mut phase {
@@ -353,7 +371,7 @@ pub async fn import_preview(
     selected_scene: Option<u32>,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<ImportedPreview> {
-    import_preview_impl(bytes, selected_scene, cancelled, None, &[]).await
+    import_preview_impl(bytes, selected_scene, cancelled, None, &[], None).await
 }
 /// Accounts immutable canonical output before its allocation. Importer/parser,
 /// validation scratch remain separate working sets.
@@ -363,7 +381,25 @@ pub async fn import_preview_with_budget(
     cancelled: &dyn Fn() -> bool,
     budget: &CpuBudget,
 ) -> TraceResult<ImportedPreview> {
-    import_preview_impl(bytes, selected_scene, cancelled, Some(budget), &[]).await
+    import_preview_with_budget_and_observer(bytes, selected_scene, cancelled, budget, None).await
+}
+/// Canonical importer observations remain borrowed until this future completes.
+pub async fn import_preview_with_budget_and_observer(
+    bytes: &[u8],
+    selected_scene: Option<u32>,
+    cancelled: &dyn Fn() -> bool,
+    budget: &CpuBudget,
+    observer: Option<&dyn Fn(SourceEvent)>,
+) -> TraceResult<ImportedPreview> {
+    import_preview_impl(
+        bytes,
+        selected_scene,
+        cancelled,
+        Some(budget),
+        &[],
+        observer,
+    )
+    .await
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn import_preview_with_budget_and_notes(
@@ -373,7 +409,34 @@ pub(crate) async fn import_preview_with_budget_and_notes(
     budget: &CpuBudget,
     notes: &[String],
 ) -> TraceResult<ImportedPreview> {
-    import_preview_impl(bytes, selected_scene, cancelled, Some(budget), notes).await
+    import_preview_with_budget_and_notes_and_observer(
+        bytes,
+        selected_scene,
+        cancelled,
+        budget,
+        notes,
+        None,
+    )
+    .await
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn import_preview_with_budget_and_notes_and_observer(
+    bytes: &[u8],
+    selected_scene: Option<u32>,
+    cancelled: &dyn Fn() -> bool,
+    budget: &CpuBudget,
+    notes: &[String],
+    observer: Option<&dyn Fn(SourceEvent)>,
+) -> TraceResult<ImportedPreview> {
+    import_preview_impl(
+        bytes,
+        selected_scene,
+        cancelled,
+        Some(budget),
+        notes,
+        observer,
+    )
+    .await
 }
 async fn import_preview_impl(
     bytes: &[u8],
@@ -381,7 +444,9 @@ async fn import_preview_impl(
     cancelled: &dyn Fn() -> bool,
     budget: Option<&CpuBudget>,
     notes: &[String],
+    observer: Option<&dyn Fn(SourceEvent)>,
 ) -> TraceResult<ImportedPreview> {
+    emit(observer, SourceEvent::Begin(SourcePhase::CanonicalImport));
     if bytes.len() > MAX_INPUT_BYTES || bytes.get(..4) != Some(b"glTF".as_slice()) {
         return Err("expected a self-contained GLB up to 64 MiB".into());
     }
@@ -551,6 +616,7 @@ async fn import_preview_impl(
         .get(&version.asset)
         .ok_or("missing imported Model")?
         .clone();
+    emit(observer, SourceEvent::Begin(SourcePhase::SourceMetadata));
     let mut metadata_phase = budget
         .map(|b| {
             b.reserve(crate::source_camera::metadata_output_upper()?)
@@ -573,11 +639,16 @@ async fn import_preview_impl(
             .map_err(|e| e.to_string())?;
     }
     drop(metadata_phase);
+    emit(
+        observer,
+        SourceEvent::End(SourcePhase::SourceMetadata, SourceOutcome::Success),
+    );
     if model.document.skinning.is_some() {
         return Err(
             "skinned models require explicit frozen-pose geometry; first version is static".into(),
         );
     }
+    emit(observer, SourceEvent::Begin(SourcePhase::Projection));
     let mut projection_phase = budget
         .map(|b| {
             b.reserve(layout::projection_output_peak(&model.document)?)
@@ -593,6 +664,10 @@ async fn import_preview_impl(
             .map_err(|e| e.to_string())?;
     }
     drop(projection_phase);
+    emit(
+        observer,
+        SourceEvent::End(SourcePhase::Projection, SourceOutcome::Success),
+    );
     prepare_verified_resources(
         &mut source,
         &model,
@@ -600,7 +675,9 @@ async fn import_preview_impl(
         budget,
         &mut containers,
         cancelled,
+        observer,
     )?;
+    emit(observer, SourceEvent::Begin(SourcePhase::TraceAdaptation));
     let allocation = TraceAllocation::new(&source, &projection, &draft, notes, cancelled)?;
     let mut trace_phase = budget
         .map(|b| {
@@ -644,6 +721,10 @@ async fn import_preview_impl(
         .map_err(|e| e.to_string())?;
     }
     drop(trace_phase);
+    emit(
+        observer,
+        SourceEvent::End(SourcePhase::TraceAdaptation, SourceOutcome::Success),
+    );
     let resources = Arc::new(source);
     if let Some(p) = &mut containers {
         p.bind_arc(&resources, resources.direct_layout_bytes()?)
@@ -668,6 +749,10 @@ async fn import_preview_impl(
         )
         .map_err(|e| e.to_string())?;
     }
+    emit(
+        observer,
+        SourceEvent::End(SourcePhase::CanonicalImport, SourceOutcome::Success),
+    );
     Ok(ImportedPreview {
         scene: result,
         source: metadata,
@@ -718,7 +803,7 @@ impl TraceAllocation {
                 layout::multiply(proof.len(), size_of::<DecodedTextureMip>())?,
             )?;
             for mip in proof.iter() {
-                heap = layout::add(heap, mip.rgba8.capacity())?;
+                heap = layout::add(heap, mip.capacity_bytes() as usize)?;
             }
         }
         for (_, asset) in source.assets.values() {
@@ -1043,61 +1128,22 @@ fn adapt_material(
     decoded: &mut u64,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<TraceMaterial> {
-    c.validate().map_err(|e| e.to_string())?;
-    let MaterialModel::Pbr {
-        base_color,
-        metallic,
-        roughness,
-        emissive,
-        normal_scale,
-        ..
-    } = c.model
-    else {
-        return Err(
-            "Unlit and MatCap are not physical BSDFs; conversion is intentionally unsupported"
-                .into(),
-        );
-    };
-    let mut m = TraceMaterial {
-        name: "GLB PBR".into(),
-        base_color: base_color.map(|x| x as f32),
-        metallic: metallic as f32,
-        roughness: roughness as f32,
-        emissive: emissive.map(|x| x as f32),
-        normal_scale: normal_scale as f32,
-        double_sided: c.double_sided,
-        alpha_cutoff: match c.alpha {
-            AlphaMode::Opaque => None,
-            AlphaMode::Mask { cutoff } => Some(cutoff as f32),
-            AlphaMode::Blend => None,
-        },
-        alpha_blend: matches!(c.alpha, AlphaMode::Blend),
-        ..Default::default()
-    };
-    if m.alpha_blend {
-        scene.diagnostics.push("Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.".into());
-    }
-    for binding in &c.textures {
+    let mut m = render::pathtrace::material_input::map_material(c, |binding| {
         if cancelled() {
             return Err("texture adaptation cancelled".into());
         }
-        let usage = match binding.usage {
-            TextureUsage::BaseColor => 0,
-            TextureUsage::MetallicRoughness => 1,
-            TextureUsage::Normal => 2,
-            TextureUsage::Emissive => 3,
-            TextureUsage::Occlusion => {
-                scene.diagnostics.push("Occlusion texture intentionally omitted: paths compute geometric indirect occlusion.".into());
-                continue;
-            }
-            TextureUsage::MatCap => return Err("MatCap texture is unsupported".into()),
-        };
         let version = resolve(source, binding.texture)?;
         let index = if let Some(i) = textures.get(&version) {
             *i
         } else {
             let t = source.texture(version).ok_or("missing frozen texture")?;
             t.validate().map_err(|e| e.to_string())?;
+            if t.format != cell_3d::asset::PixelFormat::Rgba8Unorm {
+                return Err(format!(
+                    "texture {version:?} ({:?}): RGBA16F is unsupported for this pathtrace material profile",
+                    binding.usage
+                ));
+            }
             let bytes = t.mips.iter().try_fold(0u64, |sum, mip| {
                 sum.checked_add(mip.width as u64 * mip.height as u64 * 4)
                     .ok_or("texture byte overflow")
@@ -1141,12 +1187,20 @@ fn adapt_material(
             textures.insert(version, i);
             i
         };
-        m.maps[usage] = Some(TraceTextureBinding {
-            texture: index,
-            uv_set: binding.uv_set,
-            transform: binding.transform,
-            sampler: binding.sampler,
-        });
+        Ok(index)
+    })?;
+    m.name = "GLB PBR".into();
+    if m.alpha_blend {
+        scene.diagnostics.push("Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.".into());
+    }
+    if c.textures
+        .iter()
+        .any(|binding| binding.usage == TextureUsage::Occlusion)
+    {
+        scene.diagnostics.push(
+            "Occlusion texture intentionally omitted: paths compute geometric indirect occlusion."
+                .into(),
+        );
     }
     Ok(m)
 }
@@ -1207,4 +1261,233 @@ fn add_model_lights(
 /// Reads only a Radiance HDR byte stream, with dimensions checked before float allocation.
 pub fn import_hdr(bytes: &[u8]) -> TraceResult<TraceEnvironment> {
     crate::environment_decode::import_hdr(bytes)
+}
+
+#[cfg(test)]
+mod hdr_material_tests {
+    use super::*;
+    #[test]
+    fn hdr_material_refusal_precedes_rgba8_budget_or_decode_without_a_mip_proof() {
+        let mut ids = SystemIdGenerator;
+        let version = ResourceVersion {
+            asset: ids.generate::<AssetId>(),
+            revision: ids.generate::<AssetRevisionId>(),
+        };
+        // Logical >32MiB RGBA8 old-budget limit, with no payload/proof. Metadata
+        // is valid; the consumer must report format+source rather than budget.
+        let texture = TextureAsset {
+            format: PixelFormat::Rgba16Float,
+            origin: PixelOrigin::TopLeft,
+            blocks: vec![DataBlock {
+                role: "pixels".into(),
+                blob: BlobId::for_bytes(b"unread-payload"),
+                len: 4 * 1024 * 1024,
+            }],
+            mips: vec![TextureMip {
+                width: 4096,
+                height: 4096,
+                chunks: (0..32)
+                    .map(|_| BlobSpan {
+                        role: "pixels".into(),
+                        offset: 0,
+                        len: 4 * 1024 * 1024,
+                    })
+                    .collect(),
+            }],
+        };
+        texture.validate().unwrap();
+        let source = FrozenResources {
+            assets: BTreeMap::from([(
+                version.asset,
+                (version.revision, AssetData::Texture(texture)),
+            )]),
+            models: Default::default(),
+            blocks: Default::default(),
+            primitives: Default::default(),
+            mips: Default::default(),
+            payload_bytes: 0,
+        };
+        let material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [1.; 4],
+                metallic: 0.,
+                roughness: 0.5,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+                extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: vec![TextureBinding {
+                id: LocalId::new("base").unwrap(),
+                texture: AssetRef {
+                    asset: version.asset,
+                    revision: Some(version.revision),
+                },
+                usage: TextureUsage::BaseColor,
+                color_space: ColorSpace::Srgb,
+                channels: TextureChannels::Rgba,
+                uv_set: 0,
+                transform: TextureTransform {
+                    offset: [0.; 2],
+                    scale: [1.; 2],
+                    rotation: 0.,
+                },
+                sampler: Sampler {
+                    wrap_u: WrapMode::Repeat,
+                    wrap_v: WrapMode::Repeat,
+                    min: FilterMode::Linear,
+                    mag: FilterMode::Linear,
+                    mip: None,
+                },
+            }],
+        };
+        let mut scene = TraceScene::default();
+        let mut decoded = 0;
+        let mut indices = BTreeMap::new();
+        let error = adapt_material(
+            &material,
+            &source,
+            &mut indices,
+            &mut scene,
+            &mut decoded,
+            &|| false,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("RGBA16F is unsupported")
+                && error.contains("BaseColor")
+                && error.contains(&format!("{version:?}")),
+            "{error}"
+        );
+        assert_eq!(decoded, 0);
+        assert!(scene.textures.is_empty() && indices.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod pbr_extension_tests {
+    use super::*;
+    #[test]
+    fn extensions_are_preserved_and_missing_specular_resources_are_rejected() {
+        let source = FrozenResources {
+            assets: Default::default(),
+            models: Default::default(),
+            blocks: Default::default(),
+            primitives: Default::default(),
+            mips: Default::default(),
+            payload_bytes: 0,
+        };
+        let mut material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [1.; 4],
+                metallic: 1.,
+                roughness: 0.5,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+                extensions: Default::default(),
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: vec![],
+        };
+        let mut scene = TraceScene::default();
+        let mut textures = BTreeMap::new();
+        let mut decoded = 0;
+        for extension in [
+            PbrExtensions {
+                ior: 0.,
+                ..Default::default()
+            },
+            PbrExtensions {
+                specular_weight: 0.,
+                ..Default::default()
+            },
+            PbrExtensions {
+                specular_color: [2.; 3],
+                ..Default::default()
+            },
+        ] {
+            let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+                panic!()
+            };
+            *extensions = extension;
+            let mapped = adapt_material(
+                &material,
+                &source,
+                &mut textures,
+                &mut scene,
+                &mut decoded,
+                &|| false,
+            )
+            .unwrap();
+            assert_eq!(mapped.extensions, extension);
+        }
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        *extensions = Default::default();
+        adapt_material(
+            &material,
+            &source,
+            &mut textures,
+            &mut scene,
+            &mut decoded,
+            &|| false,
+        )
+        .unwrap();
+        let mut ids = SystemIdGenerator;
+        for (usage, color_space, channels) in [
+            (
+                TextureUsage::SpecularWeight,
+                ColorSpace::Linear,
+                TextureChannels::Alpha,
+            ),
+            (
+                TextureUsage::SpecularColor,
+                ColorSpace::Srgb,
+                TextureChannels::Rgb,
+            ),
+        ] {
+            material.textures = vec![TextureBinding {
+                id: LocalId::new("specular").unwrap(),
+                texture: AssetRef {
+                    asset: ids.generate(),
+                    revision: None,
+                },
+                usage,
+                color_space,
+                channels,
+                uv_set: 0,
+                transform: TextureTransform {
+                    offset: [0.; 2],
+                    scale: [1.; 2],
+                    rotation: 0.,
+                },
+                sampler: Sampler {
+                    wrap_u: WrapMode::Repeat,
+                    wrap_v: WrapMode::Repeat,
+                    min: FilterMode::Linear,
+                    mag: FilterMode::Linear,
+                    mip: None,
+                },
+            }];
+            assert!(
+                adapt_material(
+                    &material,
+                    &source,
+                    &mut textures,
+                    &mut scene,
+                    &mut decoded,
+                    &|| false
+                )
+                .unwrap_err()
+                .contains("missing frozen resource revision")
+            );
+        }
+        assert_eq!(decoded, 0);
+        assert!(textures.is_empty() && scene.textures.is_empty());
+    }
 }

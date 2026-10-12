@@ -12,34 +12,39 @@ use crate::{
 };
 
 pub enum PreviewDocument {
-    Asset(AssetDocument),
-    Effect(EffectDocument),
-    Material(MaterialDocument),
-    Model(ModelDocument),
-    Prefab(PrefabDocument),
+    RenderRecipe(Box<crate::render_recipe_document::RenderRecipeDocument>),
+    Asset(Box<AssetDocument>),
+    Effect(Box<EffectDocument>),
+    Material(Box<MaterialDocument>),
+    Model(Box<ModelDocument>),
+    Prefab(Box<PrefabDocument>),
 }
 impl PreviewDocument {
     pub fn create(kind: EditorKind) -> Option<(WidgetRef, Self)> {
         Some(match kind {
+            EditorKind::RenderRecipe => {
+                let (root, view) = crate::render_recipe_document::RenderRecipeDocument::new();
+                (root, Self::RenderRecipe(Box::new(view)))
+            }
             EditorKind::Asset => {
                 let (root, view) = AssetDocument::new();
-                (root, Self::Asset(view))
+                (root, Self::Asset(Box::new(view)))
             }
             EditorKind::Effect => {
                 let (root, view) = EffectDocument::new();
-                (root, Self::Effect(view))
+                (root, Self::Effect(Box::new(view)))
             }
             EditorKind::Material => {
                 let (root, view) = MaterialDocument::new();
-                (root, Self::Material(view))
+                (root, Self::Material(Box::new(view)))
             }
             EditorKind::Model => {
                 let (root, view) = ModelDocument::new();
-                (root, Self::Model(view))
+                (root, Self::Model(Box::new(view)))
             }
             EditorKind::Prefab => {
                 let (root, view) = PrefabDocument::new();
-                (root, Self::Prefab(view))
+                (root, Self::Prefab(Box::new(view)))
             }
             _ => return None,
         })
@@ -52,6 +57,7 @@ impl PreviewDocument {
         active: bool,
     ) {
         match self {
+            Self::RenderRecipe(view) => view.sync(ui, port, asset, active),
             Self::Asset(view) => view.sync(ui, port, asset),
             Self::Effect(view) => view.sync(ui, port, asset, active),
             Self::Material(view) => view.sync(ui, port, asset, active),
@@ -70,6 +76,9 @@ impl PreviewDocument {
             return view.action(ui, action);
         }
         let (handled, viewport, resync) = match self {
+            Self::RenderRecipe(view) => {
+                (view.action(ui, port, asset, action), view.viewport, false)
+            }
             Self::Asset(_) => unreachable!(),
             Self::Effect(view) => (view.action(ui, port, asset, action), view.viewport, false),
             Self::Model(view) => (view.action(ui, port, asset, action), view.viewport, true),
@@ -83,7 +92,7 @@ impl PreviewDocument {
     }
     pub fn tick(&mut self, ui: &mut DeclarativeUi, dt: f32) {
         match self {
-            Self::Asset(_) => {}
+            Self::Asset(_) | Self::RenderRecipe(_) => {}
             Self::Effect(view) => view.tick(ui, dt),
             Self::Model(view) => view.tick(ui, dt),
             Self::Prefab(view) => view.tick(ui, dt),
@@ -93,6 +102,7 @@ impl PreviewDocument {
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
         match self {
             Self::Asset(_) => {}
+            Self::RenderRecipe(view) => view.encode(ui, frame),
             Self::Effect(view) => view.encode(ui, frame),
             Self::Material(view) => view.encode(ui, frame),
             Self::Model(view) => view.encode(ui, frame),
@@ -102,6 +112,7 @@ impl PreviewDocument {
     pub fn suspend_gpu_preparation(&mut self) {
         match self {
             Self::Asset(_) => {}
+            Self::RenderRecipe(view) => view.suspend_gpu_preparation(),
             Self::Effect(view) => view.suspend_gpu_preparation(),
             Self::Material(view) => view.suspend_gpu_preparation(),
             Self::Model(view) => view.suspend_gpu_preparation(),
@@ -111,6 +122,7 @@ impl PreviewDocument {
     pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         match self {
             Self::Asset(_) => Default::default(),
+            Self::RenderRecipe(view) => view.gpu_frame_demand(),
             Self::Effect(view) => view.gpu_frame_demand(),
             Self::Material(view) => view.gpu_frame_demand(),
             Self::Model(view) => view.gpu_frame_demand(),
@@ -119,6 +131,7 @@ impl PreviewDocument {
     }
     pub fn toolbar(&self) -> WidgetId {
         match self {
+            Self::RenderRecipe(v) => v.toolbar,
             Self::Asset(v) => v.toolbar,
             Self::Effect(v) => v.toolbar,
             Self::Material(v) => v.toolbar,
@@ -129,6 +142,7 @@ impl PreviewDocument {
     pub fn image(&self) -> Option<ExternalImageId> {
         match self {
             Self::Asset(_) => None,
+            Self::RenderRecipe(v) => Some(v.image()),
             Self::Effect(v) => Some(v.image()),
             Self::Material(v) => Some(v.image()),
             Self::Model(v) => Some(v.image()),
@@ -138,6 +152,7 @@ impl PreviewDocument {
     pub fn feedback_pending(&self) -> bool {
         match self {
             Self::Asset(_) => false,
+            Self::RenderRecipe(v) => v.feedback_pending(),
             Self::Effect(v) => v.feedback_pending(),
             Self::Material(v) => v.feedback_pending(),
             Self::Model(v) => v.feedback_pending(),
@@ -146,7 +161,7 @@ impl PreviewDocument {
     }
     pub fn is_playing(&self) -> bool {
         match self {
-            Self::Asset(_) => false,
+            Self::Asset(_) | Self::RenderRecipe(_) => false,
             Self::Effect(v) => v.is_playing(),
             Self::Model(v) => v.is_playing(),
             Self::Prefab(v) => v.is_playing(),
@@ -164,7 +179,7 @@ impl PreviewDocument {
     }
     pub fn external_command(&self, action: &UiAction) -> Option<&'static str> {
         match self {
-            Self::Asset(_) => None,
+            Self::Asset(_) | Self::RenderRecipe(_) => None,
             Self::Material(v) => v.external_command(action),
             _ => None,
         }
@@ -172,6 +187,7 @@ impl PreviewDocument {
     pub fn flush_feedback(&mut self, ui: &mut DeclarativeUi) {
         match self {
             Self::Asset(_) => {}
+            Self::RenderRecipe(v) => v.flush_feedback(ui),
             Self::Effect(v) => v.flush_feedback(ui),
             Self::Model(v) => v.flush_feedback(ui),
             Self::Material(v) => v.flush_feedback(ui),
@@ -194,6 +210,7 @@ mod tests {
     fn registered_previews_build_distinct_local_tool_layers() {
         for kind in [
             EditorKind::Asset,
+            EditorKind::RenderRecipe,
             EditorKind::Model,
             EditorKind::Material,
             EditorKind::Effect,
@@ -219,5 +236,28 @@ mod tests {
             assert!(!view.is_playing());
         }
         assert!(PreviewDocument::create(EditorKind::Scene).is_none());
+    }
+    #[test]
+    fn recipe_facade_propagates_cpu_and_budget_demand_but_hidden_is_idle() {
+        let (_, mut doc) = PreviewDocument::create(EditorKind::RenderRecipe).unwrap();
+        let PreviewDocument::RenderRecipe(view) = &mut doc else {
+            unreachable!()
+        };
+        view.set_frame_demand_for_test(true, true, false);
+        assert!(doc.gpu_frame_demand().cpu_preparation_pending);
+        assert!(!doc.gpu_frame_demand().budget_deferred);
+        let PreviewDocument::RenderRecipe(view) = &mut doc else {
+            unreachable!()
+        };
+        view.set_frame_demand_for_test(true, false, true);
+        assert!(!doc.gpu_frame_demand().cpu_preparation_pending);
+        assert!(doc.gpu_frame_demand().budget_deferred);
+        let PreviewDocument::RenderRecipe(view) = &mut doc else {
+            unreachable!()
+        };
+        view.set_frame_demand_for_test(false, true, true);
+        let hidden = doc.gpu_frame_demand();
+        assert!(!hidden.cpu_preparation_pending);
+        assert!(!hidden.budget_deferred);
     }
 }

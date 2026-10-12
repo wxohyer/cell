@@ -2,16 +2,15 @@
 //!
 //! Desktop/Web adapters compose storage, leases, recovery and registered domain implementations.
 
-mod adapter;
+mod access;
 mod change_set;
 mod command;
-pub mod delta_journal;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop_startup;
 mod diff;
 mod domain;
 mod working_document;
-pub use working_document::ProjectDocumentBytes;
+pub use working_document::{ProjectDocumentBytes, WeakProjectDocumentBytes};
 mod domain_extraction;
 mod domain_query;
 mod domain_relations;
@@ -47,9 +46,14 @@ mod managed;
 mod open;
 mod prepared;
 mod project_import;
+mod read_admission;
 pub use project_import::{
     PROJECT_IMPORT_MAX_BYTES, PROJECT_IMPORT_MAX_FILE_BYTES, PROJECT_IMPORT_MAX_FILES,
     ProjectImportFileEntry, ProjectImportRequest, project_import_includes_path,
+};
+pub use read_admission::{
+    ProjectReadAdmission, ProjectReadAdmissionError, ProjectReadAdmissionHandle,
+    ProjectReadAdmissionPhase,
 };
 mod package_source_read;
 pub mod publication;
@@ -71,7 +75,6 @@ mod read_retry;
 pub mod retention;
 mod revision;
 pub use read_retry::retry_immutable_session_read;
-mod session;
 mod session_port;
 mod session_refs;
 mod snapshot;
@@ -92,9 +95,7 @@ mod web_resource_cell;
 #[cfg(target_arch = "wasm32")]
 mod web_session;
 
-pub use adapter::{
-    ProjectOperation, ProjectPrepareContext, ProjectResourceAdapter, ProjectTransactionContext,
-};
+pub use access::ProjectAccessMode;
 pub use change_set::{ProjectChangeSet, ProjectDependencyImpact};
 pub use command::{
     ProjectCommand, ProjectCommandId, ProjectCommandRequest, ProjectCommandResult,
@@ -104,8 +105,9 @@ pub use command::{
 pub use desktop_startup::{DesktopProjectStartup, DesktopProjectStartupError};
 pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{
-    ProjectDocumentIdentityMap, ProjectDomainAdapter, ProjectDomainApplyResult,
-    ProjectDomainAssetReference, ProjectDomainDeltaResult, ProjectDomainWorkingState,
+    ProjectDocumentIdentityMap, ProjectDomainActionContext, ProjectDomainAdapter,
+    ProjectDomainApplyResult, ProjectDomainAssetReference, ProjectDomainDeltaResult,
+    ProjectDomainWorkingState,
 };
 pub use domain_extraction::*;
 pub use domain_query::{
@@ -130,9 +132,10 @@ pub use history::{
     ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
     ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,
     ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectEditCursor, ProjectEditSessionId,
-    ProjectResourceSession, ProjectResourceSessionError, ProjectSessionAuthorImage,
-    ProjectSessionEditRequest, ProjectSessionEditResult, ProjectSessionEditStatus,
-    ProjectSettingsQuery, ProjectSettingsView,
+    ProjectPreparedCommandOutcome, ProjectPreparedOutcomeTicket,
+    ProjectPreparedOutcomeUnknownReason, ProjectResourceSession, ProjectResourceSessionError,
+    ProjectSessionAuthorImage, ProjectSessionEditRequest, ProjectSessionEditResult,
+    ProjectSessionEditStatus, ProjectSettingsQuery, ProjectSettingsView,
 };
 pub use identity::ProjectEntryRef;
 pub use import_graph::{
@@ -162,7 +165,6 @@ pub use resource_operation::{
 };
 pub use resource_read::{ProjectResourceBlob, ProjectResourceBlobRequest};
 pub use revision::{ProjectRevision, ProjectRevisionError};
-pub use session::{ProjectAccessMode, ProjectSessionCore};
 pub use session_port::{
     ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionErrorCode,
     ProjectSessionExternalPort, ProjectSessionExternalState, ProjectSessionFuture,
@@ -172,7 +174,7 @@ pub use snapshot::{
     ProjectEntryKind, ProjectEntrySnapshot, ProjectEntryState, ProjectHistoryState,
     ProjectSessionState, ProjectSnapshot,
 };
-pub use staging::{ProjectCommitError, ProjectCommitId, ProjectCommitPlan, ProjectRecoveryReport};
+pub use staging::{ProjectCommitError, ProjectCommitId};
 pub(crate) use staging::{
     commit_resource_state, initialize_resource_state, recover_resource_state,
 };

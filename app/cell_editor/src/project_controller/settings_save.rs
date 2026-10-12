@@ -186,8 +186,7 @@ impl ProjectController {
                     let cursor = accepted.to;
                     outcome = Some(if current {
                         self.apply_session_history(
-                            op.project,
-                            op.source.clone(),
+                            (op.project, op.source.clone()),
                             "确认项目设置".into(),
                             Ok(accepted),
                             None,
@@ -279,10 +278,10 @@ impl ProjectController {
             }
         }
         let phase = op.phase.lock().unwrap().clone();
-        if let Phase::Ready(cursor) = phase {
-            if let Err(error) = op.start_publish(cursor, false) {
-                op.reject(error);
-            }
+        if let Phase::Ready(cursor) = phase
+            && let Err(error) = op.start_publish(cursor, false)
+        {
+            op.reject(error);
         }
         let progress = match op.phase.lock().unwrap().clone() {
             Phase::Done(p) => p,

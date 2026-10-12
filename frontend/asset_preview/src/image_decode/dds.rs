@@ -137,7 +137,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DecodedImage, String> {
         _ => {
             let mut rgba = Vec::with_capacity(checked_rgba_len(width, height)?);
             for row in payload.chunks_exact(row_pitch) {
-                for pixel in row[..row_bytes].chunks_exact(4) {
+                for pixel in row[..row_bytes].as_chunks::<4>().0 {
                     let (r, g, b) = if matches!(encoding, Encoding::Bgra | Encoding::Bgrx) {
                         (pixel[2], pixel[1], pixel[0])
                     } else {
@@ -155,7 +155,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DecodedImage, String> {
         }
     };
     if opaque {
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             pixel[3] = 255;
         }
     }
@@ -293,7 +293,7 @@ mod tests {
         let block = [0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
         let decoded = decode(&dx10(71, 3, 2, &block)).unwrap();
         assert_eq!(decoded.rgba.len(), 24);
-        assert!(decoded.rgba.chunks_exact(4).all(|p| p[3] == 0));
+        assert!(decoded.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0));
     }
     #[test]
     fn bc5_snorm_uses_signed_endpoints() {

@@ -1,7 +1,7 @@
 //! Disposable Model/Material thumbnails advanced only by the host's shared GPU frame.
 //! Start queues authorized immutable input; the host alone pumps and submits GPU uploads.
 
-mod sphere;
+pub(crate) mod sphere;
 #[cfg(test)]
 mod tests;
 
@@ -498,12 +498,8 @@ impl GpuState {
         };
         let mut view = StaticSceneView::try_new(
             &renderer,
-            StaticViewLimits {
-                max_instance_bytes: 1024 * 1024,
-                max_depth_bytes: READBACK_BYTES,
-                max_hdr_bytes: READBACK_BYTES * 2,
-                max_dimension: THUMBNAIL_EDGE,
-            },
+            StaticViewLimits::for_preview(THUMBNAIL_EDGE, 1024 * 1024)
+                .map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
         view.set_shading(ShadingSettings {
@@ -622,7 +618,9 @@ impl GpuState {
             }
         };
         self.readback.unmap();
-        if pixels.len() as u64 != READBACK_BYTES || !pixels.chunks_exact(4).all(|p| p[3] == 255) {
+        if pixels.len() as u64 != READBACK_BYTES
+            || !pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
+        {
             return Err("缩略图 GPU 输出不满足不透明 RGBA 合同".into());
         }
         Ok(ImageRaster {
@@ -636,9 +634,7 @@ impl GpuState {
 struct MapSignal(Arc<Mutex<Option<MapOutcome>>>, u64, Arc<GpuReadbackSignal>);
 impl Default for MapSignal {
     fn default() -> Self {
-        static NEXT_MAPPING: AtomicU64 = AtomicU64::new(1);
-        let id = NEXT_MAPPING
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+        let id = FrameDemand::allocate_readback_generation()
             .expect("thumbnail mapping identity exhausted");
         Self(Arc::new(Mutex::new(None)), id, GpuReadbackSignal::new())
     }

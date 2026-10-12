@@ -1,0 +1,241 @@
+   Compiling unicode-ident v1.0.24
+   Compiling serde_core v1.0.229
+   Compiling cfg-if v1.0.4
+   Compiling objc2-encode v4.1.0
+   Compiling libc v0.2.189
+   Compiling num-traits v0.2.19
+   Compiling libm v0.2.16
+   Compiling serde v1.0.229
+   Compiling thiserror v2.0.20
+   Compiling arrayvec v0.7.8
+   Compiling log v0.4.34
+   Compiling proc-macro2 v1.0.107
+   Compiling simd-adler32 v0.3.10
+   Compiling zerocopy v0.8.56
+   Compiling objc2 v0.6.4
+   Compiling smallvec v1.16.0
+   Compiling memchr v2.8.3
+   Compiling getrandom v0.4.3
+   Compiling once_cell v1.21.4
+   Compiling adler2 v2.0.1
+   Compiling crc32fast v1.5.1
+   Compiling quote v1.0.47
+   Compiling sha1_smol v1.0.1
+   Compiling miniz_oxide v0.9.1
+   Compiling syn v3.0.5
+   Compiling syn v2.0.119
+   Compiling miniz_oxide v0.8.9
+   Compiling foldhash v0.2.0
+   Compiling core-foundation-sys v0.8.7
+   Compiling hashbrown v0.17.1
+   Compiling zmij v1.0.23
+   Compiling flate2 v1.1.10
+   Compiling block2 v0.6.2
+   Compiling generic-array v0.14.7
+   Compiling fdeflate v0.3.7
+   Compiling serde_json v1.0.151
+   Compiling bitflags v1.3.2
+   Compiling raw-window-handle v0.6.2
+   Compiling typenum v1.20.1
+   Compiling getrandom v0.3.4
+   Compiling objc-sys v0.3.5
+   Compiling itoa v1.0.18
+   Compiling float-cmp v0.9.0
+   Compiling bitflags v2.13.1
+   Compiling uuid v1.26.0
+   Compiling paste v1.0.15
+   Compiling equivalent v1.0.2
+   Compiling math v0.1.0 (/Volumes/App/worktrees/ca75/Cell/math)
+   Compiling objc2-core-foundation v0.3.2
+   Compiling indexmap v2.14.2
+   Compiling strict-num v0.1.1
+   Compiling sha2-asm v0.6.4
+   Compiling objc2 v0.5.2
+   Compiling pulp v0.22.3
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling scopeguard v1.2.0
+   Compiling arrayref v0.3.9
+   Compiling rustc-hash v1.1.0
+   Compiling digest v0.10.7
+   Compiling lock_api v0.4.14
+   Compiling euclid v0.22.14
+   Compiling cpufeatures v0.2.17
+   Compiling kurbo v0.11.3
+   Compiling data-url v0.3.2
+   Compiling unicode-width v0.2.2
+   Compiling thiserror-impl v2.0.20
+   Compiling serde_derive v1.0.229
+   Compiling bytemuck_derive v1.12.0
+   Compiling zerocopy-derive v0.8.56
+   Compiling objc2-foundation v0.3.2
+   Compiling objc2-core-graphics v0.3.2
+   Compiling block2 v0.5.1
+   Compiling bit-vec v0.9.1
+   Compiling bytemuck v1.25.2
+   Compiling pulp-wasm-simd-flag v0.1.1
+   Compiling siphasher v1.0.3
+   Compiling dispatch v0.2.0
+   Compiling naga-types v30.0.1
+   Compiling reborrow v0.5.5
+   Compiling tiny-skia-path v0.11.4
+   Compiling num-complex v0.4.6
+   Compiling objc2-foundation v0.2.2
+   Compiling svgtypes v0.15.3
+   Compiling parking_lot_core v0.9.12
+   Compiling bit-set v0.10.0
+   Compiling lyon_geom v1.0.17
+   Compiling codespan-reporting v0.13.1
+   Compiling cell_id v0.1.0 (/Volumes/App/worktrees/ca75/Cell/id)
+   Compiling foreign-types-macros v0.2.4
+   Compiling naga v30.0.1
+   Compiling cell_permission v0.1.0 (/Volumes/App/worktrees/ca75/Cell/permission)
+   Compiling sha2 v0.10.9
+   Compiling png v0.18.1
+   Compiling png v0.17.16
+   Compiling iana-time-zone v0.1.65
+   Compiling core-foundation v0.9.4
+   Compiling zune-inflate v0.2.54
+   Compiling simplecss v0.2.2
+   Compiling objc2-metal v0.3.2
+   Compiling bit_field v0.10.3
+   Compiling pico-args v0.5.0
+   Compiling zune-core v0.5.3
+   Compiling static_assertions v1.1.0
+   Compiling roxmltree v0.20.0
+   Compiling half v2.7.1
+   Compiling imagesize v0.13.0
+   Compiling pxfm v0.1.30
+   Compiling xmlwriter v0.1.0
+   Compiling foreign-types-shared v0.3.1
+   Compiling lebe v0.5.3
+   Compiling base64 v0.22.1
+   Compiling foreign-types v0.5.0
+   Compiling usvg v0.45.1
+   Compiling rustix v1.1.4
+   Compiling wgpu-types v30.0.1
+   Compiling exr v1.74.2
+   Compiling objc2-app-kit v0.2.2
+   Compiling zune-jpeg v0.5.15
+   Compiling objc2-quartz-core v0.3.2
+   Compiling moxcms v0.8.1
+   Compiling ahash v0.8.12
+   Compiling tiny-skia v0.11.4
+   Compiling core-graphics-types v0.1.3
+   Compiling chrono v0.4.45
+   Compiling lyon_path v1.0.16
+   Compiling dpi v0.1.2
+   Compiling rgb v0.8.53
+   Compiling errno v0.3.14
+   Compiling kurbo v0.9.5
+   Compiling tracing-core v0.1.36
+   Compiling float_next_after v1.0.0
+   Compiling byteorder-lite v0.1.0
+   Compiling pin-project-lite v0.2.17
+   Compiling siphasher v0.3.11
+   Compiling svgtypes v0.13.0
+   Compiling tracing v0.1.44
+   Compiling wgpu-naga-bridge v30.0.1
+   Compiling image v0.25.10
+   Compiling lyon_tessellation v1.0.16
+   Compiling slotmap v1.1.1
+   Compiling winit v0.30.13
+   Compiling wgpu-hal v30.0.1
+   Compiling resvg v0.45.1
+   Compiling parking_lot v0.12.5
+   Compiling core-graphics v0.23.2
+   Compiling raw-window-metal v1.1.0
+   Compiling cursor-icon v1.2.0
+   Compiling smol_str v0.2.2
+   Compiling quick-xml v0.41.0
+   Compiling libloading v0.8.9
+   Compiling base64 v0.21.7
+   Compiling profiling v1.0.18
+   Compiling unicode-segmentation v1.13.3
+   Compiling tinyvec_macros v0.1.1
+   Compiling web-time v1.1.0
+   Compiling allocator-api2 v0.2.21
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling ron v0.8.1
+   Compiling hashbrown v0.14.5
+   Compiling cell_core v0.1.0 (/Volumes/App/worktrees/ca75/Cell/core)
+   Compiling cell_graphics v0.1.0 (/Volumes/App/worktrees/ca75/Cell/graphics)
+   Compiling tinyvec v1.13.2
+   Compiling cell_storage v0.1.0 (/Volumes/App/worktrees/ca75/Cell/storage)
+   Compiling memmap2 v0.9.11
+   Compiling aho-corasick v1.1.5
+   Compiling regex-syntax v0.8.11
+   Compiling ttf-parser v0.20.0
+   Compiling hex v0.4.3
+   Compiling eui v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui)
+   Compiling crossbeam-utils v0.8.22
+   Compiling db v0.1.0 (/Volumes/App/worktrees/ca75/Cell/db)
+   Compiling fontdue v0.8.0
+   Compiling regex-automata v0.4.18
+   Compiling input v0.1.0 (/Volumes/App/worktrees/ca75/Cell/input)
+   Compiling wgpu-core v30.0.1
+   Compiling wgpu-core-deps-apple v30.0.1
+   Compiling fontdb v0.24.0
+   Compiling cell_icons v0.1.0 (/Volumes/App/worktrees/ca75/Cell/icons)
+   Compiling objc2-app-kit v0.3.2
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/ca75/Cell/blueprint_definition)
+   Compiling animation v0.1.0 (/Volumes/App/worktrees/ca75/Cell/animation)
+   Compiling getrandom v0.2.17
+   Compiling inflections v1.1.1
+   Compiling lru v0.18.4
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling anyhow v1.0.104
+   Compiling gltf-derive v1.4.1
+   Compiling wgpu v30.0.1
+   Compiling nanorand v0.7.0
+   Compiling regex v1.13.1
+   Compiling cell_3d v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d)
+   Compiling spin v0.9.9
+   Compiling accesskit v0.25.0
+   Compiling jiff-core v0.1.0
+   Compiling colorchoice v1.0.5
+   Compiling anstyle v1.0.14
+   Compiling futures-core v0.3.34
+   Compiling anstyle-query v1.1.5
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling futures-sink v0.3.34
+   Compiling flume v0.11.1
+   Compiling anstream v1.0.0
+   Compiling jiff v0.2.35
+   Compiling accesskit_consumer v0.39.0
+   Compiling crossbeam-channel v0.5.16
+   Compiling env_filter v2.0.0
+   Compiling gltf-json v1.4.1
+   Compiling keyboard-types v0.7.0
+   Compiling lazy_static v1.5.0
+   Compiling byteorder v1.5.0
+   Compiling rfd v0.17.2
+   Compiling gltf v1.4.1
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+   Compiling muda v0.19.3
+   Compiling env_logger v0.11.11
+   Compiling accesskit_macos v0.27.0
+   Compiling arboard v3.6.1
+   Compiling dispatch2 v0.3.1
+   Compiling pollster v0.4.0
+   Compiling cell_3d_tools v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d_tools)
+   Compiling eui_components v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui_components)
+   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui_winit)
+   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)
+    Finished `test` profile [optimized + debuginfo] target(s) in 9m 22s
+     Running tests/batch_diagnostics_gpu.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/batch_diagnostics_gpu-d086c02b818ac1f9)
+
+running 3 tests
+test background_diagnostics_freeze_actual_quantum_and_do_not_change_output_bits ... batch diagnostics GPU adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+BATCH_DIAGNOSTICS_JSON {"completed":7,"fallback_observations":0,"inconsistent_events":0,"max_tile":131072,"non_sampling":{"callback_to_observed":{"count":3,"max_seconds":1.833e-6,"mean_seconds":1.4026666666666667e-6,"min_seconds":8.75e-7,"overflow_samples":0,"p50_upper_seconds":1.5350000000000003e-6,"p95_upper_seconds":2.047000000000001e-6,"p99_upper_seconds":2.047000000000001e-6},"completed":3,"encode_and_finish":{"count":3,"max_seconds":0.00030475,"mean_seconds":0.00022422233333333332,"min_seconds":0.000183875,"overflow_samples":0,"p50_upper_seconds":0.00019660700000000006,"p95_upper_seconds":0.0003276790000000001,"p99_upper_seconds":0.0003276790000000001},"max_tile":0,"observed":3,"sample_pixels":0,"submit_call":{"count":3,"max_seconds":0.000111666,"mean_seconds":0.00007247233333333333,"min_seconds":0.000043709,"overflow_samples":0,"p50_upper_seconds":0.00006553500000000003,"p95_upper_seconds":0.00011468700000000002,"p99_upper_seconds":0.00011468700000000002},"submit_to_callback":{"count":3,"max_seconds":0.006021041,"mean_seconds":0.004325860999999999,"min_seconds":0.003347125,"overflow_samples":0,"p50_upper_seconds":0.003670015000000001,"p95_upper_seconds":0.006291455000000001,"p99_upper_seconds":0.006291455000000001},"submit_to_observed":{"count":3,"max_seconds":0.006022541,"mean_seconds":0.004327263666666667,"min_seconds":0.003348,"overflow_samples":0,"p50_upper_seconds":0.003670015000000001,"p95_upper_seconds":0.006291455000000001,"p99_upper_seconds":0.006291455000000001},"submitted":3},"observed":7,"pending_count":0,"sample_pixels":524288,"sampling":{"callback_to_observed":{"count":4,"max_seconds":1.5e-6,"mean_seconds":1.2915e-6,"min_seconds":1.083e-6,"overflow_samples":0,"p50_upper_seconds":1.2790000000000004e-6,"p95_upper_seconds":1.5350000000000003e-6,"p99_upper_seconds":1.5350000000000003e-6},"completed":4,"encode_and_finish":{"count":4,"max_seconds":0.000304084,"mean_seconds":0.00027418775,"min_seconds":0.000222125,"overflow_samples":0,"p50_upper_seconds":0.0003276790000000001,"p95_upper_seconds":0.0003276790000000001,"p99_upper_seconds":0.0003276790000000001},"max_tile":131072,"observed":4,"sample_pixels":524288,"submit_call":{"count":4,"max_seconds":0.000104875,"mean_seconds":0.000087229,"min_seconds":0.000070416,"overflow_samples":0,"p50_upper_seconds":0.00008191900000000003,"p95_upper_seconds":0.00011468700000000002,"p99_upper_seconds":0.00011468700000000002},"submit_to_callback":{"count":4,"max_seconds":0.016241958,"mean_seconds":0.012864625,"min_seconds":0.010441792,"overflow_samples":0,"p50_upper_seconds":0.012582911000000004,"p95_upper_seconds":0.01677721500000001,"p99_upper_seconds":0.01677721500000001},"submit_to_observed":{"count":4,"max_seconds":0.016243458,"mean_seconds":0.0128659165,"min_seconds":0.010443042,"overflow_samples":0,"p50_upper_seconds":0.012582911000000004,"p95_upper_seconds":0.01677721500000001,"p99_upper_seconds":0.01677721500000001},"submitted":4},"submitted":7,"valid":true}
+ok
+test core_sampling_metadata_is_actual_tail_work_and_only_completion_advances_spp ... batch diagnostics GPU adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+CORE_BATCH_METADATA tiles=[TraceTile { start: 0, count: 64 }, TraceTile { start: 64, count: 64 }, TraceTile { start: 128, count: 64 }, TraceTile { start: 192, count: 64 }, TraceTile { start: 256, count: 33 }, TraceTile { start: 0, count: 64 }, TraceTile { start: 64, count: 64 }, TraceTile { start: 128, count: 64 }, TraceTile { start: 192, count: 64 }, TraceTile { start: 256, count: 33 }], non_sampling=3
+ok
+test zero_budget_has_no_sample_metadata_and_unsubmitted_sample_guard_remains_abandoned ... batch diagnostics GPU adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+

@@ -80,12 +80,16 @@ fn forecast_covers_capacities_and_counts_shared_geometry_and_emissive_instances(
     scene.materials[0].double_sided = true;
     scene.instances.extend(vec![scene.instances[0].clone(); 4]);
     let forecast = prepare::estimate_preparation(&scene).unwrap();
+    assert_eq!(
+        forecast.preflight_bytes,
+        prepare::estimate_preparation_preflight_bytes(&scene, &|| false).unwrap()
+    );
     let result = prepare::prepare(&scene).unwrap();
     assert_eq!(forecast.triangles, 9);
     assert_eq!(forecast.instances, 5);
     assert_eq!(forecast.lights, 45); // Two-sided emission does not duplicate faces.
-    assert_eq!(forecast.bvh_nodes, 8); // B(9)=5, B(5)=3.
-    assert_eq!(forecast.record_bytes, 8 * 48 + 5 * 160 + 320 + 45 * 80);
+    assert_eq!(forecast.bvh_nodes, 26); // (2*9-1) + (2*5-1), independent of split balance.
+    assert_eq!(forecast.record_bytes, 26 * 48 + 5 * 160 + 512 + 45 * 80);
     assert!(result.retained_cpu_bytes().unwrap() <= forecast.retained_bytes);
     assert_eq!(
         forecast.managed_peak_bytes,
@@ -100,7 +104,7 @@ fn forecast_deduplicates_texture_color_usage_and_keeps_black_environment_storage
         mips: vec![cell_3d::asset::DecodedTextureMip {
             width: 2,
             height: 1,
-            rgba8: vec![128; 8],
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![128; 8]),
         }],
     });
     let binding = TraceTextureBinding {
@@ -144,7 +148,7 @@ fn forecast_counts_full_chains_hdr_and_distinct_normal_and_data_variants() {
         mips: vec![cell_3d::asset::DecodedTextureMip {
             width: 1,
             height: 8,
-            rgba8: vec![128; 32],
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![128; 32]),
         }],
     });
     let binding = TraceTextureBinding {
@@ -178,7 +182,7 @@ fn forecast_counts_full_chains_hdr_and_distinct_normal_and_data_variants() {
         .push(cell_3d::asset::DecodedTextureMip {
             width: 1,
             height: 4,
-            rgba8: vec![255; 16],
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![255; 16]),
         });
     let estimate = prepare::estimate_preparation(&scene).unwrap();
     assert_eq!(estimate.texels, 3 * 12 + 1 + prepare::BSDF_ENERGY_TEXELS); // Preserve explicit partial chain, no tail.
@@ -192,7 +196,7 @@ fn forecast_counts_full_chains_hdr_and_distinct_normal_and_data_variants() {
     scene.textures[0].mips = vec![cell_3d::asset::DecodedTextureMip {
         width: 2048,
         height: 2048,
-        rgba8: vec![0; 2048 * 2048 * 4],
+        pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![0; 2048 * 2048 * 4]),
     }];
     assert!(
         prepare::estimate_preparation(&scene)

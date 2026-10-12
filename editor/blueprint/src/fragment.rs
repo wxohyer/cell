@@ -21,7 +21,6 @@ const MAX_COORDINATE: f64 = 1e7;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BlueprintFragment {
-    format_generation: String,
     schema_id: String,
     domain: String,
     schema_version: u32,
@@ -123,7 +122,6 @@ pub fn copy_blueprint_fragment(
         });
     }
     let fragment = BlueprintFragment {
-        format_generation: blueprint_definition::FORMAT_GENERATION.into(),
         schema_id: "cell.blueprint_fragment".into(),
         domain: FRAGMENT_DOMAIN.into(),
         schema_version: FRAGMENT_SCHEMA_VERSION,
@@ -195,8 +193,7 @@ fn decode_fragment(payload: &str) -> Result<BlueprintEditor, ProjectCommandError
     }
     let fragment: BlueprintFragment =
         serde_json::from_str(payload).map_err(|error| invalid(error.to_string()))?;
-    if fragment.format_generation != blueprint_definition::FORMAT_GENERATION
-        || fragment.schema_id != "cell.blueprint_fragment"
+    if fragment.schema_id != "cell.blueprint_fragment"
         || fragment.domain != FRAGMENT_DOMAIN
         || fragment.schema_version != FRAGMENT_SCHEMA_VERSION
     {

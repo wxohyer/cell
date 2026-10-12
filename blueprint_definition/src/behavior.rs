@@ -380,8 +380,8 @@ impl BlueprintDefinition {
                     "event host provenance is invalid".into(),
                 ));
             }
-            if let Some(entry) = event.entry {
-                if !self
+            if let Some(entry) = event.entry
+                && !self
                     .main_event_graph
                     .and_then(|graph| self.graph(graph))
                     .is_some_and(|graph| {
@@ -389,11 +389,10 @@ impl BlueprintDefinition {
                             node.id == entry && node.template == NodeTemplate::BeginPlay
                         })
                     })
-                {
-                    return Err(DefinitionError::InvalidDeclaration(
-                        "retained event entry must belong to the main event canvas".into(),
-                    ));
-                }
+            {
+                return Err(DefinitionError::InvalidDeclaration(
+                    "retained event entry must belong to the main event canvas".into(),
+                ));
             }
         }
         for handler in &self.handlers {

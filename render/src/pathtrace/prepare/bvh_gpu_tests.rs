@@ -225,9 +225,9 @@ fn scene() -> TraceScene {
             mips: vec![DecodedTextureMip {
                 width: 2,
                 height: 2,
-                rgba8: vec![
+                pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![
                     255, 255, 255, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 255,
-                ],
+                ]),
             }],
         }],
         ..Default::default()
@@ -696,6 +696,226 @@ fn actual_prepared_bvh_matches_brute_force_with_shared_transforms_alpha_and_ties
         probes.len()
     );
     assert!(pollster::block_on(errors.pop()).is_none());
+}
+
+#[test]
+#[ignore = "requires a real GPU adapter; run explicitly"]
+fn actual_refitted_tlas_matches_brute_force_preserving_blas_and_source_identity() {
+    // This uploads the completed CPU candidate through the actual compact ABI.
+    // It does not exercise an incremental GPU patch or a Host refit lifecycle.
+    let mut source = scene();
+    let mut prepared = prepare(&source).unwrap();
+    let root = prepared.tlas_root as usize;
+    let triangles = bytemuck::cast_slice::<GpuTriangle, u8>(&prepared.triangles).to_vec();
+    let blas_nodes = bytemuck::cast_slice::<GpuBvhNode, u8>(&prepared.nodes[..root]).to_vec();
+    let links: Vec<_> = prepared.nodes.iter().map(|node| node.links).collect();
+    let identities: Vec<_> = prepared
+        .instances
+        .iter()
+        .map(|instance| instance.meta)
+        .collect();
+    let local_bounds: Vec<_> = prepared
+        .instance_local_bounds
+        .iter()
+        .map(|bounds| (bounds.min, bounds.max))
+        .collect();
+    let capacities = [
+        prepared.triangles.capacity(),
+        prepared.nodes.capacity(),
+        prepared.instances.capacity(),
+        prepared.records.capacity(),
+        prepared.texels.capacity(),
+        prepared.instance_local_bounds.capacity(),
+    ];
+    let texels = bytemuck::cast_slice::<[f32; 4], u8>(&prepared.texels).to_vec();
+    let offsets = prepared.record_offsets;
+    let origin = prepared.origin;
+    let camera = prepared.default_camera;
+    let before_digest = prepared.render_input_digest();
+    let before_probes = probes(&source, &prepared);
+    let harness = Harness::new();
+    let errors = harness
+        .device
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let before = harness.run(&source, &prepared, &before_probes);
+    let before_counts = check_results(&prepared, &before_probes, &before);
+    assert!(before_counts[0] > 100 && before_counts[1] > 100);
+
+    // Column-major Rz * Ry * S with translation. The rational rotation entries
+    // exercise off-diagonal world/inverse terms, including a negative determinant
+    // on the SAME source instance 3 and a sign change on Blend source instance 7.
+    let transformed = |scale: [f64; 3], position: [f64; 3]| {
+        let (cz, sz, cy, sy) = (4. / 5., 3. / 5., 12. / 13., 5. / 13.);
+        [
+            [cz * cy * scale[0], sz * cy * scale[0], -sy * scale[0], 0.],
+            [-sz * scale[1], cz * scale[1], 0., 0.],
+            [cz * sy * scale[2], sz * sy * scale[2], cy * scale[2], 0.],
+            [position[0], position[1], position[2], 1.],
+        ]
+    };
+    for (source_id, scale, position) in [
+        (2, [1.1, 0.8, 1.7], [2.1, 0.1, 0.2]),
+        (3, [-0.8, 1.6, 0.7], [-2.1, 2.1, -0.1]),
+        (6, [0.9, 1.2, 0.6], [-2.1, -2.1, 0.2]),
+        (7, [-1.2, 0.7, 1.3], [0.2, -2.1, 0.5]),
+    ] {
+        source.instances[source_id].world = transformed(scale, position);
+    }
+    let worlds: Vec<_> = source
+        .instances
+        .iter()
+        .map(|instance| instance.world)
+        .collect();
+    let estimate = prepared.estimate_instance_refit().unwrap();
+    let stats = prepared
+        .refit_instances_with_cancel(&worlds, estimate.managed_peak_bytes, &|| false)
+        .unwrap();
+    assert_eq!(stats.changed_instances, 4);
+    assert_eq!(stats.refitted_nodes, prepared.nodes.len() - root);
+    assert_eq!(stats.updated_emitters, 0);
+    assert_eq!(stats.estimate, estimate);
+    assert_ne!(prepared.render_input_digest(), before_digest);
+    assert_eq!(prepared.origin, origin);
+    assert_eq!(prepared.default_camera, camera);
+    assert_eq!(prepared.record_offsets, offsets);
+    assert_eq!(prepared.tlas_root as usize, root);
+    assert_eq!(
+        bytemuck::cast_slice::<GpuTriangle, u8>(&prepared.triangles),
+        triangles
+    );
+    assert_eq!(
+        bytemuck::cast_slice::<GpuBvhNode, u8>(&prepared.nodes[..root]),
+        blas_nodes
+    );
+    assert_eq!(
+        bytemuck::cast_slice::<[f32; 4], u8>(&prepared.texels),
+        texels
+    );
+    assert_eq!(
+        prepared
+            .nodes
+            .iter()
+            .map(|node| node.links)
+            .collect::<Vec<_>>(),
+        links
+    );
+    assert_eq!(
+        prepared
+            .instance_local_bounds
+            .iter()
+            .map(|bounds| (bounds.min, bounds.max))
+            .collect::<Vec<_>>(),
+        local_bounds
+    );
+    assert_eq!(
+        [
+            prepared.triangles.capacity(),
+            prepared.nodes.capacity(),
+            prepared.instances.capacity(),
+            prepared.records.capacity(),
+            prepared.texels.capacity(),
+            prepared.instance_local_bounds.capacity()
+        ],
+        capacities
+    );
+    for (old, new) in identities.iter().zip(&prepared.instances) {
+        for component in [0, 1, 3] {
+            assert_eq!(
+                new.meta[component], old[component],
+                "refit changed a BLAS/material/source address"
+            );
+        }
+        let expected_negative = u32::from(old[3] == 3 || old[3] == 7);
+        assert_eq!(
+            new.meta[2], expected_negative,
+            "source {} determinant",
+            old[3]
+        );
+    }
+    for (offset, packed) in [
+        (
+            offsets[0],
+            bytemuck::cast_slice::<GpuBvhNode, [u32; 4]>(&prepared.nodes),
+        ),
+        (
+            offsets[1],
+            bytemuck::cast_slice::<GpuInstance, [u32; 4]>(&prepared.instances),
+        ),
+    ] {
+        assert_eq!(
+            &prepared.records[offset as usize..offset as usize + packed.len()],
+            packed
+        );
+    }
+
+    // Fixed world rays prove the change was effective, while the fresh targeted
+    // probes reach every moved alpha material rather than relying on grid luck.
+    let fixed_after = harness.run(&source, &prepared, &before_probes);
+    check_results(&prepared, &before_probes, &fixed_after);
+    assert!(
+        before
+            .iter()
+            .zip(&fixed_after)
+            .any(|(a, b)| a[0] != b[0] || a[2][0] != b[2][0])
+    );
+    let mut after_probes = probes(&source, &prepared);
+    for source_id in [2, 3, 6, 7] {
+        let prepared_id = prepared
+            .instances
+            .iter()
+            .position(|instance| instance.meta[3] == source_id)
+            .unwrap();
+        let inst = prepared.instances[prepared_id];
+        let geometry = &source.meshes[source.instances[source_id as usize].mesh].geometry;
+        let p: [[f32; 3]; 3] = std::array::from_fn(|i| {
+            point_rows(inst.world, geometry.positions[geometry.indices[i] as usize])
+        });
+        let normal = unit(cross(sub(p[1], p[0]), sub(p[2], p[0])));
+        let target: [f32; 3] =
+            std::array::from_fn(|axis| p[0][axis] * 0.8 + p[1][axis] * 0.1 + p[2][axis] * 0.1);
+        for seed in 0..128u32 {
+            after_probes.push(Probe {
+                origin: std::array::from_fn(|axis| target[axis] + normal[axis] * 2.),
+                direction: normal.map(|v| -v),
+                maximum: 4.,
+                instance: prepared_id as u32,
+                seed: seed.wrapping_mul(0x9e37_79b9).wrapping_add(81),
+                primary: seed % 2 == 0,
+                label: format!("refitted source {source_id} alpha corner seed {seed}"),
+            });
+        }
+    }
+    let after = harness.run(&source, &prepared, &after_probes);
+    let after_counts = check_results(&prepared, &after_probes, &after);
+    assert!(
+        after_counts[0] > 100
+            && after_counts[1] > 100
+            && after_counts[2] > 10
+            && after_counts[3] > 20
+    );
+    for source_id in [2, 3, 6, 7] {
+        assert!(
+            after_probes.iter().zip(&after).any(|(probe, row)| {
+                prepared.instances[probe.instance as usize].meta[3] == source_id && row[4][2] == 1
+            }),
+            "no actual direct BLAS hit on refitted source {source_id}"
+        );
+        assert!(
+            after
+                .iter()
+                .any(|row| row[0][0] == 1 && row[0][3] == source_id),
+            "no actual global closest hit on refitted source {source_id}"
+        );
+    }
+    assert!(
+        !after.iter().any(|row| row[0][0] == 1 && row[0][3] == 9),
+        "refit exposed fully rejected Mask"
+    );
+    assert!(pollster::block_on(errors.pop()).is_none());
+    eprintln!(
+        "CPU refit uploaded through production compact ABI: before={before_counts:?}, after={after_counts:?}; {} rays, negative TRS/Mask/Blend source identities retained",
+        after_probes.len()
+    );
 }
 
 #[test]

@@ -1464,7 +1464,6 @@ fn runtime_two_prefab_instances_have_separate_phase_transform_active_and_fx() {
         }
     }
     let definition = PrefabDocument {
-        format_generation: cell_3d::FORMAT_GENERATION.into(),
         schema_id: "cell.prefab".into(),
         schema_version: 1,
         root: f.entity,
@@ -1741,7 +1740,6 @@ fn runtime_standalone_prefab_fx_requires_real_root_domain_and_keeps_local_author
         }
     }
     let author = PrefabDocument {
-        format_generation: cell_3d::FORMAT_GENERATION.into(),
         schema_id: "cell.prefab".into(),
         schema_version: 1,
         root: f.entity,

@@ -18,7 +18,6 @@ const MAX_SCENE_AUTHOR_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SceneFragment {
-    format_generation: String,
     schema_id: String,
     schema_version: u32,
     pub(crate) source_project: ProjectId,
@@ -121,7 +120,6 @@ pub fn copy_scene_fragment(
     entities: &[SceneEntityId],
 ) -> Result<String, ProjectCommandError> {
     let payload = serde_json::to_string(&SceneFragment {
-        format_generation: cell_3d::FORMAT_GENERATION.into(),
         schema_id: "cell.scene_fragment".into(),
         schema_version: 1,
         source_project: project,
@@ -157,10 +155,7 @@ pub(crate) fn decode_scene_fragment(payload: &str) -> Result<SceneFragment, Proj
         return Err(invalid("Scene fragment exceeds the byte budget"));
     }
     let fragment: SceneFragment = serde_json::from_str(payload).map_err(invalid)?;
-    if fragment.schema_version != 1
-        || fragment.format_generation != cell_3d::FORMAT_GENERATION
-        || fragment.schema_id != "cell.scene_fragment"
-    {
+    if fragment.schema_version != 1 || fragment.schema_id != "cell.scene_fragment" {
         return Err(invalid("unsupported Scene fragment version"));
     }
     validate_fragment_document(&fragment.document)?;

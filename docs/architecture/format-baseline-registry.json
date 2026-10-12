@@ -1,14 +1,26 @@
 {
-  "format_generation": "cell-baseline-1",
   "schema_id": "cell.format_registry",
   "schema_version": 1,
   "formats": [
+    {
+      "schema_id": "cell.blueprint_breakpoints",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/debug_breakpoints.rs",
+      "type": "StoredConfiguration",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "SCHEMA_VERSION",
+      "constant_source": "app/cell_editor/src/debug_breakpoints.rs",
+      "codec_sources": [
+        "app/cell_editor/src/debug_breakpoints.rs"
+      ]
+    },
     {
       "schema_id": "cell-project",
       "schema_version": 1,
       "owner": "db/src/project_layout.rs",
       "type": "ProjectManifest",
-      "generation_field": "format_generation",
       "version_field": "format_version",
       "identity_field": "format",
       "identity_mode": "wire_field",
@@ -24,7 +36,6 @@
       "schema_version": 1,
       "owner": "db/src/resource.rs",
       "type": "ResourceCatalog",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": null,
       "identity_mode": "fixed_role",
@@ -45,7 +56,6 @@
       "schema_version": 1,
       "owner": "project/src/publication.rs",
       "type": "ProjectHead",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": null,
       "identity_mode": "fixed_role",
@@ -66,7 +76,6 @@
       "schema_version": 1,
       "owner": "project/src/publication.rs",
       "type": "Journal",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": null,
       "identity_mode": "fixed_role",
@@ -81,7 +90,6 @@
       "schema_version": 1,
       "owner": "project/src/session_refs.rs",
       "type": "Record",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": null,
       "identity_mode": "fixed_role",
@@ -97,26 +105,10 @@
       ]
     },
     {
-      "schema_id": "cell.delta_journal",
-      "schema_version": 1,
-      "owner": "project/src/delta_journal.rs",
-      "type": "DeltaJournalRecord",
-      "generation_field": "format_generation",
-      "version_field": "schema_version",
-      "identity_field": null,
-      "identity_mode": "fixed_role",
-      "version_constant": "DELTA_JOURNAL_SCHEMA_VERSION",
-      "constant_source": "project/src/delta_journal.rs",
-      "codec_sources": [
-        "project/src/delta_journal.rs"
-      ]
-    },
-    {
       "schema_id": "cell.recovery",
       "schema_version": 1,
       "owner": "project/src/session_recovery.rs",
       "type": "RecoveryHeader",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": null,
       "identity_mode": "fixed_role",
@@ -130,7 +122,6 @@
       "schema_version": 1,
       "owner": "project/src/lease.rs",
       "type": "ProjectWriteLeaseRecord",
-      "generation_field": "format_generation",
       "version_field": "version",
       "identity_field": null,
       "identity_mode": "fixed_role",
@@ -145,7 +136,6 @@
       "schema_version": 1,
       "owner": "project/src/resource_package.rs",
       "type": "Package",
-      "generation_field": "format_generation",
       "version_field": "schema",
       "identity_field": null,
       "identity_mode": "fixed_role",
@@ -159,7 +149,6 @@
       "schema_version": 1,
       "owner": "project/src/store.rs",
       "type": "StoredUserState",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": null,
       "identity_mode": "fixed_role",
@@ -173,7 +162,6 @@
       "schema_version": 1,
       "owner": "project/src/remote_http.rs",
       "type": "RemoteProjectListResponse",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": null,
       "identity_mode": "fixed_role",
@@ -239,10 +227,9 @@
     },
     {
       "schema_id": "cell.scene",
-      "schema_version": 2,
+      "schema_version": 1,
       "owner": "three_d/src/document/scene.rs",
       "type": "SceneDocument",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -261,10 +248,9 @@
     },
     {
       "schema_id": "cell.prefab",
-      "schema_version": 2,
+      "schema_version": 1,
       "owner": "three_d/src/document/prefab.rs",
       "type": "PrefabDocument",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -280,7 +266,6 @@
       "schema_version": 1,
       "owner": "three_d/src/asset/mod.rs",
       "type": "AssetDocument",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -296,7 +281,6 @@
       "schema_version": 1,
       "owner": "three_d/src/asset/mod.rs",
       "type": "AssetDocument",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -305,14 +289,13 @@
       "codec_sources": [
         "three_d/src/asset/mod.rs"
       ],
-      "decode_policy": "decode_then_validate"
+      "decode_policy": "decode_then_validate; PBR extensions and transmission strictly map-only; transmission profile string-only; missing neutral fields default; unknown/duplicate/null/type/positional aliases rejected"
     },
     {
       "schema_id": "cell.texture",
       "schema_version": 1,
       "owner": "three_d/src/asset/mod.rs",
       "type": "AssetDocument",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -328,7 +311,6 @@
       "schema_version": 1,
       "owner": "three_d/src/asset/mod.rs",
       "type": "AssetDocument",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -344,7 +326,6 @@
       "schema_version": 1,
       "owner": "three_d/src/asset/mod.rs",
       "type": "AssetDocument",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -360,7 +341,6 @@
       "schema_version": 1,
       "owner": "three_d/src/import_record.rs",
       "type": "ImportRecord",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -376,7 +356,6 @@
       "schema_version": 1,
       "owner": "three_d/src/provenance.rs",
       "type": "SourceMap",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -391,7 +370,6 @@
       "schema_version": 1,
       "owner": "three_d/src/provenance.rs",
       "type": "ImportReport",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -406,7 +384,6 @@
       "schema_version": 1,
       "owner": "three_d_tools/src/types.rs",
       "type": "SourceSidecar",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -420,10 +397,9 @@
     },
     {
       "schema_id": "cell.blueprint_program",
-      "schema_version": 2,
+      "schema_version": 1,
       "owner": "editor/blueprint/src/program_document.rs",
       "type": "BlueprintProgramDocument",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -435,10 +411,9 @@
     },
     {
       "schema_id": "cell.blueprint_library",
-      "schema_version": 2,
+      "schema_version": 1,
       "owner": "blueprint_definition/src/attachment.rs",
       "type": "BlueprintLibraryDocument",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -454,7 +429,6 @@
       "schema_version": 1,
       "owner": "editor/blueprint/src/fragment.rs",
       "type": "BlueprintFragment",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -466,10 +440,9 @@
     },
     {
       "schema_id": "cell.ui",
-      "schema_version": 2,
+      "schema_version": 1,
       "owner": "editor/ui/src/layout_document.rs",
       "type": "LayoutDocument",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -486,7 +459,8 @@
         },
         {
           "owner": "editor/ui/src/font_edit_cache.rs",
-          "type": "Image"
+          "type": "Image",
+          "identity_type": "&str"
         }
       ],
       "decode_policy": "decode_then_validate"
@@ -496,7 +470,6 @@
       "schema_version": 1,
       "owner": "editor/ui/src/layout_document/fragment.rs",
       "type": "LayoutFragment",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -516,7 +489,6 @@
       "schema_version": 1,
       "owner": "editor/scene/src/fragment.rs",
       "type": "SceneFragment",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -530,7 +502,6 @@
       "schema_version": 1,
       "owner": "semantics/src/node.rs",
       "type": "SemanticSnapshot",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -546,7 +517,6 @@
       "schema_version": 1,
       "owner": "core/src/control/persistence.rs",
       "type": "SettingsSnapshot",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -563,7 +533,6 @@
       "schema_version": 1,
       "owner": "perf/src/lib.rs",
       "type": "PerformanceReport",
-      "generation_field": "format_generation",
       "version_field": "schema",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -579,7 +548,6 @@
       "schema_version": 1,
       "owner": "perf/src/lib.rs",
       "type": "CommandPerformanceReport",
-      "generation_field": "format_generation",
       "version_field": "schema",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -595,7 +563,6 @@
       "schema_version": 1,
       "owner": "icons/src/lib.rs",
       "type": "Manifest",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -609,7 +576,6 @@
       "schema_version": 1,
       "owner": "frontend/resource_browser/src/lib.rs",
       "type": "StoredProjectBrowserViewState",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -624,7 +590,6 @@
       "schema_version": 1,
       "owner": "app/cell_editor/src/automation/protocol.rs",
       "type": "Envelope",
-      "generation_field": "format_generation",
       "version_field": "version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -639,7 +604,6 @@
       "schema_version": 1,
       "owner": "app/cell_editor/src/automation/protocol.rs",
       "type": "ResponseEnvelope",
-      "generation_field": "format_generation",
       "version_field": "version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -654,7 +618,6 @@
       "schema_version": 1,
       "owner": "app/cell_editor/src/automation/protocol.rs",
       "type": "Instance",
-      "generation_field": "format_generation",
       "version_field": "protocol",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -669,7 +632,6 @@
       "schema_version": 1,
       "owner": "three_d/src/asset/draft.rs",
       "type": "ResourceImportDraft",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -678,14 +640,13 @@
       "codec_sources": [
         "three_d/src/asset/draft.rs"
       ],
-      "decode_policy": "decode_then_validate"
+      "decode_policy": "decode_then_validate; nested PBR extensions and transmission strictly map-only; transmission profile string-only; neutral defaults; aliases and unknown/duplicate/null/type rejected"
     },
     {
       "schema_id": "cell.prefab_import",
       "schema_version": 1,
       "owner": "three_d/src/document/prefab_import.rs",
       "type": "PrefabImportDraft",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -701,7 +662,6 @@
       "schema_version": 1,
       "owner": "app/cell_editor/src/project_controller.rs",
       "type": "StoredSceneToolState",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -715,7 +675,6 @@
       "schema_version": 1,
       "owner": "three_d/src/import_record.rs",
       "type": "ImportRecordDraft",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -731,7 +690,6 @@
       "schema_version": 1,
       "owner": "project/src/lease.rs",
       "type": "LeaseHeartbeatRecord",
-      "generation_field": "format_generation",
       "version_field": "version",
       "identity_field": null,
       "identity_mode": "fixed_role",
@@ -746,7 +704,6 @@
       "schema_version": 1,
       "owner": "project/src/import_staging.rs",
       "type": "RunState",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": null,
       "identity_mode": "fixed_role",
@@ -760,7 +717,6 @@
       "schema_version": 1,
       "owner": "project/src/web_session.rs",
       "type": "StoredWebProjectIndex",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": null,
       "identity_mode": "fixed_role",
@@ -775,7 +731,6 @@
       "schema_version": 1,
       "owner": "project/src/retention.rs",
       "type": "ProjectRetentionReport",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": null,
       "identity_mode": "fixed_role",
@@ -790,7 +745,6 @@
       "schema_version": 1,
       "owner": "app/cell_editor/src/automation/protocol.rs",
       "type": null,
-      "generation_field": "format_generation",
       "version_field": "protocol",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -806,7 +760,6 @@
       "schema_version": 1,
       "owner": "app/cell_editor/src/ui/blueprint_pan_perf.rs",
       "type": null,
-      "generation_field": "format_generation",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
       "version_field": "schema_version",
@@ -821,7 +774,6 @@
       "schema_version": 1,
       "owner": "app/cell_editor/src/effect_acceptance.rs",
       "type": null,
-      "generation_field": "format_generation",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
       "version_field": "schema_version",
@@ -836,7 +788,6 @@
       "schema_version": 1,
       "owner": "app/cell_editor/src/effect_performance_tests.rs",
       "type": null,
-      "generation_field": "format_generation",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
       "version_field": "schema_version",
@@ -851,7 +802,6 @@
       "schema_version": 1,
       "owner": "app/cell_editor/src/three_d_acceptance.rs",
       "type": null,
-      "generation_field": "format_generation",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
       "version_field": "schema_version",
@@ -866,7 +816,6 @@
       "schema_version": 1,
       "owner": "app/cell_editor/src/ui/basic_edit.rs",
       "type": "FragmentEnvelope",
-      "generation_field": "format_generation",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
       "version_field": "version",
@@ -880,7 +829,6 @@
       "schema_version": 1,
       "owner": "app/cell_editor/src/ui/scene_display_panel.rs",
       "type": "Preference",
-      "generation_field": "format_generation",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
       "version_field": "schema",
@@ -894,7 +842,6 @@
       "schema_version": 1,
       "owner": "frontend/asset_preview/src/thumbnail_cache.rs",
       "type": "Index",
-      "generation_field": "format_generation",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
       "version_field": "version",
@@ -909,7 +856,6 @@
       "schema_version": 1,
       "owner": "frontend/asset_preview/src/thumbnail_cache.rs",
       "type": "ObjectHeader",
-      "generation_field": "format_generation",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
       "version_field": "version",
@@ -924,7 +870,6 @@
       "schema_version": 1,
       "owner": "app/cell_editor/src/bin/cell_editor_bridge.rs",
       "type": null,
-      "generation_field": "format_generation",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
       "version_field": "schema_version",
@@ -939,7 +884,6 @@
       "schema_version": 1,
       "owner": "animation/src/io/mod.rs",
       "type": "BezierPresetLibrary",
-      "generation_field": "format_generation",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
       "version_field": "schema_version",
@@ -954,7 +898,6 @@
       "schema_version": 1,
       "owner": "input/src/config.rs",
       "type": "StoredInputConfig",
-      "generation_field": "format_generation",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
       "version_field": "schema_version",
@@ -969,7 +912,6 @@
       "schema_version": 1,
       "owner": "eui_project/src/harness.rs",
       "type": "StoredExplorerViewState",
-      "generation_field": "format_generation",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
       "version_field": "schema_version",
@@ -983,7 +925,6 @@
       "schema_version": 1,
       "owner": "arena/raytrace/src/snapshot.rs",
       "type": "RenderJobSnapshot",
-      "generation_field": "format_generation",
       "version_field": "schema_version",
       "identity_field": "schema_id",
       "identity_mode": "wire_field",
@@ -994,6 +935,53 @@
         "arena/raytrace/src/snapshot.rs",
         "arena/raytrace/src/cpu_json.rs"
       ]
+    },
+    {
+      "schema_id": "cell.render_recipe",
+      "schema_version": 1,
+      "owner": "three_d/src/render_recipe/asset.rs",
+      "type": "RenderRecipeAsset",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "RENDER_RECIPE_SCHEMA",
+      "version_constant": "CURRENT_SCHEMA_VERSION",
+      "constant_source": "three_d/src/lib.rs",
+      "codec_sources": [
+        "three_d/src/render_recipe/asset.rs"
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.render_recipe_inspection",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/recipe_render_cli.rs",
+      "type": "InspectionReport",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "INSPECTION_SCHEMA",
+      "version_constant": "INSPECTION_VERSION",
+      "constant_source": "app/cell_editor/src/recipe_render_cli.rs",
+      "codec_sources": [
+        "app/cell_editor/src/recipe_render_cli.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.render_recipe_render_report",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/recipe_render_job_cli.rs",
+      "type": "RenderReport",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "RENDER_SCHEMA",
+      "version_constant": "RENDER_SCHEMA_VERSION",
+      "constant_source": "app/cell_editor/src/recipe_render_job_cli.rs",
+      "codec_sources": [
+        "app/cell_editor/src/recipe_render_job_cli.rs"
+      ],
+      "decode_policy": "bounded_encode_only_derived_render_result; fresh_readonly_source_guard; success_manifest_published_after_image_png_or_linear_exr"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1054,9 +1042,9 @@
       "reason": "Nested query DTO inside the formal project/automation protocol"
     },
     {
-      "owner": "project/src/history.rs",
-      "type": "StoredProjectResourceState",
-      "reason": "Internal state/history DTO, current Session reference record owns storage header"
+      "owner": "editor/scene/src/resource_adapter.rs",
+      "type": "Header",
+      "reason": "Identity-only dispatch projection; selected ResourceImportDraft or AssetDocument codec validates the complete schema and current version before use, not an independent envelope"
     },
     {
       "owner": "project/src/snapshot.rs",
@@ -1071,7 +1059,7 @@
     {
       "owner": "editor/blueprint/src/incremental_adapter.rs",
       "type": "MoveBatch",
-      "reason": "Internal schema-1 multi-node/group presentation delta with AssetId, GraphRef and before/after images; bounded transition/apply_moves checks its version and scope inside Project recovery/history, not an independent schema-2 author envelope"
+      "reason": "Internal schema-1 multi-node/group presentation delta with AssetId, GraphRef and before/after images; bounded transition/apply_moves checks its version and scope inside Project recovery/history, not an independent author envelope"
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter.rs",
@@ -1080,6 +1068,11 @@
     }
   ],
   "codec_entrypoint_audit": [
+    {
+      "owner": "app/cell_editor/src/debug_breakpoints.rs",
+      "format": "cell.blueprint_breakpoints",
+      "policy": "bounded_decode_then_validate_identity_version_project_and_records; project_user_state_only_not_author_state"
+    },
     {
       "owner": "db/src/project_layout.rs",
       "format": "cell-project",
@@ -1103,11 +1096,6 @@
     {
       "owner": "project/src/session_refs.rs",
       "format": "cell.session",
-      "policy": "fixed_role_decode_and_validate"
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "format": "cell.delta_journal",
       "policy": "fixed_role_decode_and_validate"
     },
     {
@@ -1373,10 +1361,61 @@
     {
       "owner": "arena/raytrace/src/snapshot.rs",
       "format": "cell.render_job_snapshot",
-      "policy": "strict_budgeted_unique_keys_decode_and_validate; provenance_verified_before_replay; derived_artifact_only_no_project_authority"
+      "policy": "strict_budgeted_unique_keys_decode_and_validate; provenance_and_actual_prepared_input_profile_verified_before_replay; exact_renderer_shader_identity_old_profile_rejected; derived_artifact_only_no_project_authority"
+    },
+    {
+      "owner": "three_d/src/render_recipe/asset.rs",
+      "format": "cell.render_recipe",
+      "policy": "decode_then_validate"
+    },
+    {
+      "owner": "app/cell_editor/src/recipe_render_cli.rs",
+      "format": "cell.render_recipe_inspection",
+      "policy": "bounded_derived_cpu_inspection_encode_only; original_readonly_session_and_fresh_author_permission_before_publication; no_gpu_image_or_project_authority"
+    },
+    {
+      "owner": "app/cell_editor/src/recipe_render_job_cli.rs",
+      "format": "cell.render_recipe_render_report",
+      "policy": "bounded_derived_render_report_encode_only; shared_job_completed_spp_and_fresh_original_session_verified_before_no_overwrite_manifest; no_project_authority"
     }
   ],
   "serialization_boundary_audit": [
+    {
+      "owner": "app/cell_editor/src/automation/breakpoint_protocol.rs",
+      "function": "tool_request",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party; strict BreakpointIntent arguments decoded after the declared tool supplies the intent discriminator, followed by typed validation; nested in Request::Breakpoints",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/debug_protocol.rs",
+      "function": "tool_request",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party; strict private DebugIntent arguments selected by the declared tool and validated before nesting in Request::Runtime; no independent envelope",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/debug_breakpoints.rs",
+      "function": "restore",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; bounded strict personal breakpoint configuration, validates schema identity version and project before accepting records",
+      "families": [
+        "cell.blueprint_breakpoints"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/debug_breakpoints.rs",
+      "function": "json_bytes",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; encodes personal breakpoint configuration and bounded page/record projections without author history or runtime authority",
+      "families": [
+        "cell.blueprint_breakpoints"
+      ]
+    },
     {
       "owner": "animation/src/io/mod.rs",
       "function": "load_bezier_presets",
@@ -1423,18 +1462,10 @@
     },
     {
       "owner": "app/cell_editor/src/automation/engine.rs",
-      "function": "pump",
-      "serde_call": "serde_json::from_value",
+      "function": "wire_value",
+      "serde_call": "serde_json::from_slice",
       "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
-      "owner": "app/cell_editor/src/automation/engine.rs",
-      "function": "pump",
-      "serde_call": "serde_json::to_value",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
+      "review": "nested_dto_or_third_party; parses the bounded encoding of a typed Core receipt into the existing automation reply payload; does not replay unknown writes",
       "families": []
     },
     {
@@ -1449,7 +1480,7 @@
       "owner": "app/cell_editor/src/automation/engine.rs",
       "function": "run",
       "serde_call": "serde_json::to_value",
-      "count": 4,
+      "count": 2,
       "review": "nested_dto_or_third_party",
       "families": []
     },
@@ -1782,7 +1813,7 @@
       "function": "decode_scene_tool_state",
       "serde_call": "serde_json::from_slice",
       "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload; enforces a 16 KiB preference budget, then exact generation/family/version and state validation; no alternate historical decoder",
+      "review": "owned_envelope_codec_or_nested_payload; enforces a 16 KiB preference budget, then exact schema identity/version and state validation; no alternate historical decoder",
       "families": [
         "cell.scene-tool-state"
       ]
@@ -1792,7 +1823,7 @@
       "function": "encode_scene_tool_state",
       "serde_call": "serde_json::to_vec",
       "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload; validates personal FloatingToolPanelState and emits its explicit current generation/family/version envelope; no author document/history write",
+      "review": "owned_envelope_codec_or_nested_payload; validates personal FloatingToolPanelState and emits its explicit current schema identity/version envelope; no author document/history write",
       "families": [
         "cell.scene-tool-state"
       ]
@@ -2147,7 +2178,7 @@
     },
     {
       "owner": "db/src/project_layout.rs",
-      "function": "open_current",
+      "function": "open_with_manifest_reader",
       "serde_call": "serde_json::from_slice",
       "count": 1,
       "review": "owned_envelope_codec_or_nested_payload",
@@ -2432,34 +2463,6 @@
       "count": 1,
       "review": "nested_dto_or_third_party",
       "families": []
-    },
-    {
-      "owner": "editor/blueprint/src/presentation_migration.rs",
-      "function": "migrate_node_presentation",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.blueprint_program",
-        "cell.blueprint_library",
-        "cell.ui",
-        "cell.scene",
-        "cell.prefab"
-      ]
-    },
-    {
-      "owner": "editor/blueprint/src/presentation_migration.rs",
-      "function": "migrate_node_presentation",
-      "serde_call": "serde_json::to_vec_pretty",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.blueprint_program",
-        "cell.blueprint_library",
-        "cell.ui",
-        "cell.scene",
-        "cell.prefab"
-      ]
     },
     {
       "owner": "editor/blueprint/src/program_document.rs",
@@ -3210,46 +3213,6 @@
       "families": []
     },
     {
-      "owner": "project/src/delta_journal.rs",
-      "function": "compute_checksum",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "function": "load_delta_journal",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "function": "persist_delta_journal",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "function": "replay_payload",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
-    },
-    {
       "owner": "project/src/domain_query.rs",
       "function": "query",
       "serde_call": "serde_json::from_str",
@@ -3536,26 +3499,6 @@
     },
     {
       "owner": "project/src/remote_http.rs",
-      "function": "decode_session_response",
-      "serde_call": "serde_json::from_slice",
-      "count": 2,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.remote"
-      ]
-    },
-    {
-      "owner": "project/src/remote_http.rs",
-      "function": "decode_store_response",
-      "serde_call": "serde_json::from_slice",
-      "count": 2,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.remote"
-      ]
-    },
-    {
-      "owner": "project/src/remote_http.rs",
       "function": "prepare_command",
       "serde_call": "serde_json::to_vec",
       "count": 1,
@@ -3576,8 +3519,8 @@
     },
     {
       "owner": "project/src/remote_http.rs",
-      "function": "request_session_json",
-      "serde_call": "serde_json::to_value",
+      "function": "decode_session_response",
+      "serde_call": "serde_json::from_slice",
       "count": 1,
       "review": "owned_envelope_codec_or_nested_payload",
       "families": [
@@ -3596,8 +3539,8 @@
     },
     {
       "owner": "project/src/remote_http.rs",
-      "function": "request_store_json",
-      "serde_call": "serde_json::to_value",
+      "function": "decode_store_response",
+      "serde_call": "serde_json::from_slice",
       "count": 1,
       "review": "owned_envelope_codec_or_nested_payload",
       "families": [
@@ -4115,6 +4058,150 @@
       "review": "owned_envelope_codec_or_nested_payload",
       "families": [
         "cell.gltf_sidecar"
+      ]
+    },
+    {
+      "owner": "editor/scene/src/material_actions.rs",
+      "function": "request_budget",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/material_actions.rs",
+      "function": "snapshot",
+      "serde_call": "serde_json::to_value",
+      "count": 3,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/material_texture_actions.rs",
+      "function": "append_snapshot",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/material_texture_actions.rs",
+      "function": "enumeration",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/material_texture_actions.rs",
+      "function": "material_texture_binding_add_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/material_texture_actions.rs",
+      "function": "material_texture_binding_set_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "three_d/src/render_recipe/asset.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.render_recipe"
+      ]
+    },
+    {
+      "owner": "three_d/src/render_recipe/asset.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.render_recipe"
+      ]
+    },
+    {
+      "owner": "editor/scene/src/render_recipe_actions.rs",
+      "function": "budget",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/render_recipe_actions.rs",
+      "function": "candidate",
+      "serde_call": "serde_json::from_value",
+      "count": 5,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/render_recipe_actions.rs",
+      "function": "snapshot",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/author_material_resource_snapshot.rs",
+      "function": "load_with_reader",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/author_material_resource_snapshot.rs",
+      "function": "load_with_reader",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "frontend/asset_preview/src/render_recipe_inspector.rs",
+      "function": "semantic_request",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/material_draft_resources.rs",
+      "function": "load_with_readers",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/recipe_render_cli.rs",
+      "function": "encode_report",
+      "serde_call": "serde_json::to_writer",
+      "count": 2,
+      "review": "envelope",
+      "families": [
+        "cell.render_recipe_inspection"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/recipe_render_job_cli.rs",
+      "function": "encode_render_report",
+      "serde_call": "serde_json::to_writer",
+      "count": 2,
+      "review": "envelope",
+      "families": [
+        "cell.render_recipe_render_report"
       ]
     }
   ]

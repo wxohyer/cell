@@ -1,0 +1,92 @@
+{
+  "base_prepared_input_sha256": "e6b67c72a5e0fa3910b9371a4a43fb1744cfe2319b0f660362e9ce518e7e21a2",
+  "camera_selection": {
+    "kind": "custom"
+  },
+  "environment": {
+    "kind": "original"
+  },
+  "model": {
+    "fixture": "material-spheres-v1",
+    "kind": "builtin"
+  },
+  "parameters": {
+    "camera": {
+      "aspect_ratio": null,
+      "far": null,
+      "fov_y_degrees": 40.0,
+      "near": 0.0,
+      "origin_f64_bits": [
+        "0000000000000000",
+        "3fdeb851eb851eb8",
+        "0000000000000000"
+      ],
+      "position": [
+        0.0,
+        1.9200000762939453,
+        5.800000190734863
+      ],
+      "projection": {
+        "kind": "perspective"
+      },
+      "target": [
+        0.0,
+        0.16999997198581696,
+        0.0
+      ],
+      "up": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "lighting": {
+      "kind": "source"
+    },
+    "material_overrides": [
+      {
+        "index": 1,
+        "metallic": 0.4000000059604645,
+        "roughness": 0.699999988079071
+      }
+    ],
+    "output": {
+      "batch_pixels": 4096,
+      "denoise": "off",
+      "display_profile": "narkowicz-fit-srgb-v1",
+      "exposure_ev": 0.5,
+      "samples_per_pixel": 2,
+      "size": [
+        64,
+        64
+      ]
+    },
+    "stage": {
+      "kind": "none"
+    },
+    "trace": {
+      "background": "transparent",
+      "diagnostic": "beauty",
+      "diffuse_bounces": 4,
+      "environment_intensity": 1.0,
+      "environment_rotation_radians": 0.0,
+      "glossy_bounces": 4,
+      "grounded_background": null,
+      "mask_filter": "mip-threshold-v1",
+      "max_bounces": 6,
+      "normal_filter": "renormalize-v1",
+      "roulette_start": 3,
+      "sampling": "counter-hash-v1",
+      "seed": 31,
+      "shadow_catcher": null
+    }
+  },
+  "renderer": {
+    "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+    "profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-extended8-v2",
+    "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+    "trace_shader_sha256": "a600a6a64ebe6ebc7b03824a725ea49bfb700443212f209b5ae17a3bb3e5a2c5"
+  },
+  "schema_id": "cell.render_job_snapshot",
+  "schema_version": 1
+}

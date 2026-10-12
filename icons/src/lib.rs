@@ -124,7 +124,6 @@ impl IconPack {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Manifest {
-            format_generation: String,
             schema_id: String,
             schema_version: u32,
             namespace: String,
@@ -137,10 +136,7 @@ impl IconPack {
         }
         let m: Manifest =
             serde_json::from_str(json).map_err(|e| IconError::Invalid(e.to_string()))?;
-        if m.format_generation != "cell-baseline-1"
-            || m.schema_id != "cell.icon_pack"
-            || m.schema_version != 1
-        {
+        if m.schema_id != "cell.icon_pack" || m.schema_version != 1 {
             return Err(IconError::Invalid("manifest version".into()));
         }
         if m.namespace.contains('/') {
@@ -179,17 +175,16 @@ impl IconPack {
             {
                 return Err(IconError::Invalid(format!("descriptor {}", entry.name)));
             }
-            if let Some(v) = entry.expected_view_box {
-                if entry.source.kind != SourceKind::Svg
+            if let Some(v) = entry.expected_view_box
+                && (entry.source.kind != SourceKind::Svg
                     || v.iter().any(|n| !n.is_finite())
                     || v[2] <= 0.0
-                    || v[3] <= 0.0
-                {
-                    return Err(IconError::Invalid(format!(
-                        "expected viewBox: {}",
-                        entry.name
-                    )));
-                }
+                    || v[3] <= 0.0)
+            {
+                return Err(IconError::Invalid(format!(
+                    "expected viewBox: {}",
+                    entry.name
+                )));
             }
             check_source(&entry.source)?;
             if entry.variants.len() > 512 {

@@ -224,7 +224,23 @@ pub fn wait_operation(instance: &Instance, operation: &str, timeout_ms: u64) -> 
 fn wait_operation_with_request(
     operation: &str,
     timeout_ms: u64,
+    read: impl FnMut() -> Reply,
+) -> Reply {
+    let start = Instant::now();
+    wait_operation_with_timing(
+        operation,
+        timeout_ms,
+        read,
+        || start.elapsed(),
+        std::thread::sleep,
+    )
+}
+fn wait_operation_with_timing(
+    operation: &str,
+    timeout_ms: u64,
     mut read: impl FnMut() -> Reply,
+    elapsed: impl Fn() -> Duration,
+    mut sleep: impl FnMut(Duration),
 ) -> Reply {
     if timeout_ms > 30000 {
         return Err(
@@ -232,7 +248,6 @@ fn wait_operation_with_request(
                 .with_operation(operation.into()),
         );
     }
-    let start = Instant::now();
     let timeout = Duration::from_millis(timeout_ms);
     loop {
         let result = read().map_err(|error| error.with_operation(operation.into()));
@@ -242,11 +257,11 @@ fn wait_operation_with_request(
             Ok(value) => value["receipt"]["state"] == "pending",
             Err(error) => error.code == "busy",
         };
-        if !retry_read || start.elapsed() >= timeout {
+        if !retry_read || elapsed() >= timeout {
             return result;
         }
-        std::thread::sleep(Duration::from_millis(50).min(timeout.saturating_sub(start.elapsed())));
-        if start.elapsed() >= timeout {
+        sleep(Duration::from_millis(50).min(timeout.saturating_sub(elapsed())));
+        if elapsed() >= timeout {
             return result;
         }
     }
@@ -407,18 +422,18 @@ pub fn run(
         let response = match method {
             "initialize" if !initialized => {
                 let version = message["params"]["protocolVersion"].as_str();
-                if version.is_none() {
-                    Err((-32602, "protocolVersion required"))
-                } else {
+                if let Some(version) = version {
                     initialized = true;
-                    let negotiated = if matches!(version, Some("2025-06-18" | "2025-11-25")) {
-                        version.unwrap()
+                    let negotiated = if matches!(version, "2025-06-18" | "2025-11-25") {
+                        version
                     } else {
                         MCP_VERSION
                     };
                     Ok(
                         json!({"protocolVersion":negotiated,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"cell-editor-bridge","version":env!("CARGO_PKG_VERSION")},"instructions":"Connect to the running editor; wait each operation and review Diff before apply. Unknown never means retry-safe. Typed author operations are discovered on the owner asset. Arbitrary behavior attributes remain unavailable."}),
                     )
+                } else {
+                    Err((-32602, "protocolVersion required"))
                 }
             }
             "ping" => Ok(json!({})),
@@ -482,6 +497,23 @@ fn write_rpc(writer: &mut impl Write, value: Value) -> Result<(), BridgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    fn wait_operation_with_virtual_time(
+        operation: &str,
+        timeout_ms: u64,
+        read: impl FnMut() -> Reply,
+    ) -> Reply {
+        let elapsed = Cell::new(Duration::ZERO);
+        wait_operation_with_timing(
+            operation,
+            timeout_ms,
+            read,
+            || elapsed.get(),
+            |delay| elapsed.set(elapsed.get() + delay),
+        )
+    }
+
     #[test]
     fn mcp_keeps_its_standard_protocol_and_removes_domain_upgrade_tools() {
         assert_eq!(MCP_VERSION, "2025-11-25");
@@ -497,7 +529,7 @@ mod tests {
         let operation = uuid::Uuid::new_v4().to_string();
         let reader = uuid::Uuid::new_v4().to_string();
         let mut reads = 0;
-        let result = wait_operation_with_request(&operation, 1000, || {
+        let result = wait_operation_with_virtual_time(&operation, 1000, || {
             reads += 1;
             match reads {
                 1 | 3 => Err(BridgeError::new("busy", "private authorization is busy")
@@ -518,21 +550,87 @@ mod tests {
         let reader = uuid::Uuid::new_v4().to_string();
         for timeout_ms in [0, 120] {
             let mut reads = 0;
-            let start = Instant::now();
-            let error = wait_operation_with_request(&operation, timeout_ms, || {
-                reads += 1;
-                Err(BridgeError::new("busy", "still busy").with_operation(reader.clone()))
-            })
+            let elapsed = Cell::new(Duration::ZERO);
+            let mut sleeps = Vec::new();
+            let error = wait_operation_with_timing(
+                &operation,
+                timeout_ms,
+                || {
+                    reads += 1;
+                    assert!(reads <= 3, "Busy must not reset the original deadline");
+                    Err(BridgeError::new("busy", "still busy").with_operation(reader.clone()))
+                },
+                || elapsed.get(),
+                |delay| {
+                    sleeps.push(delay);
+                    elapsed.set(elapsed.get() + delay);
+                },
+            )
             .unwrap_err();
             assert_eq!(error.code, "busy");
             assert_eq!(error.operation.as_deref(), Some(operation.as_str()));
+            assert_eq!(elapsed.get(), Duration::from_millis(timeout_ms));
             if timeout_ms == 0 {
                 assert_eq!(reads, 1);
+                assert!(sleeps.is_empty());
             } else {
-                assert!(reads > 1);
-                assert!(start.elapsed() >= Duration::from_millis(timeout_ms));
+                assert_eq!(reads, 3);
+                assert_eq!(sleeps, [50, 50, 20].map(Duration::from_millis));
             }
         }
+    }
+    #[test]
+    fn receipt_wait_busy_does_not_retry_when_sleep_overruns_deadline() {
+        let operation = uuid::Uuid::new_v4().to_string();
+        let reader = uuid::Uuid::new_v4().to_string();
+        let elapsed = Cell::new(Duration::ZERO);
+        let mut reads = 0;
+        let mut sleeps = 0;
+        let error = wait_operation_with_timing(
+            &operation,
+            120,
+            || {
+                reads += 1;
+                assert_eq!(
+                    reads, 1,
+                    "a delayed wake must not cause another receipt read"
+                );
+                Err(BridgeError::new("busy", "still busy").with_operation(reader.clone()))
+            },
+            || elapsed.get(),
+            |delay| {
+                sleeps += 1;
+                assert_eq!(delay, Duration::from_millis(50));
+                elapsed.set(Duration::from_millis(150));
+            },
+        )
+        .unwrap_err();
+        assert_eq!(reads, 1);
+        assert_eq!(sleeps, 1);
+        assert_eq!(error.code, "busy");
+        assert_eq!(error.operation.as_deref(), Some(operation.as_str()));
+    }
+    #[test]
+    fn receipt_wait_counts_read_time_toward_original_deadline() {
+        let operation = uuid::Uuid::new_v4().to_string();
+        let elapsed = Cell::new(Duration::ZERO);
+        let mut reads = 0;
+        let result = wait_operation_with_timing(
+            &operation,
+            120,
+            || {
+                reads += 1;
+                assert_eq!(reads, 1);
+                elapsed.set(Duration::from_millis(120));
+                Ok(json!({"operation":operation,"receipt":{"state":"pending"}}))
+            },
+            || elapsed.get(),
+            |_| panic!("a receipt read that reaches the deadline must not back off again"),
+        )
+        .unwrap();
+        assert_eq!(reads, 1);
+        assert_eq!(result["operation"], operation);
+        assert_eq!(result["receipt"]["state"], "pending");
     }
     #[test]
     fn receipt_wait_busy_never_retries_retired_or_denied_delivery() {
@@ -544,7 +642,7 @@ mod tests {
             "transport",
         ] {
             let mut reads = 0;
-            let error = wait_operation_with_request(&operation, 1000, || {
+            let error = wait_operation_with_virtual_time(&operation, 1000, || {
                 reads += 1;
                 match reads {
                     1 => Err(BridgeError::new("busy", "temporary contention")),
@@ -609,7 +707,7 @@ mod tests {
         let reader = uuid::Uuid::new_v4().to_string();
         assert_ne!(operation, reader);
         let mut reads = 0;
-        let error = wait_operation_with_request(&operation, 1000, || {
+        let error = wait_operation_with_virtual_time(&operation, 1000, || {
             reads += 1;
             if reads == 1 {
                 Ok(json!({"receipt":{"state":"pending"}}))

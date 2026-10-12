@@ -7,6 +7,41 @@ use cell_project::{
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
+#[test]
+fn hdr_texture_display_peak_is_admitted_before_pixel_io_and_limits_are_not_raised() {
+    use cell_3d::asset::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    let mut ids = SequenceIdGenerator::new(170083);
+    let resource = ImageResource {
+        asset: ids.generate(),
+        revision: ids.generate(),
+        name: "Huge.celltexture".into(),
+        cell_texture: true,
+        blobs: Vec::new(),
+    };
+    let bytes = 8192_u64 * 4096 * 8;
+    let texture = TextureAsset {
+        format: PixelFormat::Rgba16Float,
+        origin: PixelOrigin::TopLeft,
+        blocks: vec![DataBlock {
+            role: "pixels/0".into(),
+            blob: db::BlobId::for_bytes(b"metadata only"),
+            len: bytes,
+        }],
+        mips: vec![TextureMip {
+            width: 8192,
+            height: 4096,
+            chunks: vec![BlobSpan {
+                role: "pixels/0".into(),
+                offset: 0,
+                len: bytes,
+            }],
+        }],
+    };
+    assert!(admit_hdr_texture_display(&texture, &resource, 1024).is_err());
+    assert_eq!(MAX_DECODED_BYTES, 256 * 1024 * 1024);
+}
+
 fn import(controller: &mut ProjectController, names: &[&str]) -> Vec<AssetId> {
     let project = controller.current_project_id().unwrap();
     let result = controller.handle(

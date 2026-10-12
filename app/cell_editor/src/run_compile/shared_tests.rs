@@ -60,10 +60,11 @@ fn endpoint_asset(
                 definition: definition.id,
             }
         } else {
-            BehaviorSource::Inline { definition }
+            BehaviorSource::Inline {
+                definition: Box::new(definition),
+            }
         };
         blueprint_editor::encode_program(&BlueprintProgramDocument {
-            format_generation: "cell-baseline-1".into(),
             schema_id: blueprint_editor::program_document::BLUEPRINT_PROGRAM_SCHEMA_ID.into(),
             schema_version: blueprint_editor::program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
             attachment: BehaviorAttachment {
@@ -92,7 +93,9 @@ fn endpoint_asset(
                 definition: definition.id,
             }
         } else {
-            BehaviorSource::Inline { definition }
+            BehaviorSource::Inline {
+                definition: Box::new(definition),
+            }
         };
         document.attachment = Some(BehaviorAttachment {
             slot_id,
@@ -118,7 +121,9 @@ fn endpoint_asset(
                 definition: definition.id,
             }
         } else {
-            BehaviorSource::Inline { definition }
+            BehaviorSource::Inline {
+                definition: Box::new(definition),
+            }
         };
         let attachment = BehaviorAttachment {
             slot_id,
@@ -303,13 +308,10 @@ fn import_fixture(kind: ResourceKind, shared: bool, self_import: bool) -> Import
                 })
                 .collect(),
         };
-        let bytes = library_document::encode_library(&BlueprintLibraryDocument {
-            format_generation: "cell-baseline-1".into(),
-            schema_id: "cell.blueprint_library".into(),
-            schema_version: 2,
-            definition: target_definition,
+        let bytes = library_document::encode_library(&BlueprintLibraryDocument::new(
+            target_definition,
             requirements,
-        })
+        ))
         .unwrap();
         let asset = frozen_asset(library, library_document::library_asset_kind(), bytes);
         assets.insert(asset.key, asset);
@@ -1134,16 +1136,13 @@ fn shared_code_endpoints_keep_distinct_host_resource_bindings_and_reject_code_su
         library_document::encode_library(&library).unwrap(),
     );
     input.assets.insert(code_key, asset);
-    let provider_code = BlueprintLibraryDocument {
-        format_generation: "cell-baseline-1".into(),
-        schema_id: "cell.blueprint_library".into(),
-        schema_version: 2,
-        definition: provider_definition.clone(),
-        requirements: LibraryRequirements {
+    let provider_code = BlueprintLibraryDocument::new(
+        provider_definition.clone(),
+        LibraryRequirements {
             host_kind: LibraryHostKind::Ui,
             bindings: Default::default(),
         },
-    };
+    );
     let asset = frozen_asset(
         provider_library,
         library_document::library_asset_kind(),
@@ -1309,16 +1308,13 @@ fn two_ui_owners_share_exact_library_program_and_keep_slot_defaults_independent(
         host_event: "ui.mount".into(),
     });
     let definition_id = definition.id;
-    let library = library_document::encode_library(&BlueprintLibraryDocument {
-        format_generation: "cell-baseline-1".into(),
-        schema_id: "cell.blueprint_library".into(),
-        schema_version: 2,
+    let library = library_document::encode_library(&BlueprintLibraryDocument::new(
         definition,
-        requirements: LibraryRequirements {
+        LibraryRequirements {
             host_kind: LibraryHostKind::Ui,
             bindings: Default::default(),
         },
-    })
+    ))
     .unwrap();
     let adapter = ui_editor::UiProjectAdapter::new();
     let mut assets = BTreeMap::new();

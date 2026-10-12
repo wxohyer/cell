@@ -8,7 +8,7 @@ use eui::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-const CLIPBOARD_PREFIX: &str = "cell-baseline-1.editor-fragment.v1\n";
+const CLIPBOARD_PREFIX: &str = "cell.editor-fragment.v1\n";
 const FRAGMENT_SCHEMA_ID: &str = "cell.editor_fragment";
 const MAX_CLIPBOARD_BYTES: usize = 16 * 1024 * 1024;
 
@@ -29,7 +29,6 @@ pub(super) struct AuthorTarget {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FragmentEnvelope {
-    format_generation: String,
     schema_id: String,
     version: u32,
     kind: String,
@@ -415,7 +414,6 @@ impl CellEditor {
             ),
         }?;
         let envelope = FragmentEnvelope {
-            format_generation: "cell-baseline-1".into(),
             schema_id: FRAGMENT_SCHEMA_ID.into(),
             version: 1,
             kind: kind_name(target.kind).into(),
@@ -442,8 +440,7 @@ impl CellEditor {
             .ok_or("剪贴板中没有 Cell 编辑对象")?;
         let envelope: FragmentEnvelope =
             serde_json::from_str(json).map_err(|_| "Cell 剪贴板内容无效")?;
-        if envelope.format_generation != "cell-baseline-1"
-            || envelope.schema_id != FRAGMENT_SCHEMA_ID
+        if envelope.schema_id != FRAGMENT_SCHEMA_ID
             || envelope.version != 1
             || envelope.kind != kind_name(target.kind)
         {
@@ -1083,13 +1080,11 @@ mod format_tests {
             session.history_state().unwrap(),
         );
         let envelope = serde_json::json!({
-            "format_generation":"cell-baseline-1", "schema_id":FRAGMENT_SCHEMA_ID,
+            "schema_id":FRAGMENT_SCHEMA_ID,
             "version":1,"kind":kind_name(target.kind),"project":project,"asset":asset,
             "payload":"inner payload deliberately is not decoded for rejected envelopes"
         });
         for (field, value) in [
-            ("format_generation", None),
-            ("format_generation", Some(serde_json::json!("old"))),
             ("schema_id", None),
             ("schema_id", Some(serde_json::json!("cell.scene"))),
             ("version", Some(serde_json::json!(99))),

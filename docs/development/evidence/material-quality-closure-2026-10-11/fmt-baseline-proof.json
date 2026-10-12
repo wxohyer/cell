@@ -1,0 +1,8 @@
+{
+  "baseline_commit": "3df964acf6565a73ecc3a28781527c1c3d57adf1",
+  "path": "editor/scene/src/lib.rs",
+  "baseline_equals_current": true,
+  "sha256": "9616b7d1254caa3dfca4e14af6c54bfb0a23d16bd0520afcba7a42fdf5b114c0",
+  "baseline_fmt_exit": 1,
+  "baseline_fmt_output": "Diff in /Volumes/App/codex/Cell-raytrace-qa/rt6/material-quality-closure-01/baseline-scene-lib.rs:36:\n mod asset_resource_snapshot;\n pub use asset_resource_snapshot::{AssetResourceSnapshot, TextureSnapshotDemand};\n mod author_material_resource_snapshot;\n-pub use author_material_resource_snapshot::{AuthorMaterialResourceSnapshot, AuthorMaterialSourceKey};\n-mod material_source_proof;\n+pub use author_material_resource_snapshot::{\n+    AuthorMaterialResourceSnapshot, AuthorMaterialSourceKey,\n+};\n mod author_material_anchor;\n+mod material_source_proof;\n pub use author_material_anchor::{AuthorMaterialAnchor, AuthorMaterialRootKey};\n mod material_draft_resources;\n+pub use editor_resources::{PreparedResources, resource_cache};\n pub use material_draft_resources::{\n     MaterialDraftDependencies, MaterialDraftDependencyStats, MaterialDraftTextureReaders,\n     MaterialDraftTextureSource,\nDiff in /Volumes/App/codex/Cell-raytrace-qa/rt6/material-quality-closure-01/baseline-scene-lib.rs:47:\n };\n-pub use editor_resources::{PreparedResources, resource_cache};\n mod resource_snapshot;\n mod scene_read_port;\n pub use resource_snapshot::{\n"
+}

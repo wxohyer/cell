@@ -77,7 +77,7 @@ impl PickPrimitive {
     ) -> Result<Self, PickError> {
         if positions.is_empty()
             || indices.is_empty()
-            || indices.len() % 3 != 0
+            || !indices.len().is_multiple_of(3)
             || normals.as_ref().is_some_and(|v| v.len() != positions.len())
             || texcoords
                 .as_ref()
@@ -119,7 +119,9 @@ impl PickPrimitive {
             }
         }
         let triangle_bounds: Vec<_> = indices
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|triangle| {
                 let mut min = [f64::INFINITY; 3];
                 let mut max = [f64::NEG_INFINITY; 3];
@@ -410,10 +412,10 @@ impl PickService {
         self.ensure_scene_index(projection, source)?;
         let mut hits = Vec::new();
         let mut candidates = Vec::new();
-        if let Some(index) = &self.scene_index {
-            if !index.nodes.is_empty() {
-                collect_bvh_candidates(0, index, ray, &mut candidates);
-            }
+        if let Some(index) = &self.scene_index
+            && !index.nodes.is_empty()
+        {
+            collect_bvh_candidates(0, index, ray, &mut candidates);
         }
         for entry_index in candidates {
             let index = self.scene_index.as_ref().expect("scene index exists");
@@ -580,38 +582,37 @@ impl PickService {
                 world: d.world.columns().map(|c| c.map(f64::to_bits)),
             })
             .collect();
-        if let Some(index) = &mut self.scene_index {
-            if index.topology.len() == count
-                && index.entries.iter().map(|e| e.draw_index).eq(projection
-                    .draws
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, d)| d.world.determinant() != 0.)
-                    .map(|(i, _)| i))
-                && index
-                    .topology
-                    .iter()
-                    .zip(&projection.draws)
-                    .all(|((id, key), d)| *id == d.id && *key == d.geometry)
-            {
-                // Validate all bounds before changing even one accepted entry.
-                let bounds: Result<Vec<_>, _> = index
-                    .entries
-                    .iter()
-                    .map(|e| {
-                        world_bounds(projection.draws[e.draw_index].world, e.primitive.bounds)
-                            .ok_or(PickError::InvalidGeometry)
-                    })
-                    .collect();
-                for (entry, bounds) in index.entries.iter_mut().zip(bounds?) {
-                    entry.bounds = bounds;
-                }
-                if !index.nodes.is_empty() {
-                    refit_bvh(0, index);
-                }
-                index.signature = signature;
-                return Ok(());
+        if let Some(index) = &mut self.scene_index
+            && index.topology.len() == count
+            && index.entries.iter().map(|e| e.draw_index).eq(projection
+                .draws
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| d.world.determinant() != 0.)
+                .map(|(i, _)| i))
+            && index
+                .topology
+                .iter()
+                .zip(&projection.draws)
+                .all(|((id, key), d)| *id == d.id && *key == d.geometry)
+        {
+            // Validate all bounds before changing even one accepted entry.
+            let bounds: Result<Vec<_>, _> = index
+                .entries
+                .iter()
+                .map(|e| {
+                    world_bounds(projection.draws[e.draw_index].world, e.primitive.bounds)
+                        .ok_or(PickError::InvalidGeometry)
+                })
+                .collect();
+            for (entry, bounds) in index.entries.iter_mut().zip(bounds?) {
+                entry.bounds = bounds;
             }
+            if !index.nodes.is_empty() {
+                refit_bvh(0, index);
+            }
+            index.signature = signature;
+            return Ok(());
         }
         let mut next_cache = BTreeMap::<GeometrySourceKey, Arc<PickPrimitive>>::new();
         let mut stats = PickStats {
@@ -961,8 +962,9 @@ fn invert4(input: [[f32; 4]; 4]) -> Result<[[f64; 4]; 4], PickError> {
                 continue;
             }
             let factor = a[row][column];
-            for index in 0..8 {
-                a[row][index] -= factor * a[column][index];
+            let pivot_row = a[column];
+            for (value, pivot_value) in a[row].iter_mut().zip(pivot_row) {
+                *value -= factor * pivot_value;
             }
         }
     }

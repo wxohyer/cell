@@ -388,10 +388,10 @@ impl ApplicationRuntimeHost {
             self.scene_host.set_installing_candidate(false);
             match result {
                 Ok(values) => {
-                    if plan.kind == TaskKind::Replace {
-                        if let Some(old) = old {
-                            session.close_owner(old, self).map_err(|e| e.to_string())?;
-                        }
+                    if plan.kind == TaskKind::Replace
+                        && let Some(old) = old
+                    {
+                        session.close_owner(old, self).map_err(|e| e.to_string())?;
                     }
                     let _ = self.complete_scene_task(session, plan.kind, plan.ticket, Ok(values));
                 }
@@ -468,32 +468,17 @@ fn constructor_overrides(
             .get(&variable)
             .ok_or("构造属性变量不存在")?
             .0;
-        let value = if let Some(signature) = program.public_signatures.get(export) {
-            blueprint_editor::typed_compiler::compile_public_literal(
-                &program.types,
-                signature,
-                &property.value,
-                expected,
-            )
-            .map_err(|error| error.to_string())?
-        } else {
-            let value = match &property.value {
-                blueprint_editor::AuthorValue::Integer(v) => Value::Int(*v),
-                blueprint_editor::AuthorValue::Number(v) => Value::Float(*v),
-                blueprint_editor::AuthorValue::Boolean(v) => Value::Bool(*v),
-                blueprint_editor::AuthorValue::String(v) => Value::Str(v.clone()),
-                blueprint_editor::AuthorValue::Text(v) => Value::Text(v.clone()),
-                blueprint_editor::AuthorValue::Name(v) => Value::Name(v.clone()),
-                blueprint_editor::AuthorValue::Color(v) => Value::Color(*v),
-                blueprint_editor::AuthorValue::Vector(v) => Value::Vector(*v),
-                blueprint_editor::AuthorValue::None => Value::None,
-                _ => return Err("旧构造接口不接受绑定或名义复合值".into()),
-            };
-            if !expected.can_cast_from(value.value_type()) {
-                return Err("构造字面值类型不匹配".into());
-            }
-            value.cast_to(expected).ok_or("构造字面值转换无效")?
-        };
+        let signature = program
+            .public_signatures
+            .get(export)
+            .ok_or("构造属性缺少类型化公开签名")?;
+        let value = blueprint_editor::typed_compiler::compile_public_literal(
+            &program.types,
+            signature,
+            &property.value,
+            expected,
+        )
+        .map_err(|error| error.to_string())?;
         if overrides.insert(variable, value).is_some() {
             return Err("多个构造属性覆盖相同变量".into());
         }

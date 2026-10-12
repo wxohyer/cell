@@ -10,43 +10,45 @@ pub enum ProjectSelectionResult {
 
 pub trait ProjectPicker {
     fn pick(&mut self, purpose: ProjectSelectionPurpose) -> ProjectSelectionResult;
+    fn pick_hdr_recovery_readonly(&mut self) -> ProjectSelectionResult {
+        self.pick(ProjectSelectionPurpose::Open)
+    }
 }
 
 #[derive(Default)]
 pub struct PlatformProjectPicker;
 
 impl ProjectPicker for PlatformProjectPicker {
-    fn pick(&mut self, purpose: ProjectSelectionPurpose) -> ProjectSelectionResult {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let selected = match purpose {
-                ProjectSelectionPurpose::Create => rfd::FileDialog::new()
-                    .set_title("创建 Cell 项目")
-                    .add_filter("Cell Project", &["cell"])
-                    .set_file_name("Untitled.cell")
-                    .save_file()
-                    .map(ensure_cell_extension),
-                ProjectSelectionPurpose::Open => rfd::FileDialog::new()
-                    .set_title("打开 Cell 项目目录")
-                    .pick_folder(),
-            };
-            selected.map_or(ProjectSelectionResult::Cancelled, |path| {
+    fn pick_hdr_recovery_readonly(&mut self) -> ProjectSelectionResult {
+        rfd::FileDialog::new()
+            .set_title("只读恢复查看 HDR 原项目 · 新会话不保留原撤销历史")
+            .pick_folder()
+            .map_or(ProjectSelectionResult::Cancelled, |path| {
                 ProjectSelectionResult::Selected(ProjectSelection::NativePath(
                     path.to_string_lossy().into_owned(),
                 ))
             })
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = purpose;
-            ProjectSelectionResult::Unsupported(
-                "Web 项目使用浏览器逻辑身份与存储 Provider，不能选择本地目录".into(),
-            )
-        }
+    }
+    fn pick(&mut self, purpose: ProjectSelectionPurpose) -> ProjectSelectionResult {
+        let selected = match purpose {
+            ProjectSelectionPurpose::Create => rfd::FileDialog::new()
+                .set_title("创建 Cell 项目")
+                .add_filter("Cell Project", &["cell"])
+                .set_file_name("Untitled.cell")
+                .save_file()
+                .map(ensure_cell_extension),
+            ProjectSelectionPurpose::Open => rfd::FileDialog::new()
+                .set_title("打开 Cell 项目目录")
+                .pick_folder(),
+        };
+        selected.map_or(ProjectSelectionResult::Cancelled, |path| {
+            ProjectSelectionResult::Selected(ProjectSelection::NativePath(
+                path.to_string_lossy().into_owned(),
+            ))
+        })
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn ensure_cell_extension(mut path: std::path::PathBuf) -> std::path::PathBuf {
     if path.extension().and_then(|value| value.to_str()) != Some("cell") {
         path.set_extension("cell");
@@ -77,7 +79,7 @@ impl ProjectPicker for FixedProjectPicker {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

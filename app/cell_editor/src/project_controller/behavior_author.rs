@@ -5,7 +5,7 @@ pub(super) async fn initialize_new_editor_project(
 ) -> Result<(), String> {
     register_session_adapters(session)?;
     let catalog = session.current_catalog().map_err(|e| e.to_string())?;
-    if catalog.format_generation != db::CELL_FORMAT_GENERATION || catalog.schema_version != 1 {
+    if catalog.schema_version != 1 {
         return Err("新项目不是当前格式基线".into());
     }
     if !catalog.assets.is_empty() || !catalog.retired_assets.is_empty() {

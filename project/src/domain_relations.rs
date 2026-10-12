@@ -182,20 +182,11 @@ pub enum ProjectDomainRelationCheck {
     RequireAuthor(Vec<ProjectDomainAssetReference>),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ProjectRelationEvidence {
     pub(crate) objects: BTreeMap<BlobId, u64>,
     pub(crate) assets: BTreeSet<AssetId>,
 }
-impl Default for ProjectRelationEvidence {
-    fn default() -> Self {
-        Self {
-            objects: BTreeMap::new(),
-            assets: BTreeSet::new(),
-        }
-    }
-}
-
 impl ProjectRelationEvidence {
     fn record_object(&mut self, hash: BlobId, len: u64) -> Result<(), ProjectCommandError> {
         if self
@@ -269,6 +260,14 @@ struct Resolver<'a, S> {
     evidence: ProjectRelationEvidence,
 }
 
+/// The document whose declared source reads are being resolved. Keep its asset,
+/// bytes and domain together across query and action validation.
+pub(crate) struct DomainSourceDocument<'a> {
+    pub(crate) adapter: &'a dyn ProjectDomainAdapter,
+    pub(crate) asset: AssetId,
+    pub(crate) bytes: &'a [u8],
+}
+
 /// Resolve a bounded query/extraction source closure with the same authorized
 /// reader and integrity checks as candidate relations. Never exposes the session.
 pub(crate) async fn resolve_query_sources<S: AsyncStorage>(
@@ -276,15 +275,10 @@ pub(crate) async fn resolve_query_sources<S: AsyncStorage>(
     state: &ProjectResourceState,
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
-    adapter: &dyn ProjectDomainAdapter,
-    asset: AssetId,
-    bytes: &[u8],
+    document: DomainSourceDocument<'_>,
     context: &OperationContext,
 ) -> Result<ProjectDomainDescriptors, ProjectCommandError> {
-    resolve_sources(
-        storage, state, principal, adapters, adapter, asset, bytes, None, context,
-    )
-    .await
+    resolve_sources(storage, state, principal, adapters, document, None, context).await
 }
 
 pub(crate) async fn resolve_action_sources<S: AsyncStorage>(
@@ -292,9 +286,7 @@ pub(crate) async fn resolve_action_sources<S: AsyncStorage>(
     state: &ProjectResourceState,
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
-    adapter: &dyn ProjectDomainAdapter,
-    asset: AssetId,
-    bytes: &[u8],
+    document: DomainSourceDocument<'_>,
     request: &cell_semantics::SemanticActionRequest,
     context: &OperationContext,
 ) -> Result<ProjectDomainDescriptors, ProjectCommandError> {
@@ -303,9 +295,7 @@ pub(crate) async fn resolve_action_sources<S: AsyncStorage>(
         state,
         principal,
         adapters,
-        adapter,
-        asset,
-        bytes,
+        document,
         Some(request),
         context,
     )
@@ -317,12 +307,15 @@ async fn resolve_sources<S: AsyncStorage>(
     state: &ProjectResourceState,
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
-    adapter: &dyn ProjectDomainAdapter,
-    asset: AssetId,
-    bytes: &[u8],
+    document: DomainSourceDocument<'_>,
     request: Option<&cell_semantics::SemanticActionRequest>,
     context: &OperationContext,
 ) -> Result<ProjectDomainDescriptors, ProjectCommandError> {
+    let DomainSourceDocument {
+        adapter,
+        asset,
+        bytes,
+    } = document;
     let objects = BTreeMap::new();
     let mut resolver = Resolver::new(storage, state, principal, adapters, &objects, context);
     // Query exposes the owner's author projection. An action has already been
@@ -666,11 +659,11 @@ fn relation_adapter<'a>(
     let Some(first) = matched.next() else {
         return Ok(None);
     };
-    let mut enabled = first.validates_relations();
+    let mut enabled = first.validates_relations() && first.validates_relations_for_kind(kind);
     let mut ambiguous = false;
     for adapter in matched {
         ambiguous = true;
-        enabled |= adapter.validates_relations();
+        enabled |= adapter.validates_relations() && adapter.validates_relations_for_kind(kind);
     }
     if enabled && ambiguous {
         return Err(error(
@@ -848,6 +841,7 @@ mod tests {
 
     struct Adapter {
         enabled: bool,
+        relation_kind: Option<AssetKind>,
         check: Box<Check>,
     }
 
@@ -856,7 +850,11 @@ mod tests {
             "test.relations".parse().unwrap()
         }
         fn supports(&self, kind: &AssetKind) -> bool {
-            *kind == AssetKind::Custom("relations".into())
+            if self.relation_kind.is_some() {
+                matches!(kind, AssetKind::Material | AssetKind::Texture)
+            } else {
+                *kind == AssetKind::Custom("relations".into())
+            }
         }
         fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
             Ok(b"initial".to_vec())
@@ -875,6 +873,9 @@ mod tests {
         }
         fn validates_relations(&self) -> bool {
             self.enabled
+        }
+        fn validates_relations_for_kind(&self, kind: &AssetKind) -> bool {
+            self.enabled && self.relation_kind.as_ref().is_none_or(|only| only == kind)
         }
         fn validate_relations(
             &self,
@@ -898,8 +899,36 @@ mod tests {
     ) -> Arc<dyn ProjectDomainAdapter> {
         Arc::new(Adapter {
             enabled: true,
+            relation_kind: None,
             check: Box::new(check),
         })
+    }
+
+    #[test]
+    fn kind_specific_relation_opt_in_keeps_other_supported_kinds_out_of_root_reads() {
+        let selective: Arc<dyn ProjectDomainAdapter> = Arc::new(Adapter {
+            enabled: true,
+            relation_kind: Some(AssetKind::Material),
+            check: Box::new(|_, _, _| panic!("selection does not perform descriptor I/O")),
+        });
+        let adapters = [selective.clone()];
+        assert!(
+            relation_adapter(&adapters, &AssetKind::Texture)
+                .unwrap()
+                .is_none()
+        );
+        assert!(Arc::ptr_eq(
+            relation_adapter(&adapters, &AssetKind::Material)
+                .unwrap()
+                .unwrap(),
+            &selective
+        ));
+        let legacy = [adapter(|_, _, _| Ok(ProjectDomainRelationCheck::Complete))];
+        assert!(
+            relation_adapter(&legacy, &AssetKind::Custom("relations".into()))
+                .unwrap()
+                .is_some()
+        );
     }
 
     struct Fixture {
@@ -1043,7 +1072,10 @@ mod tests {
                 assert_eq!(author.hash, BlobId::for_bytes(b"confirmed target"));
                 Ok(ProjectDomainRelationCheck::Complete)
             });
-            let evidence = fixture.validate(&[validator.clone()]).await.unwrap();
+            let evidence = fixture
+                .validate(std::slice::from_ref(&validator))
+                .await
+                .unwrap();
             assert!(evidence.assets.contains(&target));
             assert!(
                 !evidence
@@ -1395,6 +1427,7 @@ mod tests {
             let mut fixture = Fixture::new();
             fixture.root(b"root");
             let disabled: Arc<dyn ProjectDomainAdapter> = Arc::new(Adapter {
+                relation_kind: None,
                 enabled: false,
                 check: Box::new(|_, _, _| panic!("disabled validator called")),
             });

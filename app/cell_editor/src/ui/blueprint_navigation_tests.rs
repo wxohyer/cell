@@ -5,7 +5,11 @@ use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
 use crate::project_controller::ProjectAssetTemplate;
 use blueprint_editor::{BindingId, NodeId, NodeTemplate};
 use cell_id::IdGeneratorExt;
+use cell_project::{
+    ProjectSessionErrorCode, ProjectSessionFuture, ProjectSessionPortError, ProjectSessionQueryPort,
+};
 use cell_semantics::{SemanticActionRequest, SemanticRef, SemanticValue as V};
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 const SIZE: Vec2 = Vec2::new(1440., 1000.);
@@ -14,18 +18,21 @@ const SIZE: Vec2 = Vec2::new(1440., 1000.);
 #[test]
 fn navigation_read_retries_only_busy_and_keeps_the_successful_result() {
     let mut attempts = 0;
-    let result = pollster::block_on(navigation_read(|| {
-        attempts += 1;
-        std::future::ready(if attempts < 3 {
-            Err(cell_project::ProjectSessionPortError::new(
-                cell_project::ProjectSessionErrorCode::Busy,
-                "navigation metadata",
-                "recovery owns the session",
-            ))
-        } else {
-            Ok(42)
-        })
-    }));
+    let result = pollster::block_on(crate::run_input::read_with_backoff(
+        &Default::default(),
+        || {
+            attempts += 1;
+            std::future::ready(if attempts < 3 {
+                Err(cell_project::ProjectSessionPortError::new(
+                    cell_project::ProjectSessionErrorCode::Busy,
+                    "navigation metadata",
+                    "recovery owns the session",
+                ))
+            } else {
+                Ok(42)
+            })
+        },
+    ));
     assert_eq!(result.unwrap(), 42);
     assert_eq!(attempts, 3);
 }
@@ -39,14 +46,17 @@ fn navigation_read_has_a_finite_busy_budget_and_never_retries_denied_reads() {
         (cell_project::ProjectSessionErrorCode::RevisionConflict, 1),
     ] {
         let mut attempts = 0;
-        let result = pollster::block_on(navigation_read::<(), _, _>(|| {
-            attempts += 1;
-            std::future::ready(Err(cell_project::ProjectSessionPortError::new(
-                code,
-                "navigation metadata",
-                "read refused",
-            )))
-        }));
+        let result = pollster::block_on(crate::run_input::read_with_backoff::<(), _, _>(
+            &Default::default(),
+            || {
+                attempts += 1;
+                std::future::ready(Err(cell_project::ProjectSessionPortError::new(
+                    code,
+                    "navigation metadata",
+                    "read refused",
+                )))
+            },
+        ));
         assert!(result.is_err());
         assert_eq!(attempts, expected_attempts, "{code:?}");
     }
@@ -72,6 +82,75 @@ fn navigation_source_lease_requires_the_original_handle_and_generation() {
     );
 }
 
+/// Delegate all successful reads to the bound Project authority, but make the
+/// target document contend after the owner and metadata have already been read.
+struct ContendedReferencePort<'a> {
+    inner: &'a dyn ProjectSessionQueryPort,
+    target: db::AssetId,
+    fault: ProjectSessionErrorCode,
+    remaining: Cell<usize>,
+    requests: RefCell<Vec<ProjectAuthorDocumentRequest>>,
+    completed: RefCell<Vec<db::AssetId>>,
+    metadata_completed: Cell<usize>,
+}
+
+impl ProjectSessionQueryPort for ContendedReferencePort<'_> {
+    fn manifest(&self) -> &db::ProjectManifest {
+        self.inner.manifest()
+    }
+
+    fn current_explorer_snapshot(
+        &self,
+    ) -> Result<cell_project::ProjectExplorerSnapshot, ProjectSessionPortError> {
+        self.inner.current_explorer_snapshot()
+    }
+
+    fn history_state(&self) -> Result<cell_project::ProjectHistoryState, ProjectSessionPortError> {
+        self.inner.history_state()
+    }
+
+    fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
+        self.inner.current_catalog()
+    }
+
+    fn read_asset_metadata(
+        &self,
+        project: db::ProjectId,
+        asset: db::AssetId,
+        expected_revision: cell_project::ProjectRevision,
+    ) -> ProjectSessionFuture<'_, cell_project::AuthorizedAssetEntry> {
+        Box::pin(async move {
+            let entry = self
+                .inner
+                .read_asset_metadata(project, asset, expected_revision)
+                .await?;
+            self.metadata_completed
+                .set(self.metadata_completed.get() + 1);
+            Ok(entry)
+        })
+    }
+
+    fn read_author_document(
+        &self,
+        request: ProjectAuthorDocumentRequest,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectAuthorDocument> {
+        Box::pin(async move {
+            self.requests.borrow_mut().push(request.clone());
+            if request.asset == self.target && self.remaining.get() > 0 {
+                self.remaining.set(self.remaining.get() - 1);
+                return Err(ProjectSessionPortError::new(
+                    self.fault,
+                    "read navigation target",
+                    "target read fault after completed owner and metadata",
+                ));
+            }
+            let document = self.inner.read_author_document(request, context).await?;
+            self.completed.borrow_mut().push(document.asset);
+            Ok(document)
+        })
+    }
+}
 fn author(app: &CellEditor) -> (BlueprintDefinition, u64, bool) {
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
     (
@@ -541,4 +620,103 @@ fn navigation_late_result_rejects_new_author_revision_without_publishing_or_navi
     assert_eq!(author(&app), before);
     assert_eq!(app.project_controller.history_state_for_test(), history);
     assert!(app.blueprint_navigation.read_source.is_none());
+}
+
+#[test]
+fn blueprint_reference_navigation_late_busy_retries_only_the_original_read_stage() {
+    let (_temporary, mut app, parent) = fixture();
+    let child = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
+    let selected = reference(&mut app, parent, child);
+    select(&mut app, selected);
+    let before = author(&app);
+    let history = app.project_controller.history_state_for_test();
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    let NodeProperty::Binding(Some(binding)) = snapshot.document.node(selected).unwrap().property
+    else {
+        panic!("the formal reference command must create a binding node");
+    };
+    let project = snapshot.project;
+    let owner_revision = snapshot.document_revision;
+    let (session, revision, _) = app.project_controller.application_run_source().unwrap();
+    for (fault, failures, recovered) in [
+        (ProjectSessionErrorCode::Busy, 2, true),
+        (ProjectSessionErrorCode::Busy, 9, false),
+        (ProjectSessionErrorCode::RevisionConflict, 1, false),
+        (ProjectSessionErrorCode::PermissionDenied, 1, false),
+    ] {
+        let port = ContendedReferencePort {
+            inner: session.as_ref(),
+            target: child,
+            fault,
+            remaining: Cell::new(failures),
+            requests: RefCell::default(),
+            completed: RefCell::default(),
+            metadata_completed: Cell::new(0),
+        };
+        let result = pollster::block_on(read_blueprint_reference(
+            &port,
+            ReferenceRead {
+                project,
+                owner: parent,
+                owner_revision,
+                revision,
+                binding,
+                qualified: None,
+            },
+            &Default::default(),
+        ));
+        assert_eq!(port.remaining.get(), 0);
+        assert_eq!(port.metadata_completed.get(), 1);
+        let completed = port.completed.borrow();
+        assert_eq!(
+            completed.iter().filter(|asset| **asset == parent).count(),
+            1,
+            "a later failure must not replay the completed owner read"
+        );
+        if recovered {
+            let loaded = result.unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(loaded.level.project, project);
+            assert_eq!(loaded.level.asset, child);
+            assert_eq!(loaded.pin, None);
+            assert_eq!(completed.as_slice(), &[parent, child]);
+            assert!(loaded.definition.graphs.iter().any(|graph| {
+                loaded.level.graph
+                    == GraphTarget::Definition {
+                        definition: loaded.definition.id,
+                        graph: graph.id,
+                    }
+            }));
+        } else {
+            let Err(error) = result else {
+                panic!("{fault:?} must remain an explicit navigation failure");
+            };
+            assert!(error.contains(&format!("({fault:?})")), "{error}");
+            assert_eq!(completed.as_slice(), &[parent]);
+            assert_eq!(
+                port.requests
+                    .borrow()
+                    .iter()
+                    .filter(|request| request.asset == child)
+                    .count(),
+                failures,
+                "only Busy is retried, and its retry count is bounded"
+            );
+        }
+        for request in port.requests.borrow().iter() {
+            assert_eq!(request.project, project);
+            assert_eq!(request.expected_project_revision, revision);
+            assert_eq!(request.max_bytes, 32 * 1024 * 1024);
+            assert!([parent, child].contains(&request.asset));
+        }
+        assert_eq!(author(&app), before);
+        assert_eq!(app.project_controller.history_state_for_test(), history);
+        assert_eq!(
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .project_revision,
+            revision,
+            "retrying a view read must not change the Project baseline"
+        );
+    }
 }

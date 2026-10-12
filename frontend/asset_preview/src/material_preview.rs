@@ -1,13 +1,18 @@
 //! Disposable material studio on the window's shared GPU. No project or storage writes.
 pub mod geometry;
-#[path = "asset_thumbnail/sphere.rs"]
-mod sphere;
+use crate::asset_thumbnail::sphere;
+use crate::material_data::{MaterialPreviewInput, MaterialPreviewSource, MaterialTextureView};
+use crate::material_overlay::{MaterialPreviewLease, MaterialPreviewOverlay};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod author_gpu_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod draft_gpu_tests;
 #[cfg(test)]
 mod tests;
 
 use cell_3d::{asset::*, projection::*};
 use cell_graphics::paint_image::ExternalImageId;
-use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
 use eui_winit::UiGpuFrame;
 use math::{Rect, Vec2};
 use render::three_d::*;
@@ -33,6 +38,10 @@ pub struct MaterialPreview {
     exposure: f32,
     gpu: Option<PreviewGpu>,
     deferred: bool,
+    studio: StudioCache,
+    overlay: Option<MaterialPreviewOverlay>,
+    overlay_lease: Option<MaterialPreviewLease>,
+    overlay_error: Option<String>,
 }
 impl Default for MaterialPreview {
     fn default() -> Self {
@@ -44,6 +53,10 @@ impl Default for MaterialPreview {
             exposure: 1.,
             gpu: None,
             deferred: false,
+            studio: StudioCache::default(),
+            overlay: None,
+            overlay_lease: None,
+            overlay_error: None,
         }
     }
 }
@@ -52,19 +65,54 @@ struct PreviewGpu {
     renderer: StaticSceneRenderer,
     view: StaticSceneView,
     prepared: Option<Prepared>,
+    committed: Option<CommittedMaterial>,
     needs_resource_update: bool,
 }
 struct Prepared {
-    material: Arc<AssetResourceSnapshot>,
+    source: MaterialPreviewSource,
+    lease: Option<MaterialPreviewLease>,
     model: Option<Arc<AssetResourceSnapshot>>,
     shape: PreviewShape,
     ground: bool,
     subject_bounds: Option<WorldBounds>,
+    overlay: Option<MaterialPreviewOverlay>,
+    display_version: ResourceVersion,
+    display_material: MaterialAsset,
+    geometry: Arc<StudioGeometry>,
+}
+struct CommittedMaterial {
+    owner: PreparedMaterialOwner,
+    slot: PreparedMaterialSlot,
+    source: MaterialPreviewSource,
+    lease: Option<MaterialPreviewLease>,
+    material: MaterialAsset,
+    geometry: Arc<StudioGeometry>,
 }
 impl MaterialPreview {
     pub fn clear_resources(&mut self) {
         self.gpu = None;
+        self.studio = StudioCache::default();
     }
+    pub fn set_material_overlay(
+        &mut self,
+        lease: MaterialPreviewLease,
+        overlay: Option<MaterialPreviewOverlay>,
+    ) -> Result<(), String> {
+        if overlay.as_ref().is_some_and(|v| v.lease() != lease) {
+            let error = "材质覆盖会话或视图租约不匹配".to_owned();
+            self.overlay_error = Some(error.clone());
+            self.suspend_gpu_preparation();
+            return Err(error);
+        }
+        self.overlay_error = None;
+        self.overlay_lease = Some(lease);
+        self.overlay = overlay;
+        Ok(())
+    }
+    pub fn geometry_build_count(&self) -> u64 {
+        self.studio.builds
+    }
+
     pub fn shape(&self) -> PreviewShape {
         self.shape
     }
@@ -93,9 +141,38 @@ impl MaterialPreview {
         material: Option<&Arc<AssetResourceSnapshot>>,
         model: Option<&Arc<AssetResourceSnapshot>>,
     ) -> Result<(), String> {
-        let result = self.encode_inner(frame, image, bounds, material, model);
+        let result = self.encode_inner(frame, image, bounds, material, model, None);
         if result.is_err() {
             // A retained old render must never impersonate a newly selected/failed resource.
+            frame.images.unregister(image);
+            self.gpu = None;
+        }
+        result
+    }
+    /// Explicit source plus the Host's live view lease. Author private views cannot enter
+    /// through the Saved encode wrapper when a qualified author overlay is active.
+    pub fn encode_source(
+        &mut self,
+        frame: &mut UiGpuFrame<'_>,
+        image: ExternalImageId,
+        bounds: Rect,
+        input: &MaterialPreviewInput,
+        lease: MaterialPreviewLease,
+    ) -> Result<(), String> {
+        let result = input.validate().and_then(|()| {
+            if self.overlay_lease.is_some_and(|bound| bound != lease) {
+                return Err("预览会话或视图已变化，请重新读取".into());
+            }
+            self.encode_inner(
+                frame,
+                image,
+                bounds,
+                input.source.snapshot_resources(),
+                input.model.as_ref(),
+                Some((&input.source, lease)),
+            )
+        });
+        if result.is_err() {
             frame.images.unregister(image);
             self.gpu = None;
         }
@@ -116,6 +193,11 @@ impl MaterialPreview {
     pub fn budget_deferred(&self) -> bool {
         self.deferred
     }
+    pub fn resources_pending(&self) -> bool {
+        self.gpu
+            .as_ref()
+            .is_some_and(|gpu| gpu.renderer.streamed_status().pending)
+    }
     fn encode_inner(
         &mut self,
         frame: &mut UiGpuFrame<'_>,
@@ -123,8 +205,12 @@ impl MaterialPreview {
         bounds: Rect,
         material: Option<&Arc<AssetResourceSnapshot>>,
         model: Option<&Arc<AssetResourceSnapshot>>,
+        explicit_source: Option<(&MaterialPreviewSource, MaterialPreviewLease)>,
     ) -> Result<(), String> {
         self.deferred = false;
+        if let Some(error) = &self.overlay_error {
+            return Err(error.clone());
+        }
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. {
             frame.images.unregister(image);
@@ -135,8 +221,17 @@ impl MaterialPreview {
             frame.scale_factor,
             frame.context.device().limits().max_texture_dimension_2d,
         )?;
-        let material = material.ok_or("材质资源尚未就绪")?;
-        validate_sources(material, model, self.shape)?;
+        let source = match explicit_source {
+            Some((source, _)) => source.clone(),
+            None => MaterialPreviewSource::Saved(material.ok_or("材质资源尚未就绪")?.clone()),
+        };
+        validate_render_sources(&source, model, self.shape)?;
+        let source_lease = explicit_source
+            .map(|(_, lease)| lease)
+            .or(self.overlay_lease);
+        if let Some(overlay) = &self.overlay {
+            overlay.validate_render_source(&source, source_lease.ok_or("材质覆盖没有当前租约")?)?;
+        }
         let device = frame.context.shared_device();
         if self
             .gpu
@@ -174,12 +269,7 @@ impl MaterialPreview {
             };
             let view = StaticSceneView::try_new(
                 &renderer,
-                StaticViewLimits {
-                    max_instance_bytes: 1024 * 1024,
-                    max_depth_bytes: u64::from(MAX_EDGE).pow(2) * 4,
-                    max_hdr_bytes: u64::from(MAX_EDGE).pow(2) * 8,
-                    max_dimension: MAX_EDGE,
-                },
+                StaticViewLimits::for_preview(MAX_EDGE, 1024 * 1024).map_err(|e| e.to_string())?,
             )
             .map_err(|e| e.to_string())?;
             self.gpu = Some(PreviewGpu {
@@ -187,6 +277,7 @@ impl MaterialPreview {
                 renderer,
                 view,
                 prepared: None,
+                committed: None,
                 needs_resource_update: true,
             });
         }
@@ -194,10 +285,23 @@ impl MaterialPreview {
         let model = (self.shape == PreviewShape::Model)
             .then_some(model)
             .flatten();
+        if gpu
+            .prepared
+            .as_ref()
+            .is_some_and(|old| !old.source.same_owner(&source) || old.lease != source_lease)
+        {
+            frame.images.unregister(image);
+        }
         let unchanged = gpu.prepared.as_ref().is_some_and(|p| {
-            Arc::ptr_eq(&p.material, material)
+            p.source.same_owner(&source)
+                && p.lease == source_lease
                 && p.shape == self.shape
                 && p.ground == self.ground
+                && match (&p.overlay, &self.overlay) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => a.same_update(b),
+                    _ => false,
+                }
                 && match (&p.model, model) {
                     (None, None) => true,
                     (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -205,11 +309,54 @@ impl MaterialPreview {
                 }
         });
         if !unchanged || gpu.needs_resource_update {
-            let studio =
-                StudioSource::new(material, model.map(Arc::as_ref), self.shape, self.ground)?;
-            gpu.renderer
-                .begin_streamed_models(&[studio.projection.clone()], &studio)
-                .map_err(|e| e.to_string())?;
+            let studio = self.studio.prepare_source(
+                &source,
+                model.map(Arc::as_ref),
+                self.shape,
+                self.ground,
+                self.overlay.as_ref(),
+                source_lease,
+            )?;
+            if let Some(committed) = gpu.committed.as_ref().filter(|committed| {
+                !gpu.needs_resource_update
+                    && committed.source.same_owner(&source)
+                    && committed.lease == source_lease
+                    && Arc::ptr_eq(&committed.geometry, &studio.geometry)
+            }) {
+                let bindings = if committed.material.textures == studio.display_material.textures {
+                    MaterialBindingUpdate::Retain
+                } else {
+                    MaterialBindingUpdate::Resolve
+                };
+                gpu.renderer
+                    .begin_streamed_materials(
+                        &committed.owner,
+                        &[MaterialReplacement {
+                            slot: committed.slot.clone(),
+                            source: studio.display_version,
+                            bindings,
+                        }],
+                        &studio,
+                    )
+                    .map_err(|e| e.to_string())?;
+            } else {
+                // New source/geometry first establishes the renderer's opaque slot.
+                // Only subsequent same-owner material changes use the narrow path.
+                let mut projection = studio.geometry.projection.clone();
+                for draw in &mut projection.draws {
+                    if draw.material.is_some_and(|reference| {
+                        reference.asset == studio.geometry.subject_material.asset
+                    }) {
+                        draw.material = Some(AssetRef {
+                            asset: studio.display_version.asset,
+                            revision: Some(studio.display_version.revision),
+                        });
+                    }
+                }
+                gpu.renderer
+                    .begin_streamed_models(std::slice::from_ref(&projection), &studio)
+                    .map_err(|e| e.to_string())?;
+            }
             if !gpu
                 .renderer
                 .diagnostics_for_shading(ShadingMode::MaterialPreview)
@@ -219,11 +366,16 @@ impl MaterialPreview {
             }
             gpu.needs_resource_update = false;
             gpu.prepared = Some(Prepared {
-                material: material.clone(),
+                source: source.clone(),
+                lease: source_lease,
                 model: model.cloned(),
                 shape: self.shape,
                 ground: self.ground,
-                subject_bounds: studio.subject_bounds,
+                subject_bounds: studio.geometry.subject_bounds,
+                overlay: self.overlay.clone(),
+                display_version: studio.display_version,
+                display_material: studio.display_material.clone(),
+                geometry: studio.geometry.clone(),
             });
         }
         let preparation = crate::preview_resource_frame::prepare(&mut gpu.renderer, frame)?;
@@ -231,6 +383,25 @@ impl MaterialPreview {
         if !preparation.ready {
             return Ok(());
         }
+        // Every successful full/material commit expires the prior opaque tokens.
+        // Refresh only from the renderer's actually committed requested source.
+        let prepared = gpu.prepared.as_ref().ok_or("材质准备状态缺失")?;
+        let owner = gpu
+            .renderer
+            .prepared_material_owner()
+            .ok_or("材质尚未提交")?;
+        let slot = gpu
+            .renderer
+            .prepared_material_slot(&owner, prepared.display_version)
+            .map_err(|e| e.to_string())?;
+        gpu.committed = Some(CommittedMaterial {
+            owner,
+            slot,
+            source: prepared.source.clone(),
+            lease: prepared.lease,
+            material: prepared.display_material.clone(),
+            geometry: prepared.geometry.clone(),
+        });
         if self.fit_requested {
             self.orbit
                 .fit(gpu.prepared.as_ref().unwrap().subject_bounds, size)
@@ -303,7 +474,26 @@ fn target_size(size: Vec2, scale: f32, device_max: u32) -> Result<(u32, u32), St
         (height * factor).ceil().clamp(1., max) as u32,
     ))
 }
-fn validate_sources(
+pub(crate) fn validate_render_sources(
+    source: &MaterialPreviewSource,
+    model: Option<&Arc<AssetResourceSnapshot>>,
+    shape: PreviewShape,
+) -> Result<(), String> {
+    source.validate()?;
+    if shape == PreviewShape::Model {
+        let model = model.ok_or("请选择项目中的模型")?;
+        if model.project != source.project()
+            || model.project_revision != source.project_revision()
+            || model.kind != db::AssetKind::Model
+            || !model.models.contains_key(&model.root)
+        {
+            return Err("模型与材质必须来自同一项目的同一授权快照版本".into());
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+pub(crate) fn validate_sources(
     material: &AssetResourceSnapshot,
     model: Option<&Arc<AssetResourceSnapshot>>,
     shape: PreviewShape,
@@ -325,19 +515,20 @@ fn validate_sources(
     Ok(())
 }
 
-struct StudioSource<'a> {
-    material: &'a AssetResourceSnapshot,
-    model_snapshot: Option<&'a AssetResourceSnapshot>,
+struct StudioGeometry {
     geometry: geometry::PreviewGeometry,
     floor: Option<geometry::PreviewGeometry>,
     neutral: Versioned<MaterialAsset>,
+    // Host-private renderer slot. It never resolves through Project/Catalog and
+    // never claims to be the saved root; immutable GPU uniforms use PhysicalKey.
+    subject_material: ResourceVersion,
+    model_owner: Arc<ModelAsset>,
     projection: ModelProjection,
     subject_bounds: Option<WorldBounds>,
 }
-impl<'a> StudioSource<'a> {
+impl StudioGeometry {
     fn new(
-        material: &'a AssetResourceSnapshot,
-        model: Option<&'a AssetResourceSnapshot>,
+        model: Option<&AssetResourceSnapshot>,
         shape: PreviewShape,
         ground: bool,
     ) -> Result<Self, String> {
@@ -372,6 +563,7 @@ impl<'a> StudioSource<'a> {
                 }
             }
         };
+        let subject_material = geometry::version();
         let limits = ProjectionLimits {
             max_draws: MAX_DRAWS,
             max_model_nodes: 16384,
@@ -387,8 +579,8 @@ impl<'a> StudioSource<'a> {
             .ok_or("模型没有可预览的几何")?;
         for draw in &mut projection.draws {
             draw.material = Some(AssetRef {
-                asset: material.root.asset,
-                revision: Some(material.root.revision),
+                asset: subject_material.asset,
+                revision: Some(subject_material.revision),
             });
         }
         let mut ids = SystemIdGenerator;
@@ -405,6 +597,7 @@ impl<'a> StudioSource<'a> {
                     emissive: [0.; 3],
                     normal_scale: 1.,
                     occlusion_strength: 1.,
+                    extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
                 },
                 alpha: AlphaMode::Opaque,
                 double_sided: true,
@@ -445,8 +638,8 @@ impl<'a> StudioSource<'a> {
             None
         };
         Ok(Self {
-            material,
-            model_snapshot: model,
+            model_owner: Arc::new(geometry.model.document.clone()),
+            subject_material,
             geometry,
             floor,
             neutral,
@@ -455,26 +648,212 @@ impl<'a> StudioSource<'a> {
         })
     }
 }
+struct StudioSource<'a> {
+    material: MaterialTextureView,
+    model_snapshot: Option<&'a AssetResourceSnapshot>,
+    geometry: Arc<StudioGeometry>,
+    display_material: &'a MaterialAsset,
+    display_version: ResourceVersion,
+}
+impl<'a> StudioSource<'a> {
+    #[cfg(test)]
+    fn new(
+        material: &'a Arc<AssetResourceSnapshot>,
+        model: Option<&'a AssetResourceSnapshot>,
+        shape: PreviewShape,
+        ground: bool,
+    ) -> Result<Self, String> {
+        let geometry = Arc::new(StudioGeometry::new(model, shape, ground)?);
+        Ok(Self {
+            display_version: geometry.subject_material,
+            material: MaterialTextureView::Snapshot(material.clone()),
+            model_snapshot: model,
+            geometry,
+            display_material: material
+                .materials
+                .get(&material.root)
+                .ok_or("missing root material")?,
+        })
+    }
+}
+#[derive(Default)]
+struct StudioCache {
+    geometry: Option<Arc<StudioGeometry>>,
+    model_key: Option<(db::ProjectId, ResourceVersion, Arc<ModelAsset>)>,
+    shape: PreviewShape,
+    ground: bool,
+    fixed_metadata: Option<Arc<MaterialAsset>>,
+    material_slot: Option<MaterialAsset>,
+    display_version: Option<ResourceVersion>,
+    display_generation: u64,
+    source_owner: Option<MaterialPreviewSource>,
+    builds: u64,
+}
+impl StudioCache {
+    #[cfg(test)]
+    fn prepare<'a>(
+        &'a mut self,
+        material: &'a Arc<AssetResourceSnapshot>,
+        model: Option<&'a AssetResourceSnapshot>,
+        shape: PreviewShape,
+        ground: bool,
+        overlay: Option<&MaterialPreviewOverlay>,
+        lease: Option<MaterialPreviewLease>,
+    ) -> Result<StudioSource<'a>, String> {
+        self.prepare_inner(material, model, shape, ground, overlay, lease, None)
+    }
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_inner<'a>(
+        &'a mut self,
+        material: &'a Arc<AssetResourceSnapshot>,
+        model: Option<&'a AssetResourceSnapshot>,
+        shape: PreviewShape,
+        ground: bool,
+        overlay: Option<&MaterialPreviewOverlay>,
+        lease: Option<MaterialPreviewLease>,
+        source: Option<&MaterialPreviewSource>,
+    ) -> Result<StudioSource<'a>, String> {
+        let source = match source {
+            Some(source) => {
+                if source
+                    .snapshot_resources()
+                    .is_none_or(|snapshot| !Arc::ptr_eq(snapshot, material))
+                {
+                    return Err("材质描述与纹理数据不属于同一次读取".into());
+                }
+                source.clone()
+            }
+            None => MaterialPreviewSource::Saved(material.clone()),
+        };
+        self.prepare_source(&source, model, shape, ground, overlay, lease)
+    }
+    fn prepare_source<'a>(
+        &'a mut self,
+        source: &MaterialPreviewSource,
+        model: Option<&'a AssetResourceSnapshot>,
+        shape: PreviewShape,
+        ground: bool,
+        overlay: Option<&MaterialPreviewOverlay>,
+        lease: Option<MaterialPreviewLease>,
+    ) -> Result<StudioSource<'a>, String> {
+        source.validate()?;
+        if shape == PreviewShape::Model
+            && model.is_none_or(|m| {
+                m.kind != db::AssetKind::Model
+                    || m.project != source.project()
+                    || m.project_revision != source.project_revision()
+                    || !m.models.contains_key(&m.root)
+            })
+        {
+            return Err("模型与材质需要同项目、同读取版本的授权来源".into());
+        }
+        if let Some(overlay) = overlay {
+            overlay.validate_render_source(source, lease.ok_or("材质覆盖没有当前租约")?)?;
+        } else if matches!(source, MaterialPreviewSource::Draft { .. }) {
+            return Err("Draft 来源缺少完整候选资格".into());
+        }
+        let model_key = if shape == PreviewShape::Model {
+            let model = model.ok_or("请选择模型")?;
+            Some((
+                model.project,
+                model.root,
+                model.models.get(&model.root).ok_or("模型根缺失")?.clone(),
+            ))
+        } else {
+            None
+        };
+        let same_model = match (&self.model_key, &model_key) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.0 == b.0 && a.1 == b.1 && Arc::ptr_eq(&a.2, &b.2),
+            _ => false,
+        };
+        if self.geometry.is_none() || self.shape != shape || self.ground != ground || !same_model {
+            self.geometry = Some(Arc::new(StudioGeometry::new(model, shape, ground)?));
+            self.display_version = None;
+            self.model_key = model_key;
+            self.shape = shape;
+            self.ground = ground;
+            self.builds = self.builds.saturating_add(1);
+        }
+        let old_slot = self.material_slot.clone();
+        let fixed = if let Some(overlay) = overlay {
+            overlay.metadata()
+        } else {
+            source.baseline_metadata()?
+        };
+        if self
+            .fixed_metadata
+            .as_ref()
+            .is_none_or(|old| !Arc::ptr_eq(old, fixed))
+        {
+            self.material_slot = Some(fixed.as_ref().clone());
+            self.fixed_metadata = Some(fixed.clone());
+        }
+        let slot = self.material_slot.as_mut().unwrap();
+        if let Some(overlay) = overlay {
+            slot.model
+                .apply_base_parameters(*overlay.parameters())
+                .map_err(|e| e.to_string())?;
+        } else {
+            slot.model = fixed.model.clone();
+        }
+        if self.display_version.is_none()
+            || old_slot.as_ref() != Some(slot)
+            || self
+                .source_owner
+                .as_ref()
+                .is_none_or(|old| !old.same_owner(source))
+        {
+            self.display_generation = self
+                .display_generation
+                .checked_add(1)
+                .ok_or("材质显示版本耗尽")?;
+            let asset = self.geometry.as_ref().unwrap().subject_material.asset;
+            self.display_version = Some(ResourceVersion {
+                asset,
+                revision: NamespacedIdGenerator::new(asset.into_raw())
+                    .derive(format!("material-display:{}", self.display_generation)),
+            });
+            self.source_owner = Some(source.clone());
+        }
+        Ok(StudioSource {
+            display_version: self.display_version.unwrap(),
+            material: source.texture_view(),
+            model_snapshot: model,
+            geometry: self.geometry.as_ref().unwrap().clone(),
+            display_material: slot,
+        })
+    }
+}
 impl SceneRenderSource for StudioSource<'_> {
+    fn model_owner(&self, version: ResourceVersion) -> Option<SourceModelOwner> {
+        (version == self.geometry.geometry.model.version)
+            .then(|| SourceModelOwner::Plain(self.geometry.model_owner.clone()))
+    }
     fn decoded_primitive(
         &self,
         key: &cell_3d::projection::PrimitiveKey,
     ) -> Option<Arc<VerifiedPrimitive>> {
-        if let Some(value) = self.geometry.verified.get(&key.primitive).or_else(|| {
-            self.floor
-                .as_ref()
-                .and_then(|floor| floor.verified.get(&key.primitive))
-        }) {
-            if self
+        if let Some(value) = self
+            .geometry
+            .geometry
+            .verified
+            .get(&key.primitive)
+            .or_else(|| {
+                self.geometry
+                    .floor
+                    .as_ref()
+                    .and_then(|floor| floor.verified.get(&key.primitive))
+            })
+            && self
                 .geometry
-                .model
-                .document
+                .model_owner
                 .primitive_fingerprint(&key.primitive)
                 .ok()
                 == Some(value.fingerprint())
-            {
-                return Some(value.clone());
-            }
+        {
+            return Some(value.clone());
         }
         let snapshot = self.model_snapshot?;
         let canonical = cell_3d::projection::PrimitiveKey {
@@ -486,56 +865,58 @@ impl SceneRenderSource for StudioSource<'_> {
             .primitive(&canonical, self.model(key.model)?)
     }
     fn decoded_mips(&self, version: ResourceVersion) -> Option<Arc<VerifiedTextureMips>> {
-        self.material.prepared.mips(version, self.texture(version)?)
+        self.material.mips(version)
     }
 
     fn resolve(&self, reference: &AssetRef) -> Option<ResourceVersion> {
-        if reference.asset == self.neutral.version.asset
+        if reference.asset == self.geometry.neutral.version.asset
             && reference
                 .revision
-                .is_none_or(|v| v == self.neutral.version.revision)
+                .is_none_or(|v| v == self.geometry.neutral.version.revision)
         {
-            return Some(self.neutral.version);
+            return Some(self.geometry.neutral.version);
         }
-        let version = match reference.revision {
-            Some(revision) => ResourceVersion {
-                asset: reference.asset,
-                revision,
-            },
-            None => *self.material.current_versions.get(&reference.asset)?,
-        };
-        (self.material.materials.contains_key(&version)
-            || self.material.textures.contains_key(&version))
-        .then_some(version)
+        if reference.asset == self.geometry.subject_material.asset
+            && reference.revision == Some(self.display_version.revision)
+        {
+            return Some(self.display_version);
+        }
+        self.material.resolve(*reference)
     }
     fn model(&self, version: ResourceVersion) -> Option<&ModelAsset> {
-        (version == self.geometry.model.version).then_some(&self.geometry.model.document)
+        (version == self.geometry.geometry.model.version)
+            .then_some(self.geometry.model_owner.as_ref())
     }
     fn material(&self, version: ResourceVersion) -> Option<&MaterialAsset> {
-        if version == self.neutral.version {
-            Some(&self.neutral.document)
+        if version == self.display_version {
+            return Some(self.display_material);
+        }
+        if version == self.geometry.neutral.version {
+            Some(&self.geometry.neutral.document)
         } else {
-            self.material.materials.get(&version).map(AsRef::as_ref)
+            None
         }
     }
     fn texture(&self, version: ResourceVersion) -> Option<&TextureAsset> {
-        self.material.textures.get(&version).map(AsRef::as_ref)
+        self.material.texture(version)
     }
     fn block(&self, block: &DataBlock) -> Option<&[u8]> {
-        if let Some(floor) = &self.floor {
-            if floor.model.document.blocks.contains(block) {
-                return Some(&floor.bytes);
-            }
+        if let Some(floor) = &self.geometry.floor
+            && floor.model.document.blocks.contains(block)
+        {
+            return Some(&floor.bytes);
         }
-        if !self.geometry.bytes.is_empty() && self.geometry.model.document.blocks.contains(block) {
-            return Some(&self.geometry.bytes);
+        if !self.geometry.geometry.bytes.is_empty()
+            && self.geometry.geometry.model.document.blocks.contains(block)
+        {
+            return Some(&self.geometry.geometry.bytes);
         }
-        self.material
-            .blocks
-            .get(&block.blob)
-            .or_else(|| self.model_snapshot.and_then(|s| s.blocks.get(&block.blob)))
-            .filter(|b| b.len() as u64 == block.len)
-            .map(AsRef::as_ref)
+        self.material.block(block).or_else(|| {
+            self.model_snapshot
+                .and_then(|s| s.blocks.get(&block.blob))
+                .filter(|b| b.len() as u64 == block.len)
+                .map(AsRef::as_ref)
+        })
     }
 }
 

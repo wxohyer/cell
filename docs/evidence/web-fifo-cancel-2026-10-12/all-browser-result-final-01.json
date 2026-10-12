@@ -1,0 +1,626 @@
+{
+  "abi": "Compact4",
+  "active_max": 1,
+  "admitted_budget": {
+    "consumers": 6,
+    "generation": 1,
+    "physical_resources": 4,
+    "reservations": 10,
+    "submitted_frames": 0,
+    "valid": true
+  },
+  "baseline_budget": {
+    "consumers": 0,
+    "generation": 1,
+    "physical_resources": 0,
+    "reservations": 0,
+    "submitted_frames": 0,
+    "valid": true
+  },
+  "cancellation": {
+    "budget": {
+      "consumers": 6,
+      "generation": 1,
+      "physical_resources": 4,
+      "reservations": 4,
+      "submitted_frames": 0,
+      "valid": true
+    },
+    "event": "CallerCancelled",
+    "event_count": 11,
+    "is_cancelled": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "is_settled": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "native_snapshot": [
+      {
+        "constants": {
+          "CELL_ADVANCED_SURFACE": 1,
+          "CELL_COAT_TRANSPORT": 0,
+          "CELL_THIN_TRANSPORT": 0
+        },
+        "device": 1,
+        "entry": "trace_main",
+        "id": 1,
+        "label": "raytrace trace",
+        "result": null,
+        "returnsOriginalPromise": true,
+        "settle": null,
+        "start": 1
+      }
+    ],
+    "owner_indices": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "cancelled_poll_is_not_ready": true,
+  "case": "all-cancel-drain",
+  "checkpoints": [
+    {
+      "budget": {
+        "consumers": 6,
+        "generation": 1,
+        "physical_resources": 0,
+        "reservations": 0,
+        "submitted_frames": 0,
+        "valid": true
+      },
+      "cancelled_owners_acquired_ready": false,
+      "cancelled_owners_settled": true,
+      "events": [
+        {
+          "cache": 22477520,
+          "domain": 1,
+          "event": "Stage",
+          "index": 10,
+          "interest": 19903176,
+          "stage": "Creation",
+          "state": 21223184
+        },
+        {
+          "active_before": 0,
+          "cache": 22477520,
+          "domain": 1,
+          "event": "QueuePush",
+          "head_after": 0,
+          "head_before": 0,
+          "index": 10,
+          "len_after": 0,
+          "len_before": 0,
+          "result": "Start",
+          "state": 21223184
+        },
+        {
+          "cache": 22477520,
+          "domain": 1,
+          "event": "NativeCallBegin",
+          "index": 10,
+          "state": 21223184
+        },
+        {
+          "cache": 22477520,
+          "domain": 1,
+          "event": "Stage",
+          "index": 1,
+          "interest": 21224152,
+          "stage": "Creation",
+          "state": 21222128
+        },
+        {
+          "active_before": 1,
+          "cache": 22477520,
+          "domain": 1,
+          "event": "QueuePush",
+          "head_after": 0,
+          "head_before": 0,
+          "index": 1,
+          "len_after": 1,
+          "len_before": 0,
+          "result": "Queued",
+          "state": 21222128
+        },
+        {
+          "cache": 22477520,
+          "domain": 1,
+          "event": "Stage",
+          "index": 2,
+          "interest": 23614912,
+          "stage": "Creation",
+          "state": 21191720
+        },
+        {
+          "active_before": 1,
+          "cache": 22477520,
+          "domain": 1,
+          "event": "QueuePush",
+          "head_after": 0,
+          "head_before": 0,
+          "index": 2,
+          "len_after": 2,
+          "len_before": 1,
+          "result": "Queued",
+          "state": 21191720
+        },
+        {
+          "cache": 22477520,
+          "domain": 1,
+          "event": "Stage",
+          "index": 8,
+          "interest": 22464584,
+          "stage": "Creation",
+          "state": 21193240
+        },
+        {
+          "active_before": 1,
+          "cache": 22477520,
+          "domain": 1,
+          "event": "QueuePush",
+          "head_after": 0,
+          "head_before": 0,
+          "index": 8,
+          "len_after": 3,
+          "len_before": 2,
+          "result": "Queued",
+          "state": 21193240
+        },
+        {
+          "cache": 22477520,
+          "domain": 1,
+          "event": "Stage",
+          "index": 10,
+          "interest": 24085392,
+          "stage": "WaitingJoin",
+          "state": 21223184
+        },
+        {
+          "cache": 22477520,
+          "domain": 1,
+          "event": "Stage",
+          "index": 8,
+          "interest": 24087320,
+          "stage": "WaitingJoin",
+          "state": 21193240
+        },
+        {
+          "cache": 22477520,
+          "domain": 1,
+          "event": "NativeCallReturn",
+          "index": 10,
+          "result": "Ok",
+          "state": 21223184
+        },
+        {
+          "active_after": 1,
+          "cache": 22477520,
+          "event": "QueueFinish",
+          "head_after": 1,
+          "head_before": 0,
+          "len_after": 2,
+          "len_before": 3,
+          "next_index": 1,
+          "next_state": 21222128,
+          "previous_index": 10,
+          "previous_state": 21223184,
+          "result": "Take"
+        },
+        {
+          "active_after": 1,
+          "cache": 22477520,
+          "event": "QueueFinish",
+          "head_after": 2,
+          "head_before": 1,
+          "len_after": 1,
+          "len_before": 2,
+          "next_index": 2,
+          "next_state": 21191720,
+          "previous_index": 1,
+          "previous_state": 21222128,
+          "result": "Take"
+        },
+        {
+          "active_after": 1,
+          "cache": 22477520,
+          "event": "QueueFinish",
+          "head_after": 3,
+          "head_before": 2,
+          "len_after": 0,
+          "len_before": 1,
+          "next_index": 8,
+          "next_state": 21193240,
+          "previous_index": 2,
+          "previous_state": 21191720,
+          "result": "Take"
+        },
+        {
+          "active_after": 0,
+          "cache": 22477520,
+          "event": "QueueFinish",
+          "head_after": 3,
+          "head_before": 3,
+          "len_after": 0,
+          "len_before": 0,
+          "next_index": -1,
+          "next_state": 0,
+          "previous_index": 8,
+          "previous_state": 21193240,
+          "result": "Idle"
+        }
+      ],
+      "native_calls": [
+        {
+          "constants": {
+            "CELL_ADVANCED_SURFACE": 1,
+            "CELL_COAT_TRANSPORT": 0,
+            "CELL_THIN_TRANSPORT": 0
+          },
+          "device": 1,
+          "entry": "trace_main",
+          "id": 1,
+          "label": "raytrace trace",
+          "result": "Ok",
+          "returnsOriginalPromise": true,
+          "settle": 2,
+          "start": 1
+        }
+      ],
+      "phase": "first-epoch-idle"
+    }
+  ],
+  "fixture_files": [
+    171,
+    110,
+    53
+  ],
+  "full_recipe_unchanged": true,
+  "gpu_scopes": {
+    "internal": null,
+    "oom": null,
+    "validation": null
+  },
+  "ledger_is_not_driver_physical_memory": true,
+  "native_promise_events": [
+    {
+      "constants": {
+        "CELL_ADVANCED_SURFACE": 1,
+        "CELL_COAT_TRANSPORT": 0,
+        "CELL_THIN_TRANSPORT": 0
+      },
+      "device": 1,
+      "entry": "trace_main",
+      "id": 1,
+      "label": "raytrace trace",
+      "result": "Ok",
+      "returnsOriginalPromise": true,
+      "settle": 2,
+      "start": 1
+    }
+  ],
+  "passed": true,
+  "project_revisions": [
+    27,
+    19,
+    7
+  ],
+  "queue_depth": 3,
+  "raw": [],
+  "recovered_budget": {
+    "consumers": 6,
+    "generation": 1,
+    "physical_resources": 0,
+    "reservations": 0,
+    "submitted_frames": 0,
+    "valid": true
+  },
+  "render_events": [
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "Stage",
+      "index": 10,
+      "interest": 19903176,
+      "stage": "Creation",
+      "state": 21223184
+    },
+    {
+      "active_before": 0,
+      "cache": 22477520,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 10,
+      "len_after": 0,
+      "len_before": 0,
+      "result": "Start",
+      "state": 21223184
+    },
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "NativeCallBegin",
+      "index": 10,
+      "state": 21223184
+    },
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "Stage",
+      "index": 1,
+      "interest": 21224152,
+      "stage": "Creation",
+      "state": 21222128
+    },
+    {
+      "active_before": 1,
+      "cache": 22477520,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 1,
+      "len_after": 1,
+      "len_before": 0,
+      "result": "Queued",
+      "state": 21222128
+    },
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "Stage",
+      "index": 2,
+      "interest": 23614912,
+      "stage": "Creation",
+      "state": 21191720
+    },
+    {
+      "active_before": 1,
+      "cache": 22477520,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 2,
+      "len_after": 2,
+      "len_before": 1,
+      "result": "Queued",
+      "state": 21191720
+    },
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "Stage",
+      "index": 8,
+      "interest": 22464584,
+      "stage": "Creation",
+      "state": 21193240
+    },
+    {
+      "active_before": 1,
+      "cache": 22477520,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 8,
+      "len_after": 3,
+      "len_before": 2,
+      "result": "Queued",
+      "state": 21193240
+    },
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "Stage",
+      "index": 10,
+      "interest": 24085392,
+      "stage": "WaitingJoin",
+      "state": 21223184
+    },
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "Stage",
+      "index": 8,
+      "interest": 24087320,
+      "stage": "WaitingJoin",
+      "state": 21193240
+    },
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "NativeCallReturn",
+      "index": 10,
+      "result": "Ok",
+      "state": 21223184
+    },
+    {
+      "active_after": 1,
+      "cache": 22477520,
+      "event": "QueueFinish",
+      "head_after": 1,
+      "head_before": 0,
+      "len_after": 2,
+      "len_before": 3,
+      "next_index": 1,
+      "next_state": 21222128,
+      "previous_index": 10,
+      "previous_state": 21223184,
+      "result": "Take"
+    },
+    {
+      "active_after": 1,
+      "cache": 22477520,
+      "event": "QueueFinish",
+      "head_after": 2,
+      "head_before": 1,
+      "len_after": 1,
+      "len_before": 2,
+      "next_index": 2,
+      "next_state": 21191720,
+      "previous_index": 1,
+      "previous_state": 21222128,
+      "result": "Take"
+    },
+    {
+      "active_after": 1,
+      "cache": 22477520,
+      "event": "QueueFinish",
+      "head_after": 3,
+      "head_before": 2,
+      "len_after": 0,
+      "len_before": 1,
+      "next_index": 8,
+      "next_state": 21193240,
+      "previous_index": 2,
+      "previous_state": 21191720,
+      "result": "Take"
+    },
+    {
+      "active_after": 0,
+      "cache": 22477520,
+      "event": "QueueFinish",
+      "head_after": 3,
+      "head_before": 3,
+      "len_after": 0,
+      "len_before": 0,
+      "next_index": -1,
+      "next_state": 0,
+      "previous_index": 8,
+      "previous_state": 21193240,
+      "result": "Idle"
+    }
+  ],
+  "requests": [
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "Stage",
+      "index": 10,
+      "interest": 19903176,
+      "stage": "Creation",
+      "state": 21223184
+    },
+    {
+      "active_before": 0,
+      "cache": 22477520,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 10,
+      "len_after": 0,
+      "len_before": 0,
+      "result": "Start",
+      "state": 21223184
+    },
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "NativeCallBegin",
+      "index": 10,
+      "state": 21223184
+    },
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "Stage",
+      "index": 1,
+      "interest": 21224152,
+      "stage": "Creation",
+      "state": 21222128
+    },
+    {
+      "active_before": 1,
+      "cache": 22477520,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 1,
+      "len_after": 1,
+      "len_before": 0,
+      "result": "Queued",
+      "state": 21222128
+    },
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "Stage",
+      "index": 2,
+      "interest": 23614912,
+      "stage": "Creation",
+      "state": 21191720
+    },
+    {
+      "active_before": 1,
+      "cache": 22477520,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 2,
+      "len_after": 2,
+      "len_before": 1,
+      "result": "Queued",
+      "state": 21191720
+    },
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "Stage",
+      "index": 8,
+      "interest": 22464584,
+      "stage": "Creation",
+      "state": 21193240
+    },
+    {
+      "active_before": 1,
+      "cache": 22477520,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 8,
+      "len_after": 3,
+      "len_before": 2,
+      "result": "Queued",
+      "state": 21193240
+    },
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "Stage",
+      "index": 10,
+      "interest": 24085392,
+      "stage": "WaitingJoin",
+      "state": 21223184
+    },
+    {
+      "cache": 22477520,
+      "domain": 1,
+      "event": "Stage",
+      "index": 8,
+      "interest": 24087320,
+      "stage": "WaitingJoin",
+      "state": 21193240
+    }
+  ],
+  "source_unchanged": true
+}

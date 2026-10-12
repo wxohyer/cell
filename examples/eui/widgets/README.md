@@ -234,9 +234,9 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
 `commands().command_for(widget)` 取回：
 
 ```rust
-for (widget, event) in &frame.button_events {
-    if matches!(event, ButtonEvent::Clicked)
-        && let Some(command) = output.commands().command_for(*widget)
+for action in &frame.actions {
+    if action.kind == UiActionKind::Activated
+        && let Some(command) = output.commands().command_for(action.source)
     {
         execute(command);
     }
@@ -245,29 +245,21 @@ for (widget, event) in &frame.button_events {
 
 ## 事件处理
 
-`UiRuntime::update` 返回的 `UiFrame` 包含本帧各控件事件。示例处理了按钮、菜单、
-下拉与树形事件，其余可按同样方式读取：
+`UiRuntime::update` 返回的 `UiFrame` 使用有序 `actions: Vec<UiAction>` 输出应用动作。
+按 `action.source` 识别目标，按 `action.kind` 和 `action.value` 解释动作；
+需要保留同一输入批次的先后顺序，不能按控件类型重新分组后推断确认时机。
 
-| 字段 | 事件类型 |
+| 动作 | 含义 |
 | --- | --- |
-| `button_events` | `ButtonEvent` |
-| `slider_events` | `SliderResponse` |
-| `switch_events` | `SwitchEvent` |
-| `input_number_events` | `InputNumberEvent` |
-| `text_input_events` | `TextInputEvent` |
-| `time_picker_events` | `TimePickerEvent` |
-| `date_picker_events` | `DatePickerEvent` |
-| `select_events` | `SelectEvent` |
-| `color_picker_events` | `ColorPickerEvent` |
-| `message_events` | `MessageEvent` |
-| `collapse_events` | `CollapseEvent` |
-| `segmented_events` | `SegmentedEvent` |
-| `dropdown_events` | `DropdownEvent` |
-| `menu_events` | `MenuEvent` |
-| `tree_events` | `TreeViewEvent` |
-| `list_events` | `ListViewEvent` |
-| `tab_events` | `TabEvent` |
-| `checkbox_events` / `radio_button_events` 等 | 对应控件事件 |
+| `Activated` | 按钮或其他可激活控件的统一激活 |
+| `ValueChanged` / `Incremented` / `Decremented` | 数值候选更新 |
+| `SelectionChanged` | 选择更新，具体内容位于 `UiActionValue` |
+| `EditStarted` / `EditConfirmed` / `EditCancelled` | 连续编辑开始、确认、取消 |
+| `Opened` / `Closed` / `CloseRequested` | 展示或关闭意图 |
+
+Widget 的原始输入路由记录位于 `ui_events`；应用作品修改应消费语义动作并进入 Command，
+连续更新先写临时 Draft，确认一次提交。当前类型定义见
+[UiAction](../../../eui/src/widgets/action.rs)与[UiFrame](../../../eui/src/widgets/scene.rs)。
 
 ## 暂未暴露声明式标签的控件
 

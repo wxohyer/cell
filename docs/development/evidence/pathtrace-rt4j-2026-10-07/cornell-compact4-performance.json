@@ -1,0 +1,343 @@
+{
+  "actual_output": {
+    "height": 512,
+    "invalid_samples": 0,
+    "max_spp": 16,
+    "mean_spp": 16.0,
+    "min_spp": 16,
+    "png": "/Volumes/App/codex/Cell-raytrace-qa/rt4j/runs/batch-01/cornell-compact4-131072-r0/output.png",
+    "target_spp": 16,
+    "width": 512
+  },
+  "adapter": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "name": "Apple M4",
+    "vendor": 0
+  },
+  "argv": [
+    "--scene",
+    "cornell",
+    "--background",
+    "transparent",
+    "--size",
+    "512",
+    "--spp",
+    "16",
+    "--seed",
+    "81",
+    "--bounces",
+    "6",
+    "--denoise",
+    "false",
+    "--timeout",
+    "120",
+    "--buffer-abi",
+    "compact4",
+    "--tile",
+    "131072",
+    "--out",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt4j/runs/batch-01/cornell-compact4-131072-r0/output.png",
+    "--write-recipe",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt4j/runs/batch-01/cornell-compact4-131072-r0/recipe.json",
+    "--capture-npy",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt4j/runs/batch-01/cornell-compact4-131072-r0/npy",
+    "--performance-report",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt4j/runs/batch-01/cornell-compact4-131072-r0/performance.json"
+  ],
+  "batch_policy": {
+    "effective_tile_pixel_limit": 131072,
+    "priority": "background",
+    "priority_pixel_quantum": 131072,
+    "requested_tile_pixels": 131072,
+    "tail_tiles": "Also limited to the remaining pixels of the current complete-image sweep"
+  },
+  "buffer_layout": {
+    "device_max_storage_buffers_per_shader_stage": 8,
+    "request_source": "cli",
+    "requested": "compact4",
+    "resolved": "compact4",
+    "scene_buffer_count": 3,
+    "scene_buffers": [
+      {
+        "binding": 1,
+        "buffer_descriptor_bytes": 639360,
+        "payload_bytes": 639360
+      },
+      {
+        "binding": 2,
+        "buffer_descriptor_bytes": 69888,
+        "payload_bytes": 69888
+      },
+      {
+        "binding": 3,
+        "buffer_descriptor_bytes": 266272,
+        "payload_bytes": 266272
+      }
+    ],
+    "storage_buffer_count": 4
+  },
+  "complete": true,
+  "frozen_parameters": {
+    "camera": {
+      "aspect_ratio": null,
+      "far": null,
+      "fov_y_degrees": 40.0,
+      "near": 0.0,
+      "origin_f64_bits": [
+        "0000000000000000",
+        "3ff0000000000000",
+        "0000000000000000"
+      ],
+      "position": [
+        0.0,
+        0.0,
+        3.4000000953674316
+      ],
+      "projection": {
+        "kind": "perspective"
+      },
+      "target": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "lighting": {
+      "kind": "source"
+    },
+    "material_overrides": [],
+    "output": {
+      "batch_pixels": 131072,
+      "denoise": "off",
+      "display_profile": "narkowicz-fit-srgb-v1",
+      "exposure_ev": 0.0,
+      "samples_per_pixel": 16,
+      "size": [
+        512,
+        512
+      ]
+    },
+    "stage": {
+      "kind": "none"
+    },
+    "trace": {
+      "background": "transparent",
+      "diagnostic": "beauty",
+      "diffuse_bounces": 6,
+      "environment_intensity": 1.0,
+      "environment_rotation_radians": 0.0,
+      "glossy_bounces": 6,
+      "grounded_background": null,
+      "mask_filter": "mip-threshold-v1",
+      "max_bounces": 6,
+      "normal_filter": "renormalize-v1",
+      "roulette_start": 3,
+      "sampling": "counter-hash-v1",
+      "seed": 81,
+      "shadow_catcher": null
+    }
+  },
+  "geometry": {
+    "bvh": {
+      "leaves": 697,
+      "maximum_depth": 11,
+      "median_fallback_items": 0,
+      "median_fallbacks": 0,
+      "median_sorted_items": 0,
+      "nodes": 1386,
+      "sah_splits": 689
+    },
+    "instances": 8,
+    "referenced_blas": 7,
+    "retained_cpu_layout_bytes": 1046410,
+    "triangles": 2220
+  },
+  "host_batches": {
+    "completed": 35,
+    "fallback_observations": 0,
+    "inconsistent_events": 0,
+    "max_tile": 131072,
+    "non_sampling": {
+      "callback_to_observed": {
+        "count": 3,
+        "max_seconds": 5.292e-6,
+        "mean_seconds": 3.4586666666666666e-6,
+        "min_seconds": 2.084e-6,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 3.0710000000000008e-6,
+        "p95_upper_seconds": 6.143000000000002e-6,
+        "p99_upper_seconds": 6.143000000000002e-6
+      },
+      "completed": 3,
+      "encode_and_finish": {
+        "count": 3,
+        "max_seconds": 0.00098975,
+        "mean_seconds": 0.0006803193333333332,
+        "min_seconds": 0.000169166,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.0009175030000000002,
+        "p95_upper_seconds": 0.0010485750000000004,
+        "p99_upper_seconds": 0.0010485750000000004
+      },
+      "max_tile": 0,
+      "observed": 3,
+      "sample_pixels": 0,
+      "submit_call": {
+        "count": 3,
+        "max_seconds": 0.000200292,
+        "mean_seconds": 0.00011780566666666667,
+        "min_seconds": 0.000070334,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.00009830300000000002,
+        "p95_upper_seconds": 0.00022937500000000006,
+        "p99_upper_seconds": 0.00022937500000000006
+      },
+      "submit_to_callback": {
+        "count": 3,
+        "max_seconds": 0.025454792,
+        "mean_seconds": 0.012433569333333333,
+        "min_seconds": 0.005366416,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.007340031000000002,
+        "p95_upper_seconds": 0.029360127000000007,
+        "p99_upper_seconds": 0.029360127000000007
+      },
+      "submit_to_observed": {
+        "count": 3,
+        "max_seconds": 0.025460084,
+        "mean_seconds": 0.012437028000000001,
+        "min_seconds": 0.005369416,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.007340031000000002,
+        "p95_upper_seconds": 0.029360127000000007,
+        "p99_upper_seconds": 0.029360127000000007
+      },
+      "submitted": 3
+    },
+    "observed": 35,
+    "pending_count": 0,
+    "sample_pixels": 4194304,
+    "sampling": {
+      "callback_to_observed": {
+        "count": 32,
+        "max_seconds": 0.000045416,
+        "mean_seconds": 3.96865625e-6,
+        "min_seconds": 1.917e-6,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 3.0710000000000008e-6,
+        "p95_upper_seconds": 5.119000000000001e-6,
+        "p99_upper_seconds": 0.00004915100000000001
+      },
+      "completed": 32,
+      "encode_and_finish": {
+        "count": 32,
+        "max_seconds": 0.0006265,
+        "mean_seconds": 0.0003796705,
+        "min_seconds": 0.000268708,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.0003932150000000001,
+        "p95_upper_seconds": 0.0006553590000000002,
+        "p99_upper_seconds": 0.0006553590000000002
+      },
+      "max_tile": 131072,
+      "observed": 32,
+      "sample_pixels": 4194304,
+      "submit_call": {
+        "count": 32,
+        "max_seconds": 0.00130075,
+        "mean_seconds": 0.00011667446875,
+        "min_seconds": 0.000052708,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.00008191900000000003,
+        "p95_upper_seconds": 0.0002621430000000001,
+        "p99_upper_seconds": 0.0013107190000000003
+      },
+      "submit_to_callback": {
+        "count": 32,
+        "max_seconds": 0.227761209,
+        "mean_seconds": 0.20099331265625,
+        "min_seconds": 0.137070334,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.23488102300000005,
+        "p95_upper_seconds": 0.23488102300000005,
+        "p99_upper_seconds": 0.23488102300000005
+      },
+      "submit_to_observed": {
+        "count": 32,
+        "max_seconds": 0.22776375,
+        "mean_seconds": 0.2009972813125,
+        "min_seconds": 0.137073417,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.23488102300000005,
+        "p95_upper_seconds": 0.23488102300000005,
+        "p99_upper_seconds": 0.23488102300000005
+      },
+      "submitted": 32
+    },
+    "submitted": 35,
+    "valid": true
+  },
+  "identity": {
+    "base_prepared_input_sha256": "536c03b843f2e586215c2bd85c11497dd2537a6d584baa16316618d01b6eb8b8",
+    "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt4j/headless-batches",
+    "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+    "frozen_recipe_sha256": "53f942a092bdb45602009ff9abddcc2e0d1970f6dff6481fcfd729a1d5c5ee32",
+    "input_recipe_path": null,
+    "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+    "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v2",
+    "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+    "trace_shader_sha256": "b25a5437f0683588cd821545abda20b403166e4e20880c68bb0413ec2c8f2499"
+  },
+  "limitations": [
+    "All values are host Instant wall durations, not CPU utilization, GPU timestamps, pure traversal time or pure BVH time",
+    "Run total begins at async run entry and ends after PNG publication; excludes process startup and performance report serialization/publication",
+    "Reporting freezes a strict snapshot when one was not otherwise requested; that overhead is recorded separately",
+    "No algorithm, sampling seed, batch policy, readback schedule or NPY payload is changed by this output option",
+    "Optional batch diagnostics add fixed CPU collectors and Host clock/lock observations; submit-to-callback includes CPU submission, prior queue work and callback dispatch/poll delay, not pure GPU execution or GUI input p95",
+    "Driver/pipeline/cache warmness and other system work are not controlled; compare repeated qualified runs",
+    "This report identifies compiled shader/profile content, not a cryptographic attestation of the executable file"
+  ],
+  "profile": "wall-clock-stages-v1",
+  "report_limits": {
+    "argv_count": 128,
+    "argv_utf8_bytes": 65536,
+    "cpu_phase_bytes": 16777216,
+    "host_batch_collector_managed_bytes": 21520,
+    "output_bytes": 393216
+  },
+  "schema_id": "cell.raytrace_headless_performance",
+  "schema_version": 1,
+  "stage_scope": {
+    "oidn": "Whole denoise_with_options call including library/backend setup, auxiliary preparation/filtering and returned image work; diagnostics may bypass filtering; null when disabled",
+    "png_encode_and_publish": "PNG encoder plus write_artifact_new staging, file sync and no-overwrite publication; excludes separately timed display/RGBA conversion",
+    "render_job_new_host_call": "Whole RenderJob::new_with_priority_and_abi call: GPU allocation and device pipeline cache acquire/creation; initial scene copy encoding/submission occurs later in advance, not here",
+    "sampling_to_target_and_final_readback": "Existing advance/is_complete pump: CPU encode/poll/admission, queued uploads, GPU execution, progressive and required final readback, progress logging and 1ms pending sleeps; no separate readback clock",
+    "source_load_and_prepare": "Whole loader::load or strict recipe.load: source IO/import/conversion, composition, CPU BVH/texture/light preparation and replay validation; not pure BVH build time"
+  },
+  "wall_seconds": {
+    "adapter_device_setup": 0.042120417,
+    "completion_validation_wait": 4.459e-6,
+    "display_transform_and_rgba8": 0.019603625,
+    "filtered_npy_capture": null,
+    "final_readback_separate": null,
+    "oidn": null,
+    "other_setup_and_bookkeeping": 0.0014011659999990655,
+    "pipeline_validation_wait": 4.041e-6,
+    "png_encode_and_publish": 0.027931416,
+    "raw_npy_capture": 0.240149,
+    "render_job_new_host_call": 0.02352275,
+    "run_entry_to_png_publication": 6.9525555,
+    "sampling_to_target_and_final_readback": 6.5143865420000004,
+    "snapshot_freeze_and_optional_recipe_write": 0.013022542,
+    "source_load_and_prepare": 0.070409542
+  }
+}

@@ -1,0 +1,127 @@
+{
+  "baseline": "cea67aed2f8a4d7f51fab25f9d436b86a5df4ff9",
+  "artifact_root": "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01",
+  "native_gui": "three recipes visibly completed 64/64 SPP after two save/quit/reopen cycles; screenshots retained",
+  "native_source_proof": "read-only CLI GPU reports match the enabled checkpoint CPU frozen sources exactly",
+  "reports": [
+    {
+      "name": "AnisotropicMetal",
+      "recipe_asset": "asset:01a12a3c-cddd-74b0-a92a-ba53bca6ea6c",
+      "project_revision": 27,
+      "sources": [
+        {
+          "asset": "asset:248eed09-9bf4-58ee-9d98-9c0922c5339b",
+          "revision": "revision:6647aedd-1ec6-5a10-8d62-ba3539177e1c",
+          "content_hash": "blob:934688f76c41cd90ee35ca01c0a999d297cd9721b5769e37cb49438d2f66cfb1"
+        },
+        {
+          "asset": "asset:66bfef27-2acd-5c02-8610-cd3aa6f7b1ba",
+          "revision": "revision:e13da47f-953d-5da5-801e-d35cffbd937e",
+          "content_hash": "blob:4d2aa00fb6b2828cf146e23cc14355e3b1990ddca6731876ce6bed7dabc5a9a4"
+        },
+        {
+          "asset": "asset:f1b857ec-f2df-51b8-8904-38e77d404bbe",
+          "revision": "revision:01a12a55-df6f-7c21-83d9-59eaead95c0a",
+          "content_hash": "blob:36248653e85951fb39fae3bd28ebab72b02afc5d0db462fed155f59b0b812070"
+        }
+      ],
+      "actual_abi": "compact4",
+      "adapter": "Apple M4",
+      "backend": "Metal",
+      "completed_spp": 64,
+      "invalid_samples": 0,
+      "scopes": [
+        "validation",
+        "out_of_memory",
+        "internal"
+      ],
+      "image_sha256": "070aa164a7634a9bd9b22a9bfbc850045df31c2c494aeb5ad567ecfe7c14e5ad",
+      "wall_seconds": 4.593283125,
+      "report_sha256": "9123c26333db85098f71b280580dd6e10ccb2d2481f035f025d417c02a395ad4"
+    },
+    {
+      "name": "ClothSheen",
+      "recipe_asset": "asset:01a12a3c-cebd-78c0-bcff-956f686b0612",
+      "project_revision": 27,
+      "sources": [
+        {
+          "asset": "asset:66bfef27-2acd-5c02-8610-cd3aa6f7b1ba",
+          "revision": "revision:e13da47f-953d-5da5-801e-d35cffbd937e",
+          "content_hash": "blob:4d2aa00fb6b2828cf146e23cc14355e3b1990ddca6731876ce6bed7dabc5a9a4"
+        },
+        {
+          "asset": "asset:98646a84-6e33-5c48-9cf4-40a19749df05",
+          "revision": "revision:01a12a55-df6f-7c21-83d9-59c7965d8f56",
+          "content_hash": "blob:27eae0cc0f25202dc7ed9d22e7f3ef6cd2bf40e3f3426bd55f0c62103bbe3b01"
+        },
+        {
+          "asset": "asset:ec58749e-9b23-5b75-a4ec-b75b572ba1e7",
+          "revision": "revision:b0518aea-6fa0-5043-a86c-691cf16009ad",
+          "content_hash": "blob:5bb67082520689714d0c1f3fac0922a65994012f6c0d990120a68e1ec1f84937"
+        }
+      ],
+      "actual_abi": "compact4",
+      "adapter": "Apple M4",
+      "backend": "Metal",
+      "completed_spp": 64,
+      "invalid_samples": 0,
+      "scopes": [
+        "validation",
+        "out_of_memory",
+        "internal"
+      ],
+      "image_sha256": "ccefd80f7d56d800fadd50717790ceeff7734eea7c1531d9d0387ee756bc60fa",
+      "wall_seconds": 1.426066833,
+      "report_sha256": "c365af54d37c655834cf0400c9b001cb2c741c23a26b08d7b69a399c7d0e306c"
+    },
+    {
+      "name": "Subsurface",
+      "recipe_asset": "asset:01a12a3c-cf9d-7203-8406-081b8d1a302c",
+      "project_revision": 27,
+      "sources": [
+        {
+          "asset": "asset:0bfc226a-bb3a-5bbf-b807-590d68aadeba",
+          "revision": "revision:097f8997-02c5-5c63-bd07-189bdc6d079a",
+          "content_hash": "blob:caa349655cbfbc410048927cb966f94980cff6486399a3c559a48e2355ba5b45"
+        },
+        {
+          "asset": "asset:66bfef27-2acd-5c02-8610-cd3aa6f7b1ba",
+          "revision": "revision:e13da47f-953d-5da5-801e-d35cffbd937e",
+          "content_hash": "blob:4d2aa00fb6b2828cf146e23cc14355e3b1990ddca6731876ce6bed7dabc5a9a4"
+        },
+        {
+          "asset": "asset:7fb63383-87c7-5d2d-b5d6-c6034a675360",
+          "revision": "revision:01a12a55-df6f-7c21-83d9-59ac8545d0f8",
+          "content_hash": "blob:c026c22ff70344a2f48b4d4b0911fc7534750680fcbeb62d7399e484b02dc994"
+        }
+      ],
+      "actual_abi": "compact4",
+      "adapter": "Apple M4",
+      "backend": "Metal",
+      "completed_spp": 64,
+      "invalid_samples": 0,
+      "scopes": [
+        "validation",
+        "out_of_memory",
+        "internal"
+      ],
+      "image_sha256": "b5f080c2230ebc53a9d6d2d456016a7da0b7f6ed75859a7f94a5e98f980514bd",
+      "wall_seconds": 4.260484958,
+      "report_sha256": "b8b16cecf1f2aa484ed4d0772896d4a16231b430520917ee7b442aa2a87229b0"
+    }
+  ],
+  "screenshots_sha256": {
+    "anisotropy-recipe-raster-01.png": "965bec6b2b275afd2f7862cb7149abcd223f5884e21671129b4e6ae8ecfe62c9",
+    "anisotropy-recipe-trace-64spp-01.png": "6640a5ba43d675831ce4f228000b739bd9158fa57a5d393f345dbfc125827692",
+    "sheen-recipe-raster-01.png": "f7971961ed6b4079eac93433fc5f80211dd70d4c6ac88ea339a5588f711b9575",
+    "sheen-recipe-trace-64spp-01.png": "bf8e6bc89902cadb1b3f4b646881a42c6cae58d20bf4dce0d07f5a7d7c88fd0a",
+    "subsurface-recipe-raster-01.png": "33ce778d85372ff8c635aa24b4fbbb2c345b1d76c1b84e4395f17f88b5770c47",
+    "subsurface-recipe-trace-64spp-01.png": "b931c1fc2c4e15872225784531c034fce4696c38ed16e1447399155f88c3547a"
+  },
+  "limits": [
+    "SSS 64 SPP directional-small-window image has severe visible noise; sampling completion is not high-quality visual acceptance",
+    "Historical Material30-v7 raw byte gate still fails in two sum-RGB words, one ULP each; max abs 1.4901161193847656e-08; two ABIs match each other, six remaining ABI/cases bitwise exact; no threshold relaxation",
+    "Web runtime not executed; wasm checks passed",
+    "Prior independent-worktree Cycles comparisons are not this combined build acceptance"
+  ]
+}

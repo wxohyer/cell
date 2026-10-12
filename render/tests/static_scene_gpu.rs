@@ -299,13 +299,13 @@ impl SceneRenderSource for Source {
         self.demand
     }
     fn resolve(&self, r: &AssetRef) -> Option<ResourceVersion> {
-        if !self.ignore_pin {
-            if let Some(revision) = r.revision {
-                return Some(ResourceVersion {
-                    asset: r.asset,
-                    revision,
-                });
-            }
+        if !self.ignore_pin
+            && let Some(revision) = r.revision
+        {
+            return Some(ResourceVersion {
+                asset: r.asset,
+                revision,
+            });
         }
         self.heads.get(&r.asset).copied()
     }
@@ -426,6 +426,7 @@ impl Fixture {
                 emissive: [0.2; 3],
                 normal_scale: 1.,
                 occlusion_strength: 1.,
+                extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
             },
             alpha,
             double_sided: false,
@@ -1234,6 +1235,7 @@ async fn linear_texture_alpha_depth_sort_and_mirror_contracts_match_pixels() {
             emissive: [10., 0., 0.],
             normal_scale: 1.,
             occlusion_strength: 1.,
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
         },
         alpha: AlphaMode::Opaque,
         double_sided: false,
@@ -1429,11 +1431,13 @@ async fn editor_environment_empty_grid_depth_and_encoder_order_have_real_pixels(
     let grid = read(&ctx, grid).await;
     let sky_pixels = read(&ctx, sky_pixels).await;
     assert!(read(&ctx, clear).await.iter().all(|&v| v == 0));
-    assert!(grid.chunks_exact(4).all(|p| p[3] == 255));
+    assert!(grid.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     assert_ne!(at(&sky_pixels, 32, 2), at(&sky_pixels, 32, 60));
     let differences = grid
-        .chunks_exact(4)
-        .zip(sky_pixels.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(sky_pixels.as_chunks::<4>().0.iter())
         .filter(|(a, b)| a != b)
         .count();
     assert!(
@@ -1474,7 +1478,9 @@ async fn editor_environment_empty_grid_depth_and_encoder_order_have_real_pixels(
     let huge = read(&ctx, huge).await;
     assert_eq!(huge, read(&ctx, after).await);
     assert!(
-        huge.chunks_exact(4)
+        huge.as_chunks::<4>()
+            .0
+            .iter()
             .all(|p| p[3] == 255 && p.iter().take(3).any(|&v| v > 10))
     );
 
@@ -1787,8 +1793,10 @@ mod material_bindings_gpu {
         assert_eq!(before.len(), after.len());
         let mut changed = [0; 2];
         for (index, (a, b)) in before
-            .chunks_exact(4)
-            .zip(after.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(after.as_chunks::<4>().0.iter())
             .enumerate()
         {
             if a != b {
@@ -1831,14 +1839,19 @@ mod material_bindings_gpu {
             (2, 1, 0)
         );
         assert_eq!((view_stats.instances, view_stats.triangles), (2, 2));
+        // Keep an independent byte contract for the WGSL Camera/Light layout: two mat4s,
+        // eight vec4s (pose, shading/studio, display/rect, grounded dome/center), and 96 lights
+        // of four vec4s each. The latter four camera vectors were absent from the old fixture.
+        let camera_upload_bytes = (2 * 16 + 8 * 4 + 96 * 4 * 4) * size_of::<f32>() as u64;
+        // Each of the two Instance records contains a mat4 and a padded 3x3 normal matrix.
+        let instance_upload_bytes = 2 * (16 + 3 * 4) * size_of::<f32>() as u64;
         // Zero geometry uploads do not mean a zero-transfer frame.
         assert_eq!(
             (
                 view_stats.instance_upload_bytes,
                 view_stats.camera_upload_bytes
             ),
-            // Includes the inverse camera, studio settings and 96 bounded light slots.
-            (224, 6336)
+            (instance_upload_bytes, camera_upload_bytes)
         );
         let message = format!(
             "D2i4_MATERIAL_METRICS {{\"phase\":\"{phase}\",\"model_revision\":\"{}\",\"has_previous\":{},\"draws\":{},\"geometries\":{},\"materials\":{},\"textures\":{},\"geometry_bytes\":{},\"geometry_upload_bytes\":{},\"texture_upload_bytes\":{},\"material_upload_bytes\":{},\"source_block_reads\":{block_reads},\"draw_calls\":{},\"instances\":{},\"triangles\":{},\"instance_upload_bytes\":{},\"camera_upload_bytes\":{},\"left_rgba\":{:?},\"right_rgba\":{:?},\"left_changed_pixels\":{},\"right_changed_pixels\":{}}}",
@@ -1881,6 +1894,11 @@ mod material_bindings_gpu {
         near(at(&observation.rgba, 48, 32), expected[1]);
     }
 
+    // The production MaterialUniform has an independently asserted 432-byte ABI.
+    // Assert exactly one record per miss (or a proved shared hit), never a byte ceiling.
+    // The former 240-byte literal predated optical fields and seven UV coordinates.
+    const MATERIAL_UNIFORM_BYTES: u64 = 432;
+
     fn assert_material_only(observation: &Observation, material_upload: u64) {
         assert_eq!(observation.resources.geometry_upload_bytes, 0);
         assert_eq!(observation.resources.texture_upload_bytes, 0);
@@ -1913,7 +1931,7 @@ mod material_bindings_gpu {
                 None,
                 [Some(red), Some(red)],
                 [RED, RED],
-                240,
+                MATERIAL_UNIFORM_BYTES,
             ),
             (
                 "definition_override",
@@ -1921,7 +1939,7 @@ mod material_bindings_gpu {
                 None,
                 [Some(green), Some(green)],
                 [GREEN, GREEN],
-                240,
+                MATERIAL_UNIFORM_BYTES,
             ),
             (
                 "instance_override",
@@ -1929,7 +1947,7 @@ mod material_bindings_gpu {
                 Some(Some(blue)),
                 [Some(blue), Some(green)],
                 [BLUE, GREEN],
-                240,
+                MATERIAL_UNIFORM_BYTES,
             ),
             (
                 "instance_explicit_none",
@@ -1937,7 +1955,7 @@ mod material_bindings_gpu {
                 Some(None),
                 [None, Some(green)],
                 [WHITE, GREEN],
-                240,
+                MATERIAL_UNIFORM_BYTES,
             ),
             (
                 "instance_inherit",
@@ -1953,7 +1971,7 @@ mod material_bindings_gpu {
                 None,
                 [None, None],
                 [WHITE, WHITE],
-                240,
+                MATERIAL_UNIFORM_BYTES,
             ),
             (
                 "definition_inherit",
@@ -1961,7 +1979,7 @@ mod material_bindings_gpu {
                 None,
                 [Some(red), Some(red)],
                 [RED, RED],
-                240,
+                MATERIAL_UNIFORM_BYTES,
             ),
         ];
         let mut previous: Option<Observation> = None;
@@ -2081,7 +2099,10 @@ mod material_bindings_gpu {
             pinned.resources.geometry_upload_bytes,
             pinned.resources.geometry_bytes
         );
-        assert_eq!(pinned.resources.material_upload_bytes, 480);
+        assert_eq!(
+            pinned.resources.material_upload_bytes,
+            2 * MATERIAL_UNIFORM_BYTES
+        );
         assert_eq!(pinned.block_reads, 1);
 
         let yellow = fixture.advance_blue_head();
@@ -2125,7 +2146,7 @@ mod material_bindings_gpu {
             mixed.resources.materials, 2,
             "two revisions of one Material Asset coexist"
         );
-        assert_material_only(&mixed, 240);
+        assert_material_only(&mixed, MATERIAL_UNIFORM_BYTES);
         assert_eq!(
             mixed.changed[0], 0,
             "the exact pin must keep all of its pixels"
@@ -2222,7 +2243,7 @@ mod material_bindings_gpu {
             fixture.material(&defaults.projection, 1),
             Some(reference(fixture.red))
         );
-        assert_material_only(&defaults, 240);
+        assert_material_only(&defaults, MATERIAL_UNIFORM_BYTES);
         validation(scope).await;
     }
 
@@ -2269,10 +2290,12 @@ async fn six_orthographic_views_render_matching_grid_planes() {
         ctx.queue().submit(Some(commands.finish()));
         let grid = read(&ctx, grid).await;
         let sky = read(&ctx, sky).await;
-        assert!(grid.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(grid.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
         let differences = grid
-            .chunks_exact(4)
-            .zip(sky.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(sky.as_chunks::<4>().0.iter())
             .filter(|(a, b)| a != b)
             .count();
         assert!(
@@ -2324,9 +2347,11 @@ async fn editor_overlay_pixels_restore_resources_and_keep_encoder_order() {
         .encode_with_editor_overlay(
             &mut view,
             &mut commands,
-            &a,
-            camera(),
-            [0.; 4],
+            render::three_d::StaticSceneFrame {
+                target: &a,
+                camera: camera(),
+                clear: [0.; 4],
+            },
             &environment,
             &StaticEditorOverlay {
                 highlights: None,
@@ -2346,9 +2371,11 @@ async fn editor_overlay_pixels_restore_resources_and_keep_encoder_order() {
         .encode_with_editor_overlay(
             &mut view,
             &mut commands,
-            &b,
-            camera(),
-            [0.; 4],
+            render::three_d::StaticSceneFrame {
+                target: &b,
+                camera: camera(),
+                clear: [0.; 4],
+            },
             &environment,
             &StaticEditorOverlay {
                 highlights: None,
@@ -2390,9 +2417,11 @@ async fn editor_overlay_pixels_restore_resources_and_keep_encoder_order() {
                 .encode_with_editor_overlay(
                     &mut view,
                     &mut commands,
-                    &b,
-                    camera(),
-                    [0.; 4],
+                    render::three_d::StaticSceneFrame {
+                        target: &b,
+                        camera: camera(),
+                        clear: [0.; 4]
+                    },
                     &environment,
                     &StaticEditorOverlay {
                         highlights: None,
@@ -2464,9 +2493,11 @@ async fn editor_transform_overrides_update_mirror_and_transparent_order() {
         .encode_with_editor_overlay(
             &mut view,
             &mut commands,
-            &output,
-            camera(),
-            [0.; 4],
+            render::three_d::StaticSceneFrame {
+                target: &output,
+                camera: camera(),
+                clear: [0.; 4],
+            },
             &environment,
             &StaticEditorOverlay {
                 highlights: None,
@@ -2525,9 +2556,11 @@ async fn silhouette_hover_and_selection_follow_geometry_and_restore() {
             .encode_with_editor_overlay(
                 &mut view,
                 &mut commands,
-                &target,
-                camera(),
-                [0.; 4],
+                render::three_d::StaticSceneFrame {
+                    target: &target,
+                    camera: camera(),
+                    clear: [0.; 4],
+                },
                 &environment,
                 &StaticEditorOverlay {
                     highlights: Some(highlights),
@@ -2590,9 +2623,11 @@ async fn silhouette_hover_and_selection_follow_geometry_and_restore() {
         .encode_with_editor_overlay(
             &mut view,
             &mut commands,
-            &target,
-            camera(),
-            [0.; 4],
+            render::three_d::StaticSceneFrame {
+                target: &target,
+                camera: camera(),
+                clear: [0.; 4],
+            },
             &environment,
             &StaticEditorOverlay {
                 highlights: Some(&selected),
@@ -2625,9 +2660,11 @@ async fn silhouette_hover_and_selection_follow_geometry_and_restore() {
         .encode_with_editor_overlay(
             &mut view,
             &mut commands,
-            &target,
-            camera(),
-            [0.; 4],
+            render::three_d::StaticSceneFrame {
+                target: &target,
+                camera: camera(),
+                clear: [0.; 4],
+            },
             &environment,
             &StaticEditorOverlay {
                 highlights: Some(&selected),
@@ -2653,9 +2690,11 @@ async fn silhouette_hover_and_selection_follow_geometry_and_restore() {
             .encode_with_editor_overlay(
                 &mut view,
                 &mut commands,
-                &target,
-                camera(),
-                [0.; 4],
+                render::three_d::StaticSceneFrame {
+                    target: &target,
+                    camera: camera(),
+                    clear: [0.; 4]
+                },
                 &environment,
                 &StaticEditorOverlay {
                     highlights: Some(&stale),
@@ -4254,7 +4293,9 @@ async fn generated_mesh_and_world_lines_render_without_models_reuse_and_obey_dep
     )
     .await;
     let face_colors: std::collections::BTreeSet<_> = lit
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| p[3] == 255 && p[0] > 30 && p[1] > 30 && p[2] > 30)
         .map(|p| (p[0] / 8, p[1] / 8, p[2] / 8))
         .collect();
@@ -4297,3 +4338,12 @@ async fn generated_mesh_and_world_lines_render_without_models_reuse_and_obey_dep
 fn generated_mesh_and_world_lines_render_without_models_reuse_and_obey_depth_native() {
     pollster::block_on(generated_mesh_and_world_lines_render_without_models_reuse_and_obey_depth());
 }
+
+#[path = "static_scene_gpu/transmission.rs"]
+mod transmission;
+
+#[path = "static_scene_gpu/subsurface.rs"]
+mod subsurface;
+
+#[path = "static_scene_gpu/sheen.rs"]
+mod sheen;

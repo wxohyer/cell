@@ -712,10 +712,10 @@ impl BlueprintViews {
     pub fn rebind_sidebars(&self, scene: &mut eui::UiScene, ids: &[WidgetId]) {
         for &id in ids {
             scene.with_widget_mut(id, |widget| {
-                if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
-                    if !matches!(view.kind, Kind::Canvas) {
-                        view.rebind(self.state.clone());
-                    }
+                if let Some(view) = widget.as_any_mut().downcast_mut::<View>()
+                    && !matches!(view.kind, Kind::Canvas)
+                {
+                    view.rebind(self.state.clone());
                 }
             });
         }
@@ -1332,14 +1332,13 @@ impl BlueprintViews {
         // Busy and a temporarily unavailable command context invalidate input leases,
         // not the presentation of our already submitted edit. Inactive document hosts
         // explicitly pass read_only; a different identity always retires the overlay.
-        if read_only
+        if (read_only
             || s.pending_move.as_ref().is_some_and(|pending| {
                 context.is_some_and(|current| !current.same_graph(pending.context))
-            })
+            }))
+            && s.pending_move.take().is_some()
         {
-            if s.pending_move.take().is_some() {
-                s.epoch = s.epoch.wrapping_add(1);
-            }
+            s.epoch = s.epoch.wrapping_add(1);
         }
         if s.pending_field.as_ref().is_some_and(|p| {
             read_only
@@ -1616,19 +1615,19 @@ impl BlueprintViews {
         let ids = self.state.borrow().view_ids.clone();
         for id in ids {
             scene.with_widget_mut_preserving_structure(id, |widget| {
-                if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
-                    if matches!(view.kind, Kind::Canvas) {
-                        view.cancel_pointer_intents(false);
-                        view.pan = Vec2::ZERO;
-                        view.zoom = 1.;
-                        view.fitted.set(None);
-                        view.gesture = None;
-                        view.drag = None;
-                        view.clear_hover();
-                        view.pan_inertia.cancel();
-                        view.dirty = true;
-                        view.state.borrow_mut().geometry = None;
-                    }
+                if let Some(view) = widget.as_any_mut().downcast_mut::<View>()
+                    && matches!(view.kind, Kind::Canvas)
+                {
+                    view.cancel_pointer_intents(false);
+                    view.pan = Vec2::ZERO;
+                    view.zoom = 1.;
+                    view.fitted.set(None);
+                    view.gesture = None;
+                    view.drag = None;
+                    view.clear_hover();
+                    view.pan_inertia.cancel();
+                    view.dirty = true;
+                    view.state.borrow_mut().geometry = None;
                 }
             });
         }
@@ -3191,14 +3190,14 @@ impl View {
             others,
             ..
         }) = &self.gesture
+            && self.editable(*context)
+            && self.gesture_at_presented_bounds()
         {
-            if self.editable(*context) && self.gesture_at_presented_bounds() {
-                if *id == node.id {
-                    return *position;
-                }
-                if let Some(original) = others.get(&node.id) {
-                    return *original + (*position - *start);
-                }
+            if *id == node.id {
+                return *position;
+            }
+            if let Some(original) = others.get(&node.id) {
+                return *original + (*position - *start);
             }
         }
         self.state
@@ -3391,7 +3390,12 @@ impl View {
             let position = self.node_position(node);
             for pin_index in 0..node.pin_count() {
                 if self.pin_is_covered_by_later_node(
-                    document, index, node, position, pin_index, origin, scale,
+                    document,
+                    index,
+                    node,
+                    position,
+                    pin_index,
+                    (origin, scale),
                 ) {
                     continue;
                 }
@@ -3401,8 +3405,7 @@ impl View {
                     self.bounds,
                     node,
                     position,
-                    origin,
-                    scale,
+                    (origin, scale),
                     pin_index,
                 );
             }
@@ -3416,9 +3419,9 @@ impl View {
         node: &BlueprintNode,
         position: Vec2,
         pin_index: usize,
-        origin: Vec2,
-        scale: f32,
+        transform: (Vec2, f32),
     ) -> bool {
+        let (origin, scale) = transform;
         let Some(pin_bounds) =
             BlueprintPaint::pin_screen_bounds(node, position, pin_index, origin, scale)
         else {
@@ -3601,11 +3604,11 @@ impl View {
             return;
         }
         if let Some(previous) = self.graph_view_key {
-            if self.graph_navigation.len() >= 128 && !self.graph_navigation.contains_key(&previous)
+            if self.graph_navigation.len() >= 128
+                && !self.graph_navigation.contains_key(&previous)
+                && let Some(oldest) = self.graph_navigation.keys().next().copied()
             {
-                if let Some(oldest) = self.graph_navigation.keys().next().copied() {
-                    self.graph_navigation.remove(&oldest);
-                }
+                self.graph_navigation.remove(&oldest);
             }
             self.graph_navigation
                 .insert(previous, (self.pan, self.zoom));
@@ -3718,12 +3721,12 @@ impl View {
         &self,
         renderer: &mut Renderer,
         document: &BlueprintEditor,
-        origin: Vec2,
-        scale: f32,
+        transform: (Vec2, f32),
         moving: Option<NodeId>,
         include_moving: bool,
         skip: Option<ReleasedFusion>,
     ) {
+        let (origin, scale) = transform;
         let nodes: std::collections::BTreeMap<_, _> =
             document.nodes.iter().map(|n| (n.id, n)).collect();
         let group_positions = self.organization_group_positions(document);
@@ -3749,10 +3752,8 @@ impl View {
                 document,
                 self.state.borrow().group_scope,
                 &connection,
-                start,
-                end,
-                origin,
-                scale,
+                (start, end),
+                (origin, scale),
                 &group_positions,
                 &group_sizes,
             ) else {
@@ -3781,8 +3782,7 @@ impl View {
                     end,
                     connection.data_type,
                     route,
-                    origin,
-                    scale,
+                    (origin, scale),
                     false,
                 );
             }
@@ -3827,8 +3827,7 @@ impl View {
                 painted.as_ref().unwrap_or(node),
                 selected.contains(&node.id),
                 position,
-                origin,
-                scale,
+                (origin, scale),
             );
             if let Some(pending) =
                 pending.filter(|p| matches!(p.lease.field, Field::Value | Field::PrintText))
@@ -3875,7 +3874,14 @@ impl View {
             && renderer.mesh_is_reusable(&cache.nodes_after_moving);
         if !reusable {
             let capture = renderer.begin_capture();
-            self.draw_connections(renderer, document, origin, scale, Some(moving), false, None);
+            self.draw_connections(
+                renderer,
+                document,
+                (origin, scale),
+                Some(moving),
+                false,
+                None,
+            );
             cache.static_wires = renderer.end_capture(capture);
 
             let capture = renderer.begin_capture();
@@ -3913,7 +3919,14 @@ impl View {
         renderer
             .draw_mesh(&cache.static_wires)
             .expect("validated static Blueprint wire mesh");
-        self.draw_connections(renderer, document, origin, scale, Some(moving), true, None);
+        self.draw_connections(
+            renderer,
+            document,
+            (origin, scale),
+            Some(moving),
+            true,
+            None,
+        );
         renderer
             .draw_mesh(&cache.nodes_before_moving)
             .expect("validated static Blueprint node mesh");
@@ -3927,8 +3940,7 @@ impl View {
             node,
             state.selected_nodes.contains(&node.id),
             self.node_position(node),
-            origin,
-            scale,
+            (origin, scale),
         );
         renderer
             .draw_mesh(&cache.nodes_after_moving)
@@ -4014,20 +4026,20 @@ impl View {
                 ..
             },
         ) = &self.gesture
+            && self.editable(*context)
+            && self.gesture_at_presented_bounds()
         {
-            if self.editable(*context) && self.gesture_at_presented_bounds() {
-                return (*origin, *scale);
-            }
+            return (*origin, *scale);
         }
         let size = self.bounds.size();
         let toolbar = self.canvas_toolbar_offset();
-        if let Some((origin, scale, fitted_size)) = self.fitted.get() {
-            if size == fitted_size {
-                return (
-                    self.bounds.min + toolbar + (origin - toolbar) * self.zoom + self.pan,
-                    scale * self.zoom,
-                );
-            }
+        if let Some((origin, scale, fitted_size)) = self.fitted.get()
+            && size == fitted_size
+        {
+            return (
+                self.bounds.min + toolbar + (origin - toolbar) * self.zoom + self.pan,
+                scale * self.zoom,
+            );
         }
         let (origin, scale) = if d.nodes.is_empty() {
             (Vec2::ZERO, 1.)
@@ -4151,7 +4163,7 @@ fn text(r: &mut Renderer, p: Vec2, s: &str, size: f32) {
 }
 impl Widget for View {
     fn apply_theme(&mut self, theme: &eui::Theme) {
-        self.event_once_theme = theme.clone();
+        self.event_once_theme = *theme;
         self.event_once_menu.apply_theme(theme);
     }
     fn id(&self) -> WidgetId {
@@ -4259,21 +4271,19 @@ impl Widget for View {
         }
     }
     fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
-        if matches!(self.kind, Kind::Canvas) {
-            if let Some(d) = &self.state.borrow().document {
-                if d.nodes
-                    .iter()
-                    .any(|n| n.template == blueprint_editor::NodeTemplate::BeginPlay)
-                {
-                    let (_, scale) = self.transform(d);
-                    let size = Vec2::splat(16. * scale);
-                    let min = self.bounds.min;
-                    collector.request(
-                        &cell_icons::builtin::editor::NODE,
-                        Rect::from_min_max(min, min + size),
-                    );
-                }
-            }
+        if matches!(self.kind, Kind::Canvas)
+            && let Some(d) = &self.state.borrow().document
+            && d.nodes
+                .iter()
+                .any(|n| n.template == blueprint_editor::NodeTemplate::BeginPlay)
+        {
+            let (_, scale) = self.transform(d);
+            let size = Vec2::splat(16. * scale);
+            let min = self.bounds.min;
+            collector.request(
+                &cell_icons::builtin::editor::NODE,
+                Rect::from_min_max(min, min + size),
+            );
         }
         if let Some(point) = self.state.borrow().disconnect_cursor {
             collector.request(
@@ -4403,12 +4413,12 @@ impl Widget for View {
                             .is_err()
                             {
                                 self.cache_presented.set(false);
-                                self.draw_connections(r, d, origin, scale, None, true, None);
+                                self.draw_connections(r, d, (origin, scale), None, true, None);
                                 self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
                             }
                         }
                     } else {
-                        self.draw_connections(r, d, origin, scale, None, true, release);
+                        self.draw_connections(r, d, (origin, scale), None, true, release);
                         if let Some(effect) = release {
                             let (from, to) = effect.wire_ends();
                             BlueprintPaint::draw_wire_at_scale(
@@ -4513,41 +4523,36 @@ impl Widget for View {
                     if let Some(Gesture::Wire {
                         node, pin, pointer, ..
                     }) = &self.gesture
+                        && self.gesture_at_presented_bounds()
+                        && let Some(source) = d.node(*node)
+                        && let Some(definition) = source.pin(*pin)
                     {
-                        if self.gesture_at_presented_bounds() {
-                            if let Some(source) = d.node(*node) {
-                                if let Some(definition) = source.pin(*pin) {
-                                    let fixed = self.pin_position(source, *pin, origin, scale);
-                                    let candidate = self.wire_candidate(
-                                        d, source.id, *pin, *pointer, origin, scale,
-                                    );
-                                    let endpoint = candidate
-                                        .map(|candidate| candidate.position)
-                                        .unwrap_or(*pointer);
-                                    // The preview always ends at the pointer, even during fusion.
-                                    let (from, to) = if definition.direction == PinDirection::Output
-                                    {
-                                        (fixed, *pointer)
-                                    } else {
-                                        (*pointer, fixed)
-                                    };
-                                    BlueprintPaint::draw_wire_at_scale(
-                                        r,
-                                        from,
-                                        to,
-                                        definition.data_type,
-                                        0.9,
-                                        scale,
-                                    );
-                                    wire_overlay = Some((
-                                        *pointer,
-                                        endpoint,
-                                        candidate.map(|candidate| candidate.compatible),
-                                        definition.data_type,
-                                    ));
-                                }
-                            }
-                        }
+                        let fixed = self.pin_position(source, *pin, origin, scale);
+                        let candidate =
+                            self.wire_candidate(d, source.id, *pin, *pointer, origin, scale);
+                        let endpoint = candidate
+                            .map(|candidate| candidate.position)
+                            .unwrap_or(*pointer);
+                        // The preview always ends at the pointer, even during fusion.
+                        let (from, to) = if definition.direction == PinDirection::Output {
+                            (fixed, *pointer)
+                        } else {
+                            (*pointer, fixed)
+                        };
+                        BlueprintPaint::draw_wire_at_scale(
+                            r,
+                            from,
+                            to,
+                            definition.data_type,
+                            0.9,
+                            scale,
+                        );
+                        wire_overlay = Some((
+                            *pointer,
+                            endpoint,
+                            candidate.map(|candidate| candidate.compatible),
+                            definition.data_type,
+                        ));
                     }
                     let pin_overlay_needed = release.is_some()
                         || s.selected_wire.is_some()
@@ -4592,14 +4597,14 @@ impl Widget for View {
                 }
             }
         }
-        if matches!(self.kind, Kind::Canvas) {
-            if let Some(point) = s.disconnect_cursor {
-                r.draw_icon(
-                    &cell_icons::builtin::editor::PIN_DISCONNECT,
-                    disconnect_icon_rect(point),
-                    Color32::white(),
-                );
-            }
+        if matches!(self.kind, Kind::Canvas)
+            && let Some(point) = s.disconnect_cursor
+        {
+            r.draw_icon(
+                &cell_icons::builtin::editor::PIN_DISCONNECT,
+                disconnect_icon_rect(point),
+                Color32::white(),
+            );
         }
         if !matches!(self.kind, Kind::Canvas) {
             for (icon, rect, tint) in self.icons(&s) {
@@ -4851,18 +4856,17 @@ impl Widget for View {
                     && s.pending_move.is_none()
                     && s.pending_field.is_none()
                     && s.pending_wire.is_none()
+                    && let (Some(context), Some(_)) = (s.context, s.selected)
                 {
-                    if let (Some(context), Some(_)) = (s.context, s.selected) {
-                        let nodes = s.selected_nodes.clone();
-                        s.edits.push(BlueprintEditAction {
-                            context,
-                            kind: if nodes.len() == 1 {
-                                BlueprintEditKind::Delete { node: nodes[0] }
-                            } else {
-                                BlueprintEditKind::DeleteMany { nodes }
-                            },
-                        });
-                    }
+                    let nodes = s.selected_nodes.clone();
+                    s.edits.push(BlueprintEditAction {
+                        context,
+                        kind: if nodes.len() == 1 {
+                            BlueprintEditKind::Delete { node: nodes[0] }
+                        } else {
+                            BlueprintEditKind::DeleteMany { nodes }
+                        },
+                    });
                 }
                 ctx.stop_propagation();
                 return;
@@ -4958,47 +4962,47 @@ impl Widget for View {
         let Some(pointer) = editor_input::pointer(event) else {
             return;
         };
-        if matches!(self.kind, Kind::Canvas) {
-            if let Some(position) = editor_input::context_request_position(&pointer) {
-                let (origin, scale) = self.transform(&document);
-                let node = document
-                    .nodes
-                    .iter()
-                    .rev()
-                    .find(|node| {
-                        crate::organization_view::node_visible(
-                            &document,
-                            self.state.borrow().group_scope,
-                            node.id,
-                        ) && contains(self.node_rect(node, origin, scale), position)
-                    })
-                    .filter(|node| {
-                        self.state.borrow().debug.context.is_some()
-                            || node.template == blueprint_editor::NodeTemplate::BeginPlay
-                            || (node.template == blueprint_editor::NodeTemplate::GetBinding
-                                && self.state.borrow().widget_reference_context
-                                    == self.state.borrow().context
-                                && self
-                                    .state
-                                    .borrow()
-                                    .widget_reference_capabilities
-                                    .contains_key(&node.id))
-                    })
-                    .map(|node| node.id);
-                if let Some(node) = node {
-                    if self.open_event_once_menu(node, position) {
-                        ctx.request_layout();
-                        ctx.request_focus_for(self.event_once_menu.id());
-                        ctx.stop_propagation();
-                        return;
-                    }
-                }
-                self.organization_secondary_start = self
-                    .state
-                    .borrow()
-                    .context
-                    .map(|context| (position, context));
+        if matches!(self.kind, Kind::Canvas)
+            && let Some(position) = editor_input::context_request_position(&pointer)
+        {
+            let (origin, scale) = self.transform(&document);
+            let node = document
+                .nodes
+                .iter()
+                .rev()
+                .find(|node| {
+                    crate::organization_view::node_visible(
+                        &document,
+                        self.state.borrow().group_scope,
+                        node.id,
+                    ) && contains(self.node_rect(node, origin, scale), position)
+                })
+                .filter(|node| {
+                    self.state.borrow().debug.context.is_some()
+                        || node.template == blueprint_editor::NodeTemplate::BeginPlay
+                        || (node.template == blueprint_editor::NodeTemplate::GetBinding
+                            && self.state.borrow().widget_reference_context
+                                == self.state.borrow().context
+                            && self
+                                .state
+                                .borrow()
+                                .widget_reference_capabilities
+                                .contains_key(&node.id))
+                })
+                .map(|node| node.id);
+            if let Some(node) = node
+                && self.open_event_once_menu(node, position)
+            {
+                ctx.request_layout();
+                ctx.request_focus_for(self.event_once_menu.id());
+                ctx.stop_propagation();
+                return;
             }
+            self.organization_secondary_start = self
+                .state
+                .borrow()
+                .context
+                .map(|context| (position, context));
         }
         if matches!(self.kind, Kind::Inspector) {
             return;
@@ -5458,10 +5462,11 @@ impl Widget for View {
                         });
                     }
                 }
-                if self.gesture.is_none() && hit_pin.is_none() {
-                    if let Some(node) = selected.and_then(|id| document.node(id)) {
-                        self.begin_deferred_drag(node, pointer.position, origin, scale);
-                    }
+                if self.gesture.is_none()
+                    && hit_pin.is_none()
+                    && let Some(node) = selected.and_then(|id| document.node(id))
+                {
+                    self.begin_deferred_drag(node, pointer.position, origin, scale);
                 }
                 if self.gesture.is_some()
                     || self.deferred_drag.as_ref().is_some_and(|d| !d.released)
@@ -5935,8 +5940,7 @@ mod tests {
             &lower_node,
             lower_node.position,
             0,
-            Vec2::ZERO,
-            1.0,
+            (Vec2::ZERO, 1.0)
         ));
 
         graph.node_mut(upper).unwrap().position = pin_bounds.max + Vec2::splat(40.0);
@@ -5946,8 +5950,7 @@ mod tests {
             &lower_node,
             lower_node.position,
             0,
-            Vec2::ZERO,
-            1.0,
+            (Vec2::ZERO, 1.0)
         ));
     }
     fn edit_context() -> BlueprintEditContext {

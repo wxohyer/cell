@@ -200,12 +200,10 @@ pub fn group_socket(
     document: &BlueprintEditor,
     group: &CollapsedGroup,
     output: bool,
-    node: NodeId,
-    pin: usize,
+    (node, pin): (NodeId, usize),
     position: [f32; 2],
     size: [f32; 2],
-    origin: Vec2,
-    scale: f32,
+    (origin, scale): (Vec2, f32),
 ) -> Option<Vec2> {
     let pins = group_pins(document, group, output);
     let index = pins.iter().position(|target| *target == (node, pin))?;
@@ -282,12 +280,10 @@ pub fn projected_pin(
             document,
             group,
             output,
-            node,
-            pin,
+            (node, pin),
             group.position,
             group.size,
-            origin,
-            scale,
+            (origin, scale),
         );
     }
     let group = document.presentation.groups.get(&scope?)?;
@@ -335,10 +331,8 @@ pub fn wire_endpoints(
         document,
         scope,
         edge,
-        start,
-        end,
-        origin,
-        scale,
+        (start, end),
+        (origin, scale),
         &std::collections::BTreeMap::new(),
     )
 }
@@ -346,20 +340,16 @@ pub fn wire_endpoints_with_positions(
     document: &BlueprintEditor,
     scope: Option<PresentationId>,
     edge: &BlueprintConnection,
-    start: Vec2,
-    end: Vec2,
-    origin: Vec2,
-    scale: f32,
+    endpoints: (Vec2, Vec2),
+    transform: (Vec2, f32),
     positions: &std::collections::BTreeMap<PresentationId, [f32; 2]>,
 ) -> Option<(Vec2, Vec2)> {
     wire_endpoints_with_geometry(
         document,
         scope,
         edge,
-        start,
-        end,
-        origin,
-        scale,
+        endpoints,
+        transform,
         positions,
         &std::collections::BTreeMap::new(),
     )
@@ -370,10 +360,8 @@ pub fn wire_endpoints_with_geometry(
     document: &BlueprintEditor,
     scope: Option<PresentationId>,
     edge: &BlueprintConnection,
-    start: Vec2,
-    end: Vec2,
-    origin: Vec2,
-    scale: f32,
+    (start, end): (Vec2, Vec2),
+    (origin, scale): (Vec2, f32),
     positions: &std::collections::BTreeMap<PresentationId, [f32; 2]>,
     sizes: &std::collections::BTreeMap<PresentationId, [f32; 2]>,
 ) -> Option<(Vec2, Vec2)> {
@@ -419,12 +407,10 @@ pub fn wire_endpoints_with_geometry(
             document,
             group,
             output,
-            node,
-            pin,
+            (node, pin),
             positions.get(&group.id).copied().unwrap_or(group.position),
             sizes.get(&group.id).copied().unwrap_or(group.size),
-            origin,
-            scale,
+            (origin, scale),
         )
         .unwrap_or(if output { start } else { end })
     };

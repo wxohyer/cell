@@ -29,3 +29,6 @@ ColorPicker/channel synchronization. Frontends retain their target/revision leas
 color only through their existing Project Command. CSS mode keeps HEX/token/none and established
 8-bit encoding; Blueprint mode preserves its existing float4 author values. Drag completion is
 not confirmation. Focused text/IME and an unchanged picker's HSV hue are retained.
+
+`EditorKind::RenderRecipe` identifies the asset-preview frontend contribution; registration and
+author forms stay in that frontend, while App owns session integration and actual rendering.

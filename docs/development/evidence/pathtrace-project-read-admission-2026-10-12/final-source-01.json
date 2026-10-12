@@ -1,0 +1,18 @@
+{
+  "app/cell_editor/src/recipe_render_cli.rs": "4045f5d619e3ec32603575f96e85637141a20d0cea55c51258bbd107a7205c60",
+  "app/cell_editor/src/recipe_render_cli_tests.rs": "f1df6081a1d9c8fbd12bd4134dd1a91b5c948b0a9b9852f2089647aee911923d",
+  "app/cell_editor/src/recipe_render_job_cli_tests.rs": "1e44a3fa952000238cda67750dab5ffd8b1db27e1f0e6bdc70aa97d641215058",
+  "db/src/project_layout.rs": "d868bbe62f328cc4b9883c6f57a0699d12e0de3f2259490f20a54c114ecf60c8",
+  "editor/resources/src/resource_cache.rs": "5b04c965d11eea84d58c05d701266560f2cff220a1ee7b7840266cb1174a5da1",
+  "project/src/history.rs": "b0804c959d5ce8e08667593ec65421267b5bdab991202816321287d371b1d6a7",
+  "project/src/lib.rs": "408c501addbe2a08cd247f52eae7cc67899f6b84988cc6aef4634187fd22a82c",
+  "project/src/managed.rs": "921b1935e81551bf4c09113650dd43490bb24d19198646ec864582bc59d9a2f2",
+  "project/src/open.rs": "b2fd498cda2b299c0fb5710a392660ec31266d00b7bcc2782470405e07aa34fe",
+  "project/src/publication.rs": "98422afc0771d9a45f9db3310606069c1aed36a1339b326985bd7f4f1dd0d162",
+  "project/src/registry.rs": "c9dfb86181e2a1264d7e1d3df69ffd8e00f8bf8ed5f7d030dbcc690897eb171b",
+  "project/src/remote_http.rs": "9df0e2ede1a0937fbeeccc2008e83e390cb0b1a70d441c7b1c784ffddbe5d906",
+  "project/src/staging.rs": "e7a26839d1473311c850321d93cbb12816578be4b5027e7eed67e2608f552c3e",
+  "project/src/store.rs": "d01ad5480177e07b18b7b063655383097c72b076236fce2af7c88b4e461691d8",
+  "project/src/web_session.rs": "9f1087ab4c73b85f4aff2680f66597dbb956f55324fca451325f2e88d82e13db",
+  "project/src/read_admission.rs": "d2c19b068753f3d0be44b70fee57124cc238cfbbc9992e2d974caa33dd6b416b"
+}

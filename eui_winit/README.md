@@ -24,6 +24,8 @@ Dirty 模式在输入、Widget 失效或动画期间继续绘制，树恢复干�
 Control 命令。
 
 GPU 暂时报告 surface 遮挡时，Host 以 10 fps 重试获取首帧，成功后恢复应用帧策略。
+Lost／Outdated 强制重配置后也使用同一有界 deadline 申请恢复帧；重复失败不重置 deadline，
+不靠同尺寸 Resized 通知或用户输入恢复，也不直接创建无条件 RAF 循环。
 只有真实窗口的遮挡/挂起事件会持续暂停绘制，避免启动时缺少可见性事件导致白屏。
 当所有遮挡/挂起原因解除时，单窗口、多窗口与 Web 宿主显式请求一次重绘，使已进入
 Dirty 空闲状态的窗口及时处理排队输入并呈现最新状态；不会清除仍有效的遮挡原因。
@@ -31,8 +33,27 @@ Dirty 空闲状态的窗口及时处理排队输入并呈现最新状态；不�
 CPU界面改动已消费但GPU preparation因既有在途帧造成槽拒绝／Busy时，Host独立保留恢复需求。
 旧完整界面提交成功仍保留该需求；资源退役后活动窗口只请求一次重绘，准备成功回到空闲。
 遮挡期间保留需求，设备失效清除；没有在途释放来源的固定错误不自动循环重绘。
+
+Host 去重同物理尺寸的 surface resize，避免锁定 wgpu30.0.1 的 WebGPU configure 重设 canvas
+width／height 并清掉当前画面。
+Web 尺寸事件只登记目标，configure 延后到最新 UI mesh、viewport uniform 和提交准入都准备好
+的 render 内、surface acquire 前；满槽或新 mesh 准备失败时保留旧 canvas 内容，不提前清空再等下一 RAF。
+同尺寸 DPR 的逻辑布局变化也须等完整新帧；Native 继续原立即 resize。DPR 变化仍同步逻辑尺寸、Input／UI scale 和 screen uniform；
+Lost／Outdated 的 surface 恢复继续强制同尺寸配置。viewport uniform 失败独立保留最新目标，
+不由 mesh preparation 成功清除，已有提交退休后申请一次恢复重绘，producer 编码前重试；
+没有待退休提交的固定错误不增加空闲循环。显式 ignored 的 viewport 回归使用真实队列、
+受控提交槽退休与同一 UI mesh 的像素位置检查，CPU 格式检查不代替浏览器 resize 验收。
+
 真实GPU交错、像素与调度回归见
 [UI preparation恢复](../docs/development/evidence/pathtrace-ui-preparation-retry-2026-10-07/README.md)。
+
+Surface 帧在调用应用 GPU producer 前检查真实 tracked submission 槽。UI preparation 已占满槽时，
+Host 保留延期需求并等待既有提交退休，不先创建会被丢弃的 producer 编码批次。Web 沿现有合并的
+queue completion 唤醒，Native 沿既有非阻塞 poll；此延期不增加 continuous redraw。后续唯一共享
+upload pump 仍保留呈现槽，最终 `submit_tracked` 继续执行正式准入。该前置检查是 Host 线程上的
+预算观察，不是跨线程独占 reservation；生产者不能自行 pump／submit 来消耗最后一个呈现槽。
+CPU ledger 回归与显式 ignored 的真实 GPU encoder／callback 回归位于
+[src/lib.rs](src/lib.rs) 和 [ui-preparation retry GPU tests](src/ui_preparation_retry_gpu_tests.rs)。
 
 可用 `RUST_LOG=cell_host_trace=debug` 观察窗口事件类型、调度器状态、AX 唤醒、待处理输入数、
 网格变更和上传字节数以及 surface 提交结果。诊断不记录键盘文本或剪贴板正文，默认关闭。
@@ -212,6 +233,12 @@ Host成功提交后才订阅弱窗口通知，早于订阅的完成也只通知�
 实际map完成信号补足queue-done早于映射的情况。回调仅持CPU token，不持GPU句柄。
 未提交command buffer的guard须标记abandoned，生产者才能重排；等待已提交回读不授权新建隐藏缩略图。
 
+严格静态 NoWake 配方不订阅 signal。Host 使用共享 checked 票据分配与需求合并，保留已提交的
+旧票据（允许当前 ticket 不超过已成功提交的上界），避免新 map 先完成时遗漏较旧 map。
+`retire_gpu_receipts` 是默认无操作的窄应用 hook；完成轮询后、判断剩余回读之前消费结果，
+不启动作者操作或隐藏采样。迟到的 map 无须第二次 ApplicationWork 通知才能退役；暂停绘制
+期间只保留一次恢复重绘需求。Native 使用既有非阻塞轮询，Web GPU 实际运行仍需单独验收。
+
 EUI 的 `CursorIcon::Hidden` 允许视图在保留绘制层提供自定义光标；Host 隐藏系统光标，
 切回任何普通光标时恢复可见性。自定义光标的命中和动作仍由原有 Input / EUI 路由负责。
 
@@ -220,6 +247,11 @@ EUI 的 `CursorIcon::Hidden` 允许视图在保留绘制层提供自定义光标
 `EuiApplication::set_host_waker` 接收属于当前窗口的窄唤醒器，后台生产者只发送通知。
 `service_host_work` 在 Host 安全点消费应用结果；即使窗口被遮挡，控制结果仍可交接。
 只有投影变更才申请普通输入 / 布局与重绘，后台查询不启动持续 GPU 绘制。
+
+Desktop 与 Web 都在初始化完成后安装窗口所属的 `HostWaker`，通过同一 `ApplicationWork` 用户事件
+进入应用安全点。光追批次、GPU 公平准入与后台准备完成通知也走这个入口；queue 已完成并不
+代表应用已消费其回执。Web 使用正式 `EventLoopProxy` 发送通知，回调不直接借用应用或执行编辑逻辑。
+已消费或其它窗口的通知不申请新帧，不把单纯 pending 转成 continuous redraw。
 
 `can_close_host_window` 默认允许退出。应用可在已接受作者任务尚未完成时拒绝关闭并显示原因；
 Native 主窗口、辅助窗口及 macOS 菜单的正常退出均经过该门禁。

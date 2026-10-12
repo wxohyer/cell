@@ -121,14 +121,12 @@ impl DebuggerView {
         }
         if Some(action.source) == self.template.id("debug-target")
             && action.kind == UiActionKind::SelectionChanged
-        {
-            if let UiActionValue::Selection {
+            && let UiActionValue::Selection {
                 key: Some(eui::UiSelectionKey::Text(key)),
                 ..
             } = &action.value
-            {
-                return key.parse().ok().map(DebuggerIntent::Select);
-            }
+        {
+            return key.parse().ok().map(DebuggerIntent::Select);
         }
         if action.kind != UiActionKind::Activated {
             return None;

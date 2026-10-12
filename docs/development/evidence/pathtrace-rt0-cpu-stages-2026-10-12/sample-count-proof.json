@@ -1,0 +1,86 @@
+[
+  {
+    "source": "cornell",
+    "mode": "v02",
+    "npy_shape": [
+      256,
+      256,
+      1
+    ],
+    "decoded_pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "cornell",
+    "mode": "v03a",
+    "npy_shape": [
+      256,
+      256,
+      1
+    ],
+    "decoded_pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "cornell",
+    "mode": "v03a-off",
+    "npy_shape": [
+      256,
+      256,
+      1
+    ],
+    "decoded_pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "materials",
+    "mode": "v02",
+    "npy_shape": [
+      256,
+      256,
+      1
+    ],
+    "decoded_pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "materials",
+    "mode": "v03a",
+    "npy_shape": [
+      256,
+      256,
+      1
+    ],
+    "decoded_pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "rover",
+    "mode": "v02",
+    "npy_shape": [
+      256,
+      256,
+      1
+    ],
+    "decoded_pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  },
+  {
+    "source": "rover",
+    "mode": "v03a",
+    "npy_shape": [
+      256,
+      256,
+      1
+    ],
+    "decoded_pixels": 65536,
+    "min_spp": 16,
+    "max_spp": 16
+  }
+]

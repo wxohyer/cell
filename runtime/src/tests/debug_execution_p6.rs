@@ -528,7 +528,7 @@ fn real_waiting_cancel_retains_exact_scope_once_before_cleanup_and_retires_on_cl
     assert!(matches!(history[0].state, DebugTargetState::Cancelled));
     assert_eq!(session.variable(handle, variable).unwrap(), Value::Int(0));
     assert_eq!(session.live_bytes(), before);
-    let exact = history[0].lease.clone();
+    let exact = history[0].lease;
     session.retain_debug_task_cancellation(task);
     assert!(
         session
@@ -577,8 +577,8 @@ fn cancelled_history_uses_the_existing_record_reservation_without_unbounded_grow
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].lease.scope, target.scope);
         assert!(matches!(history[0].state, DebugTargetState::Cancelled));
-        assert_ne!(previous, Some(history[0].lease.clone()));
-        previous = Some(history[0].lease.clone());
+        assert_ne!(previous, Some(history[0].lease));
+        previous = Some(history[0].lease);
         assert_eq!(session.live_bytes(), before);
         assert_eq!(session.observe().tasks, 0);
     }

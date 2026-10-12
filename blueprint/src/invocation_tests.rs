@@ -495,7 +495,7 @@ fn typed_wait_resume_matches_event_scope_and_port_and_does_not_reconsume() {
             ty: ValueType::Int,
         },
     ));
-    g.connect(&"wait", &port.to_string(), "set", "value")
+    g.connect("wait", &port.to_string(), "set", "value")
         .unwrap();
     g.connect_execution("entry", "then", "wait").unwrap();
     g.connect_execution("wait", "completed", "set").unwrap();
@@ -736,8 +736,10 @@ fn retained_and_single_value_limits_fail_before_publishing() {
     let mut g = Graph::new();
     constant(&mut g, "big", Value::Str("x".repeat(200)));
     let (p, key) = program(g, "big", vec![]);
-    let mut limits = ExecutionLimits::default();
-    limits.value_bytes = 100;
+    let limits = ExecutionLimits {
+        value_bytes: 100,
+        ..Default::default()
+    };
     let mut vm =
         ProgramInvocation::new(Arc::new(p), key, scope(), NamedValues::new(), limits).unwrap();
     assert!(matches!(
@@ -754,8 +756,10 @@ fn infinite_flow_consumes_shared_total_budget_instead_of_node_count_heuristic() 
     g.connect_execution("entry", "then", "repeat").unwrap();
     g.connect_execution("repeat", "then", "repeat").unwrap();
     let (p, key) = program(g, "entry", vec![]);
-    let mut limits = ExecutionLimits::default();
-    limits.steps = 40;
+    let limits = ExecutionLimits {
+        steps: 40,
+        ..Default::default()
+    };
     let mut vm =
         ProgramInvocation::new(Arc::new(p), key, scope(), NamedValues::new(), limits).unwrap();
     assert!(

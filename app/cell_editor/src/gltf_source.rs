@@ -3,6 +3,11 @@
 use cell_3d_tools::{DependencyRequest, ImportError, ImportFuture, SourceResolver};
 use std::sync::Arc;
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::{open_directory, read_relative};
+
 pub(crate) struct GltfSource {
     pub bytes: Vec<u8>,
     pub name: String,
@@ -10,7 +15,7 @@ pub(crate) struct GltfSource {
 }
 
 impl GltfSource {
-    #[cfg(any(test, not(unix)))]
+    #[cfg(any(test, not(any(unix, windows))))]
     pub fn self_contained(bytes: Vec<u8>, name: String) -> Self {
         Self {
             bytes,
@@ -29,7 +34,7 @@ impl GltfSource {
             .and_then(|v| v.to_str())
             .ok_or("模型文件名必须是 UTF-8")?
             .to_owned();
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let parent = path.parent().ok_or("模型来源缺少目录")?;
             let directory = open_directory(parent)?;
@@ -44,7 +49,7 @@ impl GltfSource {
                 dependencies: SourceDependencies::Directory(directory),
             })
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
             if !file.metadata().map_err(|e| e.to_string())?.is_file() {
@@ -57,22 +62,24 @@ impl GltfSource {
 }
 
 pub(crate) enum SourceDependencies {
-    #[cfg(any(test, not(unix)))]
+    #[cfg(any(test, not(any(unix, windows))))]
     None,
     #[cfg(unix)]
     Directory(std::fs::File),
+    #[cfg(windows)]
+    Directory(windows::Directory),
 }
 
 impl SourceResolver for SourceDependencies {
     fn resolve<'a>(&'a mut self, request: &'a DependencyRequest) -> ImportFuture<'a, Arc<[u8]>> {
         Box::pin(async move {
             match self {
-                #[cfg(any(test, not(unix)))]
+                #[cfg(any(test, not(any(unix, windows))))]
                 Self::None => Err(ImportError::Resolver(format!(
                     "没有授权的外部来源：{}；请选择完整来源包",
                     request.path
                 ))),
-                #[cfg(unix)]
+                #[cfg(any(unix, windows))]
                 Self::Directory(root) => read_relative(
                     root,
                     &request.path,
@@ -126,8 +133,8 @@ fn open_directory(path: &std::path::Path) -> Result<std::fs::File, String> {
     Ok(directory)
 }
 
-#[cfg(unix)]
-fn read_relative(directory: &std::fs::File, path: &str, maximum: u64) -> Result<Vec<u8>, String> {
+#[cfg(any(unix, windows))]
+fn validate_relative(path: &str) -> Result<(), String> {
     if path.is_empty()
         || path.len() > 1024
         || path.starts_with('@')
@@ -140,6 +147,12 @@ fn read_relative(directory: &std::fs::File, path: &str, maximum: u64) -> Result<
     {
         return Err("外部来源必须是包内相对路径".into());
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn read_relative(directory: &std::fs::File, path: &str, maximum: u64) -> Result<Vec<u8>, String> {
+    validate_relative(path)?;
     let mut current = directory.try_clone().map_err(|e| e.to_string())?;
     let mut parts = path.split('/').peekable();
     while let Some(part) = parts.next() {
@@ -165,7 +178,7 @@ fn read_file(file: std::fs::File, maximum: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
 
@@ -192,16 +205,21 @@ mod tests {
             }));
             assert_eq!(result.is_ok(), accepted, "{path}: {result:?}");
         }
-        std::os::unix::fs::symlink("a.bin", directory.path().join("textures/link.bin")).unwrap();
-        assert!(
-            pollster::block_on(source.dependencies.resolve(&DependencyRequest {
-                path: "textures/link.bin".into(),
-                max_bytes: 100,
-            }))
-            .is_err()
-        );
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("a.bin", directory.path().join("textures/link.bin"))
+                .unwrap();
+            assert!(
+                pollster::block_on(source.dependencies.resolve(&DependencyRequest {
+                    path: "textures/link.bin".into(),
+                    max_bytes: 100,
+                }))
+                .is_err()
+            );
+        }
     }
 
+    #[cfg(unix)]
     #[test]
     fn opened_package_identity_survives_rename_and_rejects_special_files() {
         use std::os::unix::ffi::OsStrExt;

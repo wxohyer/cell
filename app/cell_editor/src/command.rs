@@ -40,7 +40,16 @@ pub enum CellEditorCommand {
     NewUi,
     NewScene,
     NewPrefab,
+    NewRenderRecipe,
+    VerifyRenderRecipeWrite,
+    VerifyMaterialWrite,
+    RecoverMaterialResetHistory,
+    RecoverRenderRecipeResetHistory,
     ImportImages,
+    ImportHdrTexture,
+    VerifyHdrImport,
+    ReopenHdrReadOnly,
+    RecoverHdrPublicationResetHistory,
     ImportAudio,
     ImportGaussian,
     Undo,
@@ -86,7 +95,16 @@ impl CellEditorCommand {
             Self::NewUi => "file.new-ui",
             Self::NewScene => "file.new-scene",
             Self::NewPrefab => "file.new-prefab",
+            Self::NewRenderRecipe => "file.new-render-recipe",
+            Self::VerifyRenderRecipeWrite => "file.verify-render-recipe-write",
+            Self::VerifyMaterialWrite => "file.verify-material-write",
+            Self::RecoverMaterialResetHistory => "file.recover-material-reset-history",
+            Self::RecoverRenderRecipeResetHistory => "file.recover-render-recipe-reset-history",
             Self::ImportImages => "file.import-images",
+            Self::ImportHdrTexture => "file.import-hdr-texture",
+            Self::VerifyHdrImport => "file.verify-hdr-import",
+            Self::ReopenHdrReadOnly => "file.reopen-hdr-readonly",
+            Self::RecoverHdrPublicationResetHistory => "file.recover-hdr-publication-reset-history",
             Self::ImportAudio => "file.import-audio",
             Self::ImportGaussian => "file.import-gaussian",
             Self::Undo => "edit.undo",
@@ -132,7 +150,16 @@ impl CellEditorCommand {
             Self::NewUi => "创建 UI",
             Self::NewScene => "创建场景",
             Self::NewPrefab => "创建预构建",
+            Self::NewRenderRecipe => "创建渲染配方",
+            Self::VerifyRenderRecipeWrite => "核实配方写入结果",
+            Self::VerifyMaterialWrite => "核实材质写入结果",
+            Self::RecoverMaterialResetHistory => "恢复材质发布（重置撤销历史）",
+            Self::RecoverRenderRecipeResetHistory => "恢复配方发布（重置撤销历史）",
             Self::ImportImages => "导入图片",
+            Self::ImportHdrTexture => "导入 HDR 纹理…",
+            Self::VerifyHdrImport => "核实 HDR 导入结果",
+            Self::ReopenHdrReadOnly => "只读重开 HDR 导入项目…",
+            Self::RecoverHdrPublicationResetHistory => "恢复 HDR 发布（重置撤销历史）",
             Self::ImportAudio => "导入声音…",
             Self::ImportGaussian => "导入高斯模型",
             Self::Undo => "撤销",
@@ -188,9 +215,18 @@ impl CellEditorCommand {
             | Self::ImportGlb
             | Self::Rename
             | Self::ImportImages
+            | Self::ImportHdrTexture
+            | Self::VerifyHdrImport
+            | Self::ReopenHdrReadOnly
+            | Self::RecoverHdrPublicationResetHistory
             | Self::ImportAudio
             | Self::ImportGaussian
             | Self::NewPrefab
+            | Self::NewRenderRecipe
+            | Self::VerifyRenderRecipeWrite
+            | Self::VerifyMaterialWrite
+            | Self::RecoverMaterialResetHistory
+            | Self::RecoverRenderRecipeResetHistory
             | Self::SceneHierarchy
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
@@ -229,8 +265,17 @@ impl CellEditorCommand {
             | Self::ResumeProject
             | Self::StopProject
             | Self::ImportImages
+            | Self::ImportHdrTexture
+            | Self::VerifyHdrImport
+            | Self::ReopenHdrReadOnly
+            | Self::RecoverHdrPublicationResetHistory
             | Self::ImportAudio
             | Self::NewPrefab
+            | Self::NewRenderRecipe
+            | Self::VerifyRenderRecipeWrite
+            | Self::VerifyMaterialWrite
+            | Self::RecoverMaterialResetHistory
+            | Self::RecoverRenderRecipeResetHistory
             | Self::CreateCheckpoint
             | Self::SetMainEntrypoint
             | Self::ClearMainEntrypoint
@@ -263,7 +308,16 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::NewUi,
     CellEditorCommand::NewScene,
     CellEditorCommand::NewPrefab,
+    CellEditorCommand::NewRenderRecipe,
+    CellEditorCommand::VerifyRenderRecipeWrite,
+    CellEditorCommand::VerifyMaterialWrite,
+    CellEditorCommand::RecoverMaterialResetHistory,
+    CellEditorCommand::RecoverRenderRecipeResetHistory,
     CellEditorCommand::ImportImages,
+    CellEditorCommand::ImportHdrTexture,
+    CellEditorCommand::VerifyHdrImport,
+    CellEditorCommand::ReopenHdrReadOnly,
+    CellEditorCommand::RecoverHdrPublicationResetHistory,
     CellEditorCommand::ImportAudio,
     CellEditorCommand::ImportGaussian,
 ];
@@ -349,6 +403,7 @@ pub enum CellEditorCommandExecution {
     Completed(ProjectControllerOutcome),
     NeedsProjectSelection(ProjectSelectionPurpose),
     NeedsImageSelection,
+    NeedsHdrTextureSelection,
     NeedsAudioSelection,
     NeedsGaussianSelection,
     NeedsProjectImport,
@@ -451,6 +506,32 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::ImportProject => {
                 project.project_service_ready() && project.can_select_project()
             }
+            CellEditorCommand::VerifyMaterialWrite => {
+                !project.has_pending_operation() && project.has_unknown_material_write()
+            }
+            CellEditorCommand::RecoverMaterialResetHistory => {
+                !project.has_pending_operation() && project.can_recover_material_write()
+            }
+            CellEditorCommand::RecoverRenderRecipeResetHistory => {
+                !project.has_pending_operation() && project.can_recover_render_recipe_write()
+            }
+            CellEditorCommand::VerifyRenderRecipeWrite => {
+                !project.has_pending_operation() && project.has_unknown_render_recipe_write()
+            }
+            CellEditorCommand::ReopenHdrReadOnly => {
+                cfg!(not(target_arch = "wasm32"))
+                    && !project.has_pending_operation()
+                    && project.has_hdr_import_recovery()
+            }
+            CellEditorCommand::RecoverHdrPublicationResetHistory => {
+                !project.has_pending_operation() && project.has_hdr_import_recovery()
+            }
+            CellEditorCommand::VerifyHdrImport => {
+                !project.has_pending_operation() && project.has_hdr_import_recovery()
+            }
+            CellEditorCommand::ImportHdrTexture => {
+                project.can_modify_project() && !project.has_hdr_import_recovery()
+            }
             CellEditorCommand::ImportGlb => {
                 project.can_modify_project() && !project.has_pending_operation()
             }
@@ -468,6 +549,7 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::NewUi
             | CellEditorCommand::NewScene
             | CellEditorCommand::NewPrefab
+            | CellEditorCommand::NewRenderRecipe
             | CellEditorCommand::ImportImages
             | CellEditorCommand::ImportAudio
             | CellEditorCommand::ImportGaussian => project.can_modify_project(),
@@ -537,6 +619,21 @@ impl CellEditorCommandRegistry {
                 return CellEditorCommandExecution::NeedsProjectImport;
             }
             CellEditorCommand::ImportGlb => return CellEditorCommandExecution::NeedsGlbSelection,
+            CellEditorCommand::VerifyHdrImport => project.verify_hdr_import_result(),
+            CellEditorCommand::RecoverHdrPublicationResetHistory => {
+                project.recover_hdr_publication_and_reset_history()
+            }
+            CellEditorCommand::ReopenHdrReadOnly => {
+                let Some(selection) = context.open_project else {
+                    return CellEditorCommandExecution::NeedsProjectSelection(
+                        ProjectSelectionPurpose::Open,
+                    );
+                };
+                project.reopen_hdr_import_read_only(selection)
+            }
+            CellEditorCommand::ImportHdrTexture => {
+                return CellEditorCommandExecution::NeedsHdrTextureSelection;
+            }
             CellEditorCommand::ImportImages => {
                 return CellEditorCommandExecution::NeedsImageSelection;
             }
@@ -556,6 +653,18 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::NewScene => {
                 project.create_asset(context.destination.as_ref(), ProjectAssetTemplate::Scene)
             }
+            CellEditorCommand::VerifyRenderRecipeWrite => project.verify_render_recipe_write(),
+            CellEditorCommand::VerifyMaterialWrite => project.verify_material_write(),
+            CellEditorCommand::RecoverMaterialResetHistory => {
+                project.recover_material_write_and_reset_history()
+            }
+            CellEditorCommand::RecoverRenderRecipeResetHistory => {
+                project.recover_render_recipe_write_and_reset_history()
+            }
+            CellEditorCommand::NewRenderRecipe => project.create_asset(
+                context.destination.as_ref(),
+                ProjectAssetTemplate::RenderRecipe,
+            ),
             CellEditorCommand::NewPrefab => {
                 project.create_asset(context.destination.as_ref(), ProjectAssetTemplate::Prefab)
             }

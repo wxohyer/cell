@@ -696,7 +696,11 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
         .update_generation;
     assert_eq!(initial, 1);
     assert!(
-        first.chunks_exact(4).any(|pixel| pixel != &first[..4]),
+        first
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel != &first[..4]),
         "mesh/FX must render beyond clear background"
     );
     // An unrelated UI redraw of an unchanged paused view reuses the image, with no producer
@@ -1131,10 +1135,12 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
         images,
         &mut runtime,
         &host,
-        image,
-        256,
-        normal_limits,
-        normal_limits.upload_bytes,
+        HostFrameConfig {
+            image,
+            edge: 256,
+            limits: normal_limits,
+            already_reserved: normal_limits.upload_bytes,
+        },
     )
     .unwrap();
     assert!(busy_pixels.is_none());
@@ -1289,6 +1295,13 @@ fn missing_lights_get_explicit_preview_defaults_but_authored_lights_are_preserve
     assert_eq!(plan.actual.lighting, LightingSource::Scene);
 }
 
+struct HostFrameConfig {
+    image: ExternalImageId,
+    edge: u32,
+    limits: render::core::frame_resources::FrameResourceLimits,
+    already_reserved: u64,
+}
+
 /// Simulate the Host boundary: every producer sees one allowance, then exactly one device pump.
 /// GPU readiness is consumed by the next frame, including paused runtimes with no simulation tick.
 fn host_frame(
@@ -1306,17 +1319,25 @@ fn host_frame(
     ),
     String,
 > {
-    host_frame_with_reserved(ctx, images, runtime, host, image, edge, limits, 0)
+    host_frame_with_reserved(
+        ctx,
+        images,
+        runtime,
+        host,
+        HostFrameConfig {
+            image,
+            edge,
+            limits,
+            already_reserved: 0,
+        },
+    )
 }
 fn host_frame_with_reserved(
     ctx: &render::RenderContext,
     images: &mut render::ui::external_image::ExternalImageRegistry,
     runtime: &mut SceneExecutionView,
     host: &RenderFixture,
-    image: ExternalImageId,
-    edge: u32,
-    limits: render::core::frame_resources::FrameResourceLimits,
-    already_reserved: u64,
+    config: HostFrameConfig,
 ) -> Result<
     (
         Option<Vec<u8>>,
@@ -1324,17 +1345,7 @@ fn host_frame_with_reserved(
     ),
     String,
 > {
-    host_frame_source(
-        ctx,
-        images,
-        runtime,
-        host,
-        host.observer,
-        image,
-        edge,
-        limits,
-        already_reserved,
-    )
+    host_frame_source(ctx, images, runtime, host, host.observer, config)
 }
 fn host_frame_source(
     ctx: &render::RenderContext,
@@ -1342,10 +1353,7 @@ fn host_frame_source(
     runtime: &mut SceneExecutionView,
     source: &dyn crate::scene_execution::SceneRenderSource,
     observer: OrbitCamera,
-    image: ExternalImageId,
-    edge: u32,
-    limits: render::core::frame_resources::FrameResourceLimits,
-    already_reserved: u64,
+    config: HostFrameConfig,
 ) -> Result<
     (
         Option<Vec<u8>>,
@@ -1354,6 +1362,12 @@ fn host_frame_source(
     String,
 > {
     use render::core::{frame_resources::FrameResourceBudget, upload_scheduler::UploadScheduler};
+    let HostFrameConfig {
+        image,
+        edge,
+        limits,
+        already_reserved,
+    } = config;
     let mut encoder = ctx.device().create_command_encoder(&Default::default());
     let mut pins = ctx.device_resources().new_frame().unwrap();
     let mut resources = FrameResourceBudget::new(limits);
@@ -1370,15 +1384,15 @@ fn host_frame_source(
             .unwrap();
     }
     let size = Vec2::splat(edge as f32);
-    if runtime.camera_plan().is_none() {
-        if let Some(snapshot) = source.render_snapshot() {
-            let seed = scene_view::scene_camera::EditorViewSnapshot::from_observer(observer, size)?;
-            runtime.set_camera_plan(scene_view::scene_camera::RunCameraPlan::from_source(
-                &snapshot.source.scene,
-                snapshot.projection,
-                Some(seed),
-            )?);
-        }
+    if runtime.camera_plan().is_none()
+        && let Some(snapshot) = source.render_snapshot()
+    {
+        let seed = scene_view::scene_camera::EditorViewSnapshot::from_observer(observer, size)?;
+        runtime.set_camera_plan(scene_view::scene_camera::RunCameraPlan::from_source(
+            &snapshot.source.scene,
+            snapshot.projection,
+            Some(seed),
+        )?);
     }
     runtime.encode_source(
         &mut UiGpuFrame {
@@ -1541,10 +1555,12 @@ fn readonly_render_epoch_updates_paused_projection_without_advancing_the_produce
             &mut view,
             &projection,
             observer,
-            image,
-            256,
-            limits,
-            0,
+            HostFrameConfig {
+                image,
+                edge: 256,
+                limits,
+                already_reserved: 0,
+            },
         )
         .unwrap();
         if view
@@ -1575,10 +1591,12 @@ fn readonly_render_epoch_updates_paused_projection_without_advancing_the_produce
             &mut view,
             &projection,
             observer,
-            image,
-            256,
-            limits,
-            0,
+            HostFrameConfig {
+                image,
+                edge: 256,
+                limits,
+                already_reserved: 0,
+            },
         )
         .unwrap();
         if view
@@ -1601,10 +1619,12 @@ fn readonly_render_epoch_updates_paused_projection_without_advancing_the_produce
         &mut view,
         &projection,
         observer,
-        image,
-        256,
-        limits,
-        0,
+        HostFrameConfig {
+            image,
+            edge: 256,
+            limits,
+            already_reserved: 0,
+        },
     )
     .unwrap();
     assert_eq!(
@@ -1807,7 +1827,9 @@ fn parametric_runtime_main_camera_produces_visible_pixels_without_author_changes
     }
     let pixels = pixels.expect("runtime must finish preparing a visible target");
     let lit = pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| p[0].max(p[1]).max(p[2]) > 90)
         .count();
     assert!(
@@ -1837,8 +1859,7 @@ fn parametric_runtime_main_camera_produces_visible_pixels_without_author_changes
         render::three_d::CameraProjection::Perspective,
         optics.field_of_view.to_radians(),
         optics.orthographic_height,
-        optics.near,
-        optics.far,
+        [optics.near, optics.far],
     )
     .unwrap();
     let seed =
@@ -1875,7 +1896,9 @@ fn parametric_runtime_main_camera_produces_visible_pixels_without_author_changes
     }
     let fallback_pixels = fallback_pixels.expect("editor fallback must produce actual GPU pixels");
     let fallback_lit = fallback_pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| p[0].max(p[1]).max(p[2]) > 90)
         .count();
     assert!(
@@ -1946,7 +1969,7 @@ fn explicit_host_plans_rebind_between_authored_and_fallback_runs_and_freeze_thro
         let plan =
             RunCameraPlan::from_source(&source.scene, runtime.projection().unwrap(), Some(seed))
                 .unwrap();
-        view.set_camera_plan(plan);
+        view.set_camera_plan(plan.clone());
         if main {
             assert_eq!(plan, RunCameraPlan::Authored(*authored_ids.last().unwrap()));
         } else {
@@ -1963,7 +1986,7 @@ fn explicit_host_plans_rebind_between_authored_and_fallback_runs_and_freeze_thro
         view.clear();
         assert_eq!(
             view.camera_plan(),
-            Some(plan),
+            Some(&plan),
             "GPU reset never recaptures the current Run seed"
         );
         plan.resolve_pose(
@@ -1988,12 +2011,12 @@ fn device_reset_preserves_explicit_host_plan_and_stop_retires_it() {
     let mut view = SceneExecutionView::default();
     let mut observer = OrbitCamera::default();
     observer.rotate(Vec2::new(70., 30.)).unwrap();
-    let explicit = RunCameraPlan::EditorFallback(
+    let explicit = RunCameraPlan::EditorFallback(Box::new(
         EditorViewSnapshot::from_observer(observer, Vec2::new(400., 200.)).unwrap(),
-    );
-    view.set_camera_plan(explicit);
+    ));
+    view.set_camera_plan(explicit.clone());
     view.clear();
-    assert_eq!(view.camera_plan(), Some(explicit));
+    assert_eq!(view.camera_plan(), Some(&explicit));
     view.clear_camera_plan();
     assert_eq!(view.camera_plan(), None);
     view.clear();

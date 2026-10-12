@@ -3,7 +3,7 @@ use crate::{
     application_run::prepare_runtime_instance,
     application_runtime_host::ApplicationRuntimeHost,
     frozen_scene_input::PreparedSceneRuntimeInput,
-    run_compile::{PreparedRunInput, RunEntryKind, frozen_reference},
+    run_compile::{PreparedRunInput, prepare_run},
     run_input::{FrozenAssetKey, FrozenRunAsset, FrozenRunInput, RunReadPolicy},
     runtime_ui_host::RuntimeUiHost,
 };
@@ -17,7 +17,7 @@ use std::{collections::BTreeMap, sync::Arc};
 fn asset(key: FrozenAssetKey, kind: db::AssetKind, bytes: Vec<u8>) -> FrozenRunAsset {
     FrozenRunAsset {
         key,
-        path: db::AssetPath::new(&format!("{}.json", key.asset.as_raw())).unwrap(),
+        path: db::AssetPath::new(format!("{}.json", key.asset.as_raw())).unwrap(),
         domain: if kind == db::AssetKind::Prefab {
             "cell.prefab"
         } else {
@@ -44,129 +44,162 @@ fn provenance(a: &FrozenRunAsset) -> scene_editor::SceneSourceProvenance {
         author_cursor: None,
     }
 }
-fn program(project: db::ProjectId, key: FrozenAssetKey, candidate: bool) -> Arc<CompiledProgram> {
-    let mut ids = SystemIdGenerator;
-    let mut p = CompiledProgram::new(SourceOwner {
-        project: project.into_raw(),
-        resource: key.asset.into_raw(),
-        definition: ids.generate(),
-    });
-    for (label, message, closed) in [
-        ("ready", "candidate ready", false),
-        ("closed", "candidate closed", true),
-    ] {
-        if !candidate && closed {
-            continue;
-        }
-        let graph = ids.generate();
-        let entry = EntryKey::Handler(ids.generate());
-        let mut g = Graph::new();
-        if candidate {
-            g.add_node(Node::new(
-                "value",
-                NodeKind::Const {
-                    value: Value::Str(message.into()),
-                },
-            ));
-            g.add_node(Node::new(
-                "log",
-                NodeKind::HostCommand {
-                    operation: HostOperation::RuntimeLog,
-                    inputs: BTreeMap::from([("value".into(), ValueType::Any)]),
-                    outputs: BTreeMap::new(),
-                },
-            ));
-            g.connect("value", "out", "log", "value").unwrap();
-            p.entries.insert(
-                entry,
-                CompiledEntry {
-                    graph,
-                    node: "log".into(),
-                    inputs: vec![],
-                    outputs: vec![],
-                },
-            );
-        } else {
-            g.add_node(Node::new("hold", NodeKind::Yield));
-            g.connect_execution("hold", "then", "hold").unwrap();
-            p.entries.insert(
-                entry,
-                CompiledEntry {
-                    graph,
-                    node: "hold".into(),
-                    inputs: vec![],
-                    outputs: vec![],
-                },
-            );
-        }
-        p.graphs.insert(graph, Arc::new(g));
-        if candidate && closed {
-            let event = ids.generate();
-            p.event_schemas.insert(event, vec![]);
-            p.handlers.push(CompiledHandler {
-                event,
-                entry,
-                order: 0,
-                host_event: "scene.closed".into(),
-                target: None,
-            });
-        } else if candidate {
-            p.startup.push(entry);
-        }
-        let _ = label;
+fn author_node(
+    definition: &mut blueprint_editor::BlueprintDefinition,
+    ids: &mut SystemIdGenerator,
+    template: blueprint_editor::NodeTemplate,
+    property: blueprint_editor::NodeProperty,
+) -> blueprint_editor::NodeId {
+    let graph = definition.main_event_graph.unwrap();
+    let id = ids.generate();
+    definition.graphs[0]
+        .data
+        .nodes
+        .push(blueprint_editor::NodeData::new(id, template));
+    if template.has_dynamic_signature() {
+        blueprint_editor::author_signature::configure_node(
+            definition,
+            graph,
+            id,
+            property,
+            &builtin_operation_specs(),
+        )
+        .unwrap();
+    } else {
+        definition.graphs[0].data.nodes.last_mut().unwrap().property = property;
     }
-    if candidate {
-        p.required_specs = builtin_operation_specs()
-            .into_iter()
-            .filter(|s| s.operation == HostOperation::RuntimeLog)
-            .collect();
-    }
-    p.validate().unwrap();
-    Arc::new(p)
+    id
 }
-fn navigation_program(
-    input: &FrozenRunInput,
-    old: FrozenAssetKey,
-    next: FrozenAssetKey,
-) -> Arc<CompiledProgram> {
-    let mut program = program(input.project, old, false).as_ref().clone();
-    let entry = *program.entries.keys().next().unwrap();
-    let graph_id = program.entries[&entry].graph;
-    let spec = builtin_operation_specs()
-        .into_iter()
-        .find(|spec| spec.operation == HostOperation::SceneReplace)
-        .unwrap();
-    let mut graph = Graph::new();
-    graph.add_node(Node::new(
-        "resource",
-        NodeKind::Const {
-            value: Value::Resource(frozen_reference(input, next.asset, None).unwrap()),
-        },
-    ));
-    graph.add_node(Node::new(
-        "replace",
-        NodeKind::HostTask {
-            operation: HostOperation::SceneReplace,
-            inputs: spec
-                .inputs
-                .iter()
-                .map(|port| (port.name.clone(), port.ty))
-                .collect(),
-            outputs: spec
-                .outputs
-                .iter()
-                .map(|port| (port.name.clone(), port.ty))
-                .collect(),
-        },
-    ));
-    graph
-        .connect("resource", "out", "replace", "resource")
-        .unwrap();
-    program.entries.get_mut(&entry).unwrap().node = "replace".into();
-    program.graphs.insert(graph_id, Arc::new(graph));
-    program.required_specs = vec![spec];
-    program.validate().unwrap();
-    Arc::new(program)
+
+fn author_edge(
+    definition: &mut blueprint_editor::BlueprintDefinition,
+    from: (blueprint_editor::NodeId, &str),
+    to: (blueprint_editor::NodeId, &str),
+) {
+    let data = &mut definition.graphs[0].data;
+    let pin = |id, key: &str| {
+        let node = data.nodes.iter().find(|node| node.id == id).unwrap();
+        (0..node.pin_count())
+            .find(|index| node.pin(*index).unwrap().id.as_ref() == key)
+            .map(|index| node.pins[index])
+            .unwrap()
+    };
+    let from_pin = pin(from.0, from.1);
+    let to_pin = pin(to.0, to.1);
+    data.connections.push(blueprint_editor::ConnectionData {
+        from_node: from.0,
+        from_pin,
+        to_node: to.0,
+        to_pin,
+    });
+}
+
+fn behavior(next: Option<db::AssetId>) -> SceneBehaviorAttachment {
+    use blueprint_editor::*;
+    let mut ids = SystemIdGenerator;
+    let mut definition = BlueprintDefinition::new(ids.generate());
+    let graph = ids.generate();
+    definition.main_event_graph = Some(graph);
+    definition.graphs.push(GraphDefinition {
+        id: graph,
+        name: "Main".into(),
+        locals: Vec::new(),
+        data: GraphData::default(),
+    });
+    let mut slot = BehaviorSlot::default();
+    let navigation = next.map(|asset| {
+        let binding = ids.generate();
+        definition.bindings.push(BindingDeclaration {
+            id: binding,
+            name: "Next scene".into(),
+            kind: BindingKind::Resource,
+        });
+        slot.resources.insert(
+            binding,
+            SceneBehaviorResource {
+                asset,
+                revision: None,
+                kind: db::AssetKind::Scene,
+            },
+        );
+        binding
+    });
+    let events: &[(&str, &str)] = if navigation.is_some() {
+        &[("behavior.custom", "Navigate")]
+    } else {
+        &[
+            ("scene.ready", "candidate ready"),
+            ("scene.closed", "candidate closed"),
+        ]
+    };
+    for &(host_event, message) in events {
+        let entry = author_node(
+            &mut definition,
+            &mut ids,
+            NodeTemplate::BeginPlay,
+            NodeProperty::None,
+        );
+        let event = ids.generate();
+        definition.events.push(EventDeclaration {
+            id: event,
+            name: message.into(),
+            host_event: (host_event != "behavior.custom").then(|| host_event.into()),
+            entry: Some(entry),
+            parameters: Vec::new(),
+        });
+        definition.handlers.push(EventHandlerDeclaration {
+            id: ids.generate(),
+            event,
+            graph,
+            entry,
+            target: None,
+            host_event: host_event.into(),
+        });
+        let operation = if navigation.is_some() {
+            HostOperation::SceneReplace
+        } else {
+            HostOperation::RuntimeLog
+        };
+        let call = author_node(
+            &mut definition,
+            &mut ids,
+            if navigation.is_some() {
+                NodeTemplate::HostTask
+            } else {
+                NodeTemplate::HostCommand
+            },
+            NodeProperty::HostCall(HostCallProperty {
+                operation: Some(operation),
+                version: 1,
+            }),
+        );
+        let (value, output, input) = if let Some(binding) = navigation {
+            (
+                author_node(
+                    &mut definition,
+                    &mut ids,
+                    NodeTemplate::GetBinding,
+                    NodeProperty::Binding(Some(binding)),
+                ),
+                "out",
+                "resource",
+            )
+        } else {
+            (
+                author_node(
+                    &mut definition,
+                    &mut ids,
+                    NodeTemplate::String,
+                    NodeProperty::Text(message.into()),
+                ),
+                "value",
+                "value",
+            )
+        };
+        author_edge(&mut definition, (entry, "then"), (call, "exec"));
+        author_edge(&mut definition, (value, output), (call, input));
+    }
+    SceneBehaviorAttachment::from_inline(ids.generate(), EmbeddedBehavior { definition, slot })
 }
 struct Fixture {
     input: Arc<PreparedRunInput>,
@@ -188,9 +221,11 @@ fn fixture(child: bool) -> Fixture {
         asset: ids.generate(),
         pinned: None,
     };
-    let initial = SceneDocument::new("old");
+    let mut initial = SceneDocument::new("old");
+    initial.attachment = Some(behavior(Some(next.asset)));
 
     let mut candidate = SceneDocument::new("candidate");
+    candidate.attachment = Some(behavior(None));
 
     let prefab_doc = PrefabDocument::new(prefab.asset, "child");
 
@@ -284,46 +319,33 @@ fn fixture(child: bool) -> Fixture {
         payload_bytes_limit: 128 * 1024 * 1024,
         author_cursor: None,
     });
-    let refs = frozen
-        .assets
-        .keys()
-        .map(|k| frozen_reference(&frozen, k.asset, k.pinned).unwrap())
-        .collect();
-    let navigation = navigation_program(&frozen, old, next);
-    let input = Arc::new(PreparedRunInput {
-        binding_plans: Default::default(),
-        trial_graph: None,
-        entry: RunEntryKind::Scene,
-        programs: BTreeMap::from([(old, navigation), (next, program(project, next, true))]),
-        resources: refs,
-        compiler_fingerprint: frozen.fingerprint,
-        scenes: BTreeMap::from([
-            (
-                old,
-                Arc::new(PreparedSceneRuntimeInput {
-                    key: old,
-                    source: old_source,
-                    versions: Default::default(),
-                }),
-            ),
-            (
-                next,
-                Arc::new(PreparedSceneRuntimeInput {
-                    key: next,
-                    source: next_source,
-                    versions,
-                }),
-            ),
-        ]),
-        frozen,
-    });
+    let mut input = prepare_run(frozen, &builtin_operation_specs()).unwrap();
+    input.scenes = BTreeMap::from([
+        (
+            old,
+            Arc::new(PreparedSceneRuntimeInput {
+                key: old,
+                source: old_source,
+                versions: Default::default(),
+            }),
+        ),
+        (
+            next,
+            Arc::new(PreparedSceneRuntimeInput {
+                key: next,
+                source: next_source,
+                versions,
+            }),
+        ),
+    ]);
+    let input = Arc::new(input);
     Fixture { input, old, next }
 }
 fn prove_silent_failure(child: bool) {
     let f = fixture(child);
     let ui = RuntimeUiHost::new(
         f.input.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::default(),
@@ -390,7 +412,7 @@ fn queued_same_owner_replacement_is_cancelled_when_first_service_retires_its_ori
     let f = fixture(false);
     let ui = RuntimeUiHost::new(
         f.input.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::default(),
@@ -447,7 +469,7 @@ fn prove_debug_async_scene_install(fail_preparation: bool, another_accepted_serv
         .collect::<BTreeMap<_, _>>();
     let ui = RuntimeUiHost::new(
         input.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::default(),

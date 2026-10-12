@@ -164,7 +164,7 @@ impl Automation {
                 project,
                 generation,
                 operation: "resource.import3d.prepare".into(),
-                result: Finished::ImportPrepared(result),
+                result: Finished::ImportPrepared(Box::new(result)),
             });
             wake();
         });
@@ -457,14 +457,14 @@ impl Automation {
             lease.status = ImportStatus::CleanupFailed;
         }
         let state = terminal(result.map(|_| json!({"cancelled":true,"staging_cleaned":true})));
-        if let Some(operation) = self.import_cleanup_receipts.remove(&handle) {
-            if let Some(receipt) = self.receipts.get_mut(&operation) {
-                receipt.state = state.clone();
-                receipt.bytes = encode_bounded(&state, MAX_RESULT_BYTES)
-                    .map(|b| b.len())
-                    .unwrap_or(MAX_RESULT_BYTES);
-                receipt.changed = Instant::now();
-            }
+        if let Some(operation) = self.import_cleanup_receipts.remove(&handle)
+            && let Some(receipt) = self.receipts.get_mut(&operation)
+        {
+            receipt.state = state.clone();
+            receipt.bytes = encode_bounded(&state, MAX_RESULT_BYTES)
+                .map(|b| b.len())
+                .unwrap_or(MAX_RESULT_BYTES);
+            receipt.changed = Instant::now();
         }
         state
     }
@@ -501,7 +501,7 @@ mod tests {
             .chain([0_u16, 1, 2].into_iter().flat_map(u16::to_le_bytes))
             .collect::<Vec<_>>();
         let mut json=serde_json::to_vec(&json!({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"name":"Triangle"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"buffers":[{"byteLength":bin.len()}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]})).unwrap();
-        while json.len() % 4 != 0 {
+        while !json.len().is_multiple_of(4) {
             json.push(b' ');
         }
         let mut bin = bin;

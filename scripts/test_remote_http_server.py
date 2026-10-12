@@ -13,7 +13,7 @@ class Handler(BaseHTTPRequestHandler):
         if path not in {CURRENT_ROUTE, "/ok" + CURRENT_ROUTE, "/large" + CURRENT_ROUTE, "/slow" + CURRENT_ROUTE}:
             self.send_error(404, "Unknown format baseline route")
             return
-        body = json.dumps({"format_generation": "cell-baseline-1", "schema_version": 1, "projects": []}).encode()
+        body = json.dumps({"schema_version": 1, "projects": []}).encode()
         if self.path.startswith('/large/'):
             body = b' ' * 1024 + body
         self.send_response(200)

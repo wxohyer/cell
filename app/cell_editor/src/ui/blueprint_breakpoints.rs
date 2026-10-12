@@ -154,14 +154,13 @@ impl CellEditor {
         let scene = self.declarative.runtime().scene();
         let focused = scene.focused_widget();
         let scopes: Vec<_> = scene.overlay_manager().focus_scopes().collect();
-        if let Some(views) = &self.shared_event_navigation.views {
-            if views.debug_canvas_widget().is_some()
-                && views.debug_canvas_widget() == focused
-                && scopes.last().copied() == self.shared_event_modal()
-            {
-                views.request_toggle_selected_breakpoint();
-                return;
-            }
+        if let Some(views) = &self.shared_event_navigation.views
+            && views.debug_canvas_widget().is_some()
+            && views.debug_canvas_widget() == focused
+            && scopes.last().copied() == self.shared_event_modal()
+        {
+            views.request_toggle_selected_breakpoint();
+            return;
         }
         if self.debug_author_canvas_visible()
             && scopes.is_empty()
@@ -371,19 +370,20 @@ impl CellEditor {
                     current: false,
                 })
                 .collect();
-            if let Some((source, graph, node)) = key.current {
-                if context.source == Some(source) && context.graph == graph {
-                    if let Some(marker) = markers.iter_mut().find(|marker| marker.node == node) {
-                        marker.current = true;
-                    } else {
-                        markers.push(BlueprintBreakpointMarker {
-                            node,
-                            configured: false,
-                            enabled: false,
-                            bound: false,
-                            current: true,
-                        });
-                    }
+            if let Some((source, graph, node)) = key.current
+                && context.source == Some(source)
+                && context.graph == graph
+            {
+                if let Some(marker) = markers.iter_mut().find(|marker| marker.node == node) {
+                    marker.current = true;
+                } else {
+                    markers.push(BlueprintBreakpointMarker {
+                        node,
+                        configured: false,
+                        enabled: false,
+                        bound: false,
+                        current: true,
+                    });
                 }
             }
             views.set_debug_markers(markers);

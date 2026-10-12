@@ -1,0 +1,6 @@
+{
+  "equal_zero_mse_ssim1": true,
+  "offset_positive_error": true,
+  "edge_nonempty": true,
+  "dependencies": "numpy/Pillow, no SciPy"
+}

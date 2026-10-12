@@ -42,16 +42,16 @@ impl State {
         let Some(document) = &self.document else {
             return false;
         };
-        if let OrganizationOperation::AutoArrange { nodes, .. } = &mut operation {
-            if let Some(scope) = self.group_scope {
-                let Some(members) = projection::group_members(document, scope) else {
-                    return false;
-                };
-                if nodes.is_empty() {
-                    *nodes = members;
-                } else if nodes.iter().any(|node| !members.contains(node)) {
-                    return false;
-                }
+        if let OrganizationOperation::AutoArrange { nodes, .. } = &mut operation
+            && let Some(scope) = self.group_scope
+        {
+            let Some(members) = projection::group_members(document, scope) else {
+                return false;
+            };
+            if nodes.is_empty() {
+                *nodes = members;
+            } else if nodes.iter().any(|node| !members.contains(node)) {
+                return false;
             }
         }
         let result = document
@@ -148,10 +148,10 @@ impl BlueprintViews {
 }
 impl View {
     pub(crate) fn organization_node_position(&self, node: NodeId) -> Option<Vec2> {
-        if let Some(draft) = &self.organization_region_draft {
-            if let Some(position) = draft.members.get(&node) {
-                return Some(*position + draft.delta);
-            }
+        if let Some(draft) = &self.organization_region_draft
+            && let Some(position) = draft.members.get(&node)
+        {
+            return Some(*position + draft.delta);
         }
         let state = self.state.borrow();
         state
@@ -189,13 +189,13 @@ impl View {
             .map_or_else(Default::default, |draft| draft.groups.clone())
     }
     pub(crate) fn presented_comment(&self, comment: &CommentBox) -> [f32; 2] {
-        if let Some(draft) = &self.organization_region_draft {
-            if matches!(draft.target, RegionTarget::Comment(id) if id == comment.id) {
-                return [
-                    comment.position[0] + draft.delta.x,
-                    comment.position[1] + draft.delta.y,
-                ];
-            }
+        if let Some(draft) = &self.organization_region_draft
+            && matches!(draft.target, RegionTarget::Comment(id) if id == comment.id)
+        {
+            return [
+                comment.position[0] + draft.delta.x,
+                comment.position[1] + draft.delta.y,
+            ];
         }
         comment.position
     }
@@ -217,8 +217,8 @@ impl View {
             if !draft.submitted { return state.context != Some(draft.context) || state.geometry != Some(draft.geometry) || state.busy || state.read_only; }
             if state.read_only || state.rejected_generation != draft.rejected_generation
                 || state.context.is_some_and(|ctx| !ctx.same_graph(draft.context)) { return true; }
-            if let Some((action, false)) = &state.pointer_submission_ack {
-                if action.context == draft.context && matches!(&action.kind, BlueprintEditKind::MoveMany { positions } if positions == &draft.members.iter().map(|(id,p)| (*id, *p + draft.delta)).collect::<Vec<_>>()) { return true; }
+            if let Some((action, false)) = &state.pointer_submission_ack
+                && action.context == draft.context && matches!(&action.kind, BlueprintEditKind::MoveMany { positions } if positions == &draft.members.iter().map(|(id,p)| (*id, *p + draft.delta)).collect::<Vec<_>>()) { return true;
             }
             state.author_context.is_some_and(|ctx| ctx != draft.context && ctx.same_graph(draft.context))
                 && state.document.as_ref().is_some_and(|document| draft.members.iter().all(|(id,p)| document.node(*id).is_some_and(|node| node.position == *p + draft.delta)))

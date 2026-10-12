@@ -1,0 +1,45 @@
+warning: struct `SharedGpuCreation` is never constructed
+  --> render/src/core/shared_gpu_pool.rs:69:19
+   |
+69 | pub(crate) struct SharedGpuCreation {
+   |                   ^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: enum `SharedGpuStage` is never used
+  --> render/src/core/shared_gpu_pool.rs:75:17
+   |
+75 | pub(crate) enum SharedGpuStage<T> {
+   |                 ^^^^^^^^^^^^^^
+
+warning: methods `reserve_staged` and `finish_creation` are never used
+   --> render/src/core/shared_gpu_pool.rs:235:19
+    |
+118 | impl<T> SharedGpuPool<T> {
+    | ------------------------ methods in this implementation
+...
+235 |     pub(crate) fn reserve_staged(
+    |                   ^^^^^^^^^^^^^^
+...
+300 |     pub(crate) fn finish_creation(
+    |                   ^^^^^^^^^^^^^^^
+
+warning: `render` (lib) generated 3 warnings
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.55s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/cell_editor-d06279692f3821b0)
+
+running 6 tests
+test trace_recipe_input::controlled_tests::controlled_recipe_dto_requires_original_plan_prepared_owner_and_batch ... ok
+test trace_recipe_input::controlled_tests::controlled_recipe_exposure_derive_shares_phase_and_seed_change_requires_cold ... ok
+test trace_recipe_input::controlled_tests::controlled_recipe_multispp_requires_cold_plan_and_keeps_author_history ... ok
+test trace_recipe_input::controlled_tests::controlled_recipe_rejects_out_of_profile_candidate_parameters ... ok
+test trace_recipe_input::controlled_tests::controlled_recipe_saved_source_cold_factory_preserves_real_rough_author ... ok
+test trace_recipe_input::controlled_tests::controlled_recipe_six_world_axes_keep_formal_model_trs_and_saved_source ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 931 filtered out; finished in 15.17s
+

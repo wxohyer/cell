@@ -14,6 +14,8 @@ VBox, HBox { padding: 0; spacing: 0; background: #00000000; border-color: none; 
 .button.preset { width: 136; min-width: 0; color: #cdd7df; }
 .button.full-button { width: 278; min-width: 0; }
 .preset-row { spacing: 6; }
+.pose-actions { spacing: 6; min-height: 28; }
+.pose-button { width: 136; min-width: 0; height: 28; font-size: 12; }
 .inspector-frame { padding: 0; background: #242629; border-color: none; }
 .control-groups {
   min-width: 0; header-height: 32; header-padding: 8 10; body-padding: 8 10;

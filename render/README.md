@@ -5,19 +5,34 @@
 静态三维 Scene/Model 预览入口见 [three_d](docs/static-scene-preview.md)，光照档案、编辑器接线与
 其它阶段进度见[实施记录](../docs/development/three-d-implementation-progress.md)。
 
+应用默认使用光栅，`pathtrace` 为默认关闭的可选能力。正式 RenderRecipe GUI 与单配方 CLI
+复用本模块核心；GUI 当前仅提供 Denoise Off 预览，Native CLI 支持 PNG／线性 EXR 与可选
+CPU OIDN。普通三维视口光追、正式 Compare、Trace 批量与 Bake 仍属后续范围；
+当前逐材质支持域、实时近似及入口限制见[支持表与收尾计划](../docs/development/path-tracing-closeout-plan-2026-10-12.md)，
+CLI 参数见[无窗口配方命令](../app/cell_editor/docs/render-recipe-cli.md)。
+
 - `core`：`RenderContext`、设备能力探测和 GPU 初始化；[设备资源域与预算](docs/device-resources.md)说明显式共享、准入和在途生命周期。
 - `ui`：正式 `UiMeshRenderer`、二维网格、可缩放 SVG 与外部 GPU 图像合成；见[UI设备记账](docs/ui-device-resources.md)。
 - [动画静态数据复用](docs/animation-preparation-cache.md)：不可变模型身份、验证缓存和逐帧准备计数。
 - [分帧高斯预览](docs/streamed-gaussian.md)：扫描、排序、共享上传及冻结相机。
 - [静态GPU资源共享](docs/shared-static-resources.md)：内容表示键、Scene工作集、设备共池和上传/绘制保活。
+- [累计精度与内部像素布局](docs/pathtrace-accumulation-precision.md)：Pixel96、历史 Pixel80 身份与原数学门。
+- [材质组合合同](docs/material-composition.md)：Aniso／Sheen／SSS 共享作者 schema、固定 ABI、同材质互斥、不同物体场景档案与集成验证。
+- [布料微纤维光泽](docs/cloth-sheen.md)：LTC Sheen 模型、双后端范围与数值回归。
+- [次表面散射](docs/subsurface-scattering.md)：均匀体随机游走、共享闭合壳资格与光栅近似。
+- [已提交材质局部更新](docs/material-only-updates.md)：不透明资源身份、封闭纹理继承与原子替换，保留已提交几何。
 - [视图显示策略](docs/view-policies.md)：执行状态之外的请求、能力解析、实际需求与降级原因。
-- `three_d`：规范资源、实例共享、Scene/Model多视图与固定灯光材质预览；含PBR因子和五贴图，
+- `three_d`：规范资源、实例共享、Scene/Model多视图与固定灯光材质预览；含PBR因子和七种贴图用途，
   可显式启用内置 HDR 工作室 IBL 与[单主方向光阴影](docs/directional-shadows.md)。
+- [实时透射预览](docs/raster-transmission.md)：薄片/实体折射、屏幕颜色粗糙过滤与厚度吸收近似。
+- [厚玻璃与粗糙玻璃](docs/solid-glass.md)：正式路径追踪的闭合几何、介质边界与有限能力。
 - `effects`：冻结课件粒子与 UV 代理表面、线性 HDR/只读深度绘制；见[特效绘制合同](docs/courseware-effects.md)。
 - `pathtrace`：默认关闭的[软件路径追踪核心](docs/path-tracing.md)，由宿主驱动离屏准备、编码与完成；算法与接入范围见模块说明。
+- [各向异性金属](docs/anisotropic-metal.md)：标量参数、匹配方向能量、切线坐标与光栅近似。
+- [固定配方的 Trace 参数转换](docs/recipe-trace-input.md)：共用相机与追踪字段映射，在 f64 中合并来源和准备原点。
+- [光追输入布局与复制](docs/pathtrace-input-layout.md)：正式与实验 Host 共用有界布局估算及可取消深复制。
 - `altas`：字体/图片图集与素材导出。
 - `frame_scheduler`、`surface_error`：重绘策略与 surface 错误处理。
-- `transform`：共享矩阵转换工具。
 
 Scene 的地面网格采用三档尺度交接、解析像素覆盖抗锯齿、逐方向密度淡出和独立世界轴；
 实现、参考与质量验收见[编辑器网格过滤](docs/editor-grid-filtering.md)。
@@ -47,7 +62,7 @@ fill、stroke 和 glow coverage；默认圆角矩形仍走无纹理 analytic qua
 
 ## 依赖边界
 
-- `render` 当前直接依赖的 Cell crate 是 `cell_graphics`、`cell_3d`、`cell_core`、`math`、`eui` 和 `input`；
+- `render` 当前直接依赖的 Cell crate 是 `cell_graphics`、`cell_3d`、`math`、`eui` 和 `input`；
   平台及第三方依赖以 [Cargo.toml](Cargo.toml) 为准。
 - CPU 二维 UiMesh、SVG 规范化与三角化属于 `cell_graphics`；render 消费这些数据并拥有 GPU 准备/提交。
 - CPU 三维格式、校验、解码与实例投影属于 `cell_3d`；render 只消费宿主冻结的资源快照，不读 ProjectSession 或来源文件。

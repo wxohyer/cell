@@ -1,0 +1,538 @@
+{
+  "baseline": "cba56f97799d4ba02b9a99575c54846bca51d8a4",
+  "read_only": true,
+  "gpu_not_executed_by_auditor": true,
+  "original_run": "/Volumes/App/codex/Cell-raytrace-qa/rt6/clearcoat-render/neutral-legacy32/v05p-01",
+  "original_archive": "/Volumes/App/codex/Cell-raytrace-qa/rt6/clearcoat-render/neutral-legacy32/full-acceptance-nan-fix-01",
+  "original_failed_verdict_preserved": true,
+  "pairs": [
+    {
+      "abi": "Compact4",
+      "case": 0,
+      "candidate_sha": "9e43bc74bd0ad57ed7f39254e5df9f006130e1c9f558f1557b1c6cad23593339",
+      "v7_sha": "9e43bc74bd0ad57ed7f39254e5df9f006130e1c9f558f1557b1c6cad23593339",
+      "v8_replay_sha": "cafaa555f302c351241c0b8f478e3844688871f6567fb0ec14a3f5a67a5c0b2d",
+      "original_archive_sha": "9e43bc74bd0ad57ed7f39254e5df9f006130e1c9f558f1557b1c6cad23593339",
+      "candidate_equals_v7": true,
+      "candidate_equals_original_archive": true,
+      "candidate_equals_v8_replay": false,
+      "v8_differences": [
+        {
+          "pixel": 125,
+          "field": "sum",
+          "lane": 2,
+          "candidate_bits": 1023459549,
+          "replay_v8_bits": 1023459548,
+          "ulp": 1,
+          "candidate_f32": 0.03143392875790596,
+          "replay_v8_f32": 0.03143392503261566
+        },
+        {
+          "pixel": 136,
+          "field": "sum",
+          "lane": 1,
+          "candidate_bits": 1042568959,
+          "replay_v8_bits": 1042568960,
+          "ulp": 1,
+          "candidate_f32": 0.16048811376094818,
+          "replay_v8_f32": 0.16048812866210938
+        }
+      ]
+    },
+    {
+      "abi": "Compact4",
+      "case": 1,
+      "candidate_sha": "fb9276af373464e9f22fc60c1b5a960e66473c4b202aeb62e0686c17f77dec0a",
+      "v7_sha": "fb9276af373464e9f22fc60c1b5a960e66473c4b202aeb62e0686c17f77dec0a",
+      "v8_replay_sha": "fb9276af373464e9f22fc60c1b5a960e66473c4b202aeb62e0686c17f77dec0a",
+      "original_archive_sha": "fb9276af373464e9f22fc60c1b5a960e66473c4b202aeb62e0686c17f77dec0a",
+      "candidate_equals_v7": true,
+      "candidate_equals_original_archive": true,
+      "candidate_equals_v8_replay": true,
+      "v8_differences": []
+    },
+    {
+      "abi": "Compact4",
+      "case": 2,
+      "candidate_sha": "1439084f5d90eae10d27ca78f57f47c41873dedc12626d44e466231c7602ed35",
+      "v7_sha": "1439084f5d90eae10d27ca78f57f47c41873dedc12626d44e466231c7602ed35",
+      "v8_replay_sha": "1439084f5d90eae10d27ca78f57f47c41873dedc12626d44e466231c7602ed35",
+      "original_archive_sha": "1439084f5d90eae10d27ca78f57f47c41873dedc12626d44e466231c7602ed35",
+      "candidate_equals_v7": true,
+      "candidate_equals_original_archive": true,
+      "candidate_equals_v8_replay": true,
+      "v8_differences": []
+    },
+    {
+      "abi": "Compact4",
+      "case": 3,
+      "candidate_sha": "b4787b5d15e68297d11f4a0476490291d8b991e909fae5115d113c8dda00f691",
+      "v7_sha": "b4787b5d15e68297d11f4a0476490291d8b991e909fae5115d113c8dda00f691",
+      "v8_replay_sha": "b4787b5d15e68297d11f4a0476490291d8b991e909fae5115d113c8dda00f691",
+      "original_archive_sha": "b4787b5d15e68297d11f4a0476490291d8b991e909fae5115d113c8dda00f691",
+      "candidate_equals_v7": true,
+      "candidate_equals_original_archive": true,
+      "candidate_equals_v8_replay": true,
+      "v8_differences": []
+    },
+    {
+      "abi": "Extended8",
+      "case": 0,
+      "candidate_sha": "9e43bc74bd0ad57ed7f39254e5df9f006130e1c9f558f1557b1c6cad23593339",
+      "v7_sha": "9e43bc74bd0ad57ed7f39254e5df9f006130e1c9f558f1557b1c6cad23593339",
+      "v8_replay_sha": "cafaa555f302c351241c0b8f478e3844688871f6567fb0ec14a3f5a67a5c0b2d",
+      "original_archive_sha": "9e43bc74bd0ad57ed7f39254e5df9f006130e1c9f558f1557b1c6cad23593339",
+      "candidate_equals_v7": true,
+      "candidate_equals_original_archive": true,
+      "candidate_equals_v8_replay": false,
+      "v8_differences": [
+        {
+          "pixel": 125,
+          "field": "sum",
+          "lane": 2,
+          "candidate_bits": 1023459549,
+          "replay_v8_bits": 1023459548,
+          "ulp": 1,
+          "candidate_f32": 0.03143392875790596,
+          "replay_v8_f32": 0.03143392503261566
+        },
+        {
+          "pixel": 136,
+          "field": "sum",
+          "lane": 1,
+          "candidate_bits": 1042568959,
+          "replay_v8_bits": 1042568960,
+          "ulp": 1,
+          "candidate_f32": 0.16048811376094818,
+          "replay_v8_f32": 0.16048812866210938
+        }
+      ]
+    },
+    {
+      "abi": "Extended8",
+      "case": 1,
+      "candidate_sha": "fb9276af373464e9f22fc60c1b5a960e66473c4b202aeb62e0686c17f77dec0a",
+      "v7_sha": "fb9276af373464e9f22fc60c1b5a960e66473c4b202aeb62e0686c17f77dec0a",
+      "v8_replay_sha": "fb9276af373464e9f22fc60c1b5a960e66473c4b202aeb62e0686c17f77dec0a",
+      "original_archive_sha": "fb9276af373464e9f22fc60c1b5a960e66473c4b202aeb62e0686c17f77dec0a",
+      "candidate_equals_v7": true,
+      "candidate_equals_original_archive": true,
+      "candidate_equals_v8_replay": true,
+      "v8_differences": []
+    },
+    {
+      "abi": "Extended8",
+      "case": 2,
+      "candidate_sha": "1439084f5d90eae10d27ca78f57f47c41873dedc12626d44e466231c7602ed35",
+      "v7_sha": "1439084f5d90eae10d27ca78f57f47c41873dedc12626d44e466231c7602ed35",
+      "v8_replay_sha": "1439084f5d90eae10d27ca78f57f47c41873dedc12626d44e466231c7602ed35",
+      "original_archive_sha": "1439084f5d90eae10d27ca78f57f47c41873dedc12626d44e466231c7602ed35",
+      "candidate_equals_v7": true,
+      "candidate_equals_original_archive": true,
+      "candidate_equals_v8_replay": true,
+      "v8_differences": []
+    },
+    {
+      "abi": "Extended8",
+      "case": 3,
+      "candidate_sha": "b4787b5d15e68297d11f4a0476490291d8b991e909fae5115d113c8dda00f691",
+      "v7_sha": "b4787b5d15e68297d11f4a0476490291d8b991e909fae5115d113c8dda00f691",
+      "v8_replay_sha": "b4787b5d15e68297d11f4a0476490291d8b991e909fae5115d113c8dda00f691",
+      "original_archive_sha": "b4787b5d15e68297d11f4a0476490291d8b991e909fae5115d113c8dda00f691",
+      "candidate_equals_v7": true,
+      "candidate_equals_original_archive": true,
+      "candidate_equals_v8_replay": true,
+      "v8_differences": []
+    }
+  ],
+  "inputs": [
+    {
+      "file": "Compact4-0-scene-0.bin",
+      "archive_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "current_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "equal": true
+    },
+    {
+      "file": "Compact4-0-scene-1.bin",
+      "archive_sha": "2803bdc5cd4f20267c8406e6815e2df258662fc6e4fa2de2e456548cf989954d",
+      "current_sha": "2803bdc5cd4f20267c8406e6815e2df258662fc6e4fa2de2e456548cf989954d",
+      "equal": true
+    },
+    {
+      "file": "Compact4-0-scene-2.bin",
+      "archive_sha": "13c4d4472214fd133e005697fd14930af346c51818b69076fd162ad38af2a159",
+      "current_sha": "13c4d4472214fd133e005697fd14930af346c51818b69076fd162ad38af2a159",
+      "equal": true
+    },
+    {
+      "file": "Compact4-0-uniform-1.bin",
+      "archive_sha": "fa02d819e205abe12c5cf3ea4ad3f69db39a04156c949ade54a0b32a97e80a0a",
+      "current_sha": "fa02d819e205abe12c5cf3ea4ad3f69db39a04156c949ade54a0b32a97e80a0a",
+      "equal": true
+    },
+    {
+      "file": "Compact4-0-uniform-0.bin",
+      "archive_sha": "fa02d819e205abe12c5cf3ea4ad3f69db39a04156c949ade54a0b32a97e80a0a",
+      "current_sha": "fa02d819e205abe12c5cf3ea4ad3f69db39a04156c949ade54a0b32a97e80a0a",
+      "equal": true
+    },
+    {
+      "file": "Compact4-1-scene-2.bin",
+      "archive_sha": "ae6fa5cd3ef55079e59e1467847d28591eea9b2da0bc56cd38f2a3c3c33017ec",
+      "current_sha": "ae6fa5cd3ef55079e59e1467847d28591eea9b2da0bc56cd38f2a3c3c33017ec",
+      "equal": true
+    },
+    {
+      "file": "Compact4-1-scene-1.bin",
+      "archive_sha": "4b08da3b3fd98b3f92dc8f1f4b75c30101c1dab5399370c042ae1e82e20a879c",
+      "current_sha": "4b08da3b3fd98b3f92dc8f1f4b75c30101c1dab5399370c042ae1e82e20a879c",
+      "equal": true
+    },
+    {
+      "file": "Compact4-1-scene-0.bin",
+      "archive_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "current_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "equal": true
+    },
+    {
+      "file": "Compact4-1-uniform-0.bin",
+      "archive_sha": "fe0577a4944f404b2f6d90dcf9f83d183e7fb55cbdbe3ff4d6d1ac6d27a929bb",
+      "current_sha": "fe0577a4944f404b2f6d90dcf9f83d183e7fb55cbdbe3ff4d6d1ac6d27a929bb",
+      "equal": true
+    },
+    {
+      "file": "Compact4-1-uniform-1.bin",
+      "archive_sha": "fe0577a4944f404b2f6d90dcf9f83d183e7fb55cbdbe3ff4d6d1ac6d27a929bb",
+      "current_sha": "fe0577a4944f404b2f6d90dcf9f83d183e7fb55cbdbe3ff4d6d1ac6d27a929bb",
+      "equal": true
+    },
+    {
+      "file": "Compact4-2-scene-0.bin",
+      "archive_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "current_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "equal": true
+    },
+    {
+      "file": "Compact4-2-scene-1.bin",
+      "archive_sha": "4b08da3b3fd98b3f92dc8f1f4b75c30101c1dab5399370c042ae1e82e20a879c",
+      "current_sha": "4b08da3b3fd98b3f92dc8f1f4b75c30101c1dab5399370c042ae1e82e20a879c",
+      "equal": true
+    },
+    {
+      "file": "Compact4-2-scene-2.bin",
+      "archive_sha": "ae6fa5cd3ef55079e59e1467847d28591eea9b2da0bc56cd38f2a3c3c33017ec",
+      "current_sha": "ae6fa5cd3ef55079e59e1467847d28591eea9b2da0bc56cd38f2a3c3c33017ec",
+      "equal": true
+    },
+    {
+      "file": "Compact4-2-uniform-0.bin",
+      "archive_sha": "5ba861568232d8dc092678cbf7913247a5f6e13ec90ee07b2a05c765e22bd9bc",
+      "current_sha": "5ba861568232d8dc092678cbf7913247a5f6e13ec90ee07b2a05c765e22bd9bc",
+      "equal": true
+    },
+    {
+      "file": "Compact4-2-uniform-1.bin",
+      "archive_sha": "5ba861568232d8dc092678cbf7913247a5f6e13ec90ee07b2a05c765e22bd9bc",
+      "current_sha": "5ba861568232d8dc092678cbf7913247a5f6e13ec90ee07b2a05c765e22bd9bc",
+      "equal": true
+    },
+    {
+      "file": "Compact4-3-scene-2.bin",
+      "archive_sha": "1413dc10fb304193e4175ca7a45de1048b70f368d71236cb167f8b850cf14661",
+      "current_sha": "1413dc10fb304193e4175ca7a45de1048b70f368d71236cb167f8b850cf14661",
+      "equal": true
+    },
+    {
+      "file": "Compact4-3-scene-1.bin",
+      "archive_sha": "b9abb9dd6ef0370267a6de560aca23ecf0dc3d412176f4e705aeb8f1feaa168f",
+      "current_sha": "b9abb9dd6ef0370267a6de560aca23ecf0dc3d412176f4e705aeb8f1feaa168f",
+      "equal": true
+    },
+    {
+      "file": "Compact4-3-scene-0.bin",
+      "archive_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "current_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "equal": true
+    },
+    {
+      "file": "Compact4-3-uniform-1.bin",
+      "archive_sha": "426f3473518a36e5c426d923d77537dd13d7f8b19e3f7f3abe4c308865138468",
+      "current_sha": "426f3473518a36e5c426d923d77537dd13d7f8b19e3f7f3abe4c308865138468",
+      "equal": true
+    },
+    {
+      "file": "Compact4-3-uniform-0.bin",
+      "archive_sha": "426f3473518a36e5c426d923d77537dd13d7f8b19e3f7f3abe4c308865138468",
+      "current_sha": "426f3473518a36e5c426d923d77537dd13d7f8b19e3f7f3abe4c308865138468",
+      "equal": true
+    },
+    {
+      "file": "Extended8-0-scene-6.bin",
+      "archive_sha": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0",
+      "current_sha": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0",
+      "equal": true
+    },
+    {
+      "file": "Extended8-0-scene-5.bin",
+      "archive_sha": "b1c6a07e8e3ba39a4790fc4bf473f2690420abe8cd1cac3841eb468076702308",
+      "current_sha": "b1c6a07e8e3ba39a4790fc4bf473f2690420abe8cd1cac3841eb468076702308",
+      "equal": true
+    },
+    {
+      "file": "Extended8-0-scene-4.bin",
+      "archive_sha": "509bc186e63bb1319db2e7ec416292edf2b5607919111a7828d1473d54880d7b",
+      "current_sha": "509bc186e63bb1319db2e7ec416292edf2b5607919111a7828d1473d54880d7b",
+      "equal": true
+    },
+    {
+      "file": "Extended8-0-scene-0.bin",
+      "archive_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "current_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "equal": true
+    },
+    {
+      "file": "Extended8-0-scene-1.bin",
+      "archive_sha": "ddf7a5e2f2166d41409d5046db41cdb12669abd55a722d114769be5047b2254a",
+      "current_sha": "ddf7a5e2f2166d41409d5046db41cdb12669abd55a722d114769be5047b2254a",
+      "equal": true
+    },
+    {
+      "file": "Extended8-0-scene-3.bin",
+      "archive_sha": "44ea7e848b1b1aae85f5a8f3b4554670854a8c7f89a6d88ff6a11babfe60a937",
+      "current_sha": "44ea7e848b1b1aae85f5a8f3b4554670854a8c7f89a6d88ff6a11babfe60a937",
+      "equal": true
+    },
+    {
+      "file": "Extended8-0-scene-2.bin",
+      "archive_sha": "c881dc685cd289c86f41f1138778fd653ad3dd81cc257ac572bb58b60b17a44f",
+      "current_sha": "c881dc685cd289c86f41f1138778fd653ad3dd81cc257ac572bb58b60b17a44f",
+      "equal": true
+    },
+    {
+      "file": "Extended8-0-uniform-0.bin",
+      "archive_sha": "8db929c414459ba4b50af8d20ad7c41991ef9c70571de9db9823925d68574370",
+      "current_sha": "8db929c414459ba4b50af8d20ad7c41991ef9c70571de9db9823925d68574370",
+      "equal": true
+    },
+    {
+      "file": "Extended8-0-uniform-1.bin",
+      "archive_sha": "8db929c414459ba4b50af8d20ad7c41991ef9c70571de9db9823925d68574370",
+      "current_sha": "8db929c414459ba4b50af8d20ad7c41991ef9c70571de9db9823925d68574370",
+      "equal": true
+    },
+    {
+      "file": "Extended8-1-scene-2.bin",
+      "archive_sha": "c881dc685cd289c86f41f1138778fd653ad3dd81cc257ac572bb58b60b17a44f",
+      "current_sha": "c881dc685cd289c86f41f1138778fd653ad3dd81cc257ac572bb58b60b17a44f",
+      "equal": true
+    },
+    {
+      "file": "Extended8-1-scene-3.bin",
+      "archive_sha": "16045bb6b347235ca739eae5049eec55869e721fea3f4851ac2e7c6311d09a06",
+      "current_sha": "16045bb6b347235ca739eae5049eec55869e721fea3f4851ac2e7c6311d09a06",
+      "equal": true
+    },
+    {
+      "file": "Extended8-1-scene-1.bin",
+      "archive_sha": "ddf7a5e2f2166d41409d5046db41cdb12669abd55a722d114769be5047b2254a",
+      "current_sha": "ddf7a5e2f2166d41409d5046db41cdb12669abd55a722d114769be5047b2254a",
+      "equal": true
+    },
+    {
+      "file": "Extended8-1-scene-0.bin",
+      "archive_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "current_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "equal": true
+    },
+    {
+      "file": "Extended8-1-scene-4.bin",
+      "archive_sha": "509bc186e63bb1319db2e7ec416292edf2b5607919111a7828d1473d54880d7b",
+      "current_sha": "509bc186e63bb1319db2e7ec416292edf2b5607919111a7828d1473d54880d7b",
+      "equal": true
+    },
+    {
+      "file": "Extended8-1-scene-5.bin",
+      "archive_sha": "9b756d6ee48316d1aabe914b6373de58ac717355b53e090e5049091cdca3b4be",
+      "current_sha": "9b756d6ee48316d1aabe914b6373de58ac717355b53e090e5049091cdca3b4be",
+      "equal": true
+    },
+    {
+      "file": "Extended8-1-scene-6.bin",
+      "archive_sha": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0",
+      "current_sha": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0",
+      "equal": true
+    },
+    {
+      "file": "Extended8-1-uniform-1.bin",
+      "archive_sha": "41025285acacee361ecc9870830a22f08c692f2319ae06be0a84bae04c13dc9e",
+      "current_sha": "41025285acacee361ecc9870830a22f08c692f2319ae06be0a84bae04c13dc9e",
+      "equal": true
+    },
+    {
+      "file": "Extended8-1-uniform-0.bin",
+      "archive_sha": "41025285acacee361ecc9870830a22f08c692f2319ae06be0a84bae04c13dc9e",
+      "current_sha": "41025285acacee361ecc9870830a22f08c692f2319ae06be0a84bae04c13dc9e",
+      "equal": true
+    },
+    {
+      "file": "Extended8-2-scene-6.bin",
+      "archive_sha": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0",
+      "current_sha": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0",
+      "equal": true
+    },
+    {
+      "file": "Extended8-2-scene-5.bin",
+      "archive_sha": "9b756d6ee48316d1aabe914b6373de58ac717355b53e090e5049091cdca3b4be",
+      "current_sha": "9b756d6ee48316d1aabe914b6373de58ac717355b53e090e5049091cdca3b4be",
+      "equal": true
+    },
+    {
+      "file": "Extended8-2-scene-4.bin",
+      "archive_sha": "509bc186e63bb1319db2e7ec416292edf2b5607919111a7828d1473d54880d7b",
+      "current_sha": "509bc186e63bb1319db2e7ec416292edf2b5607919111a7828d1473d54880d7b",
+      "equal": true
+    },
+    {
+      "file": "Extended8-2-scene-0.bin",
+      "archive_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "current_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "equal": true
+    },
+    {
+      "file": "Extended8-2-scene-1.bin",
+      "archive_sha": "ddf7a5e2f2166d41409d5046db41cdb12669abd55a722d114769be5047b2254a",
+      "current_sha": "ddf7a5e2f2166d41409d5046db41cdb12669abd55a722d114769be5047b2254a",
+      "equal": true
+    },
+    {
+      "file": "Extended8-2-scene-3.bin",
+      "archive_sha": "16045bb6b347235ca739eae5049eec55869e721fea3f4851ac2e7c6311d09a06",
+      "current_sha": "16045bb6b347235ca739eae5049eec55869e721fea3f4851ac2e7c6311d09a06",
+      "equal": true
+    },
+    {
+      "file": "Extended8-2-scene-2.bin",
+      "archive_sha": "c881dc685cd289c86f41f1138778fd653ad3dd81cc257ac572bb58b60b17a44f",
+      "current_sha": "c881dc685cd289c86f41f1138778fd653ad3dd81cc257ac572bb58b60b17a44f",
+      "equal": true
+    },
+    {
+      "file": "Extended8-2-uniform-1.bin",
+      "archive_sha": "b412e218ebc0f69bb1691c164c90f437928383ef9572f17d69fc3ed24a66fa9f",
+      "current_sha": "b412e218ebc0f69bb1691c164c90f437928383ef9572f17d69fc3ed24a66fa9f",
+      "equal": true
+    },
+    {
+      "file": "Extended8-2-uniform-0.bin",
+      "archive_sha": "b412e218ebc0f69bb1691c164c90f437928383ef9572f17d69fc3ed24a66fa9f",
+      "current_sha": "b412e218ebc0f69bb1691c164c90f437928383ef9572f17d69fc3ed24a66fa9f",
+      "equal": true
+    },
+    {
+      "file": "Extended8-3-scene-2.bin",
+      "archive_sha": "c881dc685cd289c86f41f1138778fd653ad3dd81cc257ac572bb58b60b17a44f",
+      "current_sha": "c881dc685cd289c86f41f1138778fd653ad3dd81cc257ac572bb58b60b17a44f",
+      "equal": true
+    },
+    {
+      "file": "Extended8-3-scene-3.bin",
+      "archive_sha": "3018e3424089af030d2b99337067dcbd0447ba8cd839e16d57a0277d0f0c3296",
+      "current_sha": "3018e3424089af030d2b99337067dcbd0447ba8cd839e16d57a0277d0f0c3296",
+      "equal": true
+    },
+    {
+      "file": "Extended8-3-scene-1.bin",
+      "archive_sha": "ddf7a5e2f2166d41409d5046db41cdb12669abd55a722d114769be5047b2254a",
+      "current_sha": "ddf7a5e2f2166d41409d5046db41cdb12669abd55a722d114769be5047b2254a",
+      "equal": true
+    },
+    {
+      "file": "Extended8-3-scene-0.bin",
+      "archive_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "current_sha": "9208aae2e81dae4c8a37f4cd2ac28f8544ff0ac84d6bad792f3334c90f47768a",
+      "equal": true
+    },
+    {
+      "file": "Extended8-3-scene-4.bin",
+      "archive_sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "current_sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "equal": true
+    },
+    {
+      "file": "Extended8-3-scene-5.bin",
+      "archive_sha": "081a887baf2f39d53e6912e4e9d46e3018e78b73ba20cb0dbdfa6bf00a0ee9fc",
+      "current_sha": "081a887baf2f39d53e6912e4e9d46e3018e78b73ba20cb0dbdfa6bf00a0ee9fc",
+      "equal": true
+    },
+    {
+      "file": "Extended8-3-scene-6.bin",
+      "archive_sha": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0",
+      "current_sha": "37570dc234ccfb5f2757a93f96ccd88ab3716bdbfb37ea53b724b84114b370a0",
+      "equal": true
+    },
+    {
+      "file": "Extended8-3-uniform-0.bin",
+      "archive_sha": "20f475108f50f4a41817937bab9a9e981a0bd7bd128b1fd3a61719741ed67a24",
+      "current_sha": "20f475108f50f4a41817937bab9a9e981a0bd7bd128b1fd3a61719741ed67a24",
+      "equal": true
+    },
+    {
+      "file": "Extended8-3-uniform-1.bin",
+      "archive_sha": "20f475108f50f4a41817937bab9a9e981a0bd7bd128b1fd3a61719741ed67a24",
+      "current_sha": "20f475108f50f4a41817937bab9a9e981a0bd7bd128b1fd3a61719741ed67a24",
+      "equal": true
+    }
+  ],
+  "first_sweep": [
+    {
+      "abi": "Compact4",
+      "wave": 0,
+      "candidate_equals_original": true,
+      "v8_replay_diff_words": 3
+    },
+    {
+      "abi": "Extended8",
+      "wave": 0,
+      "candidate_equals_original": true,
+      "v8_replay_diff_words": 3
+    }
+  ],
+  "source": {
+    "archived_v8": [
+      {
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/clearcoat-render/neutral-legacy32/v05p-01/Compact4-material32-v8.wgsl",
+        "sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      {
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/clearcoat-render/neutral-legacy32/v05p-01/Extended8-material32-v8.wgsl",
+        "sha256": "01b9da547ef29b4c601063dae9c05dfab5ee0571b8fc44bb2c52089f292e5119"
+      }
+    ],
+    "declared_overrides": {
+      "CELL_THIN_TRANSPORT": "no default",
+      "CELL_COAT_TRANSPORT": "no default",
+      "CELL_SOLID_TRANSPORT": false,
+      "CELL_ADVANCED_SURFACE": true
+    },
+    "first_replay_effective": {
+      "CELL_THIN_TRANSPORT": false,
+      "CELL_COAT_TRANSPORT": false,
+      "CELL_SOLID_TRANSPORT": false,
+      "CELL_ADVANCED_SURFACE": true
+    },
+    "formal_neutral_job_effective": {
+      "CELL_THIN_TRANSPORT": false,
+      "CELL_COAT_TRANSPORT": false,
+      "CELL_SOLID_TRANSPORT": false,
+      "CELL_ADVANCED_SURFACE": false
+    }
+  },
+  "cause": "Added v8 replay omitted formal CELL_ADVANCED_SURFACE=false, default true changes compiler specialization; original candidate2SPP and original archived producer bytes all8pairs exact.",
+  "limits": "Do not claim corrected replay GPU pass before fresh actual Root run; first run remains failed; mirror64 not checked here.",
+  "source_provenance": [
+    "render/docs/material-composition.md:139-146 documents formal neutral static exclusion restoring original pixel gate",
+    "render/src/pathtrace/tracer.rs:999 constants OPAQUE selects ADVANCED=false from checked PreparedScene",
+    "render/src/pathtrace/prepare.rs:273 has_advanced_surface derived from Aniso/Sheen mask",
+    "git 02e70ec2 render/src/pathtrace/tracer.rs constants already same OPAQUE false tuple; historical code independently read"
+  ]
+}

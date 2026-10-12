@@ -1,0 +1,27 @@
+[
+  {
+    "artifact": "image.png",
+    "sha256": "1f24b72568ac5d226bf2b9fbff4522de31a57098ad746325ad7523244328c331",
+    "exact_v01": true
+  },
+  {
+    "artifact": "raw/beauty-rgba.npy",
+    "sha256": "1e7215158dc4d55df4fc88c036b3b06eaee9a0ed26af06aa3ea4c02d1103d8eb",
+    "exact_v01": true
+  },
+  {
+    "artifact": "raw/albedo-rgb.npy",
+    "sha256": "b91caf64e972ef9767c798b7af4941129a98931ee539631b46c72daad3a1b992",
+    "exact_v01": true
+  },
+  {
+    "artifact": "raw/normal-rgb.npy",
+    "sha256": "17e1323e78c307061492523a86500fd94c7f974f5dc684a1299e5e1b91b7126e",
+    "exact_v01": true
+  },
+  {
+    "artifact": "raw/samples.npy",
+    "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+    "exact_v01": true
+  }
+]

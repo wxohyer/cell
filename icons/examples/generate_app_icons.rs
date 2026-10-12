@@ -15,8 +15,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "small",
     ] {
         let bytes = fs::read(root.join(format!("source/cell-icon-{name}.svg")))?;
-        let mut options = resvg::usvg::Options::default();
-        options.style_sheet = Some("svg { color: #2F6DF2; }".into());
+        let options = resvg::usvg::Options {
+            style_sheet: Some("svg { color: #2F6DF2; }".into()),
+            ..Default::default()
+        };
         let tree = resvg::usvg::Tree::from_data(&bytes, &options)?;
         let sizes: &[u32] = if matches!(name, "app-dark" | "app-light") {
             &[16, 32, 64, 128, 180, 192, 256, 512, 1024]

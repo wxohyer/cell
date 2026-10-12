@@ -40,7 +40,7 @@ pub fn validate_rational_bspline_f64(
     knots: &[f64],
 ) -> Result<(), CurveEvaluationError> {
     let n = positions.len();
-    if n < 2 || n > 257 || weights.len() != n {
+    if !(2..=257).contains(&n) || weights.len() != n {
         return Err(CurveEvaluationError::ControlCount);
     }
     if !(1..=5).contains(&degree) || degree >= n {
@@ -95,8 +95,7 @@ pub fn rational_bspline_f64_validated(
     t: f64,
 ) -> Result<[f64; 3], CurveEvaluationError> {
     let n = positions.len();
-    if n < 2
-        || n > 257
+    if !(2..=257).contains(&n)
         || degree == 0
         || degree > 5
         || degree >= n
@@ -116,13 +115,13 @@ pub fn rational_bspline_f64_validated(
             .ok_or(CurveEvaluationError::Knots)?
     };
     let mut d = [[0.; 4]; 6];
-    for j in 0..=degree {
+    for (j, point) in d.iter_mut().enumerate().take(degree + 1) {
         let i = span - degree + j;
         let w = weights[i];
-        for k in 0..3 {
-            d[j][k] = positions[i][k] * w
+        for (value, position) in point[..3].iter_mut().zip(positions[i]) {
+            *value = position * w;
         }
-        d[j][3] = w;
+        point[3] = w;
     }
     for r in 1..=degree {
         for j in (r..=degree).rev() {

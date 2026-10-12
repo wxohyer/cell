@@ -1,0 +1,222 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized] target(s) in 4.08s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/render-1d656b6f683dd3b2)
+
+running 214 tests
+test altas::sdf::tests::supersampling_blends_step_edges ... ok
+test altas::atlas::tests::rect_allocator_simple ... ok
+test altas::atlas::tests::rect_allocator_splits_every_intersecting_free_rectangle ... ok
+test core::device_profile::tests::combines_registered_requirements_without_downgrading_existing_limits ... ok
+test core::device_profile::tests::required_compute_rejects_gl_but_optional_preserves_it ... ok
+test core::device_profile::tests::optional_preference_reports_actual_four_buffer_baseline ... ok
+test core::device_profile::tests::reserves_eight_and_falls_back_to_four_explicitly ... ok
+test core::frame_resources::tests::continuation_requires_progress_and_blocked_upload_waits_for_completion ... ok
+test core::frame_resources::tests::commit_deferral_retries_only_after_real_frame_work_and_not_a_blocked_queue ... ok
+test core::frame_resources::tests::protected_upload_share_prevents_dynamic_producers_from_starving_the_queue ... ok
+test core::frame_resources::tests::pump_is_once_and_refused_operations_leave_all_counters_intact ... ok
+test core::frame_resources::tests::readback_signal_wakes_once_before_or_after_subscription ... ok
+test core::frame_resources::tests::readbacks_are_per_frame_and_unsubmitted_signals_have_no_host_wake ... ok
+test core::frame_resources::tests::views_share_cpu_and_dynamic_plus_padded_upload_allowances ... ok
+test core::frame_resources::tests::zero_small_and_maximum_limits_do_not_wrap_or_make_disabled_work_spin ... ok
+test core::gpu_work::tests::release_wakes_next_waiter_outside_the_lock_and_withdraw_clears_it ... ok
+test core::gpu_work::tests::replacing_and_removing_wakers_can_drop_another_client_without_lock_reentry ... ok
+test core::gpu_work::tests::one_active_batch_and_dropped_client_cannot_block_followers ... ok
+test core::gpu_work::tests::weighted_round_robin_keeps_every_waiting_class_moving ... ok
+test core::resource_budget::tests::completion_ticket_and_ledger_are_thread_safe_without_gpu_objects ... ok
+test core::resource_budget::tests::consumer_limits_reject_new_physical_allocations_atomically_and_detect_key_conflicts ... ok
+test core::resource_budget::tests::device_loss_rejects_new_work_but_does_not_uncharge_surviving_pool_or_business_leases ... ok
+test core::resource_budget::tests::dropping_receipt_does_not_early_retire_and_terminal_invalidation_breaks_retention ... ok
+test core::resource_budget::tests::explicit_frames_keep_both_consumer_and_physical_leases_until_their_own_completion ... ok
+test core::resource_budget::tests::old_new_and_concurrent_preparations_are_admitted_against_the_same_peak ... ok
+test core::resource_budget::tests::ownership_is_arc_domain_identity_even_when_generation_numbers_match ... ok
+test core::resource_budget::tests::physical_and_consumer_byte_overflow_preserve_all_accepted_accounting ... ok
+test core::resource_budget::tests::premature_shared_commit_rolls_back_only_that_reservation ... ok
+test core::resource_budget::tests::pool_only_physical_lease_keeps_device_charge_without_holding_a_scene_charge ... ok
+test core::resource_budget::tests::resource_and_consumer_count_limits_cannot_be_bypassed_by_zero_byte_entries ... ok
+test core::resource_budget::tests::same_key_is_physical_once_but_each_consumer_pays_its_full_unique_working_set ... ok
+test core::resource_budget::tests::shared_reservations_wait_for_one_creator_and_reclaim_creation_after_owner_drop ... ok
+test core::resource_budget::tests::unsubmitted_frame_drop_and_rejected_submission_release_only_their_own_pins ... ok
+test core::resource_budget::tests::try_commit_failure_retains_preparation_charge_and_success_is_single_use ... ok
+test core::resource_budget::tests::weak_consumer_preserves_one_scope_budget_through_frames_then_expires ... ok
+test core::shared_gpu_pool::tests::adopts_existing_allocation_without_recharging_or_creating_and_rejects_foreign_domain ... ok
+test core::shared_gpu_pool::tests::all_candidate_reservations_can_precede_creation_and_a_waiting_creator_cannot_duplicate ... ok
+test core::shared_gpu_pool::tests::consumers_share_one_creation_and_closing_one_keeps_the_other_usable ... ok
+test core::shared_gpu_pool::tests::creation_failure_rolls_back_new_charge_and_preserves_unselected_cache ... ok
+test core::shared_gpu_pool::tests::concurrent_same_key_calls_create_exactly_once ... ok
+test core::shared_gpu_pool::tests::device_loss_after_creation_keeps_reservation_until_gpu_candidate_is_destroyed ... ok
+test core::shared_gpu_pool::tests::lease_only_inflight_frame_blocks_eviction_until_explicit_completion ... ok
+test core::shared_gpu_pool::tests::impossible_device_or_consumer_admission_does_not_evict_a_cached_value ... ok
+test core::shared_gpu_pool::tests::live_gpu_arc_pins_object_even_after_its_consumer_lease_is_released ... ok
+test core::shared_gpu_pool::tests::peek_pins_candidate_without_charging_consumer_or_counting_a_hit ... ok
+test core::shared_gpu_pool::tests::reserved_path_reuses_hits_and_rejects_unowned_physical_records_or_foreign_domains ... ok
+test core::upload_scheduler::tests::aging_serves_background_under_continuous_critical_work ... ignored, requires a native GPU
+test core::shared_gpu_pool::tests::victim_drop_is_outside_pool_mutex_and_still_has_physical_accounting ... ok
+test core::upload_scheduler::tests::bounded_buffer_upload_single_flight_and_fence_publication ... ignored, requires a native GPU
+test core::upload_scheduler::tests::cancellation_close_and_failed_destination_admission_release_exactly ... ignored, requires a native GPU
+test core::upload_scheduler::tests::completion_epoch_survives_another_producer_retiring_the_batch ... ignored, requires a native GPU
+test core::upload_scheduler::tests::plain_decoded_base_retains_original_pixels_and_has_independent_dual_view_identity ... ok
+test core::upload_scheduler::tests::chunks_split_wide_rows_and_account_padded_multiline_copies ... ok
+test core::upload_scheduler::tests::prepared_identity_covers_layout_content_and_validates_before_gpu ... ok
+test core::upload_scheduler::tests::shared_cpu_source_permits_charge_once_and_release_after_last_owner ... ok
+test core::upload_scheduler::tests::shared_initialization_failure_is_retryable_and_service_does_not_own_domain ... ignored, requires a native GPU
+test core::upload_scheduler::tests::staging_admission_denial_does_not_advance_or_publish_destination ... ignored, requires a native GPU
+test core::upload_scheduler::tests::tiled_texture_upload_with_row_larger_than_pump_cap ... ignored, requires a native GPU
+test effects::tests::atlas_centers_stay_inside_selected_cell_and_reject_bad_padding ... ok
+test core::upload_scheduler::tests::verified_mips_retain_canonical_arcs_and_static_fx_physical_key ... ok
+test effects::tests::cylinder_pivot_uv_seam_and_budgeted_topology ... ok
+test frame_scheduler::tests::all_pause_reasons_must_clear_before_resuming ... ok
+test frame_scheduler::tests::deadline_keeps_fixed_cadence_after_small_wakeup_delay ... ok
+test frame_scheduler::tests::deadline_skips_missed_intervals_without_spinning ... ok
+test frame_scheduler::tests::dirty_policy_sleeps_after_transient_work_finishes ... ok
+test frame_scheduler::tests::event_driven_mode_waits_until_continuous_work_resumes ... ok
+test frame_scheduler::tests::fixed_policy_drives_frames_without_widget_animation ... ok
+test frame_scheduler::tests::frame_clock_is_monotonic ... ok
+test frame_scheduler::tests::max_policy_polls_only_while_focused ... ok
+test frame_scheduler::tests::occluded_window_waits_without_a_frame_deadline ... ok
+test frame_scheduler::tests::unfocused_window_remains_active_at_a_lower_rate ... ok
+test gaussian::tests::camera_sort_reverses_with_view_and_converts_display_rgb_to_linear ... ok
+test gaussian::tests::gaussian_auxiliary_is_lazy_shared_format_specific_and_frame_pinned ... ignored, requires a real GPU adapter
+test gaussian::tests::gaussian_gpu_ellipse_alpha_sort_and_depth_occlusion ... ignored, requires a real GPU adapter and pixel readback
+test gaussian::auxiliary::tests::signatures_split_format_and_storage_without_duplicating_layouts ... ok
+test gaussian::tests::gaussian_managed_shares_source_freezes_views_and_preserves_rejected_frame ... ignored, requires a real GPU adapter and pixel readback
+test gaussian::tests::gaussian_streamed_budget_large_source_suspended_owner_and_fallback ... ignored, requires a real GPU adapter and pixel readback
+test gaussian::tests::gaussian_sort_preserves_source_relative_large_coordinates ... ok
+test graph::tests::attachment_shape_must_match_within_pass ... ok
+test altas::sdf::tests::corner_effects_fade_before_edges ... ok
+test graph::tests::discarded_content_and_dead_readers_do_not_keep_producers_alive ... ok
+test graph::tests::buffer_ranges_access_and_limits_are_bounded ... ok
+test graph::tests::exported_transient_stays_alive_until_submission_end ... ok
+test graph::tests::external_persistent_and_history_never_enter_transient_pool ... ok
+test graph::tests::output_version_cannot_be_overwritten_and_present_requires_import ... ok
+test graph::tests::mesh_fx_display_editor_chain_has_one_versioned_hdr_and_imported_output ... ok
+test graph::tests::partial_buffer_write_does_not_initialize_untouched_bytes ... ok
+test graph::tests::rejects_cycles_including_dead_branches ... ok
+test graph::tests::preserve_keeps_previous_content_and_rejects_same_pass_feedback ... ok
+test graph::tests::rejects_foreign_handle_and_conflicting_writer ... ok
+test graph::tests::texture_format_size_samples_and_usage_are_checked ... ok
+test graph::tests::signature_ignores_graph_identity_and_changes_with_structure ... ok
+test graph::tests::topology_is_dependency_driven_and_dead_feature_is_culled ... ok
+test graph::tests::uninitialized_preserve_and_read_fail_atomically ... ok
+test graph::tests::transient_reuse_requires_disjoint_intervals_and_exact_descriptor ... ok
+test graph::tests::version_reads_complete_before_successor_even_when_declared_later ... ok
+test pathtrace::camera::tests::authored_aspect_and_orthographic_extents_are_retained ... ok
+test pathtrace::camera::tests::invalid_frozen_camera_is_rejected_without_repairing_authored_planes ... ok
+test pathtrace::camera::tests::frozen_projection_matches_trace_rays_aspect_and_both_clip_planes ... ok
+test pathtrace::camera::tests::frozen_unbounded_preview_derives_planes_explicitly_for_both_renderers ... ok
+test pathtrace::camera::tests::invalid_projection_and_clipping_are_rejected ... ok
+test pathtrace::pipelines::tests::immutable_pipeline_keys_cover_source_family_and_layout_version ... ok
+test pathtrace::prepare::abi_bytes_tests::eight_scene_slices_reuse_the_same_canonical_payload_without_heap_copies ... ok
+test pathtrace::prepare::bvh::tests::build_statistics_cover_the_tree_and_expanded_bounds_remain_finite ... ok
+test pathtrace::prepare::bvh::tests::cancellable_median_fallback_matches_a_full_sort_oracle ... ok
+test pathtrace::prepare::bvh::tests::depth_guard_falls_back_before_a_skew_split_can_exceed_47 ... ok
+test pathtrace::prepare::bvh::tests::empty_bounds_are_neutral_and_planar_area_is_not_empty ... ok
+test pathtrace::prepare::bvh::tests::deterministic_axis_bin_ties_and_repeated_preparation ... ok
+test pathtrace::prepare::bvh::tests::one_through_nine_items_keep_leaf_and_capacity_invariants ... ok
+test pathtrace::prepare::bvh::tests::no_cost_improvement_still_produces_small_leaves_and_no_capacity_growth ... ok
+test pathtrace::prepare::bvh_gpu_tests::actual_prepared_bvh_matches_brute_force_with_shared_transforms_alpha_and_ties ... ignored, requires a real GPU adapter; run explicitly
+test pathtrace::prepare::bvh_gpu_tests::actual_refitted_tlas_matches_brute_force_preserving_blas_and_source_identity ... ignored, requires a real GPU adapter; run explicitly
+test pathtrace::prepare::bvh_gpu_tests::blend_source_identity_survives_triangle_and_instance_payload_permutations ... ignored, Explicit serial GPU before/after regression for stable source Alpha identity
+test pathtrace::prepare::bvh_gpu_tests::simple_f64_triangle_cases_independently_anchor_gpu_distances_and_barycentrics ... ignored, requires a real GPU adapter; run explicitly
+test pathtrace::prepare::bvh::tests::cancellation_is_checked_within_each_scan_partition_and_fallback ... ok
+test pathtrace::prepare::lights::tests::analytic_power_units_and_black_hdr_keep_real_power_distinct_from_cdf ... ok
+test pathtrace::prepare::lights::tests::consistent_scene_and_point_power_scaling_preserves_proposal_ratios ... ok
+test pathtrace::prepare::bvh::tests::same_centroids_skew_thin_and_full_payloads_remain_supported ... ok
+test pathtrace::prepare::lights::tests::emitter_estimate_follows_uv_alpha_and_preserves_missed_support ... ok
+test pathtrace::prepare::lights::tests::fully_opaque_mask_at_unit_cutoff_keeps_full_emitter_power ... ok
+test pathtrace::prepare::memory::tests::bvh_capacity_bound_is_checked_and_independent_of_split_balance ... ok
+test pathtrace::prepare::memory::tests::texture_cache_bound_includes_the_typed_certificate_without_changing_limits ... ok
+test altas::gradient::tests::soft_line_is_brighter_in_center ... ok
+test altas::gradient::tests::ui_gradients_have_visible_pixels ... ok
+test pathtrace::prepare::refit::tests::refit_candidate_arc_owner_outlives_caller_and_digest_does_not_claim_base_identity ... ok
+test pathtrace::prepare::refit::tests::refit_candidate_exact_layout_and_exclusive_m46_peak_are_separate ... ok
+test pathtrace::prepare::refit::tests::refit_candidate_incremental_global_and_overflow_admission_precede_payload_work ... ok
+test pathtrace::prepare::refit::tests::refit_candidate_noop_contains_exact_base_payload_and_can_return_from_other_state ... ok
+test pathtrace::prepare::refit::tests::refit_candidate_uses_shared_worker_and_never_copies_static_base_payloads ... ok
+test pathtrace::prepare::refit::tests::refit_emitter_geometry_and_source_keyed_cdf_match_fresh_prepare ... ok
+test pathtrace::prepare::refit::tests::refit_fixed_large_origin_accepts_small_motion_and_rejects_rebase_requirement ... ok
+test pathtrace::prepare::refit::tests::refit_large_scale_on_zero_extent_axis_remains_legal ... ok
+test pathtrace::prepare::lights::tests::extreme_power_and_max_count_have_finite_strictly_positive_stored_masses ... ok
+test pathtrace::prepare::refit::tests::refit_noop_preserves_every_gpu_input_and_reports_zero_work ... ok
+test pathtrace::prepare::refit::tests::refit_peak_one_byte_short_and_invalid_inputs_leave_snapshot_atomic ... ok
+test pathtrace::prepare::refit::tests::refit_multiple_rounds_do_not_accumulate_tlas_padding_or_change_input_ids ... ok
+test pathtrace::prepare::refit::tests::refit_source_order_shared_blas_reflections_and_packed_records_stay_coherent ... ok
+test pathtrace::prepare::textures::tests::area_box_covers_odd_edges_and_linear_color_alpha_vector_data ... ok
+test pathtrace::prepare::textures::tests::authored_chain_is_preserved_without_completion_and_budgets_are_exact ... ok
+test pathtrace::prepare::source_identity_tests::source_triangle_ordinals_keep_filtered_gaps_and_payload_through_bvh_ordering ... ok
+test pathtrace::prepare::textures::tests::generated_flat_and_opposing_unit_normals_are_certified_without_renormalization ... ok
+test pathtrace::prepare::textures::tests::ineligible_normal_inputs_remain_valid_without_a_certificate ... ok
+test pathtrace::prepare::textures::tests::material_bindings_reuse_one_normal_certificate_and_do_not_mark_data_maps ... ok
+test pathtrace::prepare::work_item_tests::compact_work_items_preserve_every_gpu_payload_byte_and_record_binding ... ok
+test pathtrace::prepare::textures::tests::certification_scan_is_cancellable_and_ineligibility_is_not_rejection ... ok
+test pathtrace::prepare::work_item_tests::missing_normals_preserve_scaled_f64_faces_for_tiny_nonzero_geometry ... ok
+test pathtrace::prepare::work_item_tests::post_sah_fill_checks_cancellation_after_the_first_1024_payloads ... ok
+test pathtrace::prepare::work_item_tests::every_prepare_checkpoint_can_cancel_scan_or_late_payload_fill_without_source_mutation ... ok
+test pathtrace::prepare::work_item_tests::used_zero_normals_reject_but_unused_and_degenerate_zero_normals_keep_existing_rules ... ok
+test surface_error::tests::recoverable_surface_failures_have_distinct_actions ... ok
+test three_d::area_lighting::tests::area_sampling_preserves_flux_and_transformed_single_sided_normal ... ok
+test three_d::area_lighting::tests::composed_author_light_budget_counts_area_as_one_light ... ok
+test three_d::area_lighting::tests::sheared_world_places_rectangle_samples_without_changing_total_flux ... ok
+test three_d::environment::tests::decimal_subdivision_phases_preserve_large_origin_fraction ... ok
+test three_d::environment::tests::edge_on_plane_disables_only_grid_and_preserves_valid_sky ... ok
+test three_d::environment::tests::environment_preserves_large_origin_grid_phase_without_repeating_axes ... ok
+test three_d::environment::tests::hierarchy_reference_does_not_snap_at_decade_boundaries ... ok
+test three_d::environment::tests::invalid_environment_is_rejected_before_gpu_work ... ok
+test three_d::environment::tests::plane_projection_matches_source_points_across_projection_and_origin_changes ... ok
+test three_d::gizmo::tests::logical_triangles_map_to_ndc_and_reject_invalid_meshes ... ok
+test three_d::orbit::tests::controls_remain_finite_and_bad_inputs_leave_camera_unchanged ... ok
+test three_d::orbit::tests::fit_rebases_large_world_and_keeps_all_corners_inside_both_aspects ... ok
+test three_d::orbit::tests::inertial_pan_continues_after_release_and_decays_to_rest ... ok
+test three_d::orbit::tests::large_orthographic_camera_supports_grid_inverse_and_parallel_rays ... ok
+test three_d::orbit::tests::pan_then_rotate_keeps_original_scene_inside_far_plane ... ok
+test three_d::orbit::tests::six_standard_views_have_exact_basis_and_continuous_projection_scale ... ok
+test three_d::policy::tests::current_shading_requests_keep_direct_lighting_and_ibl_independent ... ok
+test three_d::policy::tests::display_resolution_never_advances_or_stops_simulation ... ok
+test three_d::policy::tests::output_exposure_accepts_ev20_gain_and_rejects_above_the_contract ... ok
+test three_d::policy::tests::resolved_demand_reports_fallback_and_budget_constraints ... ok
+test three_d::preview_display::tests::fit_and_background_are_opt_in_and_keep_source_extent ... ok
+test three_d::preview_lighting::tests::packed_budget_and_degenerate_input_fail_before_publishing ... ok
+test three_d::preview_lighting::tests::rectangle_retains_energy_orientation_and_shear_without_identity ... ok
+test three_d::scene::sampler_tests::standard_gltf_address_modes_reach_distinct_gpu_sampler_keys ... ok
+test three_d::scene::streamed_resources::tests::packing_is_byte_bounded_and_shared_without_a_finish_copy ... ok
+test three_d::shadow::tests::shadow_settings_reject_nonfinite_bias_and_unbounded_work ... ok
+test three_d::shared_resources::material_key_tests::immutable_binding_key_includes_uniform_textures_samplers_and_demand ... ok
+test pathtrace::prepare::work_item_tests::scratch_forecast_tracks_28_byte_raw_items_not_312_byte_payload_tuples ... ok
+test three_d::studio_environment::tests::equirectangular_sampling_has_trace_orientation_wrap_and_pole_clamp ... ok
+test three_d::studio_environment::tests::external_environment_preflight_and_mid_convolution_cancellation ... ok
+test altas::sdf::tests::circle_stroke_has_hollow_center ... ok
+test altas::atlas::tests::atlas_insert_and_save_png ... ok
+test three_d::studio_environment::tests::studio_settings_reject_nonfinite_and_unbounded_intensity ... ok
+test three_d::view::view_graph::tests::disabled_features_have_no_pass_or_target ... ok
+test three_d::view::view_graph::tests::full_graph_orders_actual_stages_and_retains_mask ... ok
+test three_d::view::view_graph::tests::shadow_target_is_only_kept_when_a_lit_draw_consumes_it ... ok
+test three_d::view::view_graph::tests::time_and_camera_are_not_graph_inputs ... ok
+test ui::external_image::tests::dimensions_formats_and_overflow_are_checked_before_allocation ... ok
+test ui::external_image::tests::limits_allow_explicit_zero_and_use_the_enabled_device_dimension_ceiling ... ok
+test ui::external_image::tests::replacement_removes_old_capacity_before_admitting_new_capacity ... ok
+test ui::grid::tests::grid_density_is_stable_across_device_scale_factors ... ok
+test ui::grid::tests::grid_state_keeps_default_style_until_overridden ... ok
+test ui::grid::tests::major_grid_interval_is_configurable ... ok
+test ui::mesh_renderer::tests::authored_srgb_vertex_colors_are_linearized_once_for_the_gpu ... ok
+test ui::mesh_renderer::tests::cached_srgb_channels_match_original_conversion_bits_for_every_byte ... ok
+test ui::mesh_renderer::tests::dynamic_buffer_capacity_grows_geometrically ... ok
+test ui::mesh_renderer::tests::interleaved_geometry_and_text_compile_to_one_ordered_index_stream ... ok
+test ui::mesh_renderer::tests::screen_uniform_and_non_srgb_clear_color_match_web_surface_contract ... ok
+test ui::mesh_renderer::tests::ui_stats_follow_the_actual_debug_draw_plan ... ok
+test ui::mesh_renderer::translation_tests::retained_gpu_translation_matches_cpu_without_reuploading_vertices ... ignored, requires GPU: retained source geometry, clips and glyphs must match CPU translation
+test ui::mesh_renderer::translation_tests::viewport_translation_requires_finite_positive_dimensions ... ok
+test ui::vector::tests::compact_layout_and_geometry_validation_bound_uploads ... ok
+test ui::vector::tests::gradient_pixels_match_raster_and_reuse_geometry ... ignored, requires a native GPU adapter; run with --ignored
+test ui::vector::tests::managed_vector_raster_allocations_remain_charged_through_retirement ... ignored, requires a native GPU
+test ui::vector::tests::vector_offscreen_msaa_color_cache_and_limits ... ignored, requires a native GPU adapter; run with --ignored
+test altas::sdf::tests::sdf_ui_assets_have_visible_content ... ok
+test altas::ui_assets::tests::cpu_atlas_builder_places_assets ... ok
+test pathtrace::prepare::refit::tests::refit_cancel_at_every_observed_checkpoint_leaves_original_graph_intact ... ok
+test pathtrace::prepare::refit::tests::refit_candidate_invalid_inputs_and_every_cancel_point_never_mutate_or_retain_base ... ok
+test altas::sdf::tests::sdf_circle_fill_has_partial_edge_alpha ... ok
+test three_d::studio_environment::tests::external_environment_preserves_half_subnormal_radiance ... ok
+test three_d::studio_environment::tests::studio_convolution_preserves_constant_radiance_and_hdr_bounds ... ok
+test three_d::studio_environment::tests::external_environment_constant_hdr_is_bounded_and_content_keyed ... ok
+test pathtrace::prepare::lights::gpu_tests::production_light_pdf_pairing_runtime_power_and_sparse_emitter_floor ... ok
+
+test result: ok. 195 passed; 0 failed; 19 ignored; 0 measured; 0 filtered out; finished in 0.85s
+

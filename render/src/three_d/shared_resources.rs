@@ -48,14 +48,14 @@ pub(super) fn texture_key(texture: &TextureAsset) -> Result<PhysicalKey, StaticR
 }
 pub(super) fn material_key(
     uniform: &[u8],
-    textures: [PhysicalKey; 5],
-    samplers: [PhysicalKey; 5],
+    textures: [PhysicalKey; 7],
+    samplers: [PhysicalKey; 7],
     demand: cell_3d::display::ResourceDemand,
     blend: bool,
     double_sided: bool,
 ) -> PhysicalKey {
     let mut hasher = Sha256::new();
-    hasher.update(b"cell.material.bind.v2");
+    hasher.update(b"cell.material.bind.v3");
     hasher.update(uniform);
     for key in textures.into_iter().chain(samplers) {
         hasher.update(key.digest);
@@ -72,7 +72,7 @@ pub(super) fn material_key(
     ]);
     PhysicalKey {
         digest: hasher.finalize().into(),
-        representation: representation(b"cell.material.bind.v2"),
+        representation: representation(b"cell.material.bind.v3"),
     }
 }
 
@@ -92,8 +92,8 @@ mod material_key_tests {
         };
         let base = material_key(
             &[0; 16],
-            [texture; 5],
-            [sampler; 5],
+            [texture; 7],
+            [sampler; 7],
             cell_3d::display::ResourceDemand::FULL,
             false,
             false,
@@ -102,8 +102,8 @@ mod material_key_tests {
             base,
             material_key(
                 &[0; 16],
-                [texture; 5],
-                [sampler; 5],
+                [texture; 7],
+                [sampler; 7],
                 cell_3d::display::ResourceDemand::FULL,
                 false,
                 false,
@@ -113,33 +113,33 @@ mod material_key_tests {
             base,
             material_key(
                 &[1; 16],
-                [texture; 5],
-                [sampler; 5],
+                [texture; 7],
+                [sampler; 7],
                 cell_3d::display::ResourceDemand::FULL,
                 false,
                 false,
             )
         );
-        let mut other_textures = [texture; 5];
+        let mut other_textures = [texture; 7];
         other_textures[2].digest[0] ^= 1;
         assert_ne!(
             base,
             material_key(
                 &[0; 16],
                 other_textures,
-                [sampler; 5],
+                [sampler; 7],
                 cell_3d::display::ResourceDemand::FULL,
                 false,
                 false,
             )
         );
-        let mut other_samplers = [sampler; 5];
+        let mut other_samplers = [sampler; 7];
         other_samplers[4].digest[0] ^= 1;
         assert_ne!(
             base,
             material_key(
                 &[0; 16],
-                [texture; 5],
+                [texture; 7],
                 other_samplers,
                 cell_3d::display::ResourceDemand::FULL,
                 false,
@@ -150,8 +150,8 @@ mod material_key_tests {
             base,
             material_key(
                 &[0; 16],
-                [texture; 5],
-                [sampler; 5],
+                [texture; 7],
+                [sampler; 7],
                 cell_3d::display::ResourceDemand::FULL,
                 true,
                 false,
@@ -275,6 +275,26 @@ pub struct StaticPreparationStats {
     pub geometry_identity_hits: u64,
     pub decoded_source_queries: u64,
     pub pending_decoded_reuses: u64,
+    pub full_draws_examined: u64,
+    pub material_only_calls: u64,
+    pub material_slots_prepared: u64,
+    pub texture_descriptors_validated: u64,
+    /// Descriptor/mip identity hash operations, not a hardware texel fetch counter.
+    pub texture_fingerprints: u64,
+    pub material_signature_bytes: u64,
+}
+/// Count actual full-path draws once at scope exit, including failed preparation, without
+/// adding a preparation-cache lock to every draw.
+pub(super) struct FullDrawCounter<'a> {
+    pub renderer: &'a super::StaticSceneRenderer,
+    pub examined: u64,
+}
+impl Drop for FullDrawCounter<'_> {
+    fn drop(&mut self) {
+        self.renderer.preparation_work(|s| {
+            s.full_draws_examined = s.full_draws_examined.saturating_add(self.examined)
+        });
+    }
 }
 #[derive(Default)]
 pub(super) struct PreparationCache {
@@ -366,14 +386,13 @@ impl super::StaticSceneRenderer {
         let key = geometry_key(model, primitive)?;
         let mut cache = self.preparation_cache.lock().unwrap();
         cache.stats.geometry_fingerprints += 1;
-        if let Some(owner) = owner {
-            if let Some(entry) = cache
+        if let Some(owner) = owner
+            && let Some(entry) = cache
                 .models
                 .get_mut(&version)
                 .filter(|entry| entry.owner.same_allocation(owner))
-            {
-                entry.keys.insert(primitive.clone(), key);
-            }
+        {
+            entry.keys.insert(primitive.clone(), key);
         }
         Ok(key)
     }

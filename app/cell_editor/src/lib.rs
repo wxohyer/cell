@@ -25,8 +25,19 @@ mod editor_registry;
 #[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
 pub mod effect_acceptance;
 mod format_registry;
+pub mod frozen_resource_input;
 pub mod frozen_scene_input;
+pub mod material_draft_input;
 mod output_service;
+#[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]
+pub mod recipe_render_cli;
+#[cfg(feature = "pathtrace")]
+pub mod recipe_render_exr;
+#[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]
+pub mod recipe_render_job_cli;
+#[cfg(feature = "pathtrace")]
+pub mod recipe_render_png;
+pub mod render_recipe_input;
 pub mod run_compile;
 pub mod run_input;
 mod run_output;
@@ -35,7 +46,11 @@ mod runtime_scene_host;
 mod runtime_scene_surface;
 pub mod runtime_ui_host;
 mod spatial_author_document;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test_session;
 mod titlebar_toolbar;
+#[cfg(feature = "pathtrace")]
+pub mod trace_recipe_input;
 mod ui_editor_document;
 mod ui_test_layer;
 use scene_editor_frontend::effect_binding_dialog;
@@ -100,7 +115,7 @@ pub fn run() -> anyhow::Result<()> {
 }
 
 #[cfg(target_arch = "wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen(start)]
+#[cfg_attr(not(test), wasm_bindgen::prelude::wasm_bindgen(start))]
 pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
     console_error_panic_hook::set_once();
     run().map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
@@ -108,3 +123,6 @@ pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod effect_performance_tests;
+
+#[cfg(all(test, target_arch = "wasm32", feature = "pathtrace"))]
+mod web_pipeline_lifecycle_tests;

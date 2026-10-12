@@ -421,20 +421,18 @@ pub(super) fn snapshot(
             .attachment
             .as_ref()
             .is_some_and(|a| a.inline_definition().is_some())
-        {
-            if let Some(node) = behavior
+            && let Some(node) = behavior
                 .nodes
                 .iter_mut()
                 .find(|n| n.reference.kind.as_str() == "behavior.attachment")
-            {
-                node.affordances.extend(
-                    crate::discovery::schema()
-                        .operations
-                        .into_iter()
-                        .filter(|o| o.action.operation.as_str() == "behavior.extract_shared")
-                        .map(|o| o.action),
-                );
-            }
+        {
+            node.affordances.extend(
+                crate::discovery::schema()
+                    .operations
+                    .into_iter()
+                    .filter(|o| o.action.operation.as_str() == "behavior.extract_shared")
+                    .map(|o| o.action),
+            );
         }
         snapshot.nodes.extend(behavior.nodes);
     }
@@ -502,9 +500,8 @@ pub(super) fn apply(
     } else {
         None
     };
-    let mut pending: Vec<_> = if property_edits.is_some() {
-        Vec::new()
-    } else if request.operation.as_str().starts_with("ui.resource_")
+    let mut pending: Vec<_> = if property_edits.is_some()
+        || request.operation.as_str().starts_with("ui.resource_")
         || request.operation.as_str().starts_with("ui.constructor_")
         || request.operation.as_str().starts_with("ui.public_slot_")
         || request.operation.as_str().starts_with("ui.slot_content_")
@@ -637,7 +634,14 @@ pub(super) fn apply(
                     .map_err(adapter_error)?;
             } else if let Some(content) = content {
                 document
-                    .add_node_with_content(target, index, node, content, slot, &registry, budget)
+                    .add_node_with_content(
+                        target,
+                        index,
+                        crate::layout_document::UiContentContainer { node, content },
+                        slot,
+                        &registry,
+                        budget,
+                    )
                     .map_err(adapter_error)?;
             } else {
                 document
@@ -1046,7 +1050,7 @@ pub(super) fn duplicate_with_sources(
                 .map_err(adapter_error)?;
                 let remapped = blueprint_editor::behavior::remap_embedded_behavior_with_sources(
                     &blueprint_definition::EmbeddedBehavior {
-                        definition,
+                        definition: *definition,
                         slot: attachment.slot,
                     },
                     &map,
@@ -1062,7 +1066,7 @@ pub(super) fn duplicate_with_sources(
                 )?;
                 (
                     BehaviorSource::Inline {
-                        definition: remapped.definition,
+                        definition: Box::new(remapped.definition),
                     },
                     remapped.slot,
                 )
@@ -1304,33 +1308,33 @@ pub(super) fn typed_semantic(
 pub(super) fn semantic_json(
     value: &SemanticValue,
 ) -> Result<serde_json::Value, ProjectCommandError> {
-    if let SemanticValue::Object(fields) = value {
-        if let Some(SemanticValue::List(entries)) = fields.get(&name("ui.map_entries")) {
-            if fields.len() != 1 || entries.len() > 4096 {
-                return Err(invalid(
-                    "typed map entries exceed budget or include unknown fields",
-                ));
-            }
-            let mut object = serde_json::Map::new();
-            for entry in entries {
-                let SemanticValue::Object(fields) = entry else {
-                    return Err(invalid("typed map entry must be an object"));
-                };
-                let Some(SemanticValue::Text(key)) = fields.get(&name("ui.key")) else {
-                    return Err(invalid("typed map key must be text"));
-                };
-                if fields.len() != 2 || key.len() > 1024 {
-                    return Err(invalid("typed map entry fields invalid"));
-                }
-                let value = fields
-                    .get(&name("ui.value"))
-                    .ok_or_else(|| invalid("typed map value missing"))?;
-                if object.insert(key.clone(), semantic_json(value)?).is_some() {
-                    return Err(invalid("duplicate typed map key"));
-                }
-            }
-            return Ok(serde_json::Value::Object(object));
+    if let SemanticValue::Object(fields) = value
+        && let Some(SemanticValue::List(entries)) = fields.get(&name("ui.map_entries"))
+    {
+        if fields.len() != 1 || entries.len() > 4096 {
+            return Err(invalid(
+                "typed map entries exceed budget or include unknown fields",
+            ));
         }
+        let mut object = serde_json::Map::new();
+        for entry in entries {
+            let SemanticValue::Object(fields) = entry else {
+                return Err(invalid("typed map entry must be an object"));
+            };
+            let Some(SemanticValue::Text(key)) = fields.get(&name("ui.key")) else {
+                return Err(invalid("typed map key must be text"));
+            };
+            if fields.len() != 2 || key.len() > 1024 {
+                return Err(invalid("typed map entry fields invalid"));
+            }
+            let value = fields
+                .get(&name("ui.value"))
+                .ok_or_else(|| invalid("typed map value missing"))?;
+            if object.insert(key.clone(), semantic_json(value)?).is_some() {
+                return Err(invalid("duplicate typed map key"));
+            }
+        }
+        return Ok(serde_json::Value::Object(object));
     }
     Ok(match value {
         SemanticValue::Null => serde_json::Value::Null,
@@ -1358,6 +1362,12 @@ pub(super) fn semantic_json(
         ),
         _ => return Err(invalid("Slot cannot contain references or opaque values")),
     })
+}
+
+fn readonly_property(key: &str, value: SemanticValue) -> (SemanticName, SemanticProperty) {
+    let (key, mut property) = property(key, value);
+    property.mutable = false;
+    (key, property)
 }
 
 #[cfg(test)]
@@ -1882,10 +1892,4 @@ mod tests {
         assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
         assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
     }
-}
-
-fn readonly_property(key: &str, value: SemanticValue) -> (SemanticName, SemanticProperty) {
-    let (key, mut property) = property(key, value);
-    property.mutable = false;
-    (key, property)
 }

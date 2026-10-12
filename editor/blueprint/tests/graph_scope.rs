@@ -147,7 +147,7 @@ fn current_program_roundtrip_and_compile_facade_keep_identity() {
     let editor = BlueprintEditor::default();
     let bytes = adapter.encode(&editor).unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(json["schema_version"], 2);
+    assert_eq!(json["schema_version"], 1);
     assert!(json.get("graphs").is_none());
     assert!(json.get("view_origin").is_none());
     assert_eq!(

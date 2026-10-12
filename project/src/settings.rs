@@ -127,7 +127,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "project settings revision changed",
             ));
         }
-        self.authoritative_receipt().await.map_err(|e| {
+        self.authoritative_receipt(None).await.map_err(|e| {
             ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, e.to_string())
         })?;
         let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
@@ -254,12 +254,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         self.validate_entrypoint_transition(&self.state, &after)?;
         let mut forward = vec![ProjectChange::ProjectSettingsChanged {
-            before: before.clone(),
-            after: settings.clone(),
+            before: Box::new(before.clone()),
+            after: Box::new(settings.clone()),
         }];
         let mut reverse = vec![ProjectChange::ProjectSettingsChanged {
-            before: settings.clone(),
-            after: before.clone(),
+            before: Box::new(settings.clone()),
+            after: Box::new(before.clone()),
         }];
         if before.main != settings.main {
             forward.push(ProjectChange::EntrypointChanged {

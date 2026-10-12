@@ -269,10 +269,10 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
         asset_id,
         bytes,
         &Default::default(),
-        &context,
+        context,
     )
     .await?;
-    crate::domain_relations::verify_stored_objects(storage, &relations.objects, &context).await?;
+    crate::domain_relations::verify_stored_objects(storage, &relations.objects, context).await?;
     context
         .check(0)
         .map_err(|e| error(ProjectErrorCode::Cancelled, e.to_string()))?;
@@ -316,9 +316,11 @@ pub(crate) async fn query<S: AsyncStorage>(
         state,
         principal,
         adapters,
-        adapter.as_ref(),
-        asset.id,
-        &bytes,
+        crate::domain_relations::DomainSourceDocument {
+            adapter: adapter.as_ref(),
+            asset: asset.id,
+            bytes: &bytes,
+        },
         &OperationContext::default().with_budget(MAX_DOCUMENT),
     )
     .await?;

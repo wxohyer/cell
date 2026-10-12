@@ -5,10 +5,15 @@ use cell_id::IdGeneratorExt;
 mod automation_origin_receipt_tests;
 mod embedded_behavior_tests;
 mod entrypoints_tests;
+mod hdr_import_tests;
+pub(crate) mod material_author_tests;
+pub(crate) mod material_full_author_tests;
 #[cfg(feature = "memory-authoring-test")]
 mod production_authoring_busy_tests;
 #[cfg(feature = "memory-first-authoring")]
 mod production_authoring_tests;
+pub(crate) mod render_recipe_author_tests;
+mod render_recipe_registration_tests;
 mod save_all_tests;
 mod scene_read_retry_tests;
 #[cfg(feature = "memory-authoring-test")]
@@ -184,7 +189,7 @@ fn complete_task(
     }
 }
 
-pub(super) fn controller_fixture(name: &str) -> (tempfile::TempDir, ProjectController) {
+pub(crate) fn controller_fixture(name: &str) -> (tempfile::TempDir, ProjectController) {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().join(format!("{name}.cell"));
     let mut controller = ProjectController::new();
@@ -498,7 +503,6 @@ fn material_controller_edits_one_instance_and_preserves_history() {
         .target
         .clone();
     assert_eq!(snapshot.scene.schema_version, 1);
-    assert_eq!(snapshot.scene.format_generation, db::CELL_FORMAT_GENERATION);
     controller.select_scene_entity(left);
     let revision = scene_revision(&controller);
     let options = controller.scene_material_options().unwrap();
@@ -621,6 +625,7 @@ fn browser_state_controller(
         )),
         model: model_from_session(session.as_ref()).unwrap(),
         session: Some(session),
+        access_presentation: Default::default(),
         session_binding_generation: 0,
         external_command_pending: false,
         recovery_pending: false,
@@ -637,6 +642,14 @@ fn browser_state_controller(
         images: ImageControllerState::default(),
         asset_thumbnails: AssetThumbnailState::default(),
         material_previews: MaterialPreviewState::default(),
+        author_material_previews: Default::default(),
+        material_draft_previews: Default::default(),
+        material_author: Default::default(),
+        render_recipe_author: Default::default(),
+        recipe_previews: Default::default(),
+        #[cfg(feature = "pathtrace")]
+        recipe_traces: Default::default(),
+        hdr_imports: Default::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(debounce),
         debug_breakpoints: Default::default(),
@@ -786,7 +799,7 @@ fn scene_tool_invalid_preferences_fall_back_and_write_failures_are_visible() {
         browser_state_controller("ToolsInvalid", Duration::ZERO);
     for bytes in [
         br#"{"schema_version":1,"state":{}}"#.to_vec(),
-        br#"{"format_generation":"cell-baseline-1","schema_id":"cell.scene-tool-state","schema_version":2,"state":{}}"#.to_vec(),
+        br#"{"schema_id":"cell.scene-tool-state","schema_version":2,"state":{}}"#.to_vec(),
         br#"not json"#.to_vec(),
         vec![b' '; 16385],
     ] {
@@ -1155,6 +1168,7 @@ fn assert_editor_domains(session: &dyn ProjectSessionPort) {
         "cell.resource3d",
         "cell.import_record",
         "cell.effect",
+        "cell.render_recipe",
     ]
     .into_iter()
     .collect();
@@ -1218,6 +1232,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         )),
         model: model_from_session(session.as_ref()).unwrap(),
         session: Some(session),
+        access_presentation: Default::default(),
         session_binding_generation: 0,
         external_command_pending: false,
         recovery_pending: false,
@@ -1234,6 +1249,14 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         images: ImageControllerState::default(),
         asset_thumbnails: AssetThumbnailState::default(),
         material_previews: MaterialPreviewState::default(),
+        author_material_previews: Default::default(),
+        material_draft_previews: Default::default(),
+        material_author: Default::default(),
+        render_recipe_author: Default::default(),
+        recipe_previews: Default::default(),
+        #[cfg(feature = "pathtrace")]
+        recipe_traces: Default::default(),
+        hdr_imports: Default::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
         debug_breakpoints: Default::default(),
@@ -1698,7 +1721,7 @@ fn task_spawn_failure_reaches_ui_and_releases_busy_gate() {
     assert!(result.status.contains("injected controller spawn failure"));
     assert!(!controller.has_pending_operation());
 }
-pub(super) fn drain_scene_tasks(
+pub(crate) fn drain_scene_tasks(
     controller: &mut ProjectController,
     initial: ProjectControllerOutcome,
 ) -> Vec<ProjectControllerOutcome> {
@@ -3456,7 +3479,7 @@ fn scene_test_glb() -> Vec<u8> {
             "buffers":[{"byteLength":36}], "bufferViews":[{"buffer":0,"byteLength":36}],
             "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}]
         })).unwrap();
-    while json.len() % 4 != 0 {
+    while !json.len().is_multiple_of(4) {
         json.push(b' ');
     }
     let bin: Vec<u8> = [0_f32, 0., 0., 1., 0., 0., 0., 1., 0.]
@@ -4380,4 +4403,17 @@ mod fixture_author_reads {
             fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()>;
         }
     }
+}
+
+/// Test-only transport instrumentation over the same real session and manifest.
+/// Does not open a second session or change the Project author/history authority.
+pub(crate) fn install_query_transport_for_ui_test(
+    controller: &mut ProjectController,
+    transport: ProjectSessionHandle,
+) {
+    assert_eq!(
+        controller.current_project_id(),
+        Some(transport.manifest().project_id)
+    );
+    controller.session = Some(transport);
 }

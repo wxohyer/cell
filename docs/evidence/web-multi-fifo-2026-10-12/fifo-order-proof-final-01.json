@@ -1,0 +1,199 @@
+[
+  {
+    "case": "serial",
+    "requested_indices": [
+      10,
+      8,
+      2,
+      1
+    ],
+    "actual_native_sequence": [
+      {
+        "CELL_ADVANCED_SURFACE": 1,
+        "CELL_COAT_TRANSPORT": 0,
+        "CELL_THIN_TRANSPORT": 0
+      },
+      {
+        "CELL_ADVANCED_SURFACE": 0,
+        "CELL_COAT_TRANSPORT": 0,
+        "CELL_SOLID_TRANSPORT": 1,
+        "CELL_THIN_TRANSPORT": 0
+      },
+      {
+        "CELL_ADVANCED_SURFACE": 0,
+        "CELL_COAT_TRANSPORT": 1,
+        "CELL_THIN_TRANSPORT": 0
+      },
+      {
+        "CELL_ADVANCED_SURFACE": 0,
+        "CELL_COAT_TRANSPORT": 0,
+        "CELL_THIN_TRANSPORT": 1
+      }
+    ],
+    "actual_queue_lengths": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "taken_keys": [],
+    "settle_event_sequence": [
+      [
+        1,
+        2
+      ],
+      [
+        3,
+        4
+      ],
+      [
+        5,
+        6
+      ],
+      [
+        7,
+        8
+      ]
+    ],
+    "queue_depth": 0,
+    "formal_jobs": 5,
+    "managed_held_input_bound": 297548377,
+    "sss_mse_ratio": 0.03413342895093129,
+    "sss_mean_difference": 0.00016594648170964454,
+    "both_original_quality_gates_pass": true
+  },
+  {
+    "case": "ascending",
+    "requested_indices": [
+      10,
+      1,
+      2,
+      8
+    ],
+    "actual_native_sequence": [
+      {
+        "CELL_ADVANCED_SURFACE": 1,
+        "CELL_COAT_TRANSPORT": 0,
+        "CELL_THIN_TRANSPORT": 0
+      },
+      {
+        "CELL_ADVANCED_SURFACE": 0,
+        "CELL_COAT_TRANSPORT": 0,
+        "CELL_THIN_TRANSPORT": 1
+      },
+      {
+        "CELL_ADVANCED_SURFACE": 0,
+        "CELL_COAT_TRANSPORT": 1,
+        "CELL_THIN_TRANSPORT": 0
+      },
+      {
+        "CELL_ADVANCED_SURFACE": 0,
+        "CELL_COAT_TRANSPORT": 0,
+        "CELL_SOLID_TRANSPORT": 1,
+        "CELL_THIN_TRANSPORT": 0
+      }
+    ],
+    "actual_queue_lengths": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "taken_keys": [
+      1,
+      2,
+      8
+    ],
+    "settle_event_sequence": [
+      [
+        1,
+        2
+      ],
+      [
+        3,
+        4
+      ],
+      [
+        5,
+        6
+      ],
+      [
+        7,
+        8
+      ]
+    ],
+    "queue_depth": 3,
+    "formal_jobs": 5,
+    "managed_held_input_bound": 297548377,
+    "sss_mse_ratio": 0.03413342895093129,
+    "sss_mean_difference": 0.00016594648170964454,
+    "both_original_quality_gates_pass": true
+  },
+  {
+    "case": "descending",
+    "requested_indices": [
+      10,
+      8,
+      2,
+      1
+    ],
+    "actual_native_sequence": [
+      {
+        "CELL_ADVANCED_SURFACE": 1,
+        "CELL_COAT_TRANSPORT": 0,
+        "CELL_THIN_TRANSPORT": 0
+      },
+      {
+        "CELL_ADVANCED_SURFACE": 0,
+        "CELL_COAT_TRANSPORT": 0,
+        "CELL_SOLID_TRANSPORT": 1,
+        "CELL_THIN_TRANSPORT": 0
+      },
+      {
+        "CELL_ADVANCED_SURFACE": 0,
+        "CELL_COAT_TRANSPORT": 1,
+        "CELL_THIN_TRANSPORT": 0
+      },
+      {
+        "CELL_ADVANCED_SURFACE": 0,
+        "CELL_COAT_TRANSPORT": 0,
+        "CELL_THIN_TRANSPORT": 1
+      }
+    ],
+    "actual_queue_lengths": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "taken_keys": [
+      8,
+      2,
+      1
+    ],
+    "settle_event_sequence": [
+      [
+        1,
+        2
+      ],
+      [
+        3,
+        4
+      ],
+      [
+        5,
+        6
+      ],
+      [
+        7,
+        8
+      ]
+    ],
+    "queue_depth": 3,
+    "formal_jobs": 5,
+    "managed_held_input_bound": 297548377,
+    "sss_mse_ratio": 0.03413342895093129,
+    "sss_mean_difference": 0.00016594648170964454,
+    "both_original_quality_gates_pass": true
+  }
+]

@@ -6,7 +6,6 @@ use eui::declarative::StyleSource;
 /// Root links retain their source placement; insertion adapts only these links.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutFragment {
-    format_generation: String,
     schema_id: String,
     schema_version: u32,
     roots: Vec<ChildLink>,
@@ -17,7 +16,6 @@ pub struct LayoutFragment {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResourceFragment {
-    format_generation: String,
     schema_id: String,
     schema_version: u32,
     roots: Vec<ChildLink>,
@@ -35,7 +33,6 @@ impl LayoutFragment {
     ) -> Result<String, LayoutError> {
         self.validate(registry, budget)?;
         let payload = serde_json::to_string(&ResourceFragment {
-            format_generation: self.format_generation.clone(),
             schema_id: self.schema_id.clone(),
             schema_version: 1,
             roots: self.roots.clone(),
@@ -61,7 +58,6 @@ impl LayoutFragment {
         let stored: ResourceFragment =
             serde_json::from_str(payload).map_err(|e| error("fragment", e.to_string()))?;
         let fragment = Self {
-            format_generation: stored.format_generation,
             schema_id: stored.schema_id,
             schema_version: stored.schema_version,
             roots: stored.roots,
@@ -83,7 +79,6 @@ impl LayoutFragment {
         budget: LayoutBudget,
     ) -> Result<(), LayoutError> {
         if self.schema_version != 1
-            || self.format_generation != UI_FORMAT_GENERATION
             || self.schema_id != "cell.ui.fragment"
             || self.roots.is_empty()
             || self.nodes.is_empty()
@@ -117,7 +112,6 @@ impl LayoutFragment {
         let root_id = root.id;
         nodes.insert(root_id, root);
         let document = LayoutDocument {
-            format_generation: UI_FORMAT_GENERATION.into(),
             schema_id: UI_SCHEMA_ID.into(),
             schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
             attachment: None,
@@ -189,7 +183,6 @@ impl LayoutDocument {
             .map(|(id, s)| (*id, s.clone()))
             .collect();
         let fragment = LayoutFragment {
-            format_generation: UI_FORMAT_GENERATION.into(),
             schema_id: "cell.ui.fragment".into(),
             schema_version: 1,
             roots,

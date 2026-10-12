@@ -1,5 +1,9 @@
 # Raytrace · 独立路径追踪实验
 
+独立workspace与主workspace使用同一锁定wgpu版本和`../../vendor/wgpu`窄补丁，
+保证Native/wasm共享API一致。构建使用`--locked`；来源边界见
+[当前RT0–RT9总清单](../../docs/development/path-tracing-current-status.md)。
+
 Rust + wgpu Compute / WGSL，界面使用 EUI / eui_components。本目录为独立 Cargo workspace，
 通过 `render/pathtrace` 使用正式可选核心；来源读取、样例、界面与作业 Host 留在实验中。
 所有控制项仍是临时预览状态，源资产只读。
@@ -9,6 +13,30 @@ Native 目录发现与下载环境缓存检查在独立后台执行，取消／�
 默认先显示原始 64SPP，可用能力只启用派生降噪，迟到结果尊重用户操作；Raw 与目标 SPP 不变。
 实际启动、三模式视口及 GUI→CLI 配方回放证据见
 [Native 补验收](../../docs/development/evidence/pathtrace-native-startup-2026-10-06/README.md)。
+
+可选 Native 导航诊断：启动前设置`RAYTRACE_NAVIGATION_REPORT`为新的绝对JSON路径，关闭应用时
+冻结并原子导出会话。默认关闭；不改变250ms导航窗口、质量或调度。最多保留256个请求，
+分别统计有效Orbit／Pan／Zoom的完整帧发布观察、真实外部图像注册及对应UI命令完成回调。
+报告包含被取代、取消、abandoned、pending、容量丢弃和阶段缺失率；条件成功pXX不能代替
+全部输入或屏幕显示时延。所有权／CPU与实际Metal／窗口证据见
+[RT4k导航诊断](../../docs/development/evidence/pathtrace-rt4k-2026-10-07/README.md)。
+四／八槽固定语义轨迹重复、真实窗口及跨250ms退役两分支回归见
+[RT4l导航回归](../../docs/development/evidence/pathtrace-rt4l-2026-10-07/README.md)。
+显式回拨Host导航时钟仅验证机制；当前自然轨迹预览均到达，默认策略保持。
+
+Core已提供共享CPU候选和GPU三段增量refit，Host预算及实际Metal回归见
+[RT4n证据](../../docs/development/evidence/pathtrace-rt4n-2026-10-07/README.md)。
+对象页“预览姿态”提供有界数字实例选择与本地 TRS Draft；应用后异步更新光追，取消保留已确认姿态。
+非基底仅开放光追；恢复完整帧后开放光栅／分屏。源资产与作者状态保持只读。
+预算、Native 输入与 GUI→CLI 逐字节回放见[RT4q证据](../../docs/development/evidence/pathtrace-rt4q-pose-controls/README.md)。
+CLI `--instance-pose FILE`可应用最多256项source-order绝对f64矩阵，独立pose配方严格保存
+基础／有效输入摘要与位模式；现有static配方不变，`--recipe`不允许外部pose覆盖。
+实际出图／线性数据回放与预算见[RT4p姿态配方](../../docs/development/evidence/pathtrace-rt4p-pose/README.md)。
+
+Native headless诊断可用`--comparison-seconds`，要求raw capture与performance report、冻结Denoise Off。
+按真实采样墙钟窗口在下一完整sweep暂停并排空，保存实际SPP；原target不改、暂停不冒称complete。
+默认路径和原timeout失败语义保持。范围与实际Metal对照见
+[RT0同采样窗口捕获](../../docs/development/evidence/pathtrace-rt0-time-window-2026-10-12/README.md)。
 
 输出页可选“独立随机”与“低差异 · Sobol”；档案改变重置采样，增加目标SPP继续同一前缀。
 CLI用`--sampling counter-hash-v1|sobol4-shuffled-scrambled-v1`，严格配方保存明确版本且不允许覆盖。
@@ -110,16 +138,43 @@ cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin headless -- \
   --size 768 --spp 16 --denoise true --out arena/raytrace/captures/rover.png
 ```
 
-`--help` 列出 seed、tile、超时、曝光、诊断等参数。CLI默认不降噪；`--denoise true`显式请求OIDN。
+`--help` 列出 seed、tile、超时、曝光、诊断等参数。CLI默认`--buffer-abi compact4`；`extended8`要求实际8槽，不足明确拒绝。严格配方冻结ABI，不允许flag覆盖。
+CLI默认不降噪；`--denoise true`显式请求OIDN。
 `--denoise-prefilter true`额外预滤波辅助图，要求开启降噪；GUI的“预滤波辅助图”默认关闭。
 `--capture-npy`导出降噪前HDR，`--capture-filtered-npy`导出实际降噪后HDR；两者guides仍为原始样本均值。
 输出PNG为显示映射后的sRGB，`TraceImage.pixels`保留线性HDR及独立coverage。
 
 `--performance-report /Volumes/App/codex/Cell-raytrace/report.json` 可选输出有界 Host 墙钟分段，
 记录实际配方、shader摘要、设备与结果，拒绝覆盖已有文件。它可随严格配方回放使用；
-加载段包含导入／准备，采样段包含 Host pump 与最终读回，不能当纯 BVH／GPU timestamp。
+加载总段包含导入／准备，采样段包含 Host pump 与最终读回。
+`cpu_preparation` 另记录正式 Core 的成功阶段：材质／纹理、逐源 mesh BLAS、TLAS、灯光提案、
+能量表与最终打包。`Preparation` 包含全部阶段，`GeometryPacking` 包含 BLAS／TLAS，父子不可重复相加。
+事件仅同步短借用，默认无计量；固定 owner 按实际 inline 大小准入，排除现有账本／allocator bookkeeping。
+成功报告要求完整阶段各一次、每个源 mesh 恰好一次 BLAS 且序号连续；失败／取消不补成功 End。
+这只能作为 CPU builder Host 墙钟观测，不能当 GPU timestamp、屏幕首图或完整内存证明。
+本版[开关与历史输出对照](../../docs/development/evidence/pathtrace-rt0-cpu-stages-2026-10-12/README.md)。
 新报告不改变 Raw／PNG／配方结果；口径、33 次真实重复及限制见
 [RT4a 基线](../../docs/development/evidence/pathtrace-rt4a-2026-10-07/README.md)。
+
+M43报告增加`batch_policy`和`host_batches`：请求tile受Background quantum131072与剩余像素
+限制，实际采样tile从Core编码回执捕获。仅在请求报告时启用固定Host计量owner（原M43本机21,520B，V03b增加固定work计量后由当前sizeof决定，
+按实际sizeof准入），
+区分采样与其它批次，统计编码／提交调用／提交至Queue回调／回调至Host观察／提交至观察。
+p50／p95／p99为固定直方图的分位上界，含CPU、队列和poll派发等待，不是GPU执行时间或GUI
+输入p95。诊断未排清、计数失配或实际像素工作量不符时拒绝发布成功报告。
+
+V03b 的 `host_batches.work` 从实际 Core 编码点记录 scene上传字节、sample、publication copy、真实ticket；
+上传ready沿原receipt退役，readback直到原Core接受CPU图／serial增加，首图不代表屏幕或target。
+固定WorkState共用原diagnostics owner／callback，默认关闭，无额外poll／snapshot／readback。
+Queue回调不作map-ready；未分类refit／patch／denoise路径只标记进入，不冒称实际工作。
+重叠区间不相加，来源/峰值/动态与原矩阵仍开放，见[本版原门](../../docs/development/evidence/pathtrace-rt0-encoded-work-2026-10-12/README.md)。
+
+V03c `source_stages`记录19个真实来源阶段，父子跨度不能相加，warm的Node保持NotRun/null，
+Raster独立不可用保持明确outcome。`managed_gpu_budget`来自原DeviceBudget mutation高水位，
+不是Host抽样最大值或driverVRAM；CPU原managed peak也不等于完整512MiB／RSS。
+Native `RAYTRACE_ASSET_CACHE_DIR`可选绝对<=512B派生cache位置，默认原target/asset-cache，
+不进入receipt/key/profile；使用专用空QA目录实际cold转换，无需移动共享cache。
+原cold/warm身份／payload门和范围见[本版证据](../../docs/development/evidence/pathtrace-rt0-source-peaks-2026-10-12/README.md)。
 
 ## 核心能力与资源适配
 
@@ -130,12 +185,12 @@ Existing 重组复用同一 canonical Arc，来源 GLB 与舞台／环境仍分�
 另有128 MiB解码上限；payload统计独立于下文Host账本，不能作为整个作业峰值。
 Host已分别登记规范输出、原始TraceScene深副本、来源元数据与冻结输入的实际所有者。
 
-- 静态三角形、共享网格BLAS/实例TLAS、近先遍历和阴影any-hit。
-- GGX VNDF、互易多散射补偿和能量耦合漫反射；光滑镜面使用独立delta。Metallic-Roughness、四类PBR贴图、UV0–3/变换/wrap、完整mip与primary最近／双线性／trilinear过滤；secondary仍LOD0。
+- 静态三角形、共享网格BLAS/实例TLAS、有界16-bin SAH／可取消median回退、近先遍历和阴影any-hit。
+- GGX VNDF、互易多散射补偿和能量耦合漫反射；光滑镜面使用独立delta。Metallic-Roughness、IOR／Specular、六类PBR贴图、UV0–3/变换/wrap、完整mip与primary最近／双线性／trilinear过滤；secondary仍LOD0。
 - Opaque、Mask及随机Alpha Blend覆盖；Blend不是玻璃折射。
 - 点光、方向光、聚光、矩形光、自发光网格、HDR；NEE/MIS与Russian roulette。全黑HDR不占有效灯光采样概率。
 - 解析灯对相机不可见，反射/间接路径与阴影仍考虑灯；作者自发光网格仍可见。
-- 4个storage buffer，兼容当前EUI设备限制，无硬件ray-query、bindless或浮点原子前提。
+- 默认4个storage buffer，可显式请求同算法8槽；无硬件ray-query、bindless或浮点原子前提。
 - OIDN辅助albedo/normal来自实际primary样本的float累积；含receiver的Pixel为80字节，分配按实际stride；无效样本计数为每像素8位饱和计数。
 
 来源转换在独立Node进程执行：解压Draco/meshopt，解码量化属性，WebP转PNG，为法线贴图生成
@@ -369,12 +424,29 @@ Native的纹理质量可选512／1K／2K／原始尺寸，CLI用`--texture-edge 
 档位变化从原始文件重新准备，保持已应用视角；取消／失败恢复旧档位与来源。源相机按原始摘要、
 scene/node、pose和projection重新限定，否则保持pose并标记Custom。
 
-颜色先解sRGB再面积box，编码回sRGB；normal／MR／occlusion和alpha线性box。共享图按用途
+颜色（含specular color）先解sRGB再面积box，编码回sRGB；normal／MR／occlusion、specular weight和alpha线性box。共享图按用途
 逐槽重绑，保留TextureInfo、transform、sampler和材质因子。未缩小PNG／JPEG保留编码，WebP转PNG。
 完整用途链计入既有6Mi转换预算，HDR仍由正式8Mi共同上限校验；超额拒绝，不自动降档。
 正式导入器的缺省minFilter为linear／mip=None，不强制给作者采样器开启mip。
-转换profile升级后旧GLB配方拒绝。
+转换profile为`gltf-prep-v4;usage-box=linear-color-data-ior-specular;raw-pbr=strict-f64;resize=rgba8-only`前缀；
+IOR／Specular extension因子和TextureInfo保留，旧GLB配方严格拒绝。
 
 [实际四档Metal配方重放与Rover结果](../../docs/development/evidence/pathtrace-rt3d-2026-10-06/README.md)
 包含Node／controller回归；复杂Rover仅512通过预算，1K／2K／原始尺寸明确拒绝。
 Native窗口仍待解锁验收；不是全面纹理画质或Mask coverage验收。
+
+### RT4h 显式存储布局与原生回放
+
+“输出”页可选择 Compact4（默认）或 Extended8；后者要求当前设备已经启用至少8个
+compute storage binding，不足时禁用并明确说明。切换共享已准备来源，不重新导入或建立BVH。
+候选作业的资源准入、创建和材质配置失败时保留原作业；成功后重置采样，首张完整预览注册前
+保留旧图，并分别显示作业和画面的实际布局。导出配方冻结当前作业ABI，CLI严格按该ABI回放。
+
+[实现与实际Native证据](../../docs/development/evidence/pathtrace-rt4h-2026-10-07/README.md)
+包括四／八槽往返与同镜头分屏、768²64SPP GUI→CLI PNG／配方逐字节一致，以及设备不足、
+预算不足和材质配置错误的回滚。异步GPU验证／device loss仍沿用作业失败路径；没有运行浏览器GPU。
+
+同设备重建作业已复用正式资源池中的不可变trace与display支持资源，来源上传仍逐作业完成；
+[RT4i实测与边界](../../docs/development/evidence/pathtrace-rt4i-2026-10-07/README.md)说明小场景
+初始化收益、租约和缓存留存。M42已补齐缓存版Rover真实启动、四／八槽往返、Split及GUI→CLI
+逐字节回放；输入p95、Cell Web与物理device loss未验。

@@ -6,7 +6,6 @@ use db::AssetKind;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResourceDocument {
-    format_generation: String,
     schema_id: String,
     schema_version: u32,
     title: String,
@@ -185,7 +184,6 @@ impl LayoutDocument {
         budget: LayoutBudget,
     ) -> Result<Vec<u8>, LayoutError> {
         let stored = ResourceDocument {
-            format_generation: UI_FORMAT_GENERATION.into(),
             schema_id: UI_SCHEMA_ID.into(),
             schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
             title: self.title.clone(),
@@ -231,8 +229,7 @@ impl LayoutDocument {
     ) -> Result<Self, LayoutError> {
         let stored: ResourceDocument =
             serde_json::from_slice(bytes).map_err(|e| error("codec", e.to_string()))?;
-        if stored.format_generation != UI_FORMAT_GENERATION
-            || stored.schema_id != UI_SCHEMA_ID
+        if stored.schema_id != UI_SCHEMA_ID
             || stored.schema_version != LAYOUT_DOCUMENT_SCHEMA_VERSION
             || stored.nodes.len() > budget.max_nodes
         {
@@ -276,7 +273,6 @@ impl LayoutDocument {
             }
         }
         let document = Self {
-            format_generation: stored.format_generation,
             schema_id: stored.schema_id,
             schema_version: stored.schema_version,
             title: stored.title,
@@ -476,13 +472,13 @@ impl LayoutDocument {
             }
         }
         if let Some(a) = &self.attachment {
-            if let BehaviorSource::Shared { resource, .. } = &a.source {
-                if resource.expected_kind != Some(AssetKind::Custom("blueprint_library".into())) {
-                    return Err(error(
-                        "attachment",
-                        "shared source must have blueprint_library kind",
-                    ));
-                }
+            if let BehaviorSource::Shared { resource, .. } = &a.source
+                && resource.expected_kind != Some(AssetKind::Custom("blueprint_library".into()))
+            {
+                return Err(error(
+                    "attachment",
+                    "shared source must have blueprint_library kind",
+                ));
             }
             if let Some(def) = a.source.inline_definition() {
                 a.validate_resolved(def, DefinitionLimits::default())
@@ -603,7 +599,7 @@ mod tests {
         assert!(
             std::str::from_utf8(&bytes)
                 .unwrap()
-                .starts_with("{\n  \"format_generation\": \"cell-baseline-1\",")
+                .starts_with("{\n  \"schema_id\": \"cell.ui\",")
         );
         assert!(
             doc.encode(
@@ -683,8 +679,10 @@ mod tests {
         doc.add_node_with_content(
             doc.root,
             0,
-            frame,
-            default,
+            crate::layout_document::UiContentContainer {
+                node: frame,
+                content: default,
+            },
             OverlaySlot::default().into(),
             &registry,
             budget,
@@ -743,7 +741,9 @@ mod tests {
             .insert(binding, UiBehaviorTarget::Widget { node: default_id });
         doc.attachment = Some(BehaviorAttachment {
             slot_id: ids.generate(),
-            source: BehaviorSource::Inline { definition },
+            source: BehaviorSource::Inline {
+                definition: Box::new(definition),
+            },
             slot: state,
         });
         assert!(doc.validate_tree(&registry, budget).is_err());

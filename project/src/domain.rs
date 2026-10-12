@@ -49,6 +49,67 @@ pub struct ProjectDomainDeltaResult {
     pub reverse_diff: SemanticDiff,
 }
 
+/// Project-owned publication identity for a domain candidate. Author document
+/// revisions can move backwards during Undo; the commit revision cannot.
+/// This is supplied by Project after command authorization and never decoded
+/// from semantic arguments. It does not authorize independent publication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProjectDomainActionContext<'a> {
+    project: db::ProjectId,
+    asset: AssetId,
+    asset_kind: &'a AssetKind,
+    base_revision: crate::ProjectRevision,
+    commit_revision: crate::ProjectRevision,
+    allocated_identity: Option<cell_id::CellId>,
+}
+impl<'a> ProjectDomainActionContext<'a> {
+    pub(crate) fn new(
+        project: db::ProjectId,
+        asset: AssetId,
+        asset_kind: &'a AssetKind,
+        base_revision: crate::ProjectRevision,
+    ) -> Result<Self, ProjectCommandError> {
+        let commit_revision = base_revision.next().map_err(|_| {
+            ProjectCommandError::new(
+                crate::ProjectErrorCode::InvalidRequest,
+                "project revision overflow",
+            )
+        })?;
+        Ok(Self {
+            project,
+            asset,
+            asset_kind,
+            base_revision,
+            commit_revision,
+            allocated_identity: None,
+        })
+    }
+    pub fn project(self) -> db::ProjectId {
+        self.project
+    }
+    pub fn asset(self) -> AssetId {
+        self.asset
+    }
+    pub fn asset_kind(self) -> &'a AssetKind {
+        self.asset_kind
+    }
+    pub fn base_revision(self) -> crate::ProjectRevision {
+        self.base_revision
+    }
+    pub fn commit_revision(self) -> crate::ProjectRevision {
+        self.commit_revision
+    }
+    /// A nonce allocated by Project for this prepared candidate. Client semantic
+    /// arguments cannot select it or reuse an identity retired by another command.
+    pub fn allocated_identity(self) -> Option<cell_id::CellId> {
+        self.allocated_identity
+    }
+    pub(crate) fn with_allocated_identity(mut self, identity: cell_id::CellId) -> Self {
+        self.allocated_identity = Some(identity);
+        self
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectDomainAssetReference {
@@ -111,6 +172,11 @@ pub trait ProjectDomainAdapter: Send + Sync {
         _bytes: &[u8],
     ) -> Result<Option<std::sync::Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
         Ok(None)
+    }
+    /// Opt in only for an action creating a new local domain object. Allocation
+    /// happens on Project's cloned generator during prepare, before publication.
+    fn requires_local_identity_allocation(&self, _request: &SemanticActionRequest) -> bool {
+        false
     }
     /// Request only the authorized source images needed to project a query.
     /// This uses the same exact/current distinction as relation validation.
@@ -234,6 +300,11 @@ pub trait ProjectDomainAdapter: Send + Sync {
     fn validates_relations(&self) -> bool {
         false
     }
+    /// Narrow relation roots for an adapter owning several asset kinds. The
+    /// adapter-wide flag remains the opt-in; existing adapters keep its scope.
+    fn validates_relations_for_kind(&self, _kind: &AssetKind) -> bool {
+        self.validates_relations()
+    }
     /// Check domain-owned identities using verified saved descriptors. Return only
     /// the missing reads; repeating an entirely satisfied request is a protocol error.
     /// Project owns I/O, authorization, budgets, and publication of the evidence.
@@ -246,8 +317,7 @@ pub trait ProjectDomainAdapter: Send + Sync {
         Ok(crate::ProjectDomainRelationCheck::Complete)
     }
 
-    /// Per-image requirement, for domains that continue to support older author formats.
-
+    /// Stable semantic namespace for this domain adapter.
     fn domain(&self) -> SemanticName;
     fn supports(&self, kind: &AssetKind) -> bool;
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError>;
@@ -269,6 +339,20 @@ pub trait ProjectDomainAdapter: Send + Sync {
         _descriptors: &crate::ProjectDomainDescriptors,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
         self.apply_action(asset, bytes, revision, request)
+    }
+    /// Existing reducers keep their source-aware behavior. Domains allocating
+    /// new local identities may bind their birth to this Project-owned commit
+    /// revision, rather than to a rollbackable author revision.
+    fn apply_action_with_context(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        descriptors: &crate::ProjectDomainDescriptors,
+        _context: &ProjectDomainActionContext<'_>,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        self.apply_action_with_sources(asset, bytes, revision, request, descriptors)
     }
     /// A pure candidate callback for an atomic author-resource extraction. The
     /// Project allocator and sealed command own publication and history.
@@ -323,5 +407,122 @@ pub trait ProjectDomainAdapter: Send + Sync {
         bytes: &[u8],
     ) -> Result<(), ProjectCommandError> {
         self.validate_commit(bytes)
+    }
+}
+
+#[cfg(test)]
+mod action_context_tests {
+    use super::*;
+    use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn publication_context_keeps_project_identity_and_checks_overflow() {
+        let project = SequenceIdGenerator::new(70801).generate();
+        let asset = SequenceIdGenerator::new(70804).generate();
+        let context = ProjectDomainActionContext::new(
+            project,
+            asset,
+            &AssetKind::Material,
+            crate::ProjectRevision::new(17),
+        )
+        .unwrap();
+        assert_eq!(context.project(), project);
+        assert_eq!(context.asset(), asset);
+        assert_eq!(context.asset_kind(), &AssetKind::Material);
+        assert_eq!(context.base_revision().value(), 17);
+        assert_eq!(context.commit_revision().value(), 18);
+        assert_eq!(context.allocated_identity(), None);
+        let identity = SequenceIdGenerator::new(70803).next_raw();
+        assert_eq!(
+            context
+                .with_allocated_identity(identity)
+                .allocated_identity(),
+            Some(identity)
+        );
+        assert!(
+            ProjectDomainActionContext::new(
+                project,
+                asset,
+                &AssetKind::Material,
+                crate::ProjectRevision::new(u64::MAX)
+            )
+            .is_err()
+        );
+    }
+
+    struct SourceAwareAdapter;
+    impl ProjectDomainAdapter for SourceAwareAdapter {
+        fn domain(&self) -> SemanticName {
+            "test.source".parse().unwrap()
+        }
+        fn supports(&self, _: &AssetKind) -> bool {
+            true
+        }
+        fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+            unreachable!()
+        }
+        fn validate_document(&self, _: &[u8]) -> Result<(), ProjectCommandError> {
+            unreachable!()
+        }
+        fn apply_action(
+            &self,
+            _: AssetId,
+            _: &[u8],
+            _: u64,
+            _: &SemanticActionRequest,
+        ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+            panic!("context default must preserve source-aware dispatch")
+        }
+        fn apply_action_with_sources(
+            &self,
+            _: AssetId,
+            bytes: &[u8],
+            revision: u64,
+            _: &SemanticActionRequest,
+            _: &crate::ProjectDomainDescriptors,
+        ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+            assert_eq!(bytes, b"authorized source");
+            assert_eq!(revision, 3);
+            Ok(ProjectDomainApplyResult {
+                bytes: bytes.into(),
+                diff: Default::default(),
+                reverse_diff: Default::default(),
+            })
+        }
+    }
+    #[test]
+    fn default_context_callback_preserves_existing_source_aware_reducer() {
+        let mut ids = SequenceIdGenerator::new(70802);
+        let project = ids.generate();
+        let asset: AssetId = ids.generate();
+        let request = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: cell_semantics::SemanticRef::document_path(
+                "test.document".parse().unwrap(),
+                asset.into_raw(),
+                cell_semantics::SemanticPath::new("root").unwrap(),
+            ),
+            operation: "test.edit".parse().unwrap(),
+            arguments: Default::default(),
+            expected_revision: Some(3),
+            dry_run: false,
+        };
+        let result = SourceAwareAdapter
+            .apply_action_with_context(
+                asset,
+                b"authorized source",
+                3,
+                &request,
+                &Default::default(),
+                &ProjectDomainActionContext::new(
+                    project,
+                    asset,
+                    &AssetKind::Material,
+                    crate::ProjectRevision::new(17),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(result.bytes, b"authorized source");
     }
 }

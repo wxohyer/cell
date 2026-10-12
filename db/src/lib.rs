@@ -31,6 +31,3 @@ pub use resource_id::{
     AssetId, AssetRevisionId, BlobId, ChangeSetId, ProjectCheckpointId, ProjectId,
 };
 pub use resource_repository::{ResourceRepository, validate_catalog};
-
-/// Required identity of the current Cell-owned persistent format generation.
-pub const CELL_FORMAT_GENERATION: &str = "cell-baseline-1";

@@ -1,7 +1,10 @@
 //! Native EUI experiment shell. All controls change temporary preview state.
+mod buffer_abi_controls;
 mod catalog_controls;
 mod catcher_controls;
 mod grounded_controls;
+mod navigation_diagnostics_controls;
+pub mod pose_controls;
 mod raster_controls;
 mod recipe_controls;
 mod sampling_clock;
@@ -52,6 +55,7 @@ struct AppliedChoices {
     selected_scene: Option<u32>,
 }
 enum LoadEvent {
+    PoseSource(Result<crate::snapshot::pose_source::SharedFrozenPoseSource, String>),
     Choices(
         Arc<crate::loader::FrozenModel>,
         Arc<Vec<crate::source_camera::SourceSceneChoice>>,
@@ -124,6 +128,7 @@ pub struct RaytraceApp {
     base: Option<Arc<TraceScene>>,
     source: Option<crate::cpu_budget::CpuOwned<TraceScene>>,
     prepared: Option<Arc<PreparedScene>>,
+    pose_controls: Option<crate::cpu_budget::CpuOwned<Box<pose_controls::PoseControls>>>,
     selected_model: String,
     loaded_model: String,
     selected_environment: String,
@@ -150,6 +155,10 @@ pub struct RaytraceApp {
     domain: Option<Arc<render::core::device_resources::DeviceResources>>,
     camera: TraceCamera,
     settings: TraceSettings,
+    // Last accepted GPU layout; candidate creation never overwrites rollback metadata.
+    applied_buffer_abi: render::pathtrace::TraceAbi,
+    buffer_abi_waiting_for_presentation: bool,
+    displayed_buffer_abi: Option<render::pathtrace::TraceAbi>,
     resolution: u32,
     texture_edge: u32,
     target_spp: u32,
@@ -162,6 +171,7 @@ pub struct RaytraceApp {
     wake: Option<HostWaker>,
     sampling_clock: SamplingClock,
     last_navigation: Option<Instant>,
+    navigation_diagnostics: Option<navigation_diagnostics_controls::NavigationController>,
     export_requested: Option<(u64, u64)>,
     export_result: Option<Receiver<Result<String, String>>>,
     fatal: bool,
@@ -333,6 +343,8 @@ impl RaytraceApp {
         );
     }
     fn sync_view_controls(&mut self) {
+        self.sync_pose_controls();
+        self.sync_buffer_abi_controls();
         self.select(
             "display-profile",
             Some(
@@ -507,6 +519,8 @@ impl RaytraceApp {
         self.denoise_failed = None;
     }
     fn queue_source(&mut self, request: LoadRequest) {
+        self.invalidate_pose_work();
+        self.navigation_invalidate("source_requested");
         if !matches!(&request.model, ModelSource::Existing(_)) {
             self.requested_model = Some(request.model.clone());
             if !matches!(&request.model, ModelSource::Frozen(_)) {
@@ -556,6 +570,18 @@ impl RaytraceApp {
                     }
                 },
             );
+            if let Ok(loaded) = &result {
+                let source = crate::snapshot::pose_source::SharedFrozenPoseSource::from_source(
+                    &loaded.scene,
+                    &loaded.prepared,
+                    crate::cpu_budget::host_cpu_budget(),
+                    &|| stop.load(Ordering::Acquire),
+                );
+                let _ = tx.send((generation, LoadEvent::PoseSource(source)));
+                if let Some(w) = &wake {
+                    w();
+                }
+            }
             let _ = tx.send((generation, LoadEvent::Finished(result)));
             if let Some(w) = wake {
                 w();
@@ -577,6 +603,10 @@ impl RaytraceApp {
             });
         if let Some((generation, event)) = loaded {
             let result = match event {
+                LoadEvent::PoseSource(source) => {
+                    self.stage_pose_source(generation, source);
+                    return;
+                }
                 LoadEvent::Choices(model, choices) => {
                     if generation == self.generation {
                         self.requested_model = Some(ModelSource::Frozen(model.clone()));
@@ -698,6 +728,7 @@ impl RaytraceApp {
                         self.base = Some(loaded.base);
                         self.source = Some(loaded.scene);
                         self.prepared = Some(loaded.prepared);
+                        self.accept_pose_source();
                         if !loaded.keep_camera {
                             self.grounded_parameters = self.fit_grounded_parameters();
                             self.catcher_parameters.ground_height =
@@ -736,6 +767,7 @@ impl RaytraceApp {
                             self.material_controls_dirty = false;
                         }
                         self.job = None;
+                        self.navigation_invalidate("source_replaced");
                         self.material_generation = self.material_generation.saturating_add(1);
                         self.last_navigation = None;
                         self.sampling_clock.reset_at(Instant::now());
@@ -899,13 +931,15 @@ impl RaytraceApp {
         }
         if self.job.is_none() && !self.fatal {
             if let (Some(prepared), Some(domain)) = (&self.prepared, &self.domain) {
-                match RenderJob::new(
+                match RenderJob::new_with_priority_and_abi(
                     domain.clone(),
                     prepared.clone(),
                     self.camera,
                     self.camera.output_extent(render_size).0,
                     self.camera.output_extent(render_size).1,
                     self.target_spp,
+                    render::core::gpu_work::GpuWorkPriority::Interactive,
+                    self.applied_buffer_abi,
                 ) {
                     Ok(mut j) => {
                         j.settings = settings;
@@ -922,6 +956,9 @@ impl RaytraceApp {
                             }
                         }
                         self.job = Some(j);
+                        self.navigation_job_replaced();
+                        self.buffer_abi_waiting_for_presentation = true;
+                        self.sync_buffer_abi_controls();
                     }
                     Err(e) => {
                         self.fatal = true;
@@ -942,6 +979,7 @@ impl RaytraceApp {
             j.target_spp = self.target_spp;
             j.tile_pixels = self.frame_budget;
         }
+        self.pump_pose();
         self.sync_sampling_clock(Instant::now());
         let result = if self.fatal {
             None
@@ -1003,6 +1041,7 @@ impl RaytraceApp {
             self.status(format!("渲染停止：{invalid} 个无效样本"));
             self.sync_sampling_clock(Instant::now());
         }
+        self.navigation_observe_publication();
         self.sync_comparison_source();
         self.pump_denoise();
         if self.export_requested.is_some_and(|(generation, serial)| {
@@ -1038,6 +1077,7 @@ impl RaytraceApp {
         self.set_text("lab.pause", if self.paused { "继续" } else { "暂停" });
     }
     fn reset_job(&mut self) {
+        self.navigation_validate_configuration();
         self.retire_denoise();
         self.export_requested = None;
         self.fatal = false;
@@ -1074,6 +1114,26 @@ impl RaytraceApp {
         self.reload_scene();
     }
     fn execute(&mut self, command: &str) {
+        let pose_intent = match command {
+            "pose-apply" => Some(pose_controls::PosePreviewIntent::Apply),
+            "pose-restore-selected" => Some(pose_controls::PosePreviewIntent::RestoreSelected),
+            "pose-restore-all" => Some(pose_controls::PosePreviewIntent::RestoreAll),
+            "pose-cancel-draft" => Some(pose_controls::PosePreviewIntent::CancelDraft),
+            _ => None,
+        };
+        if let Some(intent) = pose_intent {
+            self.denoise_touched = true;
+            if let Err(e) = self.pose_preview(intent) {
+                self.status(e);
+            }
+            return;
+        }
+        if matches!(command, "export" | "export-recipe") {
+            if let Err(e) = self.pose_export_qualification() {
+                self.status(e);
+                return;
+            }
+        }
         // A delayed optional capability must not change an explicit user request.
         self.denoise_touched = true;
         match command {
@@ -1129,6 +1189,8 @@ impl RaytraceApp {
                 self.sync_sampling_clock(Instant::now());
             }
             "cancel" => {
+                self.invalidate_pose_work();
+                self.navigation_invalidate("cancelled");
                 self.cancel_catalog();
                 if self.loading.is_some()
                     || self.next_source.is_some()
@@ -1243,6 +1305,7 @@ impl RaytraceApp {
             "background",
             "samples",
             "sampling",
+            "buffer-abi",
             "normal-filter",
             "mask-filter",
             "display-profile",
@@ -1294,6 +1357,18 @@ impl RaytraceApp {
         ]
         .into_iter()
         .chain(["source-scene", "source-camera"])
+        .chain([
+            "pose-instance",
+            "pose-tx",
+            "pose-ty",
+            "pose-tz",
+            "pose-rx",
+            "pose-ry",
+            "pose-rz",
+            "pose-sx",
+            "pose-sy",
+            "pose-sz",
+        ])
         .find(|name| self.ui.output().id(name) == Some(action.source));
         if action.kind == UiActionKind::Closed
             && matches!(control, Some("model" | "environment-map"))
@@ -1319,6 +1394,9 @@ impl RaytraceApp {
             }
             match control {
                 Some("render-mode") => {
+                    if !self.pose_allows_render_mode(v) {
+                        return;
+                    }
                     self.set_render_mode(v);
                     return;
                 }
@@ -1418,6 +1496,7 @@ impl RaytraceApp {
                     }
                     self.sync_sampling_clock(Instant::now());
                 }
+                Some("buffer-abi") => self.select_buffer_abi(&v),
                 Some("sampling") => {
                     if let Some(sampling) = cell_3d::render_recipe::RecipeSampling::from_key(&v) {
                         if sampling != self.settings.sampling {
@@ -1525,6 +1604,9 @@ impl RaytraceApp {
         if !v.is_finite() {
             return;
         }
+        if control.is_some_and(|name| self.change_pose_number(name, v)) {
+            return;
+        }
         if control.is_some_and(|name| self.change_catcher_number(name, v)) {
             return;
         }
@@ -1592,6 +1674,7 @@ impl RaytraceApp {
         self.reset_job();
     }
     fn navigate(&mut self, intent: ViewportIntent) {
+        let navigation = self.navigation_started(intent);
         self.denoise_touched = true;
         self.selected_camera = "custom".into();
         self.sync_source_views();
@@ -1642,6 +1725,7 @@ impl RaytraceApp {
         };
         c.position = [p.x, p.y, p.z];
         self.last_navigation = Some(Instant::now());
+        self.navigation_accepted(navigation);
         self.reset_job();
     }
 }
@@ -1693,6 +1777,7 @@ impl RaytraceApp {
             base: None,
             source: None,
             prepared: None,
+            pose_controls: pose_controls::PoseControls::new().ok(),
             selected_model,
             loaded_model: String::new(),
             selected_environment,
@@ -1726,6 +1811,9 @@ impl RaytraceApp {
                 background_mode: 1,
                 ..Default::default()
             },
+            applied_buffer_abi: render::pathtrace::TraceAbi::Compact4,
+            buffer_abi_waiting_for_presentation: false,
+            displayed_buffer_abi: None,
             resolution: 768,
             texture_edge: 512,
             target_spp: if denoise_enabled { 16 } else { 64 },
@@ -1738,6 +1826,7 @@ impl RaytraceApp {
             wake: None,
             sampling_clock: SamplingClock::new(Instant::now()),
             last_navigation: None,
+            navigation_diagnostics: None,
             export_requested: None,
             export_result: None,
             fatal: false,
@@ -1776,6 +1865,7 @@ impl EuiApplication for RaytraceApp {
             diagnostics: vec![],
         };
         let mut app = Self::with_catalog(catalog, false);
+        app.navigation_diagnostics_from_env();
         app.set_text("lab.catalog", "正在发现资源 · 可使用内置场景或打开文件");
         app.reload_scene();
         app
@@ -1847,6 +1937,7 @@ impl EuiApplication for RaytraceApp {
             .as_ref()
             .is_some_and(|j| !Arc::ptr_eq(&j.domain, frame.context.device_resources()))
         {
+            self.navigation_invalidate("device_replaced");
             self.job = None;
             self.retire_denoise();
             self.export_requested = None;
@@ -1860,7 +1951,14 @@ impl EuiApplication for RaytraceApp {
             self.raster_back = None;
             self.trace_back = None;
         }
+        let device_changed = self
+            .domain
+            .as_ref()
+            .is_none_or(|old| !Arc::ptr_eq(old, frame.context.device_resources()));
         self.domain = Some(frame.context.device_resources().clone());
+        if device_changed {
+            self.sync_buffer_abi_controls();
+        }
         if self
             .raster_host
             .as_ref()
@@ -1872,7 +1970,19 @@ impl EuiApplication for RaytraceApp {
         if self.fatal {
             return;
         }
+        // A tracer publication may still fail to reach the viewport (for
+        // example while Split is waiting for its raster candidate). Advance
+        // display identity only when the registered external image really changes.
+        let trace_image = self.trace_preview_image_id();
+        let before = trace_image.and_then(|image| frame.images.get(image).cloned());
+        let navigation_frame = self.navigation_frame_snapshot();
         self.encode_previews(frame);
+        if let Some(after) = trace_image.and_then(|image| frame.images.get(image)) {
+            if before.as_ref().is_none_or(|old| !Arc::ptr_eq(old, after)) {
+                self.accept_buffer_abi_presentation();
+                self.navigation_registered(frame, navigation_frame);
+            }
+        }
     }
 }
 impl RaytraceApp {
@@ -1882,6 +1992,7 @@ impl RaytraceApp {
 }
 impl Drop for RaytraceApp {
     fn drop(&mut self) {
+        self.navigation_close_report();
         if let Some(work) = &self.denoise_probe {
             work.cancel.store(true, Ordering::Release);
         }
@@ -2011,6 +2122,7 @@ mod denoise_controls_tests {
             normals: Some(vec![[0., 0., 1.]]),
             shadow_catcher: None,
             invalid_samples: 0,
+            diagnostics: Default::default(),
             debug_mode: 0,
             background_mode: 4,
         });
@@ -2151,6 +2263,7 @@ mod denoise_controls_tests {
             normals: Some(vec![[0., 0., 1.]]),
             shadow_catcher: None,
             invalid_samples: 0,
+            diagnostics: Default::default(),
             debug_mode: 0,
             background_mode: 4,
         });
@@ -2252,6 +2365,7 @@ mod denoise_controls_tests {
             normals: Some(vec![[0., 0., 0.5]]),
             shadow_catcher: None,
             invalid_samples: 0,
+            diagnostics: Default::default(),
             debug_mode: 0,
             background_mode: 4,
         });

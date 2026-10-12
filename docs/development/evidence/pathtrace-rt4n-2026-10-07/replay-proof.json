@@ -1,0 +1,18 @@
+{
+  "baseline": "def69b99",
+  "scope": "Static scene only; no refit authored in this recipe",
+  "files": [
+    {
+      "reference": "/Volumes/App/codex/Cell-raytrace-qa/rt4k/native-navigation-final.png",
+      "current": "/Volumes/App/codex/Cell-raytrace-qa/rt4n/replay.png",
+      "sha256": "5384d70cfb9ed1351124b7492b90ec146334a2e1ee2bf59e7efbaa250eb466b5",
+      "byte_equal": true
+    },
+    {
+      "reference": "/Volumes/App/codex/Cell-raytrace-qa/rt4k/native-navigation-final-recipe.json",
+      "current": "/Volumes/App/codex/Cell-raytrace-qa/rt4n/replay-recipe.json",
+      "sha256": "b04f136da92833c715717226c2394d7ba0bac72800e905220d79a138f27a1ff0",
+      "byte_equal": true
+    }
+  ]
+}

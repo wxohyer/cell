@@ -1,0 +1,60 @@
+{
+  "baseline": "e2fb532c22b7ced42edec129deab691d16f4fbb7",
+  "logs": [
+    {
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c2/cpu-01.log",
+      "sha256": "493730744d6aeefdd64298b7d5ba54e7e0221979e9e34eda2a100acae04adc2b",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c2/cpu-02.log",
+      "sha256": "b72967e83a89d4bb882f77a15c642c5be7233f5cdd9e66d323caa4a62d44a889",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c2/cpu-03.log",
+      "sha256": "3b976366c20518cb10ac9bada10d0745627503ea16fa03c4d6772c4fd2ff279e",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 1
+    },
+    {
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c2/cpu-04.log",
+      "sha256": "a6f48fa1e833322536e5411ea91e3340e0ee7c9b4083b08ce4237a47e9030327",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c2/cpu-05.log",
+      "sha256": "de11af6a3c8ce37ff15c037e563d198981f0ab006dc404e0fcaa2dfbb522d23b",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c2/cpu-06.log",
+      "sha256": "f886d913127a98a62ed7bef7f9659240398b6348cca274ddeadd3da5207b79df",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    },
+    {
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c2/cpu-07.log",
+      "sha256": "92ff9f0c34c182cbf9aa1d667a60bc6a5011adee8f3cda106c5d3e48d31d9584",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0
+    }
+  ],
+  "total_passed": 16,
+  "duplicate": "raster_approximation_feedback_reads_existing_materials_without_admitting_or_editing ran cpu-01 and cpu-03",
+  "all_pass": true,
+  "gpu_executed": false,
+  "distinct_test_feature_cases": 15,
+  "note": "Same App test executed in feature-off and feature-on is counted as two configurations; helper rerun not counted twice."
+}

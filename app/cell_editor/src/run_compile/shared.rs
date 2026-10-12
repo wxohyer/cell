@@ -18,10 +18,10 @@ pub(super) struct EndpointDefinition {
     /// Only a concrete attachment has a binding site; library code has no Slot.
     pub binding_owner: Option<BindingOwner>,
 }
-fn asset_for_reference<'a>(
-    input: &'a FrozenRunInput,
+fn asset_for_reference(
+    input: &FrozenRunInput,
     reference: FrozenResourceRef,
-) -> Result<&'a FrozenRunAsset, String> {
+) -> Result<&FrozenRunAsset, String> {
     let key = FrozenAssetKey {
         asset: db::AssetId::from_raw(reference.resource),
         pinned: match reference.version {
@@ -31,10 +31,10 @@ fn asset_for_reference<'a>(
             _ => None,
         },
     };
-    if let Some(asset) = input.assets.get(&key) {
-        if frozen_reference(input, key.asset, key.pinned)? == reference {
-            return Ok(asset);
-        }
+    if let Some(asset) = input.assets.get(&key)
+        && frozen_reference(input, key.asset, key.pinned)? == reference
+    {
+        return Ok(asset);
     }
     input
         .assets
@@ -60,7 +60,7 @@ fn resolve_attachment<R, L>(
         .collect();
     let (definition, source, requirements) = match &attachment.source {
         BehaviorSource::Inline { definition } => (
-            definition.clone(),
+            (**definition).clone(),
             DefinitionSourceKey {
                 resource: frozen_reference(input, asset.key.asset, asset.key.pinned)?,
                 definition: definition.id,
@@ -291,10 +291,10 @@ fn port_signature(
             validate_cache(&declaration.signature, &resolved)?;
             type_sources.insert(import, resolved.definition_source);
             for (context, source) in &resolved.type_sources {
-                if let Some(old) = type_sources.insert(*context, *source) {
-                    if old != *source {
-                        return Err("Ambiguous imported type context source".into());
-                    }
+                if let Some(old) = type_sources.insert(*context, *source)
+                    && old != *source
+                {
+                    return Err("Ambiguous imported type context source".into());
                 }
             }
             types.insert(import, resolved);
@@ -398,10 +398,10 @@ fn validate_cache(
     let source = cache
         .declaration_source
         .ok_or("公开接口缓存缺少完整声明来源")?;
-    if source.pinned_revision.is_none() {
-        if let Some(actual_source) = &mut actual.declaration_source {
-            actual_source.pinned_revision = None;
-        }
+    if source.pinned_revision.is_none()
+        && let Some(actual_source) = &mut actual.declaration_source
+    {
+        actual_source.pinned_revision = None;
     }
     if actual.declaration_source != Some(source)
         || cache.qualified.project != source.project
@@ -461,10 +461,10 @@ pub(super) fn frozen_types(input: &FrozenRunInput) -> Result<TypeTable, String> 
             )
             .map_err(|e| e.to_string())?
             {
-                if let Some(old) = table.insert(key, value.clone()) {
-                    if old != value {
-                        return Err("同一冻结类型来源出现冲突声明".into());
-                    }
+                if let Some(old) = table.insert(key, value.clone())
+                    && old != value
+                {
+                    return Err("同一冻结类型来源出现冲突声明".into());
                 }
             }
         }
@@ -477,19 +477,31 @@ pub(super) struct CodeKey {
     module: String,
     imports: db::BlobId,
 }
+
+pub(super) struct AttachmentCompileContext<'a> {
+    pub input: &'a FrozenRunInput,
+    pub specs: &'a [HostOperationSpec],
+    pub table: &'a TypeTable,
+    pub cache: &'a mut BTreeMap<CodeKey, Arc<CompiledProgram>>,
+    pub trial: Option<(blueprint_editor::GraphId, Option<blueprint_editor::NodeId>)>,
+}
+
 pub(super) fn compile_attachment<R, L>(
-    input: &FrozenRunInput,
+    context: AttachmentCompileContext<'_>,
     asset: &FrozenRunAsset,
     attachment: &BehaviorAttachment<R, L>,
     family: LibraryHostKind,
     module: CompileModuleKind,
-    trial: Option<(blueprint_editor::GraphId, Option<blueprint_editor::NodeId>)>,
-    specs: &[HostOperationSpec],
-    table: &TypeTable,
-    cache: &mut BTreeMap<CodeKey, Arc<CompiledProgram>>,
     resource: impl Fn(&R) -> cell_project::ProjectDomainAssetReference,
     local: impl Fn(&L) -> Result<(ObjectKind, cell_id::CellId), String>,
 ) -> Result<(Arc<CompiledProgram>, InstanceBindingPlan), String> {
+    let AttachmentCompileContext {
+        input,
+        specs,
+        table,
+        cache,
+        trial,
+    } = context;
     let mut record = resolve_attachment(input, asset, attachment, family, resource)?;
     if let Some((graph, selected)) = trial {
         record.definition = blueprint_editor::program_compiler::trial_definition(
@@ -591,7 +603,7 @@ pub(super) fn compile_attachment<R, L>(
         let resolved = signature(input, *endpoint, qualified, 0)?;
         let endpoint_binding_owner = read(input, asset_for_reference(input, *endpoint)?)?
             .and_then(|record| record.binding_owner)
-            .ok_or("公开导入端点缺少正式行为Slot身份，请显式迁移端点格式")?;
+            .ok_or("公开导入端点缺少行为 Slot 身份，请检查目标资源的当前行为声明")?;
         // A redirected endpoint must prove the same exact code source and ABI;
         // the cached concrete endpoint remains untouched in the author image.
         let original = contract_for_cache(input, &import.signature, 0)?;

@@ -120,7 +120,7 @@ Pending/Unknown 本身不算未确认编辑，新追加文字仍算。查询不�
 ## 独立运行实例
 
 `prepared_scene::PreparedUiDocument::from_layout/decode` 只读准备 UI 作者映像，
-只接受 `cell-baseline-1` 的完整 schema 1，保留节点身份、父边 Slot 和资源组合。
+只接受当前完整 schema 1，保留节点身份、父边 Slot 和资源组合。
 旧格式在只读准备时拒绝，不另走裸树 decoder，也不通过加载改写作者。作者预览和运行实例复用 `PreparedUiScene`
 构建、来源索引、共享字体/图片及父边映射；构建失败不替换之前的实例。
 

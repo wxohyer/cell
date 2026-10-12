@@ -108,9 +108,9 @@ impl MeshFixture {
                 let point = draw.world.transform_point(std::array::from_fn(|axis| {
                     if corner & (1 << axis) == 0 { -1. } else { 1. }
                 }));
-                for axis in 0..3 {
-                    bounds.min[axis] = bounds.min[axis].min(point[axis]);
-                    bounds.max[axis] = bounds.max[axis].max(point[axis]);
+                for (axis, value) in point.into_iter().enumerate() {
+                    bounds.min[axis] = bounds.min[axis].min(value);
+                    bounds.max[axis] = bounds.max[axis].max(value);
                 }
             }
         }
@@ -177,6 +177,7 @@ fn pbr(base: [f64; 3], metallic: f64, roughness: f64) -> MaterialAsset {
             emissive: [0.; 3],
             normal_scale: 1.,
             occlusion_strength: 1.,
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
         },
         alpha: AlphaMode::Opaque,
         double_sided: false,

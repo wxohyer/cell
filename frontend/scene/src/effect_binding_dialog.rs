@@ -336,23 +336,21 @@ impl EffectBindingDialog {
             return true;
         }
         if let Control::Number(field) = control {
-            if action.kind == UiActionKind::ValueChanged {
-                if let UiActionValue::Text(text) = &action.value {
-                    if let Some(draft) = &mut self.draft {
-                        draft.numbers.insert(field, text.clone());
-                        self.message.clear();
-                    }
-                }
+            if action.kind == UiActionKind::ValueChanged
+                && let UiActionValue::Text(text) = &action.value
+                && let Some(draft) = &mut self.draft
+            {
+                draft.numbers.insert(field, text.clone());
+                self.message.clear();
             }
             return true;
         }
         if matches!(control, Control::Enabled) {
-            if action.kind == UiActionKind::ValueChanged {
-                if let UiActionValue::Bool(value) = action.value {
-                    if let Some(draft) = &mut self.draft {
-                        draft.binding.enabled = value;
-                    }
-                }
+            if action.kind == UiActionKind::ValueChanged
+                && let UiActionValue::Bool(value) = action.value
+                && let Some(draft) = &mut self.draft
+            {
+                draft.binding.enabled = value;
             }
             return true;
         }
@@ -376,10 +374,10 @@ impl EffectBindingDialog {
             Control::Resource => self.select_resource(index, controller),
             Control::Clock => self.select_clock(index),
             Control::Anchor(anchor) => {
-                if let (Some(choice), Some(draft)) = (self.targets.get(index), &mut self.draft) {
-                    if let Some(binding) = draft.binding.anchors.get_mut(&anchor) {
-                        binding.target = choice.target.clone();
-                    }
+                if let (Some(choice), Some(draft)) = (self.targets.get(index), &mut self.draft)
+                    && let Some(binding) = draft.binding.anchors.get_mut(&anchor)
+                {
+                    binding.target = choice.target.clone();
                 }
                 return true;
             }
@@ -1260,27 +1258,26 @@ fn choices(
         if let SceneComponentKind::PrefabInstance {
             prefab, instance, ..
         } = component.kind
+            && let Some(definition) = snapshot.resources.prefabs.get(&prefab)
         {
-            if let Some(definition) = snapshot.resources.prefabs.get(&prefab) {
-                for nested in definition.document.scene.components.values() {
-                    let name = definition
-                        .document
-                        .scene
-                        .entities
-                        .get(&nested.entity)
-                        .map(|e| e.name.as_str())
-                        .unwrap_or("Prefab");
-                    add_clock(
-                        snapshot,
-                        ProjectedComponentId::Prefab {
-                            instance,
-                            component: nested.id,
-                        },
-                        &nested.kind,
-                        name,
-                        &mut clocks,
-                    )?;
-                }
+            for nested in definition.document.scene.components.values() {
+                let name = definition
+                    .document
+                    .scene
+                    .entities
+                    .get(&nested.entity)
+                    .map(|e| e.name.as_str())
+                    .unwrap_or("Prefab");
+                add_clock(
+                    snapshot,
+                    ProjectedComponentId::Prefab {
+                        instance,
+                        component: nested.id,
+                    },
+                    &nested.kind,
+                    name,
+                    &mut clocks,
+                )?;
             }
         }
     }

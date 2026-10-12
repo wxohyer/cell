@@ -66,15 +66,13 @@ pub(crate) fn configure_node_in_candidate(
     if data.connections.iter().any(|edge| {
         (edge.from_node == node && !ids.contains(&edge.from_pin))
             || (edge.to_node == node && !ids.contains(&edge.to_pin))
-    }) {
-        if !matches!(
-            next.template,
-            NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::CallFunction
-        ) {
-            return Err(failure(
-                "NeedsRebind: remove affected connections before changing the declaration signature",
-            ));
-        }
+    }) && !matches!(
+        next.template,
+        NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::CallFunction
+    ) {
+        return Err(failure(
+            "NeedsRebind: remove affected connections before changing the declaration signature",
+        ));
     }
     next.dynamic_pins = expected;
     next.pins = ids;

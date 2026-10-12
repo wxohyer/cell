@@ -26,7 +26,7 @@ history, recovery, and publication. Controller snapshots are disposable read-onl
 projections. They never become a second document authority.
 
 Global Undo/Redo uses the bound Session history independently of the active tab.
-Actual receipts determine which Blueprint, UI, and Scene projections need an
+Actual receipts determine which Blueprint, UI, Scene, Material, and RenderRecipe projections need an
 update. Generic semantic actions enter the same Accepted Root. Unsupported
 commands retain pending work and cannot publish it implicitly through an unrelated
 Published command.
@@ -36,6 +36,15 @@ then `accept_session_edit`; the app does not duplicate Scene reducers. Structura
 planning may materialize the current host body, but does not save it. Creation
 selection uses `created_scene_entities_from_changes` rather than a fabricated
 Applied publication receipt.
+
+Material base/full-definition and RenderRecipe confirmations construct the same
+domain semantic actions, then use `prepare_session_edit` and
+`apply_prepared_session_edit` with the original author revision and edit cursor.
+HDR import keeps the formal `ProjectHdrTextureImport` preparation and submits its
+sealed plan through `accept_prepared_session_edit` at the original cursor. These
+paths return `AcceptedInSession` and enter the same global author history; explicit
+Save publishes them. Preparation, Draft updates, cancellation, and no-change
+confirmations do not add author history.
 
 ## Incremental path and explicit materialization
 
@@ -63,16 +72,30 @@ Project, Blueprint, UI, Scene, and automatic Save intents use the independent
 `session_saves` lane and the generic frozen-prefix SaveAll API. Save publication
 does not replace later accepted scalar bodies with the frozen body.
 
-Save receipts rebase Published metadata and view leases rather than entering the
-ordinary whole-projection invalidation path. Bounded save-only revision bridges
+Blueprint/UI/Scene Save receipts rebase Published metadata and view leases rather
+than entering the ordinary whole-projection invalidation path. Bounded save-only revision bridges
 allow correctly authorized late Accepted receipts to update the current projection.
 Session handle identity is checked in addition to ProjectId; an old binding cannot
 install its projection into a replacement binding.
+
+Material and RenderRecipe additionally retire their cached author projections after
+successful Save and global Undo/Redo. Their existing authorized read lanes reload
+the body, author cursor, saved revision, and dirty metadata for the still-wanted
+view. A Published revision that did not change during Undo/Redo does not qualify an
+old author snapshot, and Save never relabels old bytes as a fresh published source.
 
 Closing a document retires its view, not the Session working body. Project-switch,
 window-close, recovery reconciliation, and unknown-write handling continue through
 the production lifecycle/recovery integration. Unknown recovery requires the
 authoritative Core report; UI cursor or history counts are not substitutes.
+
+An unknown Material, Recipe, or HDR session acceptance retains the original
+Session, command, baseline, and import evidence where applicable. It has no durable
+prepared-outcome ticket and cannot use publication recovery or history reset.
+Unchanged Head or absent durable output cannot prove that a session edit was not
+accepted; no cleanup, replay, or second acceptance is inferred from that evidence.
+The existing ticket verification and explicit publication recovery remain scoped
+to actual PublishedOnly commands.
 
 ## Integration checkpoint
 

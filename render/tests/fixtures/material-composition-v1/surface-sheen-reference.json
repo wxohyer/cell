@@ -1,0 +1,11 @@
+{
+  "method": "published LTC coefficients at mu=1/roughness=.5; independent inverse-transform solid-angle density integrated over rectangles and 225 fixed ROI pixel centers",
+  "old_fixture_mean_abs_rgb_expected": 0.00032892701128586814,
+  "new_fixture_mean_abs_rgb_expected": 0.005477399308122785,
+  "new_32_to_64_quadrature_difference": 3.88969477006e-07,
+  "unchanged_gpu_pixel_gate": 0.001,
+  "new_support_min_multiple": 4.0,
+  "quadrature_convergence_gate": 1e-06,
+  "reference_test": "surface_sheen_area_fixture_has_converged_independent_support_above_fixed_gate",
+  "GPU01": "preserved failure; no threshold calibration to GPU results"
+}

@@ -1,0 +1,6 @@
+check_environment.py: M40 PASS; same fonts/toolchain/locks, unchanged in M41
+cargo fmt --all -- --check: PASS
+python3 scripts/check_docs.py: PASS
+Documentation checks passed (475 Markdown files).
+git diff --check: PASS
+Native GUI: BLOCKED; Computer Use reports Mac locked and cannot auto-unlock; user unlock requested

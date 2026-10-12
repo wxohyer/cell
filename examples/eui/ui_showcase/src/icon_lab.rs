@@ -597,10 +597,10 @@ impl IconLab {
         if registry.borrow().package_revision("icon-lab").is_some() {
             return;
         }
-        if let Some(descriptor) = self.fixture_descriptor(&COLOR) {
-            if let Err(error) = registry.borrow_mut().register_pack(live_pack(descriptor)) {
-                self.set_status(format!("预览包注册失败：{error}"));
-            }
+        if let Some(descriptor) = self.fixture_descriptor(&COLOR)
+            && let Err(error) = registry.borrow_mut().register_pack(live_pack(descriptor))
+        {
+            self.set_status(format!("预览包注册失败：{error}"));
         }
     }
 
@@ -1078,7 +1078,7 @@ impl Widget for IconLab {
         }
     }
     fn apply_theme(&mut self, theme: &Theme) {
-        self.theme = theme.clone();
+        self.theme = *theme;
         for (index, label) in self.labels.iter_mut().enumerate() {
             let mut style = LabelStyle::from_theme(theme);
             style.padding = Vec2::ZERO;

@@ -1521,8 +1521,8 @@ mod tests {
         let collapse = root.as_any().downcast_ref::<Collapse>().unwrap();
         assert_eq!(collapse.style().arrow_size, 10.0);
         assert_eq!(collapse.style().arrow_stroke_width, 1.0);
-        assert_eq!(CollapseStyle::default().arrow_size, 14.0);
-        assert_eq!(CollapseStyle::default().arrow_stroke_width, 1.5);
+        assert_eq!(CollapseStyle::default().arrow_size, 8.0);
+        assert_eq!(CollapseStyle::default().arrow_stroke_width, 1.25);
     }
 
     #[test]

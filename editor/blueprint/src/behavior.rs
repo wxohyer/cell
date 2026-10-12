@@ -2476,12 +2476,12 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 if host.local_object_kind(local)? != ObjectKind::UiWidget {
                     return Err(failure("widget getter requires an owner-local Widget"));
                 }
-                if let Some(target) = reference_argument(request, "behavior.target")? {
-                    if !host.local_matches_reference(local, target)? {
-                        return Err(failure(
-                            "explicit Widget target differs from the reused binding",
-                        ));
-                    }
+                if let Some(target) = reference_argument(request, "behavior.target")?
+                    && !host.local_matches_reference(local, target)?
+                {
+                    return Err(failure(
+                        "explicit Widget target differs from the reused binding",
+                    ));
                 }
                 host.validate_local_query(local, spec.operation)?;
                 let data = behavior
@@ -2924,11 +2924,11 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                     .map_err(|error| failure(format!(
                         "NeedsRebind: variable default does not match the requested type; original declaration remains unchanged ({error})"
                     )))?;
-                if next_type != before.data_type {
-                    if let Some(override_value) = behavior.slot.initial_values.get_mut(&id) {
-                        *override_value =
-                            convert_author_default(override_value, before.data_type, next_type)?;
-                    }
+                if next_type != before.data_type
+                    && let Some(override_value) = behavior.slot.initial_values.get_mut(&id)
+                {
+                    *override_value =
+                        convert_author_default(override_value, before.data_type, next_type)?;
                 }
                 {
                     let variable = behavior

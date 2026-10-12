@@ -222,10 +222,9 @@ impl CellEditor {
                 .project_settings
                 .pending
                 .zip(self.project_settings.read_session.clone())
+                && let Err(error) = self.dispatch_project_settings_read(lease, session)
             {
-                if let Err(error) = self.dispatch_project_settings_read(lease, session) {
-                    self.fail_settings_read(error);
-                }
+                self.fail_settings_read(error);
             }
         }
         if let Some(completion) = self.project_settings.tasks.poll() {
@@ -293,10 +292,9 @@ impl CellEditor {
             && !self.project_settings.tasks.is_pending()
             && !self.project_settings.read_failed
             && self.project_settings.writing.is_none()
+            && let Err(error) = self.begin_project_settings_read()
         {
-            if let Err(error) = self.begin_project_settings_read() {
-                self.fail_settings_read(error);
-            }
+            self.fail_settings_read(error);
         }
         if let Some(asset) = self.project_settings.locate_pending.take() {
             self.declarative.runtime_mut().scene_mut().with_widget_mut(

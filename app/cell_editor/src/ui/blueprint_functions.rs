@@ -117,6 +117,7 @@ impl CellEditor {
         // failure, unrelated warnings and unknown write results are not rejection.
         if let Some(receipt) = outcome
             .blueprint_submission
+            .as_deref()
             .filter(|receipt| receipt.request == pending.request)
         {
             match receipt.result {

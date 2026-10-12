@@ -2083,7 +2083,7 @@ impl Widget for WorkbenchViewGrid {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
-        self.theme = theme.clone();
+        self.theme = *theme;
         if self.theme_managed {
             self.style = WorkbenchViewGridStyle::from_theme(theme);
             for group in &mut self.groups {
@@ -2504,7 +2504,7 @@ mod tests {
         grid.add_group("main");
         let id = grid.id;
         let mut scene = UiScene::new(grid);
-        scene.set_theme(light.clone()).unwrap();
+        scene.set_theme(light).unwrap();
         scene
             .with_widget_mut(id, |widget| {
                 let grid = widget
@@ -2565,7 +2565,7 @@ mod tests {
         destination.add_group("destination");
         let destination_id = destination.id();
         let mut destination_scene = UiScene::new(destination);
-        destination_scene.set_theme(dark.clone()).unwrap();
+        destination_scene.set_theme(dark).unwrap();
         destination_scene
             .with_widget_mut(destination_id, |widget| {
                 let grid = widget

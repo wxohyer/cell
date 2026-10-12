@@ -1,0 +1,340 @@
+{
+  "baseline": "27a6249f",
+  "production_controller_prefix_unchanged": true,
+  "production_prefix_sha256": "be64ef08f5f27b46c6ff14094b66684040d6f241563b10fc51e6ee3da7206199",
+  "fixed_trajectory_checkpoint_count": 36,
+  "independently_rechecked_runs": [
+    {
+      "run": "compact4-repeat-01",
+      "checkpoint_count": 6,
+      "same_camera_settings_and_raw_guides_samples_sha256": true
+    },
+    {
+      "run": "extended8-repeat-01",
+      "checkpoint_count": 6,
+      "same_camera_settings_and_raw_guides_samples_sha256": true
+    },
+    {
+      "run": "compact4-repeat-02",
+      "checkpoint_count": 6,
+      "same_camera_settings_and_raw_guides_samples_sha256": true
+    },
+    {
+      "run": "extended8-repeat-02",
+      "checkpoint_count": 6,
+      "same_camera_settings_and_raw_guides_samples_sha256": true
+    },
+    {
+      "run": "compact4-repeat-03",
+      "checkpoint_count": 6,
+      "same_camera_settings_and_raw_guides_samples_sha256": true
+    },
+    {
+      "run": "extended8-repeat-03",
+      "checkpoint_count": 6,
+      "same_camera_settings_and_raw_guides_samples_sha256": true
+    }
+  ],
+  "gui_corresponding_kind_camera_settings_size_mode_tile_spp_equal": true,
+  "gui": {
+    "compact": {
+      "requests": 6,
+      "preview_three_endpoints_reached": 6,
+      "full_three_endpoints_reached": 6,
+      "summary": {
+        "attempted": 6,
+        "accepted_retained": 6,
+        "visible_attempted": 6,
+        "visible_retained": 6,
+        "visible_successful": 6,
+        "dropped_capacity": 0,
+        "no_op_count": 0,
+        "ignored_closed": 0,
+        "success_rate_retained": 1.0,
+        "success_lower_bound_all_visible_attempts": 1.0,
+        "status_counts": {
+          "pending": 0,
+          "completed": 6,
+          "superseded": 0,
+          "cancelled": 0,
+          "abandoned": 0,
+          "no_op": 0,
+          "not_applicable": 0
+        },
+        "preview": {
+          "publication_eligible": 6,
+          "registration_eligible": 6,
+          "publication_reached": 6,
+          "registration_reached": 6,
+          "ui_encoder_done_reached": 6,
+          "publication_missing_rate": 0.0,
+          "registration_missing_rate": 0.0,
+          "ui_encoder_done_missing_rate": 0.0,
+          "abandoned_stages": 0,
+          "start_to_publication_observed": {
+            "retained_reached_samples": 6,
+            "min_seconds": 0.072943875,
+            "mean_seconds": 0.13451116683333333,
+            "max_seconds": 0.235332542,
+            "p50_seconds": 0.116751834,
+            "p95_seconds": 0.235332542,
+            "p99_seconds": 0.235332542
+          },
+          "start_to_registered": {
+            "retained_reached_samples": 6,
+            "min_seconds": 0.073028583,
+            "mean_seconds": 0.13474679866666667,
+            "max_seconds": 0.235551917,
+            "p50_seconds": 0.116832209,
+            "p95_seconds": 0.235551917,
+            "p99_seconds": 0.235551917
+          },
+          "start_to_ui_encoder_done": {
+            "retained_reached_samples": 6,
+            "min_seconds": 0.089360542,
+            "mean_seconds": 0.15246871550000002,
+            "max_seconds": 0.249889458,
+            "p50_seconds": 0.133054959,
+            "p95_seconds": 0.249889458,
+            "p99_seconds": 0.249889458
+          }
+        },
+        "full": {
+          "publication_eligible": 6,
+          "registration_eligible": 6,
+          "publication_reached": 6,
+          "registration_reached": 6,
+          "ui_encoder_done_reached": 6,
+          "publication_missing_rate": 0.0,
+          "registration_missing_rate": 0.0,
+          "ui_encoder_done_missing_rate": 0.0,
+          "abandoned_stages": 0,
+          "start_to_publication_observed": {
+            "retained_reached_samples": 6,
+            "min_seconds": 0.399945125,
+            "mean_seconds": 0.550394139,
+            "max_seconds": 0.661758458,
+            "p50_seconds": 0.599033167,
+            "p95_seconds": 0.661758458,
+            "p99_seconds": 0.661758458
+          },
+          "start_to_registered": {
+            "retained_reached_samples": 6,
+            "min_seconds": 0.400080375,
+            "mean_seconds": 0.5505528333333333,
+            "max_seconds": 0.662136667,
+            "p50_seconds": 0.599106292,
+            "p95_seconds": 0.662136667,
+            "p99_seconds": 0.662136667
+          },
+          "start_to_ui_encoder_done": {
+            "retained_reached_samples": 6,
+            "min_seconds": 0.433003125,
+            "mean_seconds": 0.6221402568333333,
+            "max_seconds": 0.761225875,
+            "p50_seconds": 0.68190625,
+            "p95_seconds": 0.761225875,
+            "p99_seconds": 0.761225875
+          }
+        },
+        "equivalent": {
+          "publication_eligible": 0,
+          "registration_eligible": 0,
+          "publication_reached": 0,
+          "registration_reached": 0,
+          "ui_encoder_done_reached": 0,
+          "publication_missing_rate": null,
+          "registration_missing_rate": null,
+          "ui_encoder_done_missing_rate": null,
+          "abandoned_stages": 0,
+          "start_to_publication_observed": {
+            "retained_reached_samples": 0,
+            "min_seconds": null,
+            "mean_seconds": null,
+            "max_seconds": null,
+            "p50_seconds": null,
+            "p95_seconds": null,
+            "p99_seconds": null
+          },
+          "start_to_registered": {
+            "retained_reached_samples": 0,
+            "min_seconds": null,
+            "mean_seconds": null,
+            "max_seconds": null,
+            "p50_seconds": null,
+            "p95_seconds": null,
+            "p99_seconds": null
+          },
+          "start_to_ui_encoder_done": {
+            "retained_reached_samples": 0,
+            "min_seconds": null,
+            "mean_seconds": null,
+            "max_seconds": null,
+            "p50_seconds": null,
+            "p95_seconds": null,
+            "p99_seconds": null
+          }
+        },
+        "conditional_success_start_to_ui_encoder_done": {
+          "retained_reached_samples": 6,
+          "min_seconds": 0.433003125,
+          "mean_seconds": 0.6221402568333333,
+          "max_seconds": 0.761225875,
+          "p50_seconds": 0.68190625,
+          "p95_seconds": 0.761225875,
+          "p99_seconds": 0.761225875
+        }
+      }
+    },
+    "extended": {
+      "requests": 6,
+      "preview_three_endpoints_reached": 6,
+      "full_three_endpoints_reached": 6,
+      "summary": {
+        "attempted": 6,
+        "accepted_retained": 6,
+        "visible_attempted": 6,
+        "visible_retained": 6,
+        "visible_successful": 6,
+        "dropped_capacity": 0,
+        "no_op_count": 0,
+        "ignored_closed": 0,
+        "success_rate_retained": 1.0,
+        "success_lower_bound_all_visible_attempts": 1.0,
+        "status_counts": {
+          "pending": 0,
+          "completed": 6,
+          "superseded": 0,
+          "cancelled": 0,
+          "abandoned": 0,
+          "no_op": 0,
+          "not_applicable": 0
+        },
+        "preview": {
+          "publication_eligible": 6,
+          "registration_eligible": 6,
+          "publication_reached": 6,
+          "registration_reached": 6,
+          "ui_encoder_done_reached": 6,
+          "publication_missing_rate": 0.0,
+          "registration_missing_rate": 0.0,
+          "ui_encoder_done_missing_rate": 0.0,
+          "abandoned_stages": 0,
+          "start_to_publication_observed": {
+            "retained_reached_samples": 6,
+            "min_seconds": 0.066363209,
+            "mean_seconds": 0.11560016666666667,
+            "max_seconds": 0.166599666,
+            "p50_seconds": 0.110755625,
+            "p95_seconds": 0.166599666,
+            "p99_seconds": 0.166599666
+          },
+          "start_to_registered": {
+            "retained_reached_samples": 6,
+            "min_seconds": 0.066473667,
+            "mean_seconds": 0.11575902083333334,
+            "max_seconds": 0.166807916,
+            "p50_seconds": 0.110983625,
+            "p95_seconds": 0.166807916,
+            "p99_seconds": 0.166807916
+          },
+          "start_to_ui_encoder_done": {
+            "retained_reached_samples": 6,
+            "min_seconds": 0.083201417,
+            "mean_seconds": 0.12617118766666666,
+            "max_seconds": 0.17564175,
+            "p50_seconds": 0.118352542,
+            "p95_seconds": 0.17564175,
+            "p99_seconds": 0.17564175
+          }
+        },
+        "full": {
+          "publication_eligible": 6,
+          "registration_eligible": 6,
+          "publication_reached": 6,
+          "registration_reached": 6,
+          "ui_encoder_done_reached": 6,
+          "publication_missing_rate": 0.0,
+          "registration_missing_rate": 0.0,
+          "ui_encoder_done_missing_rate": 0.0,
+          "abandoned_stages": 0,
+          "start_to_publication_observed": {
+            "retained_reached_samples": 6,
+            "min_seconds": 0.383295459,
+            "mean_seconds": 0.46303081949999997,
+            "max_seconds": 0.516460166,
+            "p50_seconds": 0.483653083,
+            "p95_seconds": 0.516460166,
+            "p99_seconds": 0.516460166
+          },
+          "start_to_registered": {
+            "retained_reached_samples": 6,
+            "min_seconds": 0.383399875,
+            "mean_seconds": 0.4631596043333334,
+            "max_seconds": 0.516663208,
+            "p50_seconds": 0.48375525,
+            "p95_seconds": 0.516663208,
+            "p99_seconds": 0.516663208
+          },
+          "start_to_ui_encoder_done": {
+            "retained_reached_samples": 6,
+            "min_seconds": 0.416545625,
+            "mean_seconds": 0.5126147085,
+            "max_seconds": 0.582522708,
+            "p50_seconds": 0.533112583,
+            "p95_seconds": 0.582522708,
+            "p99_seconds": 0.582522708
+          }
+        },
+        "equivalent": {
+          "publication_eligible": 0,
+          "registration_eligible": 0,
+          "publication_reached": 0,
+          "registration_reached": 0,
+          "ui_encoder_done_reached": 0,
+          "publication_missing_rate": null,
+          "registration_missing_rate": null,
+          "ui_encoder_done_missing_rate": null,
+          "abandoned_stages": 0,
+          "start_to_publication_observed": {
+            "retained_reached_samples": 0,
+            "min_seconds": null,
+            "mean_seconds": null,
+            "max_seconds": null,
+            "p50_seconds": null,
+            "p95_seconds": null,
+            "p99_seconds": null
+          },
+          "start_to_registered": {
+            "retained_reached_samples": 0,
+            "min_seconds": null,
+            "mean_seconds": null,
+            "max_seconds": null,
+            "p50_seconds": null,
+            "p95_seconds": null,
+            "p99_seconds": null
+          },
+          "start_to_ui_encoder_done": {
+            "retained_reached_samples": 0,
+            "min_seconds": null,
+            "mean_seconds": null,
+            "max_seconds": null,
+            "p50_seconds": null,
+            "p95_seconds": null,
+            "p99_seconds": null
+          }
+        },
+        "conditional_success_start_to_ui_encoder_done": {
+          "retained_reached_samples": 6,
+          "min_seconds": 0.416545625,
+          "mean_seconds": 0.5126147085,
+          "max_seconds": 0.582522708,
+          "p50_seconds": 0.533112583,
+          "p95_seconds": 0.582522708,
+          "p99_seconds": 0.582522708
+        }
+      }
+    }
+  },
+  "qualification": "Host request to observed publication / registry / GPU UI encoder callback; no screen timestamps; GUI n6 per ABI, fixed warm headless n18 per ABI; no policy change"
+}

@@ -179,7 +179,9 @@ fn retained_gpu_translation_matches_cpu_without_reuploading_vertices() {
             );
             assert!(
                 actual_pixels
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .any(|rgba| rgba[0] > 20 || rgba[1] > 20),
                 "empty pixel comparison"
             );

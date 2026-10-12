@@ -6,8 +6,8 @@
 
 | 正文 | 正式入口 | 必填文件身份 |
 | --- | --- | --- |
-| Blueprint Program v1 | `BlueprintProjectAdapter::new/default` | `cell-baseline-1` / `cell.blueprint_program` / 1 |
-| Blueprint Library v1 | `BlueprintLibraryProjectAdapter::new/default`，`Custom("blueprint_library")` | `cell-baseline-1` / `cell.blueprint_library` / 1 |
+| Blueprint Program v1 | `BlueprintProjectAdapter::new/default` | `cell.blueprint_program` / 1 |
+| Blueprint Library v1 | `BlueprintLibraryProjectAdapter::new/default`，`Custom("blueprint_library")` | `cell.blueprint_library` / 1 |
 
 `BlueprintProgramDocument` 保存 `attachment` 和实际 `main_graph`。附件代码源严格互斥：
 Inline 保存定义；Shared 只保存真实 Library 资源引用和 DefinitionId。Library 不保存宿主树或实例 Slot。

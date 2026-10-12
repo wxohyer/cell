@@ -1,0 +1,104 @@
+{
+  "visible_requests": 5,
+  "successful_full": 4,
+  "status_counts": {
+    "pending": 0,
+    "completed": 4,
+    "superseded": 1,
+    "cancelled": 0,
+    "abandoned": 0,
+    "no_op": 0,
+    "not_applicable": 0
+  },
+  "preview": {
+    "publication_eligible": 5,
+    "registration_eligible": 5,
+    "publication_reached": 5,
+    "registration_reached": 5,
+    "ui_encoder_done_reached": 4,
+    "publication_missing_rate": 0.0,
+    "registration_missing_rate": 0.0,
+    "ui_encoder_done_missing_rate": 0.2,
+    "abandoned_stages": 0,
+    "start_to_publication_observed": {
+      "retained_reached_samples": 5,
+      "min_seconds": 0.012054209,
+      "mean_seconds": 0.08332959179999999,
+      "max_seconds": 0.146944625,
+      "p50_seconds": 0.0986525,
+      "p95_seconds": 0.146944625,
+      "p99_seconds": 0.146944625
+    },
+    "start_to_registered": {
+      "retained_reached_samples": 5,
+      "min_seconds": 0.019180292,
+      "mean_seconds": 0.0849540502,
+      "max_seconds": 0.147144625,
+      "p50_seconds": 0.099225584,
+      "p95_seconds": 0.147144625,
+      "p99_seconds": 0.147144625
+    },
+    "start_to_ui_encoder_done": {
+      "retained_reached_samples": 4,
+      "min_seconds": 0.03484925,
+      "mean_seconds": 0.106928969,
+      "max_seconds": 0.219701542,
+      "p50_seconds": 0.066741042,
+      "p95_seconds": 0.219701542,
+      "p99_seconds": 0.219701542
+    }
+  },
+  "full": {
+    "publication_eligible": 5,
+    "registration_eligible": 5,
+    "publication_reached": 4,
+    "registration_reached": 4,
+    "ui_encoder_done_reached": 4,
+    "publication_missing_rate": 0.2,
+    "registration_missing_rate": 0.2,
+    "ui_encoder_done_missing_rate": 0.2,
+    "abandoned_stages": 0,
+    "start_to_publication_observed": {
+      "retained_reached_samples": 4,
+      "min_seconds": 0.385336792,
+      "mean_seconds": 0.45630148974999996,
+      "max_seconds": 0.516751,
+      "p50_seconds": 0.409481334,
+      "p95_seconds": 0.516751,
+      "p99_seconds": 0.516751
+    },
+    "start_to_registered": {
+      "retained_reached_samples": 4,
+      "min_seconds": 0.385953709,
+      "mean_seconds": 0.45660166700000004,
+      "max_seconds": 0.516843209,
+      "p50_seconds": 0.409608417,
+      "p95_seconds": 0.516843209,
+      "p99_seconds": 0.516843209
+    },
+    "start_to_ui_encoder_done": {
+      "retained_reached_samples": 4,
+      "min_seconds": 0.418384042,
+      "mean_seconds": 0.50608348975,
+      "max_seconds": 0.58307675,
+      "p50_seconds": 0.442796417,
+      "p95_seconds": 0.58307675,
+      "p99_seconds": 0.58307675
+    }
+  },
+  "valid": true,
+  "complete": true,
+  "actual_scope": "Host semantic intent to observed GPU publication / external registration / UI command buffer Queue callback; not physical display latency; n=5, conditional reached endpoint samples",
+  "binary_identity": [
+    {
+      "bundle": "/Volumes/App/codex/Cell-raytrace-qa/rt4k/Cell-Raytrace-Navigation.app",
+      "navigation_diagnostics": true,
+      "binary_sha256": "3f6b6dcd9f3befab827463fc4eff568a8c97c08dfed325ce7a7d404b2002aada"
+    },
+    {
+      "bundle": "/Volumes/App/codex/Cell-raytrace-qa/rt4k/Cell-Raytrace-Control.app",
+      "navigation_diagnostics": false,
+      "binary_sha256": "3f6b6dcd9f3befab827463fc4eff568a8c97c08dfed325ce7a7d404b2002aada"
+    }
+  ]
+}

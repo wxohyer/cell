@@ -1,5 +1,13 @@
+#[path = "material_updates.rs"]
+mod material_updates;
 #[path = "streamed_resources.rs"]
 mod streamed_resources;
+use material_updates::{
+    CommittedMaterialState, PreparedUpdateMode, material_signature_bytes, next_committed_generation,
+};
+pub use material_updates::{
+    MaterialBindingUpdate, MaterialReplacement, PreparedMaterialOwner, PreparedMaterialSlot,
+};
 pub use streamed_resources::{StreamedPumpReport, StreamedResourceError, StreamedResourceStatus};
 
 use super::shared_resources::*;
@@ -158,13 +166,36 @@ impl TextureCoordinates {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct MaterialUniform {
     color: [f32; 4],
-    // Reserved lanes, cutoff, alpha mode (0 opaque, 1 mask, 2 blend).
+    // Reserved lane, anisotropy rotation radians, cutoff, alpha mode.
     params: [f32; 4],
     factors: [f32; 4],
     emission: [f32; 4],
     map_flags: [u32; 4],
-    // Base color/MatCap, metallic-roughness, normal, occlusion, emissive.
-    coordinates: [TextureCoordinates; 5],
+    // Base/MatCap, MR, normal, AO, emission, specular weight and color.
+    coordinates: [TextureCoordinates; 7],
+    extension_factors: [f32; 4],
+    specular_f0: [f32; 4],
+    specular_map_flags: [u32; 4],
+    coat_factors: [f32; 4],
+    coat_tint: [f32; 4],
+    transmission: [f32; 4],
+    volume: [f32; 4],
+    volume_log: [f32; 4],
+}
+const _: () = {
+    assert!(std::mem::size_of::<MaterialUniform>() == 432);
+    assert!(std::mem::offset_of!(MaterialUniform, coordinates) == 80);
+    assert!(std::mem::offset_of!(MaterialUniform, extension_factors) == 304);
+    assert!(std::mem::offset_of!(MaterialUniform, transmission) == 384);
+    assert!(std::mem::offset_of!(MaterialUniform, volume) == 400);
+};
+fn dielectric_f0(ior: f64) -> f64 {
+    if ior == 0. {
+        1.
+    } else {
+        let ratio = (ior - 1.) / (ior + 1.);
+        ratio * ratio
+    }
 }
 pub(super) struct GeometryBuffer {
     buffer: wgpu::Buffer,
@@ -206,11 +237,17 @@ pub(super) struct MaterialGpu {
 pub(super) struct Material {
     pub gpu: Arc<SharedGpuResource<MaterialGpu>>,
     pub blend: bool,
+    /// Derived from accepted author AlphaMode; remains in opaque ordering.
+    pub mask: bool,
+    pub transmission: bool,
+    pub solid_transmission: bool,
     pub double_sided: bool,
     allocation: ResourceLease,
+    dependencies: Vec<ResourceLease>,
 }
 
-/// Transient material source identity. Builtins never allocate a Catalog asset/version.
+/// Logical binding slot selected by a full projection. A material-only replacement records
+/// its current source version separately; builtins never allocate Catalog assets/versions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum MaterialSourceKey {
     Asset(ResourceVersion),
@@ -284,6 +321,11 @@ pub struct StaticSceneRenderer {
     texture_pool: Arc<TexturePool>,
     material_pool: Arc<MaterialPool>,
     resource_leases: Vec<ResourceLease>,
+    material_owner: Arc<()>,
+    material_states: BTreeMap<MaterialSourceKey, CommittedMaterialState>,
+    material_source_slots: BTreeMap<ResourceVersion, BTreeSet<MaterialSourceKey>>,
+    texture_users: BTreeMap<ResourceVersion, usize>,
+    texture_physical_users: BTreeMap<PhysicalKey, usize>,
     pub(super) prepared_demand: cell_3d::display::ResourceDemand,
     pub(super) device: Arc<wgpu::Device>,
     pub(super) queue: wgpu::Queue,
@@ -307,6 +349,8 @@ pub struct StaticSceneRenderer {
     pub(super) lines: Vec<super::lines::RenderLine>,
     stats: StaticSceneStats,
     diagnostics: Vec<PreviewDiagnostic>,
+    diagnostic_keys: Vec<MaterialSourceKey>,
+    diagnostic_slots: BTreeMap<MaterialSourceKey, usize>,
     streamed: Option<streamed_resources::PendingUpdate>,
     streamed_generation: u64,
     streamed_last_status: StreamedResourceStatus,
@@ -331,6 +375,8 @@ impl Drop for StaticSceneRenderer {
 }
 #[derive(Clone)]
 struct PreparedUpdate {
+    mode: PreparedUpdateMode,
+    material_states: BTreeMap<MaterialSourceKey, CommittedMaterialState>,
     model_owners: BTreeMap<ResourceVersion, SourceModelOwner>,
     stats: StaticSceneStats,
     draws: Vec<(RenderDraw, MaterialSourceKey)>,
@@ -471,6 +517,11 @@ impl StaticSceneRenderer {
             texture_pool,
             material_pool,
             resource_leases: Vec::new(),
+            material_owner: Arc::new(()),
+            material_states: BTreeMap::new(),
+            material_source_slots: BTreeMap::new(),
+            texture_users: BTreeMap::new(),
+            texture_physical_users: BTreeMap::new(),
             prepared_demand: cell_3d::display::ResourceDemand::FULL,
             device,
             queue,
@@ -493,6 +544,8 @@ impl StaticSceneRenderer {
             lines: Vec::new(),
             stats: StaticSceneStats::default(),
             diagnostics: Vec::new(),
+            diagnostic_keys: Vec::new(),
+            diagnostic_slots: BTreeMap::new(),
             streamed: None,
             streamed_generation: 0,
             streamed_last_status: Default::default(),
@@ -520,6 +573,9 @@ impl StaticSceneRenderer {
         }
         for material in self.materials.values() {
             pins.retain_resource(&material.allocation)?;
+            for dependency in &material.dependencies {
+                pins.retain_resource(dependency)?;
+            }
         }
         for (_, palette) in self.skin_palettes.values().flatten() {
             if let Some(lease) = &palette.allocation {
@@ -652,7 +708,14 @@ impl StaticSceneRenderer {
         let mut draws = Vec::with_capacity(input.len());
         let mut geometry_keys = BTreeSet::new();
         let mut material_keys = BTreeSet::new();
+        let mut material_geometry =
+            BTreeMap::<MaterialSourceKey, BTreeSet<GeometrySourceKey>>::new();
+        let mut draw_counter = FullDrawCounter {
+            renderer: self,
+            examined: 0,
+        };
         for draw in input {
+            draw_counter.examined = draw_counter.examined.saturating_add(1);
             let determinant = draw.world.determinant();
             if !draw.world.is_finite() || !determinant.is_finite() {
                 return Err(StaticRenderError::NonFinite);
@@ -684,6 +747,10 @@ impl StaticSceneRenderer {
             };
             geometry_keys.insert(draw.geometry.clone());
             material_keys.insert(material);
+            material_geometry
+                .entry(material)
+                .or_default()
+                .insert(draw.geometry.clone());
             // A zero-scale Model node is hidden at this pose. Keep its resources authorized and
             // resident, then admit its draw when an animation makes the transform invertible.
             if determinant != 0.0 {
@@ -836,7 +903,7 @@ impl StaticSceneRenderer {
                     (prepared.clone(), true)
                 } else if let Some(prepared) = pending_decoded.or_else(|| {
                     self.preparation_work(|stats| stats.decoded_source_queries += 1);
-                    source.decoded_primitive(&key)
+                    source.decoded_primitive(key)
                 }) {
                     if reused_pending {
                         self.preparation_work(|stats| stats.pending_decoded_reuses += 1);
@@ -852,8 +919,10 @@ impl StaticSceneRenderer {
                     if require_prepared {
                         return Err(StaticRenderError::Missing("streamed decoded primitive"));
                     }
-                    if !checked_models.contains_key(&key.model) {
-                        checked_models.insert(key.model, model.validated()?);
+                    if let std::collections::btree_map::Entry::Vacant(e) =
+                        checked_models.entry(key.model)
+                    {
+                        e.insert(model.validated()?);
                     }
                     (
                         Arc::new(checked_models[&key.model].decode_verified_primitive(
@@ -919,6 +988,7 @@ impl StaticSceneRenderer {
             }
         }
         let mut new_materials = BTreeMap::new();
+        let mut material_states = BTreeMap::new();
         let mut texture_keys = BTreeSet::new();
         let mut diagnostics = Vec::new();
         for key in &material_keys {
@@ -947,6 +1017,19 @@ impl StaticSceneRenderer {
             if let Some(diagnostic) = &cpu.diagnostic {
                 diagnostics.push(diagnostic.clone());
             }
+            let min_uv_sets = material_geometry[key]
+                .iter()
+                .map(|geometry| {
+                    candidate_geometry.get(geometry).map_or_else(
+                        || new_geometry[geometry].0.texcoords.len(),
+                        |value| value.uv_sets,
+                    )
+                })
+                .min();
+            material_states.insert(
+                *key,
+                CommittedMaterialState::new(key.version(), document, cpu.clone(), min_uv_sets),
+            );
             new_materials.insert(*key, cpu);
         }
         if texture_keys.len() > self.limits.max_textures {
@@ -961,7 +1044,20 @@ impl StaticSceneRenderer {
             let texture = source
                 .texture(*key)
                 .ok_or(StaticRenderError::Missing("texture"))?;
+            self.preparation_work(|s| {
+                s.texture_descriptors_validated = s.texture_descriptors_validated.saturating_add(1)
+            });
             texture.validate()?;
+            if texture.format != cell_3d::asset::PixelFormat::Rgba8Unorm {
+                return Err(StaticRenderError::UnsupportedTexture {
+                    texture: *key,
+                    format: texture.format,
+                    reason: "RGBA16F material bindings are not supported by this preview profile; HDR texture storage/upload is available independently",
+                });
+            }
+            self.preparation_work(|s| {
+                s.texture_fingerprints = s.texture_fingerprints.saturating_add(1)
+            });
             let physical = texture_key(texture)?;
             physical_textures.insert(*key, physical);
             let cached = self
@@ -971,6 +1067,13 @@ impl StaticSceneRenderer {
                 .cloned()
                 .or_else(|| self.texture_pool.peek(physical));
             let bytes = if let Some(old) = cached {
+                if old.format != texture.format {
+                    return Err(StaticRenderError::UnsupportedTexture {
+                        texture: *key,
+                        format: texture.format,
+                        reason: "cached texture format differs from the qualified source",
+                    });
+                }
                 candidate_textures.insert(*key, old.clone());
 
                 if self
@@ -1008,7 +1111,7 @@ impl StaticSceneRenderer {
                 {
                     return Err(StaticRenderError::Budget("device texture dimensions"));
                 }
-                let bytes = mips.iter().map(|m| m.rgba8.len() as u64).sum();
+                let bytes = mips.iter().map(|m| m.bytes().len() as u64).sum();
                 if cpu_textures.insert(physical, mips.clone()).is_none() {
                     add_bytes(
                         &mut decode_bytes,
@@ -1052,6 +1155,8 @@ impl StaticSceneRenderer {
                 cpu.maps[1],
                 cpu.maps[2],
                 cpu.maps[3],
+                cpu.maps[4],
+                cpu.maps[5],
             ];
             let specs = [
                 cpu.sampler,
@@ -1059,6 +1164,8 @@ impl StaticSceneRenderer {
                 cpu.map_samplers[1],
                 cpu.map_samplers[2],
                 cpu.map_samplers[3],
+                cpu.map_samplers[4],
+                cpu.map_samplers[5],
             ];
             let textures = versions.map(|version| {
                 version.map_or_else(
@@ -1074,6 +1181,11 @@ impl StaticSceneRenderer {
                 });
                 sampler_signature(specs[index], mips).0
             });
+            self.preparation_work(|s| {
+                s.material_signature_bytes = s
+                    .material_signature_bytes
+                    .saturating_add(material_signature_bytes())
+            });
             physical_materials.insert(
                 *key,
                 material_key(
@@ -1087,6 +1199,8 @@ impl StaticSceneRenderer {
             );
         }
         Ok(PreparedUpdate {
+            mode: PreparedUpdateMode::Full,
+            material_states,
             model_owners,
             stats,
             draws,
@@ -1109,6 +1223,8 @@ impl StaticSceneRenderer {
     }
     fn commit_update(&mut self, prepared: PreparedUpdate) -> Result<(), StaticRenderError> {
         let PreparedUpdate {
+            mode,
+            material_states,
             model_owners: _,
             mut stats,
             draws,
@@ -1128,6 +1244,11 @@ impl StaticSceneRenderer {
             diagnostics,
             demand,
         } = prepared;
+        let next_generation = next_committed_generation(self.stats.update_generation)?;
+        if let PreparedUpdateMode::Materials(owner) = &mode {
+            self.check_material_owner(owner)?;
+        }
+        let materials_only = matches!(mode, PreparedUpdateMode::Materials(_));
         let resources = self.resources.clone();
         let transaction = resources.allocation_transaction();
         // Queued texture writes are flushed in one tracked upload submission below. All formal
@@ -1151,7 +1272,12 @@ impl StaticSceneRenderer {
         }
         for key in &texture_keys {
             let bytes = candidate_textures.get(key).map_or_else(
-                || new_textures[key].iter().map(|m| m.rgba8.len() as u64).sum(),
+                || {
+                    new_textures[key]
+                        .iter()
+                        .map(|m| m.bytes().len() as u64)
+                        .sum()
+                },
                 |v| v.bytes,
             );
             requests.insert(
@@ -1227,6 +1353,7 @@ impl StaticSceneRenderer {
         )?;
         let mut resource_leases = Vec::new();
         let mut samplers = BTreeMap::new();
+        let mut dependency_leases = BTreeMap::new();
         for (key, (spec, lod)) in sampler_specs {
             let reservation = reservations.remove(&key).unwrap();
             let sampler = self
@@ -1235,7 +1362,7 @@ impl StaticSceneRenderer {
                 .acquire_reserved::<StaticRenderError, _>(reservation, || {
                     Ok(create_sampler(&self.device, spec, lod))
                 })?;
-            resource_leases.push(sampler.lease);
+            dependency_leases.insert(key, sampler.lease);
             samplers.insert(key, sampler.resource);
         }
         let mut geometries = BTreeMap::new();
@@ -1296,7 +1423,7 @@ impl StaticSceneRenderer {
             } else {
                 stats.shared_texture_hits += 1;
             }
-            resource_leases.push(acquired.lease);
+            dependency_leases.insert(physical, acquired.lease);
             textures.insert(key, acquired.resource);
         }
         let mut materials = BTreeMap::new();
@@ -1351,9 +1478,11 @@ impl StaticSceneRenderer {
                         &samplers,
                         texture,
                         maps,
-                        builtin,
-                        retained_textures,
-                        retained_samplers,
+                        MaterialRetention {
+                            builtin,
+                            textures: retained_textures,
+                            samplers: retained_samplers,
+                        },
                     )
                 })?;
                 if acquired.created {
@@ -1370,8 +1499,22 @@ impl StaticSceneRenderer {
                 Arc::new(Material {
                     gpu,
                     blend: cpu.blend,
+                    mask: cpu.uniform.params[3] == 1.,
+                    transmission: cpu.transmission,
+                    solid_transmission: cpu.solid_transmission,
                     double_sided: cpu.double_sided,
                     allocation,
+                    dependencies: std::iter::once((cpu.sampler, cpu.texture))
+                        .chain(cpu.map_samplers.into_iter().zip(cpu.maps))
+                        .flat_map(|(spec, version)| {
+                            let mips = version.map_or(1, |version| textures[&version].mips);
+                            let sampler = sampler_signature(spec, mips).0;
+                            std::iter::once(sampler).chain(version.map(|v| physical_textures[&v]))
+                        })
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .map(|key| dependency_leases[&key].clone())
+                        .collect(),
                 }),
             );
         }
@@ -1439,23 +1582,51 @@ impl StaticSceneRenderer {
                 Ok((draw, material, palette))
             })
             .collect::<Result<Vec<_>, StaticRenderError>>()?;
-        stats.geometries = geometries.len();
-        stats.materials = materials.len();
-        stats.textures = textures.len();
-        self.resource_leases = resource_leases;
-        self.geometries = geometries;
-        self.materials = materials;
-        self.textures = textures;
-        self.draws = draws;
-        self.skin_palettes = palette_cache;
-        self.lights = lights.to_vec();
-        self.lines = lines;
-        stats.update_generation = self.stats.update_generation.wrapping_add(1);
+        if materials_only {
+            self.install_material_states(material_states, &physical_textures);
+            for (key, material) in materials {
+                self.materials.insert(key, material);
+            }
+            for (key, texture) in textures {
+                if self.texture_users.contains_key(&key) {
+                    self.textures.insert(key, texture);
+                }
+            }
+
+            // The old accepted geometry, draw/skin arrays, lights, lines and their leases stay intact.
+        } else {
+            self.resource_leases = resource_leases;
+            self.geometries = geometries;
+            self.materials = materials;
+            self.textures = textures;
+            self.draws = draws;
+            self.skin_palettes = palette_cache;
+            self.lights = lights.to_vec();
+            self.lines = lines;
+            self.material_states.clear();
+            self.diagnostics.clear();
+            self.diagnostic_keys.clear();
+            self.diagnostic_slots.clear();
+            self.material_source_slots.clear();
+            self.texture_users.clear();
+            self.texture_physical_users.clear();
+            self.install_material_states(material_states, &physical_textures);
+            debug_assert_eq!(self.diagnostics.len(), diagnostics.len());
+        }
+        stats.geometries = self.geometries.len();
+        stats.materials = self.materials.len();
+        stats.textures = self.textures.len();
+        stats.update_generation = next_generation;
         self.stats = stats;
         self.prepared_demand = demand;
-        self.diagnostics = diagnostics;
         Ok(())
     }
+}
+
+struct MaterialRetention {
+    builtin: Arc<SharedGpuResource<Builtins>>,
+    textures: Vec<Arc<SharedGpuResource<Texture>>>,
+    samplers: Vec<Arc<SharedGpuResource<super::auxiliary::StaticSampler>>>,
 }
 
 #[derive(Clone)]
@@ -1464,11 +1635,13 @@ struct CpuMaterial {
     uniform: MaterialUniform,
     sampler: Option<Sampler>,
     texture: Option<ResourceVersion>,
-    maps: [Option<ResourceVersion>; 4],
-    map_samplers: [Option<Sampler>; 4],
+    maps: [Option<ResourceVersion>; 6],
+    map_samplers: [Option<Sampler>; 6],
     blend: bool,
+    transmission: bool,
+    solid_transmission: bool,
     double_sided: bool,
-    uv_sets: [Option<usize>; 5],
+    uv_sets: [Option<usize>; 7],
     diagnostic: Option<PreviewDiagnostic>,
 }
 impl CpuMaterial {
@@ -1485,21 +1658,36 @@ impl CpuMaterial {
                 factors: [1.; 4],
                 emission: [0., 0., 0., 1.],
                 map_flags: [0; 4],
-                coordinates: [TextureCoordinates::default(); 5],
+                coordinates: [TextureCoordinates::default(); 7],
+                extension_factors: [0.04, 1., 0., 1.5],
+                specular_f0: [0.04, 0.04, 0.04, 0.],
+                specular_map_flags: [0; 4],
+                coat_factors: [0., 0., 0.04, 1.],
+                coat_tint: [1., 1., 1., 0.],
+                transmission: [0., 0., 1., 0.],
+                volume: [1., 1., 1., 0.],
+                volume_log: [0.; 4],
             },
             sampler: None,
             texture: None,
-            maps: [None; 4],
-            map_samplers: [None; 4],
+            maps: [None; 6],
+            map_samplers: [None; 6],
             blend: false,
+            transmission: false,
+            solid_transmission: false,
             double_sided: false,
-            uv_sets: [None; 5],
+            uv_sets: [None; 7],
             diagnostic: None,
         };
         let Some(document) = document else {
             return Ok(result);
         };
         document.validate()?;
+        if let MaterialModel::Pbr { extensions, .. } = document.model {
+            crate::material_layers::validate_extensions(&extensions)
+                .map_err(StaticRenderError::Unsupported)?;
+        }
+        crate::anisotropy::validate_material(document).map_err(StaticRenderError::Unsupported)?;
         let matcap = matches!(document.model, MaterialModel::MatCap { .. });
         let color = match document.model {
             MaterialModel::Pbr {
@@ -1509,7 +1697,135 @@ impl CpuMaterial {
                 emissive,
                 normal_scale,
                 occlusion_strength,
+                extensions,
             } => {
+                let raw_ior = extensions.ior;
+                let ior_zero = raw_ior == 0. || raw_ior > f64::from(f32::MAX);
+                let ior_f0 = dielectric_f0(raw_ior);
+                let has_color_map = result.demand.pbr_maps
+                    && document
+                        .textures
+                        .iter()
+                        .any(|b| b.usage == TextureUsage::SpecularColor);
+                let f0_color = extensions.specular_color.map(|c| {
+                    let product = ior_f0 * c;
+                    if has_color_map {
+                        product as f32
+                    } else {
+                        product.min(1.) as f32
+                    }
+                });
+                result.uniform.extension_factors = [
+                    ior_f0 as f32,
+                    extensions.specular_weight as f32,
+                    if ior_zero { 1. } else { 0. },
+                    if ior_zero { 0. } else { raw_ior as f32 },
+                ];
+                result.uniform.specular_f0 = [f0_color[0], f0_color[1], f0_color[2], 0.];
+                result.uniform.coat_factors = [
+                    extensions.clearcoat.weight as f32,
+                    extensions.clearcoat.roughness as f32,
+                    dielectric_f0(extensions.clearcoat.ior) as f32,
+                    if extensions.clearcoat.ior == 1. {
+                        0.
+                    } else {
+                        1.
+                    },
+                ];
+                result.uniform.params[1] = if extensions.anisotropy.strength > 0. {
+                    extensions.anisotropy.rotation as f32
+                } else {
+                    0.
+                };
+                result.uniform.coat_tint = [
+                    extensions.clearcoat.tint[0] as f32,
+                    extensions.clearcoat.tint[1] as f32,
+                    extensions.clearcoat.tint[2] as f32,
+                    if extensions.anisotropy.strength == 0. {
+                        0.
+                    } else {
+                        extensions.anisotropy.strength as f32
+                    },
+                ];
+                result.uniform.transmission = [
+                    extensions.transmission.factor as f32,
+                    if extensions.transmission.profile
+                        == cell_3d::asset::PbrTransmissionProfile::Solid
+                    {
+                        1.
+                    } else {
+                        0.
+                    },
+                    1.,
+                    0.,
+                ];
+                result.uniform.volume = [
+                    extensions.volume.attenuation_color[0] as f32,
+                    extensions.volume.attenuation_color[1] as f32,
+                    extensions.volume.attenuation_color[2] as f32,
+                    0.,
+                ];
+                result.transmission = extensions.transmission.factor != 0.;
+                result.solid_transmission = result.transmission
+                    && extensions.transmission.profile
+                        == cell_3d::asset::PbrTransmissionProfile::Solid;
+                let distance = extensions.volume.attenuation_distance as f32;
+                let mode = if !distance.is_finite() {
+                    2.
+                } else if !distance.is_normal() {
+                    1.
+                } else {
+                    0.
+                };
+                result.uniform.transmission[2] = if mode == 0. { distance } else { 1. };
+                result.uniform.transmission[3] = mode;
+                let mut zero_mask = 0u32;
+                for (index, color) in extensions.volume.attenuation_color.into_iter().enumerate() {
+                    if color == 0. {
+                        zero_mask |= 1 << index;
+                    } else {
+                        result.uniform.volume_log[index] = color.ln() as f32;
+                    }
+                }
+                result.uniform.volume_log[3] = zero_mask as f32;
+                if let Some(sheen) =
+                    crate::sheen::record(&extensions).map_err(StaticRenderError::Unsupported)?
+                {
+                    result.uniform.specular_map_flags[2] = 1;
+                    result.uniform.volume_log = sheen;
+                }
+                // Preserve the original neutral base model, including its colored
+                // metallic diffuse coupling, until an extension changes that model.
+                result.uniform.specular_f0[3] = if extensions.ior == 1.5
+                    && extensions.specular_weight == 1.
+                    && extensions.specular_color == [1.; 3]
+                    && !document.textures.iter().any(|b| {
+                        matches!(
+                            b.usage,
+                            TextureUsage::SpecularWeight | TextureUsage::SpecularColor
+                        )
+                    }) {
+                    1.
+                } else {
+                    0.
+                };
+                if crate::subsurface::active(&extensions) {
+                    crate::subsurface::author_cap(document).map_err(|_| StaticRenderError::Unsupported("subsurface scalar profile: opaque double-sided nonmetal without maps, emission, transmission or coat"))?;
+                    let sigma = crate::subsurface::coefficients(&extensions).map_err(|_| {
+                        StaticRenderError::Unsupported(
+                            "subsurface mean free path outside [1e-6,1e6] world units",
+                        )
+                    })?;
+                    result.uniform.specular_map_flags[2] = 2;
+                    result.uniform.volume = [
+                        1. / sigma[0],
+                        1. / sigma[1],
+                        1. / sigma[2],
+                        extensions.subsurface.weight as f32,
+                    ];
+                    result.uniform.volume_log =
+                        [0., 0., 0., extensions.subsurface.anisotropy as f32];
+                }
                 result.uniform.factors = [
                     metallic as f32,
                     roughness as f32,
@@ -1571,6 +1887,8 @@ impl CpuMaterial {
             TextureUsage::Normal,
             TextureUsage::Occlusion,
             TextureUsage::Emissive,
+            TextureUsage::SpecularWeight,
+            TextureUsage::SpecularColor,
         ]
         .into_iter()
         .enumerate()
@@ -1582,7 +1900,11 @@ impl CpuMaterial {
             {
                 result.maps[index] = Some(resolve(source, &binding.texture)?);
                 result.map_samplers[index] = Some(binding.sampler);
-                result.uniform.map_flags[index] = 1;
+                if index < 4 {
+                    result.uniform.map_flags[index] = 1;
+                } else {
+                    result.uniform.specular_map_flags[index - 4] = 1;
+                }
                 result.uv_sets[index + 1] = Some(binding.uv_set as usize);
                 result.uniform.coordinates[index + 1] = TextureCoordinates::from_binding(binding)?;
             }
@@ -1597,14 +1919,15 @@ impl CpuMaterial {
                 } else {
                     TextureUsage::BaseColor
                 }
-        }) {
-            if !demand.needs_texture(document, binding.usage) {
-                result.texture = None;
-            }
+        }) && !demand.needs_texture(document, binding.usage)
+        {
+            result.texture = None;
         }
         if !demand.pbr_maps {
-            result.maps = [None; 4];
+            result.maps = [None; 6];
             result.uniform.map_flags = [0; 4];
+            result.uniform.specular_map_flags[0] = 0;
+            result.uniform.specular_map_flags[1] = 0;
         }
         if !result
             .uniform
@@ -1613,6 +1936,13 @@ impl CpuMaterial {
             .chain(result.uniform.params.iter())
             .chain(result.uniform.factors.iter())
             .chain(result.uniform.emission.iter())
+            .chain(result.uniform.extension_factors.iter())
+            .chain(result.uniform.specular_f0.iter())
+            .chain(result.uniform.coat_factors.iter())
+            .chain(result.uniform.coat_tint.iter())
+            .chain(result.uniform.transmission.iter())
+            .chain(result.uniform.volume.iter())
+            .chain(result.uniform.volume_log.iter())
             .all(|v| v.is_finite())
         {
             return Err(StaticRenderError::NonFinite);
@@ -1625,13 +1955,16 @@ impl CpuMaterial {
         layout: &wgpu::BindGroupLayout,
         samplers: &BTreeMap<PhysicalKey, Arc<SharedGpuResource<super::auxiliary::StaticSampler>>>,
         texture: &Texture,
-        maps: [&Texture; 4],
-        builtin: Arc<SharedGpuResource<Builtins>>,
-        retained_textures: Vec<Arc<SharedGpuResource<Texture>>>,
-        retained_samplers: Vec<Arc<SharedGpuResource<super::auxiliary::StaticSampler>>>,
+        maps: [&Texture; 6],
+        retained: MaterialRetention,
     ) -> Result<MaterialGpu, StaticRenderError> {
+        let MaterialRetention {
+            builtin,
+            textures: retained_textures,
+            samplers: retained_samplers,
+        } = retained;
         let sampler = &samplers[&sampler_signature(self.sampler, texture.mips).0];
-        let map_samplers: [_; 4] = std::array::from_fn(|index| {
+        let map_samplers: [_; 6] = std::array::from_fn(|index| {
             &samplers[&sampler_signature(self.map_samplers[index], maps[index].mips).0]
         });
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1686,6 +2019,22 @@ impl CpuMaterial {
                 wgpu::BindGroupEntry {
                     binding: 10,
                     resource: wgpu::BindingResource::Sampler(&map_samplers[3].0),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::TextureView(&maps[4].linear_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[4].0),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: wgpu::BindingResource::TextureView(&maps[5].view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[5].0),
                 },
             ],
         });
@@ -1905,7 +2254,7 @@ pub(super) fn create_layouts(device: &wgpu::Device) -> StaticLayouts {
         entries: &[
             uniform_entry(
                 0,
-                wgpu::ShaderStages::FRAGMENT,
+                wgpu::ShaderStages::VERTEX_FRAGMENT,
                 std::mem::size_of::<MaterialUniform>() as u64,
             ),
             wgpu::BindGroupLayoutEntry {
@@ -1988,6 +2337,38 @@ pub(super) fn create_layouts(device: &wgpu::Device) -> StaticLayouts {
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 11,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 12,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 13,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 14,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
         ],
     });
     let hdr_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -2031,12 +2412,12 @@ pub(super) fn create_builtins(
     skin_layout: &wgpu::BindGroupLayout,
 ) -> Builtins {
     let white = upload_texture(
-        &device,
-        &queue,
+        device,
+        queue,
         &[DecodedTextureMip {
             width: 1,
             height: 1,
-            rgba8: vec![255; 4],
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![255; 4]),
         }],
     );
     let identity = SkinPaletteUniform {
@@ -2121,44 +2502,6 @@ fn create_sampler(
         lod_max_clamp: lod as f32,
         ..Default::default()
     }))
-}
-
-#[cfg(test)]
-mod sampler_tests {
-    use super::*;
-
-    fn sampler(wrap_u: WrapMode, wrap_v: WrapMode) -> Sampler {
-        Sampler {
-            wrap_u,
-            wrap_v,
-            min: FilterMode::Linear,
-            mag: FilterMode::Linear,
-            mip: Some(FilterMode::Linear),
-        }
-    }
-
-    #[test]
-    fn standard_gltf_address_modes_reach_distinct_gpu_sampler_keys() {
-        assert_eq!(wrap(WrapMode::Repeat), wgpu::AddressMode::Repeat);
-        assert_eq!(wrap(WrapMode::ClampToEdge), wgpu::AddressMode::ClampToEdge);
-        assert_eq!(
-            wrap(WrapMode::MirroredRepeat),
-            wgpu::AddressMode::MirrorRepeat
-        );
-
-        let repeat = sampler_signature(Some(sampler(WrapMode::Repeat, WrapMode::Repeat)), 4);
-        let clamp = sampler_signature(
-            Some(sampler(WrapMode::ClampToEdge, WrapMode::ClampToEdge)),
-            4,
-        );
-        let mirrored = sampler_signature(
-            Some(sampler(WrapMode::MirroredRepeat, WrapMode::MirroredRepeat)),
-            4,
-        );
-        assert_ne!(repeat.0, clamp.0);
-        assert_ne!(repeat.0, mirrored.0);
-        assert_ne!(clamp.0, mirrored.0);
-    }
 }
 
 impl StaticSceneRenderer {
@@ -2294,5 +2637,367 @@ impl StaticSceneRenderer {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod sampler_tests {
+    use super::*;
+
+    fn sampler(wrap_u: WrapMode, wrap_v: WrapMode) -> Sampler {
+        Sampler {
+            wrap_u,
+            wrap_v,
+            min: FilterMode::Linear,
+            mag: FilterMode::Linear,
+            mip: Some(FilterMode::Linear),
+        }
+    }
+
+    #[test]
+    fn standard_gltf_address_modes_reach_distinct_gpu_sampler_keys() {
+        assert_eq!(wrap(WrapMode::Repeat), wgpu::AddressMode::Repeat);
+        assert_eq!(wrap(WrapMode::ClampToEdge), wgpu::AddressMode::ClampToEdge);
+        assert_eq!(
+            wrap(WrapMode::MirroredRepeat),
+            wgpu::AddressMode::MirrorRepeat
+        );
+
+        let repeat = sampler_signature(Some(sampler(WrapMode::Repeat, WrapMode::Repeat)), 4);
+        let clamp = sampler_signature(
+            Some(sampler(WrapMode::ClampToEdge, WrapMode::ClampToEdge)),
+            4,
+        );
+        let mirrored = sampler_signature(
+            Some(sampler(WrapMode::MirroredRepeat, WrapMode::MirroredRepeat)),
+            4,
+        );
+        assert_ne!(repeat.0, clamp.0);
+        assert_ne!(repeat.0, mirrored.0);
+        assert_ne!(clamp.0, mirrored.0);
+    }
+}
+
+#[cfg(test)]
+mod pbr_extension_tests {
+    use super::*;
+    struct Empty;
+    impl SceneRenderSource for Empty {
+        fn resolve(&self, _: &AssetRef) -> Option<ResourceVersion> {
+            None
+        }
+        fn model(&self, _: ResourceVersion) -> Option<&ModelAsset> {
+            None
+        }
+        fn material(&self, _: ResourceVersion) -> Option<&MaterialAsset> {
+            None
+        }
+        fn texture(&self, _: ResourceVersion) -> Option<&TextureAsset> {
+            panic!("extension rejection must precede texture decode")
+        }
+        fn block(&self, _: &DataBlock) -> Option<&[u8]> {
+            panic!("no payload reads")
+        }
+    }
+    #[test]
+    fn scalar_pbr_extensions_map_but_textures_require_authorized_sources() {
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        let mut ids = SequenceIdGenerator::new(992131);
+        let version = ResourceVersion {
+            asset: ids.generate(),
+            revision: ids.generate(),
+        };
+        let mut material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [1.; 4],
+                metallic: 1.,
+                roughness: 0.5,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+                extensions: Default::default(),
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: vec![],
+        };
+        for value in [
+            cell_3d::asset::PbrExtensions {
+                ior: 0.,
+                ..Default::default()
+            },
+            cell_3d::asset::PbrExtensions {
+                specular_weight: 0.,
+                ..Default::default()
+            },
+            cell_3d::asset::PbrExtensions {
+                specular_color: [2.; 3],
+                ..Default::default()
+            },
+        ] {
+            let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+                panic!()
+            };
+            *extensions = value;
+            assert!(CpuMaterial::new(Some(version), Some(&material), &Empty).is_ok());
+        }
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        *extensions = Default::default();
+        assert!(CpuMaterial::new(Some(version), Some(&material), &Empty).is_ok());
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        extensions.transmission.factor = 0.5;
+        assert!(CpuMaterial::new(Some(version), Some(&material), &Empty).is_ok());
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        *extensions = Default::default();
+        extensions.clearcoat.roughness = 0.25;
+        extensions.clearcoat.ior = 1.7;
+        extensions.clearcoat.tint = [0.8, 0.7, 0.6];
+        assert!(CpuMaterial::new(Some(version), Some(&material), &Empty).is_ok());
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        extensions.clearcoat.weight = 0.5;
+        assert!(CpuMaterial::new(Some(version), Some(&material), &Empty).is_ok());
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        *extensions = Default::default();
+        for (usage, color_space, channels) in [
+            (
+                TextureUsage::SpecularWeight,
+                ColorSpace::Linear,
+                TextureChannels::Alpha,
+            ),
+            (
+                TextureUsage::SpecularColor,
+                ColorSpace::Srgb,
+                TextureChannels::Rgb,
+            ),
+        ] {
+            material.textures = vec![TextureBinding {
+                id: LocalId::new("specular").unwrap(),
+                texture: AssetRef {
+                    asset: ids.generate(),
+                    revision: None,
+                },
+                usage,
+                color_space,
+                channels,
+                uv_set: 0,
+                transform: TextureTransform {
+                    offset: [0.; 2],
+                    scale: [1.; 2],
+                    rotation: 0.,
+                },
+                sampler: Sampler {
+                    wrap_u: WrapMode::Repeat,
+                    wrap_v: WrapMode::Repeat,
+                    min: FilterMode::Linear,
+                    mag: FilterMode::Linear,
+                    mip: None,
+                },
+            }];
+            assert!(matches!(
+                CpuMaterial::new(Some(version), Some(&material), &Empty),
+                Err(StaticRenderError::Missing(_))
+            ));
+        }
+    }
+    #[test]
+    fn raster_extension_uniform_offsets_defaults_and_finite_volume_limits() {
+        let mut material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [1.; 4],
+                metallic: 0.,
+                roughness: 0.3,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+                extensions: Default::default(),
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: true,
+            textures: vec![],
+        };
+        let mut ids = cell_id::SystemIdGenerator;
+        use cell_id::IdGeneratorExt;
+        let version = ResourceVersion {
+            asset: ids.generate(),
+            revision: ids.generate(),
+        };
+        let neutral = CpuMaterial::new(Some(version), Some(&material), &Empty).unwrap();
+        assert_eq!(neutral.uniform.specular_f0, [0.04, 0.04, 0.04, 1.]);
+        for (distance, mode) in [(1., 0.), (f64::MIN_POSITIVE, 1.), (f64::MAX, 2.)] {
+            let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+                panic!()
+            };
+            extensions.volume = cell_3d::asset::PbrVolume {
+                attenuation_color: [0., f64::MIN_POSITIVE, 1.],
+                attenuation_distance: distance,
+            };
+            let before = material.clone();
+            let mapped = CpuMaterial::new(Some(version), Some(&material), &Empty).unwrap();
+            assert_eq!(mapped.uniform.transmission[3], mode);
+            assert_eq!(mapped.uniform.volume_log[3], 1.);
+            assert!(
+                mapped.uniform.volume_log[1].is_finite() && mapped.uniform.volume_log[1] < -700.
+            );
+            assert_eq!(mapped.uniform.volume_log[2], 0.);
+            assert_eq!(material, before);
+        }
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        extensions.ior = f64::MAX;
+        extensions.specular_color = [f64::MAX; 3];
+        let mapped = CpuMaterial::new(Some(version), Some(&material), &Empty).unwrap();
+        assert_eq!(mapped.uniform.extension_factors[2], 1.);
+        assert_eq!(mapped.uniform.extension_factors[3], 0.);
+        assert_eq!(mapped.uniform.specular_f0[..3], [1.; 3]);
+    }
+    #[test]
+    fn sheen_packing_keeps_raster_stride_and_dormant_values() {
+        let mut material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [1.; 4],
+                metallic: 0.,
+                roughness: 0.5,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+                extensions: cell_3d::asset::PbrExtensions {
+                    sheen: cell_3d::asset::PbrSheen {
+                        weight: 0.5,
+                        roughness: 0.25,
+                        tint: [0.2, 0.4, 0.8],
+                    },
+                    ..Default::default()
+                },
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: vec![],
+        };
+        use cell_id::IdGeneratorExt;
+        let mut ids = cell_id::SequenceIdGenerator::new(6738291);
+        let version = ResourceVersion {
+            asset: ids.generate(),
+            revision: ids.generate(),
+        };
+        let before = material.clone();
+        let mapped = CpuMaterial::new(Some(version), Some(&material), &Empty).unwrap();
+        assert_eq!(mapped.uniform.specular_map_flags[2], 1);
+        assert_eq!(mapped.uniform.volume_log, [0.1, 0.2, 0.4, 0.25]);
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 432);
+        assert_eq!(material, before);
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        extensions.sheen.weight = 0.;
+        extensions.sheen.roughness = 0.123456789012345;
+        let dormant = CpuMaterial::new(Some(version), Some(&material), &Empty).unwrap();
+        assert_eq!(dormant.uniform.specular_map_flags[2], 0);
+        assert_eq!(dormant.uniform.volume_log, [0.; 4]);
+    }
+
+    #[test]
+    fn subsurface_raster_tag_and_derived_lanes_are_atomic_and_mutually_exclusive() {
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        let mut ids = SequenceIdGenerator::new(992132);
+        let version = ResourceVersion {
+            asset: ids.generate(),
+            revision: ids.generate(),
+        };
+        let mut material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [0.8, 0.6, 0.3, 1.],
+                metallic: 0.,
+                roughness: 0.3,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+                extensions: cell_3d::asset::PbrExtensions {
+                    subsurface: cell_3d::asset::PbrSubsurface {
+                        weight: 0.5,
+                        radius: [1., 2., 4.],
+                        scale: 0.25,
+                        anisotropy: 0.6,
+                    },
+                    ..Default::default()
+                },
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: true,
+            textures: vec![],
+        };
+        let before = material.clone();
+        let mapped = CpuMaterial::new(Some(version), Some(&material), &Empty).unwrap();
+        assert_eq!(mapped.uniform.specular_map_flags[2], 2);
+        assert_eq!(mapped.uniform.volume, [0.25, 0.5, 1., 0.5]);
+        assert_eq!(mapped.uniform.volume_log[3], 0.6);
+        assert!(!mapped.transmission);
+        assert_eq!(material, before);
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        extensions.clearcoat.weight = 0.5;
+        assert!(CpuMaterial::new(Some(version), Some(&material), &Empty).is_err());
+    }
+
+    #[test]
+    fn new_closure_pairs_reject_in_raster_and_anisotropy_keeps_its_packed_lanes() {
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        let mut ids = SequenceIdGenerator::new(998271);
+        let version = ResourceVersion {
+            asset: ids.generate(),
+            revision: ids.generate(),
+        };
+        let mut material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [1.; 4],
+                metallic: 1.,
+                roughness: 0.35,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+                extensions: cell_3d::asset::PbrExtensions::default(),
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: true,
+            textures: vec![],
+        };
+        if let MaterialModel::Pbr { extensions, .. } = &mut material.model {
+            extensions.anisotropy.strength = 0.75;
+            extensions.anisotropy.rotation = -0.6;
+        }
+        let packed = CpuMaterial::new(Some(version), Some(&material), &Empty).unwrap();
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 432);
+        assert_eq!(packed.uniform.coat_tint[3], 0.75);
+        assert_eq!(packed.uniform.params[1], -0.6);
+        for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+            if let MaterialModel::Pbr { extensions, .. } = &mut material.model {
+                *extensions = Default::default();
+                for kind in [a, b] {
+                    match kind {
+                        0 => extensions.anisotropy.strength = 0.5,
+                        1 => extensions.sheen.weight = 0.5,
+                        _ => extensions.subsurface.weight = 0.5,
+                    }
+                }
+            }
+            let before = material.clone();
+            let error = match CpuMaterial::new(Some(version), Some(&material), &Empty) {
+                Err(StaticRenderError::Unsupported(message)) => message,
+                _ => panic!("expected unsupported new closure composition"),
+            };
+            assert!(error.contains("cannot share one material"), "{error}");
+            assert_eq!(material, before);
+        }
     }
 }

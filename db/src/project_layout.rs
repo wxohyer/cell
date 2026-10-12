@@ -69,7 +69,6 @@ impl ProjectContainerKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectManifest {
-    pub format_generation: String,
     pub format: String,
     pub format_version: u32,
     pub project_id: ProjectId,
@@ -95,7 +94,6 @@ impl ProjectManifest {
     pub fn new(project_id: ProjectId, name: impl Into<String>) -> Self {
         let now = Utc::now();
         Self {
-            format_generation: crate::CELL_FORMAT_GENERATION.to_owned(),
             format: PROJECT_FORMAT.to_owned(),
             format_version: PROJECT_FORMAT_VERSION,
             project_id,
@@ -150,11 +148,6 @@ impl ProjectManifest {
         if self.format != PROJECT_FORMAT {
             return Err(ProjectLayoutError::UnsupportedFormat(self.format.clone()));
         }
-        if self.format_generation != crate::CELL_FORMAT_GENERATION {
-            return Err(ProjectLayoutError::InvalidManifest(
-                "unsupported Cell format generation".into(),
-            ));
-        }
         if self.format_version != PROJECT_FORMAT_VERSION {
             return Err(ProjectLayoutError::UnsupportedVersion {
                 expected: PROJECT_FORMAT_VERSION,
@@ -178,8 +171,7 @@ impl ProjectManifest {
         if self.extensions.keys().any(|key| {
             matches!(
                 key.as_str(),
-                "format_generation"
-                    | "format"
+                "format"
                     | "format_version"
                     | "project_id"
                     | "name"
@@ -332,6 +324,19 @@ impl ProjectWorkspace {
     }
 
     fn open_current(root: impl Into<PathBuf>) -> Result<Self, ProjectLayoutError> {
+        Self::open_with_manifest_reader(root, |path| {
+            fs::read(path).map_err(ProjectLayoutError::from)
+        })
+    }
+
+    /// Reuse the same topology, format and Manifest validation with a caller's
+    /// raw byte reader. The callback does not replace project authority and does
+    /// not certify the allocations made by Serde or Manifest validation.
+    /// No limit is inferred from project-settings readers on a different path.
+    pub fn open_with_manifest_reader(
+        root: impl Into<PathBuf>,
+        mut reader: impl FnMut(&Path) -> Result<Vec<u8>, ProjectLayoutError>,
+    ) -> Result<Self, ProjectLayoutError> {
         let layout = ProjectLayout::new(root)?;
         if !layout.root().is_dir() {
             return Err(ProjectLayoutError::MissingRequiredPath(
@@ -350,7 +355,7 @@ impl ProjectWorkspace {
         }
 
         let manifest =
-            serde_json::from_slice::<ProjectManifest>(&fs::read(layout.manifest_path())?)?;
+            serde_json::from_slice::<ProjectManifest>(&reader(&layout.manifest_path())?)?;
         manifest.validate()?;
         Ok(Self { layout, manifest })
     }
@@ -502,7 +507,12 @@ fn materialize(root: &Path, manifest: &ProjectManifest) -> Result<(), ProjectLay
 
 #[cfg(not(target_arch = "wasm32"))]
 fn sync_workspace(layout: &ProjectLayout) -> Result<(), ProjectLayoutError> {
-    fs::File::open(layout.manifest_path())?.sync_all()?;
+    // Windows FlushFileBuffers requires write access. File::open creates a
+    // read-only handle, even for the manifest we just wrote while staging.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(layout.manifest_path())?
+        .sync_all()?;
     #[cfg(unix)]
     {
         fs::File::open(layout.content_root())?.sync_all()?;
@@ -573,6 +583,72 @@ mod tests {
     }
 
     #[test]
+    fn optional_manifest_reader_reuses_validation_and_refuses_without_writes() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("ReaderBoundary.cell");
+        let expected = manifest();
+        let created = ProjectWorkspace::create(&root, expected.clone()).unwrap();
+        let path = created.layout().manifest_path();
+        let before = fs::read(&path).unwrap();
+        let mut calls = 0;
+        let opened = ProjectWorkspace::open_with_manifest_reader(&root, |requested| {
+            assert_eq!(requested, path);
+            calls += 1;
+            Ok(before.clone())
+        })
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(opened.manifest(), &expected);
+        let refused = ProjectWorkspace::open_with_manifest_reader(&root, |_| {
+            Err(std::io::Error::other("caller raw-read quota refused").into())
+        });
+        assert!(matches!(refused, Err(ProjectLayoutError::Io(ref e))
+            if e.to_string() == "caller raw-read quota refused"));
+        assert_eq!(fs::read(path).unwrap(), before);
+
+        let mut missing_calls = 0;
+        assert!(
+            ProjectWorkspace::open_with_manifest_reader(
+                temporary.path().join("Missing.cell"),
+                |_| {
+                    missing_calls += 1;
+                    Ok(Vec::new())
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(missing_calls, 0, "topology validation precedes the reader");
+    }
+
+    #[test]
+    fn manifest_reader_keeps_format_rules_and_does_not_add_settings_size_cap() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("ReaderExtensions.cell");
+        let mut expected = manifest();
+        expected.extensions.insert(
+            "vendor.large".into(),
+            serde_json::Value::String("x".repeat(70 * 1024)),
+        );
+        let created = ProjectWorkspace::create(&root, expected.clone()).unwrap();
+        let bytes = fs::read(created.layout().manifest_path()).unwrap();
+        assert!(bytes.len() > 64 * 1024);
+        let opened =
+            ProjectWorkspace::open_with_manifest_reader(&root, |_| Ok(bytes.clone())).unwrap();
+        assert_eq!(
+            opened.manifest(),
+            ProjectWorkspace::open(&root).unwrap().manifest()
+        );
+        let mut bad = serde_json::to_value(&expected).unwrap();
+        bad["format_version"] = serde_json::Value::from(2);
+        assert!(matches!(
+            ProjectWorkspace::open_with_manifest_reader(&root, |_| {
+                Ok(serde_json::to_vec(&bad).unwrap())
+            }),
+            Err(ProjectLayoutError::UnsupportedVersion { .. })
+        ));
+    }
+
+    #[test]
     fn refuses_invalid_extensions_and_existing_destinations() {
         let temporary = tempfile::tempdir().unwrap();
         let invalid = temporary.path().join("TopologyLab.zip");
@@ -601,6 +677,46 @@ mod tests {
         drop(staged);
         assert!(!root.exists());
         assert!(!staging_root.exists());
+    }
+
+    #[test]
+    fn staged_publication_flushes_manifest_without_changing_its_bytes() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("Flushed.cell");
+        let expected = manifest();
+        let staged = ProjectWorkspace::stage(&root, expected.clone()).unwrap();
+        let before = fs::read(staged.layout().manifest_path()).unwrap();
+
+        let published = staged.publish().unwrap();
+
+        assert_eq!(
+            fs::read(published.layout().manifest_path()).unwrap(),
+            before
+        );
+        assert_eq!(ProjectWorkspace::open(&root).unwrap().manifest(), &expected);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn manifest_flush_propagates_write_access_denial() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("Denied.cell");
+        let staged = ProjectWorkspace::stage(&root, manifest()).unwrap();
+        let path = staged.layout().manifest_path();
+        let original = fs::metadata(&path).unwrap().permissions();
+        let mut read_only = original.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(&path, read_only).unwrap();
+
+        let result = sync_workspace(staged.layout());
+        fs::set_permissions(&path, original).unwrap();
+
+        assert!(matches!(
+            result,
+            Err(ProjectLayoutError::Io(error))
+                if error.kind() == std::io::ErrorKind::PermissionDenied
+        ));
+        assert!(!root.exists());
     }
 
     #[test]

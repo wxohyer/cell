@@ -31,6 +31,12 @@ struct Helper {
     depth: f64,
 }
 
+#[derive(Clone, Copy)]
+struct HelperView {
+    camera: StaticCamera,
+    size: Vec2,
+}
+
 pub struct ProjectedHelpers {
     pub mesh: GizmoMesh,
     entries: Vec<Helper>,
@@ -50,6 +56,7 @@ impl ProjectedHelpers {
         if size.x <= 0. || size.y <= 0. {
             return result;
         }
+        let view = HelperView { camera, size };
         for light in &projection.lights {
             let ProjectedLightId::Author(ProjectedComponentId::Author(component)) = &light.id
             else {
@@ -67,8 +74,7 @@ impl ProjectedHelpers {
                 owner.entity,
                 kind,
                 light.world,
-                camera,
-                size,
+                view,
                 match &light.light {
                     PunctualLight::Spot {
                         outer_cone_angle_rad,
@@ -82,20 +88,18 @@ impl ProjectedHelpers {
                 range_meters: Some(range),
                 ..
             } = &light.light
-            {
-                if result
+                && result
                     .entries
                     .last()
                     .is_some_and(|entry| entry.entity == owner.entity)
-                {
-                    point_range(
-                        &mut result.mesh,
-                        camera,
-                        size,
-                        light.world.columns()[3],
-                        *range,
-                    );
-                }
+            {
+                point_range(
+                    &mut result.mesh,
+                    camera,
+                    size,
+                    light.world.columns()[3],
+                    *range,
+                );
             }
         }
         for area in &projection.area_lights {
@@ -106,8 +110,7 @@ impl ProjectedHelpers {
                 entity,
                 Kind::Area,
                 area.world,
-                camera,
-                size,
+                view,
                 None,
                 Some([area.light.width_meters, area.light.height_meters]),
             );
@@ -116,15 +119,7 @@ impl ProjectedHelpers {
             let ProjectedEntityId::Author(entity) = authored.entity else {
                 continue;
             };
-            result.push(
-                entity,
-                Kind::Camera,
-                authored.world,
-                camera,
-                size,
-                None,
-                None,
-            );
+            result.push(entity, Kind::Camera, authored.world, view, None, None);
             if result
                 .entries
                 .last()
@@ -153,15 +148,7 @@ impl ProjectedHelpers {
                 })
             });
             if has_source {
-                result.push(
-                    entity,
-                    Kind::Audio,
-                    projected.world,
-                    camera,
-                    size,
-                    None,
-                    None,
-                );
+                result.push(entity, Kind::Audio, projected.world, view, None, None);
             }
         }
         result
@@ -297,11 +284,11 @@ impl ProjectedHelpers {
         entity: SceneEntityId,
         kind: Kind,
         world: Affine3d,
-        camera: StaticCamera,
-        size: Vec2,
+        view: HelperView,
         cone: Option<f64>,
         area: Option<[f64; 2]>,
     ) {
+        let HelperView { camera, size } = view;
         if self.entries.len() >= MAX_HELPERS {
             return;
         }
@@ -572,23 +559,9 @@ fn camera_frustum(
             );
         }
     }
-    for index in 0..4 {
-        world_line(
-            mesh,
-            observer,
-            size,
-            pose.eye,
-            corners[0][index],
-            COLOR_CAMERA,
-        );
-        world_line(
-            mesh,
-            observer,
-            size,
-            corners[0][index],
-            corners[1][index],
-            COLOR_CAMERA,
-        );
+    for (&near, &far) in corners[0].iter().zip(&corners[1]) {
+        world_line(mesh, observer, size, pose.eye, near, COLOR_CAMERA);
+        world_line(mesh, observer, size, near, far, COLOR_CAMERA);
     }
 }
 

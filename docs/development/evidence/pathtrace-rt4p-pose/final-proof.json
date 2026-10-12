@@ -1,0 +1,50 @@
+[
+  {
+    "reference": "pose.png",
+    "current": "final-pose.png",
+    "byte_equal": true,
+    "sha256": "73d8c749a5d719e67b5139d73219c7a40040f9145e4218ae5d14f94b1056ab23"
+  },
+  {
+    "reference": "pose-recipe.json",
+    "current": "final-pose-recipe.json",
+    "byte_equal": true,
+    "sha256": "61c49680c1d5bd6f3ced9a2f738a34aa4a5acd10f6c0e173a69869b74797c1f7"
+  },
+  {
+    "reference": "pose-capture/albedo-rgb.npy",
+    "current": "final-pose-capture/albedo-rgb.npy",
+    "byte_equal": true,
+    "sha256": "f31b95cfa77762017c6507e70a6e4406a63d2b9bc9c13b96a5430eab04f2ec00"
+  },
+  {
+    "reference": "pose-capture/beauty-rgba.npy",
+    "current": "final-pose-capture/beauty-rgba.npy",
+    "byte_equal": true,
+    "sha256": "374e01db0ab93a43b5a5d575505043e801a4de37236574213358cce312531119"
+  },
+  {
+    "reference": "pose-capture/normal-rgb.npy",
+    "current": "final-pose-capture/normal-rgb.npy",
+    "byte_equal": true,
+    "sha256": "e6a7785c47ac1203a3aae1fda480b46cd7fdc001191b828f2cace2a563070edb"
+  },
+  {
+    "reference": "pose-capture/samples.npy",
+    "current": "final-pose-capture/samples.npy",
+    "byte_equal": true,
+    "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+  },
+  {
+    "reference": "rt4k/native-navigation-final.png",
+    "current": "static.png",
+    "byte_equal": true,
+    "sha256": "5384d70cfb9ed1351124b7492b90ec146334a2e1ee2bf59e7efbaa250eb466b5"
+  },
+  {
+    "reference": "rt4k/native-navigation-final-recipe.json",
+    "current": "static-recipe.json",
+    "byte_equal": true,
+    "sha256": "b04f136da92833c715717226c2394d7ba0bac72800e905220d79a138f27a1ff0"
+  }
+]

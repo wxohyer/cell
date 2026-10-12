@@ -1487,7 +1487,7 @@ fn p4_fault_history_retains_actual_source_callstack_and_values_after_task_remova
         let observation = live.run.observe();
         assert!(
             observation.diagnostics.iter().any(|error| {
-                error.scope == Some(old_task.scope)
+                error.scope.as_deref() == Some(&old_task.scope)
                     && error.message.to_ascii_lowercase().contains("zero")
             }),
             "the actual faulting invocation must produce a scoped diagnostic"
@@ -1904,14 +1904,13 @@ fn p4_close_author_tab(app: &mut CellEditor, ids: &FixtureIds) {
         .with_widget(app.editor_documents.tabs, |widget| {
             let mut source = None;
             widget.visit_all_children(&mut |child| {
-                if let Some(tabs) = child.as_any().downcast_ref::<eui::TabView>() {
-                    if tabs
+                if let Some(tabs) = child.as_any().downcast_ref::<eui::TabView>()
+                    && tabs
                         .pages()
                         .iter()
                         .any(|page| page.key() == Some(key.as_str()))
-                    {
-                        source = Some(child.id());
-                    }
+                {
+                    source = Some(child.id());
                 }
             });
             source

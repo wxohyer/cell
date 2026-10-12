@@ -1,0 +1,13 @@
+{
+  "baseline": "02e70ec2952ec09717bcaa6570eca6faa5a02091",
+  "files": {
+    "render/src/pathtrace/shaders/clearcoat_pbr_rough.wgsl": {
+      "baseline_sha256": "93d754e1a32c769ae80cc7e3b99c784c5a557d3b580bc0e12df3c6775c9e5d8c",
+      "current_sha256": "64871b9a8713521b1e6967bd9f28df4548b64b5b4d75f02b023cf3d2796cf406"
+    },
+    "render/tests/pathtrace_rough_pbr_shader.rs": {
+      "baseline_sha256": "35f486924bde7649599b6b0e90690aada2385b93d48958f0853bb0ffbff59d76",
+      "current_sha256": "76bf7165fdbcbfe6f6812c93ac3b5ab7d1cf9049631d813679144502623ef0fa"
+    }
+  }
+}

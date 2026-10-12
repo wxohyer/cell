@@ -297,7 +297,6 @@ fn complete_duplicate_keeps_subtree_components_bindings_and_allocates_all_identi
 #[test]
 fn gaussian_component_survives_duplicate_and_cross_scene_fragment_paste() {
     let mut f = Fixture::new(false);
-    f.document = f.document;
     let source = f.ids.generate::<AssetId>();
     f.document
         .add_component(
@@ -413,12 +412,12 @@ fn cross_scene_external_references_schema_and_invalid_fragment_reject_without_pa
         );
         assert_eq!(destination, before);
     }
-    destination.format_generation = "old-generation".into();
+    destination.schema_id = "unknown.scene".into();
     let before = destination.clone();
     assert!(paste_scene_fragment(&mut destination, f.asset, &payload, None, &mut f.ids).is_err());
     assert_eq!(
         destination, before,
-        "a foreign baseline is rejected atomically"
+        "a foreign schema is rejected atomically"
     );
 }
 

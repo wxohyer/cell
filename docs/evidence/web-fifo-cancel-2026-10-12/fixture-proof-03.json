@@ -1,0 +1,29 @@
+[
+  {
+    "project": "AdvancedMaterialsEnabled.cell",
+    "files": 171,
+    "revision": 27,
+    "source_equals_copy": true,
+    "source_equals_manifest": true,
+    "manifest_sha256": "97575f04825c6d5226d20a9596dd68b0d6c11843c8171464372c1a822b6e9ba5",
+    "manifest_sha256_expected": "97575f04825c6d5226d20a9596dd68b0d6c11843c8171464372c1a822b6e9ba5"
+  },
+  {
+    "project": "ThinNativeQA.cell",
+    "files": 110,
+    "revision": 19,
+    "source_equals_copy": true,
+    "source_equals_manifest": true,
+    "manifest_sha256": "7f6c98196212d22160670544bbd63c75391e1ad6dd383fdbbde8f4d6cf71aa7b",
+    "manifest_sha256_expected": "7f6c98196212d22160670544bbd63c75391e1ad6dd383fdbbde8f4d6cf71aa7b"
+  },
+  {
+    "project": "PbrCoat.cell",
+    "files": 53,
+    "revision": 7,
+    "source_equals_copy": true,
+    "source_equals_manifest": true,
+    "manifest_sha256": "d9e9827c14f746db746685015a6ff2c6df79aca4587c8d7a16a3e5b3f9887d59",
+    "manifest_sha256_expected": "d9e9827c14f746db746685015a6ff2c6df79aca4587c8d7a16a3e5b3f9887d59"
+  }
+]

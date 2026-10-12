@@ -1,0 +1,85 @@
+{
+  "baseline": "f07c87bf1fab9a9b171e03c851812f5c757e79a2",
+  "target_dir": "/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target",
+  "rust": "1.99.0",
+  "package": "render",
+  "features": [
+    "pathtrace"
+  ],
+  "wasm_tests_check": {
+    "target": "wasm32-unknown-unknown",
+    "locked": true,
+    "offline": true,
+    "exit_code": 0,
+    "log": "render-wasm-tests-03.log"
+  },
+  "native_cpu_tests": [
+    {
+      "filter": "core::device_resources::cpu_metadata::tests",
+      "passed": 12,
+      "failed": 0,
+      "log": "render-native-cpu-metadata-01.log"
+    },
+    {
+      "filter": "pathtrace::pipelines::tests",
+      "passed": 4,
+      "failed": 0,
+      "log": "render-native-pipelines-01.log"
+    },
+    {
+      "filter": "altas::atlas::tests::rect_allocator",
+      "passed": 2,
+      "failed": 0,
+      "log": "render-native-atlas-cpu-01.log"
+    },
+    {
+      "filter": "ui::vector::tests::compact_layout_and_geometry_validation_bound_uploads",
+      "exact": true,
+      "passed": 1,
+      "failed": 0,
+      "log": "render-native-vector-cpu-01.log"
+    }
+  ],
+  "gpu_executed": false,
+  "browser_executed": false,
+  "production_source_unchanged": true,
+  "committed": false,
+  "artifacts": [
+    {
+      "path": "environment-01.log",
+      "sha256": "543b21ee52049010c237be32634eaeea4179923e344c09fc96120b78f613b396"
+    },
+    {
+      "path": "render-wasm-tests-02.log",
+      "sha256": "12898cdd3da2f2492daed5fc4b91ac864e1917868d99685ed9041bcfeab6d3d7"
+    },
+    {
+      "path": "render-wasm-tests-03.log",
+      "sha256": "cb56b51f95765e0ef789f539882346b6893fbcaad7e256736c8434672645ff07"
+    },
+    {
+      "path": "render-native-cpu-metadata-01.log",
+      "sha256": "79a8158f8ead3f5903bf9c79a415ea587a6822738c34be2bb0478cb13a85d0d5"
+    },
+    {
+      "path": "render-native-pipelines-01.log",
+      "sha256": "7e58c6d058747cccac0d47c67423c4b2dcc56283e013735ca75a1246f49f5388"
+    },
+    {
+      "path": "render-native-atlas-cpu-01.log",
+      "sha256": "8059735bd1dadd072091a2e0a8dbf11fa638d29f4cdd964ba5a12c4a2b7fdd32"
+    },
+    {
+      "path": "render-native-vector-cpu-01.log",
+      "sha256": "21a1760525ae510db6e5037232690926e3f81c209487b2d221a8eef69c721458"
+    },
+    {
+      "path": "rustfmt-01.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "source-proof.json",
+      "sha256": "a3f80935631e6670e7af9cf730baad33a97456677f3824491c244c91c3424869"
+    }
+  ]
+}

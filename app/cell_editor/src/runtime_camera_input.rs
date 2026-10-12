@@ -165,6 +165,10 @@ impl CameraInputAdapter {
     }
 }
 
+fn contains(bounds: Rect, p: Vec2) -> bool {
+    p.x >= bounds.min.x && p.x < bounds.max.x && p.y >= bounds.min.y && p.y < bounds.max.y
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,8 +311,4 @@ mod tests {
             }]
         );
     }
-}
-
-fn contains(bounds: Rect, p: Vec2) -> bool {
-    p.x >= bounds.min.x && p.x < bounds.max.x && p.y >= bounds.min.y && p.y < bounds.max.y
 }

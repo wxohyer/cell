@@ -198,13 +198,13 @@ fn validate_export_path(path: &std::path::Path) -> Result<(), String> {
         return Err("请选择 .cell 项目文件夹以外的位置保存资源包".into());
     }
     // Resolve existing targets as well so a symlink cannot write into a project.
-    if let Ok(target) = path.canonicalize() {
-        if target.ancestors().any(|p| {
+    if let Ok(target) = path.canonicalize()
+        && target.ancestors().any(|p| {
             p.extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("cell"))
-        }) {
-            return Err("保存位置指向项目内部，请选择项目外的位置".into());
-        }
+        })
+    {
+        return Err("保存位置指向项目内部，请选择项目外的位置".into());
     }
     Ok(())
 }

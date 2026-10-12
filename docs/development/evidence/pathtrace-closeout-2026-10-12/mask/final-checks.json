@@ -1,0 +1,93 @@
+[
+  {
+    "name": "optional-output-unset",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "asset_preview",
+      "--lib",
+      "material_preview::draft_gpu_tests::gpu_original_cutout_mask_retains_visible_opaque_texels",
+      "--",
+      "--ignored",
+      "--exact",
+      "--nocapture"
+    ],
+    "env_add": {},
+    "exit_code": 0,
+    "seconds": 1.4641618728637695,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/optional-output-unset.log",
+    "sha256": "6bf7ed3c77fc36bdee9817ce4b4ffb8ec7bd9e370cfaa58c548c434b821e6304"
+  },
+  {
+    "name": "existing-complete-final",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "asset_preview",
+      "--lib",
+      "material_preview::draft_gpu_tests::gpu_complete_draft_texture_alpha_ds_uv_cancel_and_material_only_counters",
+      "--",
+      "--ignored",
+      "--exact",
+      "--nocapture"
+    ],
+    "env_add": {
+      "CELL_MATERIAL_DRAFT_OUTPUT": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/existing-complete-final"
+    },
+    "exit_code": 0,
+    "seconds": 1.6890819072723389,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/existing-complete-final.log",
+    "sha256": "512951e572f014cf6ff9925903d34c77b2b395056e3fbaf9298136350a124f62"
+  },
+  {
+    "name": "mask-pipeline-key",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--lib",
+      "mask_pipeline_key_preserves_opaque_order_and_existing_variant_bits"
+    ],
+    "env_add": {},
+    "exit_code": 0,
+    "seconds": 4.680471181869507,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/mask-pipeline-key.log",
+    "sha256": "073f9e70c899e82f7216cf571018741feb215f47ad53cf0f6f471f1476bdbf98"
+  },
+  {
+    "name": "final-fmt",
+    "command": [
+      "cargo",
+      "fmt",
+      "--all",
+      "--check"
+    ],
+    "env_add": {},
+    "exit_code": 0,
+    "seconds": 5.037244081497192,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/final-fmt.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "final-diff",
+    "command": [
+      "git",
+      "diff",
+      "--check"
+    ],
+    "env_add": {},
+    "exit_code": 0,
+    "seconds": 0.15843510627746582,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/final-diff.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+]

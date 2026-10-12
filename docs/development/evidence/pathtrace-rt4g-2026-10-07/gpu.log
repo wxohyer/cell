@@ -1,0 +1,14 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized] target(s) in 6.81s
+     Running tests/pathtrace_abi.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/pathtrace_abi-edec3402c22f8326)
+
+running 3 tests
+test abi_material_patches_camera_reuse_and_resize_preserve_exact_contracts ... pathtrace ABI EXACT8: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test exact_eight_slot_device_matches_full_scene_across_both_sampling_profiles ... pathtrace ABI EXACT8: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test exact_four_slot_device_rejects_extended_and_default_job_still_renders_compact ... pathtrace ABI EXACT4: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+

@@ -275,32 +275,32 @@ impl RunSession {
         command: DebugCommand,
         granularity: Option<DebugGranularity>,
     ) -> RuntimeResult<()> {
-        if command == DebugCommand::StepOut && !self.debug.cross_steps.contains_key(&scope.task) {
-            if let Some(request) = self
+        if command == DebugCommand::StepOut
+            && !self.debug.cross_steps.contains_key(&scope.task)
+            && let Some(request) = self
                 .public
                 .requests
                 .get(&scope.task)
                 .filter(|request| request.is_synchronous())
+        {
+            if self.live_bytes().saturating_add(
+                std::mem::size_of::<SyncDebugReturn>() + std::mem::size_of::<TaskId>(),
+            ) > self.limits.live_bytes
             {
-                if self.live_bytes().saturating_add(
-                    std::mem::size_of::<SyncDebugReturn>() + std::mem::size_of::<TaskId>(),
-                ) > self.limits.live_bytes
-                {
-                    return Err(RuntimeError::new(
-                        RuntimeErrorKind::Budget,
-                        "cross-call debug return exceeds live memory budget",
-                    ));
-                }
-                self.debug.cross_steps.insert(
-                    scope.task,
-                    SyncDebugReturn {
-                        caller: request.caller_scope,
-                        ticket: request.ticket,
-                        command: DebugCommand::StepInto,
-                        granularity,
-                    },
-                );
+                return Err(RuntimeError::new(
+                    RuntimeErrorKind::Budget,
+                    "cross-call debug return exceeds live memory budget",
+                ));
             }
+            self.debug.cross_steps.insert(
+                scope.task,
+                SyncDebugReturn {
+                    caller: request.caller_scope,
+                    ticket: request.ticket,
+                    command: DebugCommand::StepInto,
+                    granularity,
+                },
+            );
         }
         self.debug.command = Some((scope, command, granularity));
         Ok(())

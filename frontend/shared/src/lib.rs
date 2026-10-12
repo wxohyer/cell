@@ -129,6 +129,7 @@ pub enum EditorKind {
     Material,
     Model,
     Effect,
+    RenderRecipe,
     Asset,
 }
 

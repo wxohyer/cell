@@ -13,9 +13,15 @@ impl RaytraceApp {
         {
             return Err("来源或参数尚未应用，请完成加载后导出配方".into());
         }
+        let pose = self.pose_export_qualification()?;
         let prepared = self.prepared.as_ref().ok_or("来源尚未准备，不能导出配方")?;
+        if let Some(job) = &self.job
+            && pose.is_none()
+        {
+            job.tracer.qualify_static_recipe_base(prepared)?;
+        }
         let applied = self.applied_choices.as_ref().ok_or("来源状态尚未确认")?;
-        SnapshotCapture::new(crate::cpu_budget::host_cpu_budget(), || {
+        let capture = SnapshotCapture::new(crate::cpu_budget::host_cpu_budget(), || {
             let model =
                 if let (Some(frozen), Some(views)) = (&self.frozen_model, &self.source_views) {
                     SnapshotModel::Glb {
@@ -94,14 +100,37 @@ impl RaytraceApp {
                 parameters,
                 prepared.clone(),
             ))
-        })
+        })?;
+        match pose {
+            Some(pose) => SnapshotCapture::with_instance_pose(capture, pose),
+            None => Ok(capture),
+        }
+    }
+    pub(super) fn capture_render_snapshot_with_abi(
+        &self,
+    ) -> Result<
+        (
+            crate::cpu_budget::CpuOwned<SnapshotCapture>,
+            render::pathtrace::TraceAbi,
+        ),
+        String,
+    > {
+        let abi = self
+            .job
+            .as_ref()
+            .ok_or("GPU 作业尚未建立，不能导出布局资格")?
+            .tracer
+            .actual_abi();
+        Ok((self.capture_render_snapshot()?, abi))
     }
     pub(super) fn export_render_snapshot(&mut self) {
         if self.export_result.is_some() || self.export_requested.is_some() {
             self.status("正在导出，请稍后再导出配方");
             return;
         }
-        let capture = match self.capture_render_snapshot() {
+        // Freeze the active job's actual ABI on the UI thread. A later control
+        // change must not relabel the already captured recipe in this worker.
+        let (capture, abi) = match self.capture_render_snapshot_with_abi() {
             Ok(capture) => capture,
             Err(error) => {
                 self.status(error);
@@ -114,7 +143,8 @@ impl RaytraceApp {
         self.status("已冻结配方 · 选择新文件保存");
         std::thread::spawn(move || {
             let result = (|| {
-                let snapshot = capture.freeze(crate::cpu_budget::host_cpu_budget())?;
+                let snapshot =
+                    capture.freeze_with_abi(crate::cpu_budget::host_cpu_budget(), abi)?;
                 let path = rfd::FileDialog::new()
                     .add_filter("Render job snapshot", &["json"])
                     .set_file_name("render-recipe.json")

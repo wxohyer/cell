@@ -1,0 +1,83 @@
+{
+  "date": "2026-10-12",
+  "baseline": "5bac9113",
+  "artifact_root": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01",
+  "status": {
+    "same_live_promise_browser_integration": "passed freshprofileoneNativeCall/CreationandWaitingJoinsamestate/diffinterest/Readyresourceequal",
+    "one_active_one_queued_browser_integration": "passed freshprofileactualdepth1Queued/TakeprecisenextC/thenNativeC/ReadyC,oneDevicewithinCase",
+    "five_linear_images": "exactbyteequalpreviousfirstdecodeRGBA32le;notfullPixel80comparison",
+    "queuedSSS_original_quality": "passedsame.25/.015/7676ROI/Cycles4096reference",
+    "normalproductionGUI": "passedSSS128x12864/64,readytrueBrowserWebGpu,testreportfalse,observerundefined,defaultDEBUGoff",
+    "render_native_lib": "440 passed,0 failed,32 ignored",
+    "commit": "represented_by_git_commit_containing_this_evidence"
+  },
+  "source_scope": {
+    "render_DEBUG": "defaultoffwasmidentitylogging,lockfreelog;kernel/author/ABI/gatesunchanged",
+    "app_guard": "test-only autostart guard excludes Editor during wasmtest runner;normalproduction verified separately",
+    "dev_edge": "existingversionwasm-bindgen-testaddedasdevdependency;allversions/sources/checksumsunchanged",
+    "full_native_app_suite_rerun": "not claimed;original901stagepreserved"
+  },
+  "fixture": {
+    "files": 171,
+    "project_revision": 27,
+    "readonly": "realProjectCoreAdapters/publicfreeze/publicfactory,notnewauthor parser",
+    "output": [
+      128,
+      128
+    ],
+    "spp": 64,
+    "seed": 0,
+    "sampler": "Sobol4",
+    "DG_RR": 32,
+    "denoise": "Off",
+    "exposure": 0,
+    "held_input_bound": 73687354,
+    "readback_peak": 720992,
+    "CPU_managed_limit": 536870912,
+    "CPU_limit_scope": "managedheldinputs/admission,notbrowsercompilerdriverRSS"
+  },
+  "shared_identity": {
+    "domain": 1,
+    "cache": 21883352,
+    "state": 21310424,
+    "interests": [
+      21914976,
+      19870056
+    ],
+    "ready_resource": 20637328,
+    "nativeCalls": 1,
+    "activeMax": 1
+  },
+  "queued_identity": {
+    "domain": 1,
+    "cache": 21883360,
+    "Astate": 21310432,
+    "Cstate": 21913216,
+    "Cindex": 8,
+    "queueLenChange": [
+      0,
+      1,
+      0
+    ],
+    "takeNextCExact": true,
+    "nativeCalls": 2,
+    "activeMax": 1,
+    "queueDepth": 1
+  },
+  "native_event_units": "start/settle1/2/3/4areeventordercounters,notmilliseconds;identitynumbersareprocesslocalnotauthorIDs",
+  "microtask_scope": "onealreadyresolvedPromise allows actualworker start,then synchronousB/Crequests;originalnativePreturnedunchanged;no timer/delay/nativecallback requests",
+  "console_boundary": {
+    "integration": "favicon404+runnerdeprecatedinit+WGSLunreachable retained,notGPUerror or0consoleclaim",
+    "normalruntime": "0errors2existingwarnings(preloadintegrity,WGSLunreachable)"
+  },
+  "boundaries": [
+    "Browser renderer integration is not GUI concurrent multiqualifiedRecipe acceptance;currentGUIsingleactiveunchanged",
+    "depth1singlequeueditemdoesnotcover>2queuedcompetitors/FIFOcompetition",
+    "freshprofiles separate,device1 islocalwithin eachcase,not shared acrossbrowsercases",
+    "allfiveactualrawsarelinearRGBA32le,notcurrentPixel80fullbytesrerun",
+    "AnisoClothcanonicalhavenoindependentimageerror threshold;SSSgateonlyforSSS",
+    "No OSdrivercacheerasure/no physicalpipelinefree claims/opaqueGPUaccounting unchanged",
+    "No privateappstate/authorparameter changes/no warmup/secondrenderer/nativePromise manipulation",
+    "raw_base64/wasm/profiles/cache not copied to repository"
+  ]
+}

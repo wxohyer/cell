@@ -3,6 +3,12 @@ use blueprint_editor_frontend::document::BlueprintDocument;
 use eui::{LayoutConstraints, Renderer, Widget, WidgetId, WidgetRef, WidgetVisibility};
 use math::{Rect, Vec2};
 use std::{cell::Cell, rc::Rc};
+pub type HostPresetAction = (
+    crate::blueprint_actions::BlueprintEditContext,
+    &'static str,
+    Option<(&'static str, cell_semantics::SemanticRef)>,
+);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SceneAuthorSurface {
     Layout,
@@ -448,11 +454,7 @@ impl SpatialAuthorView {
         &self,
         ui: &eui::DeclarativeUi,
         action: &eui::UiAction,
-    ) -> Option<(
-        crate::blueprint_actions::BlueprintEditContext,
-        &'static str,
-        Option<(&'static str, cell_semantics::SemanticRef)>,
-    )> {
+    ) -> Option<HostPresetAction> {
         if self.surface.get() != SceneAuthorSurface::Logic
             || action.kind != eui::UiActionKind::Activated
         {

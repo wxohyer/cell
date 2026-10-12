@@ -100,25 +100,27 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     "read-only save reconciliation",
                 ));
             }
-            let pending = flight.lock().expect("save flight lock");
-            if matches!(pending.phase, SavePhase::Preparing | SavePhase::Publishing) {
-                return Err(ProjectCommandError::new(
-                    ProjectErrorCode::OperationFailed,
-                    "save flight is active",
-                ));
-            }
-            if pending.request != *request || pending.cursor != expected {
-                return Err(ProjectCommandError::new(
-                    ProjectErrorCode::RecoveryRequired,
-                    "only the original reviewed save request may reconcile",
-                ));
-            }
-            let prepared = pending.prepared.as_ref().ok_or_else(|| {
-                ProjectCommandError::new(
-                    ProjectErrorCode::RecoveryRequired,
-                    "save candidate unavailable for review",
-                )
-            })?;
+            let prepared = {
+                let pending = flight.lock().expect("save flight lock");
+                if matches!(pending.phase, SavePhase::Preparing | SavePhase::Publishing) {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::OperationFailed,
+                        "save flight is active",
+                    ));
+                }
+                if pending.request != *request || pending.cursor != expected {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::RecoveryRequired,
+                        "only the original reviewed save request may reconcile",
+                    ));
+                }
+                pending.prepared.clone().ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::RecoveryRequired,
+                        "save candidate unavailable for review",
+                    )
+                })?
+            };
             let head = publisher
                 .head()
                 .await
@@ -135,7 +137,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .to_vec();
             let changes = prepared.forward.clone();
             let affected = prepared.checkpoint.affected_assets.clone();
-            drop(pending);
             (
                 SaveReviewBody::Reconcile(flight),
                 head,
@@ -302,8 +303,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     pub fn freeze_prepared_session_save(
         &mut self,
         plan: ProjectPreparedSessionSave<G>,
-    ) -> Result<FrozenSessionSave, ProjectSessionSaveResult> {
-        let fail = |s: &Self, error| s.save_failure(&plan.request, error);
+    ) -> Result<FrozenSessionSave, Box<ProjectSessionSaveResult>> {
+        let fail = |s: &Self, error| Box::new(s.save_failure(&plan.request, error));
         if plan.project != self.state.catalog.project_id
             || plan.expected.session != self.edit_session
         {
@@ -384,13 +385,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .map_err(|e| fail(self, e))?;
         }
         if matches!(plan.body, SaveReviewBody::Noop) {
-            return Err(ProjectSessionSaveResult {
+            return Err(Box::new(ProjectSessionSaveResult {
                 command: self.validated(&plan.request),
                 saved_through: ProjectEditCursor {
                     session: self.edit_session,
                     seq: self.saved_through_seq,
                 },
-            });
+            }));
         }
         let mut registry = saves().lock().expect("save registry lock");
         if registry.contains_key(&self.edit_session) || registry.len() >= MAX_SAVE_FLIGHTS {
@@ -456,7 +457,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         let frozen = match self.freeze_prepared_session_save(plan) {
             Ok(frozen) => frozen,
-            Err(result) => return result,
+            Err(result) => return *result,
         };
         let completed = frozen.publish(&self.storage).await;
         self.complete_session_save(completed)

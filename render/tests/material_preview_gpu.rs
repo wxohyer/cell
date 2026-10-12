@@ -167,6 +167,7 @@ fn pbr() -> MaterialAsset {
             emissive: [0.; 3],
             normal_scale: 1.,
             occlusion_strength: 1.,
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
         },
         alpha: AlphaMode::Opaque,
         double_sided: false,
@@ -215,7 +216,9 @@ fn binding(
         TextureUsage::Normal => (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY),
         TextureUsage::Occlusion => (ColorSpace::Linear, TextureChannels::Red),
         TextureUsage::Emissive => (ColorSpace::Srgb, TextureChannels::Rgb),
-        TextureUsage::MatCap => unreachable!(),
+        TextureUsage::SpecularWeight => (ColorSpace::Linear, TextureChannels::Alpha),
+        TextureUsage::SpecularColor => (ColorSpace::Srgb, TextureChannels::Rgb),
+        TextureUsage::MatCap => unreachable!("MatCap uses a separate fixture"),
     };
     TextureBinding {
         id: local(&format!("map-{usage:?}")),
@@ -405,6 +408,8 @@ async fn read_pixels_with_camera(
     camera: StaticCamera,
     clear: [f64; 4],
 ) -> Vec<u8> {
+    let diagnostic_scope = std::env::var_os("CELL_ANISOTROPY_RASTER_OUTPUT")
+        .map(|_| ctx.device().push_error_scope(wgpu::ErrorFilter::Validation));
     let mut encoder = ctx
         .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -477,9 +482,26 @@ async fn read_pixels_with_camera(
             .collect::<Vec<_>>()
     };
     buffer.unmap();
+    if let Some(scope) = diagnostic_scope {
+        let error = scope.pop().await;
+        if let Some(root) = std::env::var_os("CELL_ANISOTROPY_RASTER_OUTPUT") {
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(
+                std::path::Path::new(&root).join("last-readback.rgba8"),
+                &rgba,
+            )
+            .unwrap();
+        }
+        eprintln!(
+            "ANISO_RASTER_READBACK alpha_min={} alpha_max={} validation={error:?}",
+            rgba.as_chunks::<4>().0.iter().map(|p| p[3]).min().unwrap(),
+            rgba.as_chunks::<4>().0.iter().map(|p| p[3]).max().unwrap()
+        );
+        assert!(error.is_none(), "raster command validation: {error:?}");
+    }
     if clear[3] == 1. {
         assert!(
-            rgba.chunks_exact(4).all(|p| p[3] == 255),
+            rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
             "thumbnail output must stay opaque"
         );
     }
@@ -502,8 +524,10 @@ fn same_pixels(actual: &[u8], expected: &[u8], label: &str, tolerance: u8) {
 }
 fn different_pixels(a: &[u8], b: &[u8], label: &str) {
     let count = a
-        .chunks_exact(4)
-        .zip(b.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0.iter())
         .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) >= 3))
         .count();
     assert!(
@@ -535,7 +559,9 @@ fn texel(usage: TextureUsage, x: usize, y: usize) -> [u8; 4] {
         TextureUsage::MetallicRoughness => [0, 32 + 62 * y, 32 + 62 * x, 255],
         TextureUsage::Normal => [72 + 40 * x, 72 + 40 * y, 224, 255],
         TextureUsage::Occlusion => [16 + 32 * x + 44 * y, 0, 0, 255],
-        TextureUsage::MatCap => unreachable!(),
+        TextureUsage::MatCap | TextureUsage::SpecularWeight | TextureUsage::SpecularColor => {
+            unreachable!("neutral rendering profile fixture")
+        }
     }
 }
 
@@ -821,6 +847,9 @@ async fn map_color_spaces_and_normal_xy_scale_match_untextured_materials() {
                     }
                 }
                 TextureUsage::Normal | TextureUsage::MatCap => {}
+                TextureUsage::SpecularWeight | TextureUsage::SpecularColor => {
+                    unreachable!("neutral rendering profile fixture")
+                }
             }
         }
         if usage == TextureUsage::Occlusion {
@@ -1779,7 +1808,7 @@ async fn fitted_preview_preserves_camera_aspect_and_display_background_coverage(
         "margin is independent of content background"
     );
     assert_eq!(pixel(&white, 32, 48), pixel(&transparent, 32, 48));
-    assert!(white.chunks_exact(4).all(|p| p[3] == 255));
+    assert!(white.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     assert!(
         view.set_preview_display(PreviewDisplay {
             content_size: Some((0, 256)),
@@ -1807,6 +1836,7 @@ fn frozen_camera_matches_raster_and_trace_primary_visibility_native() {
         gpu_work::{GpuWorkPriority, GpuWorkScheduler},
     };
     use render::pathtrace::{CameraSnapshot, input::*, job::RenderJob, prepare};
+    use std::time::{Duration, Instant};
     pollster::block_on(async {
         let ctx = context().await;
         let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
@@ -1862,9 +1892,11 @@ fn frozen_camera_matches_raster_and_trace_primary_visibility_native() {
         let admission = domain
             .shared(GpuWorkScheduler::default)
             .register(GpuWorkPriority::Background);
+        let initialization_started = Instant::now();
         let mut job =
             RenderJob::new(domain.clone(), prepared.clone(), base, EDGE, EDGE, 4).unwrap();
-        for camera in [
+        let initialization_elapsed = initialization_started.elapsed();
+        for (camera_index, camera) in [
             base,
             TraceCamera {
                 projection: TraceProjection::Orthographic { half_height: 1.5 },
@@ -1879,7 +1911,10 @@ fn frozen_camera_matches_raster_and_trace_primary_visibility_native() {
                 far: Some(10.),
                 ..base
             },
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let snapshot =
                 CameraSnapshot::new(camera, origin, prepared.bounds(), (EDGE, EDGE)).unwrap();
             job.set_view(
@@ -1890,33 +1925,70 @@ fn frozen_camera_matches_raster_and_trace_primary_visibility_native() {
                 },
                 snapshot.output_size(),
             );
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let started = Instant::now();
+            let deadline = started + Duration::from_secs(20);
+            let mut max_stage_times = [Duration::ZERO; 4];
+            let mut submissions = 0;
+            let mut last_submission = None;
+            let completions = Arc::new(std::sync::Mutex::new([None::<(usize, Duration)>; 8]));
             while !job.is_complete() {
                 assert!(
-                    std::time::Instant::now() < deadline,
-                    "camera trace job timed out"
+                    Instant::now() < deadline,
+                    "camera trace job timed out: case={camera_index}, camera={camera:?}, \
+                     elapsed={:?}, initialization={initialization_elapsed:?}, \
+                     completed_spp={}, image_spp={:?}, pending={}, needs_encode={}, \
+                     uploads={:?}, submissions={submissions}, callbacks(last 8 slots; batch, elapsed)={:?}, \
+                     max_stage_times(poll, retire, encode, submit)={max_stage_times:?}, \
+                     last_submission(elapsed, completed_spp, uploads)={last_submission:?}",
+                    started.elapsed(),
+                    job.completed_spp(),
+                    job.image.as_ref().map(|image| image.min_spp()),
+                    job.pending(),
+                    job.needs_encode(),
+                    job.tracer.preparation_progress(),
+                    completions.lock().unwrap(),
                 );
+                let stage_started = Instant::now();
                 domain.device().poll(wgpu::PollType::Poll).unwrap();
+                max_stage_times[0] = max_stage_times[0].max(stage_started.elapsed());
+                let stage_started = Instant::now();
                 job.retire_completed().unwrap();
+                max_stage_times[1] = max_stage_times[1].max(stage_started.elapsed());
                 if job.needs_encode() {
                     if let Some(permit) = admission.try_acquire() {
+                        let stage_started = Instant::now();
                         let mut encoder =
                             domain.device().create_command_encoder(&Default::default());
                         let mut pins = domain.new_frame().unwrap();
-                        if let Some(batch) = job
+                        let batch = job
                             .encode_next(
                                 &mut encoder,
                                 &mut pins,
                                 &mut FrameResourceBudget::default(),
                             )
-                            .unwrap()
-                        {
+                            .unwrap();
+                        max_stage_times[2] = max_stage_times[2].max(stage_started.elapsed());
+                        if let Some(batch) = batch {
+                            let stage_started = Instant::now();
                             domain.submit_tracked(encoder.finish(), pins).unwrap();
+                            submissions += 1;
+                            last_submission = Some((
+                                started.elapsed(),
+                                job.completed_spp(),
+                                job.tracer.preparation_progress(),
+                            ));
                             let complete = batch.into_completion();
+                            let completions = completions.clone();
+                            let submission = submissions;
                             domain.queue().on_submitted_work_done(move || {
                                 complete();
                                 drop(permit);
+                                // Record after the original receipt and permit release sequence.
+                                let mut completions = completions.lock().unwrap();
+                                let slot = (submission - 1) % completions.len();
+                                completions[slot] = Some((submission, started.elapsed()));
                             });
+                            max_stage_times[3] = max_stage_times[3].max(stage_started.elapsed());
                         }
                     }
                 } else {
@@ -1936,7 +2008,9 @@ fn frozen_camera_matches_raster_and_trace_primary_visibility_native() {
             .await;
             let trace = job.image.as_ref().unwrap();
             let disagreement = raster
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .zip(&trace.pixels)
                 .filter(|(a, b)| (a[3] >= 128) != (b[3] >= 0.5))
                 .count();
@@ -1944,7 +2018,12 @@ fn frozen_camera_matches_raster_and_trace_primary_visibility_native() {
                 disagreement < 50,
                 "{camera:?}: {disagreement} coverage pixels disagree"
             );
-            let coverage = raster.chunks_exact(4).filter(|p| p[3] > 0).count();
+            let coverage = raster
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] > 0)
+                .count();
             eprintln!(
                 "shared camera {:?}, clip {}..{:?}: raster coverage {coverage}, disagreements {disagreement}",
                 camera.projection,
@@ -2043,3 +2122,322 @@ fn shared_display_profile_maps_raster_emission_and_preserves_alpha_without_repre
         validation(scope).await;
     });
 }
+
+async fn raster_scalar_ior_specular_and_clearcoat_direct_and_ibl() {
+    use cell_3d::light::PunctualLight;
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::Scene,
+        exposure: 1.,
+        tone_mapping: false,
+    });
+    // The existing triangle has N=V=+Z. Identity transforms the directional
+    // light's local -Z into -Z, so L=+Z and H=N. A black nonmetal base removes
+    // diffuse/ambient masking: at r=.4 and F0=.04 the direct linear signal is
+    // .25 * .04 /(4*pi*.4^4) ~= .0311, versus exactly zero at spec weight0.
+    view.set_preview_lights(Some(
+        PreparedPreviewLights::prepare(&[PreviewLight::Punctual {
+            light: PunctualLight::Directional {
+                color_linear: [1.; 3],
+                illuminance_lux: 0.25,
+            },
+            world: Affine3d::IDENTITY,
+        }])
+        .unwrap(),
+    ));
+    let output = target(&ctx);
+    let mut fixture = Fixture::new();
+    let mut material = pbr();
+    if let MaterialModel::Pbr {
+        base_color,
+        metallic,
+        roughness,
+        ..
+    } = &mut material.model
+    {
+        *base_color = [0., 0., 0., 1.];
+        *metallic = 0.;
+        *roughness = 0.4;
+    }
+    fixture.material(material.clone());
+    let neutral = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    assert!(
+        pixel(&neutral, 32, 32)[0] > 20,
+        "aligned black dielectric must show specular, not empty geometry"
+    );
+    let mut changed = material.clone();
+    if let MaterialModel::Pbr { extensions, .. } = &mut changed.model {
+        extensions.specular_weight = 0.;
+    }
+    fixture.material(changed.clone());
+    let no_spec = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(
+        &neutral,
+        &no_spec,
+        "raster specular weight on isolated black dielectric",
+    );
+    let mut higher_ior = material.clone();
+    if let MaterialModel::Pbr { extensions, .. } = &mut higher_ior.model {
+        extensions.ior = 2.;
+    }
+    fixture.material(higher_ior);
+    let ior = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(&neutral, &ior, "isolated base IOR");
+    let mut colored = material.clone();
+    if let MaterialModel::Pbr { extensions, .. } = &mut colored.model {
+        extensions.specular_color = [4., 0.25, 0.1];
+    }
+    fixture.material(colored);
+    let color = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(&neutral, &color, "isolated colored specular F0");
+
+    // Independent coating probes start with black diffuse and base specular0;
+    // the visible lobe is exclusively the coat, so base/tint cannot hide weight,
+    // roughness or IOR. Each comparison changes one coating field only.
+    let mut coat = changed;
+    if let MaterialModel::Pbr { extensions, .. } = &mut coat.model {
+        extensions.clearcoat = PbrClearcoat {
+            weight: 1.,
+            roughness: 0.4,
+            ior: 1.5,
+            tint: [1.; 3],
+        };
+    }
+    fixture.material(coat.clone());
+    let coating = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(&no_spec, &coating, "isolated coat weight");
+    if let MaterialModel::Pbr { extensions, .. } = &mut coat.model {
+        extensions.clearcoat.roughness = 0.8;
+    }
+    fixture.material(coat.clone());
+    let rough = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(&coating, &rough, "isolated coat roughness");
+    if let MaterialModel::Pbr { extensions, .. } = &mut coat.model {
+        extensions.clearcoat.roughness = 0.;
+    }
+    fixture.material(coat.clone());
+    let smooth = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(
+        &coating,
+        &smooth,
+        "smooth finite-alpha coat versus rough coat",
+    );
+    if let MaterialModel::Pbr { extensions, .. } = &mut coat.model {
+        extensions.clearcoat.roughness = 0.4;
+        extensions.clearcoat.ior = 1.;
+    }
+    fixture.material(coat.clone());
+    let matched = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    same_pixels(
+        &no_spec,
+        &matched,
+        "matched coat IOR eliminates its reflection",
+        0,
+    );
+    different_pixels(&coating, &matched, "isolated coat IOR");
+
+    // Tint affects the covered substrate, not the white coating reflection.
+    // Matched IOR isolates the per-pass tint^2 factor on a white Lambert base.
+    if let MaterialModel::Pbr { base_color, .. } = &mut coat.model {
+        *base_color = [1.; 4];
+    }
+    fixture.material(coat.clone());
+    let untinted = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    if let MaterialModel::Pbr { extensions, .. } = &mut coat.model {
+        extensions.clearcoat.tint = [0.6, 0.8, 1.];
+    }
+    fixture.material(coat);
+    let tinted = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(&untinted, &tinted, "isolated covered diffuse coat tint");
+    assert_eq!(
+        pixel(&untinted, 32, 32)[2],
+        pixel(&tinted, 32, 32)[2],
+        "unchanged blue tint1 channel"
+    );
+
+    let mut disabled = material.clone();
+    if let MaterialModel::Pbr { extensions, .. } = &mut disabled.model {
+        extensions.clearcoat = PbrClearcoat {
+            weight: 0.,
+            roughness: 0.8,
+            ior: 2.,
+            tint: [0.6, 0.8, 1.],
+        };
+    }
+    fixture.material(disabled);
+    let disabled = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    same_pixels(
+        &neutral,
+        &disabled,
+        "disabled coat retains original base pixels",
+        0,
+    );
+
+    // No direct light remains. Black base/specular0 is exactly black; an IOR2
+    // rough coating is visible against the existing studio's nonzero radiance.
+    view.set_preview_lights(Some(PreparedPreviewLights::prepare(&[]).unwrap()));
+    renderer
+        .set_studio_environment(
+            &mut view,
+            Some(StudioEnvironment {
+                intensity: 1.,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let mut black = material;
+    if let MaterialModel::Pbr { extensions, .. } = &mut black.model {
+        extensions.specular_weight = 0.;
+    }
+    fixture.material(black.clone());
+    let black_ibl = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    if let MaterialModel::Pbr { extensions, .. } = &mut black.model {
+        extensions.clearcoat = PbrClearcoat {
+            weight: 1.,
+            roughness: 0.3,
+            ior: 2.,
+            tint: [1.; 3],
+        };
+    }
+    fixture.material(black);
+    let coated_ibl = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(
+        &black_ibl,
+        &coated_ibl,
+        "isolated coat shared IBL without direct lights",
+    );
+    assert_eq!(renderer.stats().geometry_upload_bytes, 0);
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires actual GPU; scalar raster extension acceptance"]
+fn raster_scalar_ior_specular_and_clearcoat_direct_and_ibl_native() {
+    pollster::block_on(raster_scalar_ior_specular_and_clearcoat_direct_and_ibl());
+}
+
+async fn raster_specular_maps_use_alpha_linear_and_rgb_srgb_and_preserve_geometry() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    preview(&mut view);
+    let output = target(&ctx);
+    let mut fixture = Fixture::new();
+    let mut material = pbr();
+    if let MaterialModel::Pbr { metallic, .. } = &mut material.model {
+        *metallic = 0.;
+    }
+    let mut no_spec = material.clone();
+    if let MaterialModel::Pbr { extensions, .. } = &mut no_spec.model {
+        extensions.specular_weight = 0.;
+    }
+    fixture.material(no_spec);
+    let zero = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    let weight = fixture.solid([255, 255, 255, 0]);
+    let mut mapped = material.clone();
+    mapped.textures.push(binding(
+        TextureUsage::SpecularWeight,
+        weight,
+        3,
+        identity_uv(),
+    ));
+    fixture.material(mapped);
+    let alpha_zero = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    same_pixels(&zero, &alpha_zero, "specular weight uses alpha, not RGB", 0);
+    let texel = [128u8, 192, 64, 0];
+    let color = fixture.solid(texel);
+    let mut mapped = material.clone();
+    mapped.textures.push(binding(
+        TextureUsage::SpecularColor,
+        color,
+        2,
+        identity_uv(),
+    ));
+    fixture.material(mapped);
+    let colored = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    if let MaterialModel::Pbr { extensions, .. } = &mut material.model {
+        extensions.specular_color = [srgb(texel[0]), srgb(texel[1]), srgb(texel[2])];
+    }
+    fixture.material(material);
+    let scalar = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    same_pixels(
+        &scalar,
+        &colored,
+        "specular color samples sRGB RGB independently of alpha",
+        2,
+    );
+    assert_eq!(renderer.stats().geometry_upload_bytes, 0);
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires actual GPU; two additional specular map acceptance"]
+fn raster_specular_maps_use_alpha_linear_and_rgb_srgb_and_preserve_geometry_native() {
+    pollster::block_on(raster_specular_maps_use_alpha_linear_and_rgb_srgb_and_preserve_geometry());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires actual GPU; matched dielectric IOR grazing reflection regression"]
+fn raster_matched_ior_has_no_grazing_ibl_reflection_native() {
+    pollster::block_on(async {
+        let ctx = context().await;
+        let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+        let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+        view.set_shading(ShadingSettings {
+            mode: ShadingMode::Scene,
+            exposure: 1.,
+            tone_mapping: false,
+        });
+        view.set_preview_lights(Some(PreparedPreviewLights::prepare(&[]).unwrap()));
+        renderer
+            .set_studio_environment(
+                &mut view,
+                Some(StudioEnvironment {
+                    intensity: 1.,
+                    background: false,
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+        let output = target(&ctx);
+        let mut fixture = Fixture::new();
+        // Orthographic V=+Z, NdotV=.2. The old F90=1 split-sum term produces a
+        // visible grazing lobe despite F0=0; IOR1 must remove that interface.
+        fixture.normal([0.96f32.sqrt(), 0., 0.2]);
+        let mut material = pbr();
+        if let MaterialModel::Pbr {
+            base_color,
+            metallic,
+            roughness,
+            extensions,
+            ..
+        } = &mut material.model
+        {
+            *base_color = [0., 0., 0., 1.];
+            *metallic = 0.;
+            *roughness = 0.3;
+            extensions.ior = 1.;
+        }
+        fixture.material(material);
+        let image = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+        assert!(
+            image
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[..3] == [0, 0, 0]),
+            "matched IOR with black nonmetal substrate and no emission must have no IBL reflection; center {:?}",
+            pixel(&image, 32, 32)
+        );
+        validation(scope).await;
+    });
+}
+
+#[path = "support/raster_anisotropy.rs"]
+mod raster_anisotropy;

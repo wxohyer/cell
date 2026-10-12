@@ -1,0 +1,145 @@
+{
+  "schema": "cell.closeout.c0-existing-evidence-review.v1",
+  "production_rs_frozen_count": 16,
+  "exact_source_count": 15,
+  "accepted_format_only_lib_swap": {
+    "path": "project/src/lib.rs",
+    "before_sha256": "408c501addbe2a08cd247f52eae7cc67899f6b84988cc6aef4634187fd22a82c",
+    "after_sha256": "1897d70de8a8b7256cb8bafacb4a0bdfb053a8d7f1f50e85c6befc8a5de9a56a",
+    "operation": "Swap two adjacent independent pub use groups exactly as cargo fmt --all --check requests",
+    "only_block_order_changed": true,
+    "renderer_shader_material_recipe_changed": false
+  },
+  "format_verification": "exactsamepubusemultiset andallothertextsame; nostatement/type/shader/input change",
+  "binary": {
+    "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/bin/cell_render_recipe",
+    "sha256": "bcd054ee260416130cfb78119d96d9ecd7a7bcd7de673e343675004e853c6f23",
+    "source_manifest": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/final-source-01.json"
+  },
+  "existing_gpu_terminal_results": [
+    {
+      "name": "history-gpu",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "render",
+        "--features",
+        "pathtrace",
+        "--lib",
+        "pathtrace::tracer::thin_interval_legacy_raw_tests::material30_v7_and_neutral_material32_job_full_pixel80_are_bitwise_equal",
+        "--",
+        "--ignored",
+        "--exact",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "environment": {
+        "CELL_CLEARCOAT_NEUTRAL32_RUN": "v06a21-01",
+        "TMPDIR": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/tmp"
+      },
+      "exit_code": 0,
+      "actual_one_test_pass": true,
+      "wall_seconds": 13.007795810699463,
+      "log_sha256": "36d6ee98e5a42ece128a8d994a1f15efe55cb1d98aebea66e0219df74d8ee9dc"
+    },
+    {
+      "name": "emissive-gpu",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "pathtrace",
+        "--lib",
+        "recipe_render_job_cli::tests::formal_imported_emissive_strength_cli_gpu_two_abis_exact_hdr_endpoints",
+        "--",
+        "--ignored",
+        "--exact",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "environment": {
+        "TMPDIR": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/tmp"
+      },
+      "exit_code": 0,
+      "actual_one_test_pass": true,
+      "wall_seconds": 25.738188982009888,
+      "log_sha256": "658786a91baffb4da679c6025112f80e2b353213575a791836e76d2e2c4fed18"
+    },
+    {
+      "name": "pending-cancel-gpu",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--features",
+        "pathtrace",
+        "--lib",
+        "recipe_render_job_cli::tests::cli_render_shared_job_gpu_png_two_abis_and_pending_cancel",
+        "--",
+        "--ignored",
+        "--exact",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "environment": {
+        "TMPDIR": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/tmp"
+      },
+      "exit_code": 0,
+      "actual_one_test_pass": true,
+      "wall_seconds": 8.936933040618896,
+      "log_sha256": "f97604c46be7fc3f03ffc3941a8f22df5ac40d8faa57d9e78db2aa2b7b6f671b"
+    }
+  ],
+  "mirror_recomputed": [
+    {
+      "abi": "compact4",
+      "max_abs": 2.384185793236071e-08,
+      "gate": 3e-07,
+      "image_sha256": "436b3a4c2fe87ae368e99fc78097ccbd68645206d2490df0fd8523192c333350"
+    },
+    {
+      "abi": "extended8",
+      "max_abs": 2.384185793236071e-08,
+      "gate": 3e-07,
+      "image_sha256": "436b3a4c2fe87ae368e99fc78097ccbd68645206d2490df0fd8523192c333350"
+    }
+  ],
+  "mirror_project_files_unchanged": true,
+  "owner_review_no_blockers": true,
+  "C0_ready_for_bounded_commit": true,
+  "condition": "C1buildfinalformat-onlysource; keep11Missing/JSON/private/allplanopen",
+  "source_or_gpu_changed_by_reviewer": false,
+  "cargo_or_gpu_executed_by_reviewer": false,
+  "old_receipt_hashes": [
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/final-source-01.json",
+      "sha256": "565a5411c6a9c21d6514efedb1ac56a1aa5dc504f4e1cb262e4c29c5dee84d97"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/gpu-results-01.json",
+      "sha256": "75712f22c4c031d89b1e5ca822579b3d9145a4e10236145f31aa8b41f9bd6ed0"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/binary-01.json",
+      "sha256": "637500ce742165d179c56b0b6ba8d67a07db1b661e851b329d4be5d990ca2fb5"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/independent-owner-review01.json",
+      "sha256": "221bd9d5bab3494f456cbdf7d48ba11e849c2fb39dee67eeae0402b8a926a2d1"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/mirror/current-mirror-proof.json",
+      "sha256": "2d415659b936d6df7b526ee2bfea6e467e538ccd16347b3ff25564daf01401b8"
+    }
+  ]
+}

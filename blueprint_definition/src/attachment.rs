@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BehaviorSource<R> {
     Inline {
-        definition: BlueprintDefinition,
+        definition: Box<BlueprintDefinition>,
     },
     Shared {
         resource: R,
@@ -48,7 +48,7 @@ impl<R, L> BehaviorAttachment<R, L> {
         Self {
             slot_id,
             source: BehaviorSource::Inline {
-                definition: inline.definition,
+                definition: Box::new(inline.definition),
             },
             slot: inline.slot,
         }
@@ -274,14 +274,12 @@ mod tests {
 }
 
 /// A library owns code and abstract binding contracts, never a host object tree or Slot.
-pub const FORMAT_GENERATION: &str = "cell-baseline-1";
 pub const BLUEPRINT_LIBRARY_SCHEMA_ID: &str = "cell.blueprint_library";
-pub const BLUEPRINT_LIBRARY_SCHEMA_VERSION: u32 = 2;
+pub const BLUEPRINT_LIBRARY_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, bound(deserialize = "R:Deserialize<'de>"))]
 pub struct BlueprintLibraryDocument<R> {
-    pub format_generation: String,
     pub schema_id: String,
     pub schema_version: u32,
     pub definition: BlueprintDefinition,
@@ -290,7 +288,6 @@ pub struct BlueprintLibraryDocument<R> {
 impl<R> BlueprintLibraryDocument<R> {
     pub fn new(definition: BlueprintDefinition, requirements: LibraryRequirements<R>) -> Self {
         Self {
-            format_generation: FORMAT_GENERATION.into(),
             schema_id: BLUEPRINT_LIBRARY_SCHEMA_ID.into(),
             schema_version: BLUEPRINT_LIBRARY_SCHEMA_VERSION,
             definition,
@@ -298,8 +295,7 @@ impl<R> BlueprintLibraryDocument<R> {
         }
     }
     pub fn validate(&self, limits: DefinitionLimits) -> Result<(), DefinitionError> {
-        if self.format_generation != FORMAT_GENERATION
-            || self.schema_id != BLUEPRINT_LIBRARY_SCHEMA_ID
+        if self.schema_id != BLUEPRINT_LIBRARY_SCHEMA_ID
             || self.schema_version != BLUEPRINT_LIBRARY_SCHEMA_VERSION
         {
             return Err(DefinitionError::InvalidDeclaration(
@@ -406,10 +402,9 @@ pub fn extract_inline_attachment<R: Clone, L: Clone, LibraryR>(
     };
     attachment.validate_resolved(definition, Default::default())?;
     let library = BlueprintLibraryDocument {
-        format_generation: FORMAT_GENERATION.into(),
         schema_id: BLUEPRINT_LIBRARY_SCHEMA_ID.into(),
         schema_version: BLUEPRINT_LIBRARY_SCHEMA_VERSION,
-        definition: definition.clone(),
+        definition: definition.as_ref().clone(),
         requirements,
     };
     library.validate(Default::default())?;

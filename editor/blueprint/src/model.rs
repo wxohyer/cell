@@ -186,30 +186,6 @@ impl CanvasView {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum RunState {
-    Idle,
-    Running,
-    Completed(String),
-    Stopped,
-    Failed(String),
-}
-
-impl RunState {
-    pub fn label(&self) -> &str {
-        match self {
-            Self::Idle => "就绪",
-            Self::Running => "运行中",
-            Self::Completed(message) | Self::Failed(message) => message,
-            Self::Stopped => "已终止",
-        }
-    }
-
-    pub const fn is_running(&self) -> bool {
-        matches!(self, Self::Running)
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConnectionError {
     NodeNotFound,
     PinNotFound,
@@ -240,7 +216,6 @@ pub struct BlueprintEditor {
     pub nodes: Vec<BlueprintNode>,
     pub connections: Vec<BlueprintConnection>,
     pub selected_node: Option<NodeId>,
-    pub run_state: RunState,
 }
 
 impl Default for BlueprintEditor {
@@ -270,7 +245,6 @@ impl BlueprintEditor {
             nodes: Vec::new(),
             connections: Vec::new(),
             selected_node: None,
-            run_state: RunState::Idle,
         }
     }
 
@@ -285,7 +259,6 @@ impl BlueprintEditor {
             nodes,
             connections,
             selected_node: None,
-            run_state: RunState::Idle,
         }
     }
 
@@ -465,22 +438,6 @@ impl BlueprintEditor {
             }),
         }
         Ok(before - self.connections.len())
-    }
-
-    pub fn begin_run(&mut self) {
-        self.run_state = RunState::Running;
-    }
-
-    pub fn complete_run(&mut self, message: impl Into<String>) {
-        self.run_state = RunState::Completed(message.into());
-    }
-
-    pub fn fail_run(&mut self, message: impl Into<String>) {
-        self.run_state = RunState::Failed(message.into());
-    }
-
-    pub fn stop_run(&mut self) {
-        self.run_state = RunState::Stopped;
     }
 
     /// Export stable author data without selection, canvas navigation or run state.

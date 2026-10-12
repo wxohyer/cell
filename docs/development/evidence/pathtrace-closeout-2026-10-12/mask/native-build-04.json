@@ -1,0 +1,107 @@
+{
+  "baseline": "5ba8932e96d4c7e357aaaf1504291926854d16b1",
+  "source": {
+    "source_head": "5ba8932e96d4c7e357aaaf1504291926854d16b1",
+    "comparison_base": "5ba8932e96d4c7e357aaaf1504291926854d16b1",
+    "source_dirty": true,
+    "git_status_porcelain": " M frontend/asset_preview/src/material_preview/draft_gpu_tests.rs\n M render/docs/material-only-updates.md\n M render/src/three_d/auxiliary.rs\n M render/src/three_d/scene.rs\n M render/src/three_d/static_preview.wgsl\n M render/src/three_d/view.rs\n",
+    "tracked_patch": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/source-before/tracked-relative-5ba8932e.patch",
+    "tracked_patch_sha256": "7e195e6bf4515b1e2f40f1979052247174017299c49deeaf2b6b7284851831dd",
+    "all_repository_files": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/source-before/all-repository-files.json",
+    "all_repository_files_sha256": "c8b459a8058ab4fea034ceb763b8f06ef1339e71fd4b502b5c8be653193ab607",
+    "build_inputs": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/source-before/build-inputs.json",
+    "build_inputs_sha256": "4499d6a5d219e6d8152359555188e0242f2bb49ee19ac0046d010010aec37084",
+    "build_inputs_rule": "All tracked + nonignored untracked files except Markdown and docs/design/standalone arena trees; links hash actual link text; absent files explicit.",
+    "untracked_files": [],
+    "captured_utc": "2026-10-12T17:27:05.171211+00:00"
+  },
+  "all_builds_succeeded": true,
+  "GUI_executed": false,
+  "GPU_executed": false,
+  "packages": [
+    {
+      "mode": "raster",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "--message-format=json-render-diagnostics"
+      ],
+      "features": [],
+      "project": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/CloseoutMaterials.cell",
+      "source_head": "5ba8932e96d4c7e357aaaf1504291926854d16b1",
+      "source_dirty": true,
+      "source_state_manifest": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/source-before/proof.json",
+      "source_patch_sha256": "7e195e6bf4515b1e2f40f1979052247174017299c49deeaf2b6b7284851831dd",
+      "build_inputs_sha256": "4499d6a5d219e6d8152359555188e0242f2bb49ee19ac0046d010010aec37084",
+      "after_mode_source_manifest": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/source-after-raster/proof.json",
+      "app": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/raster/Cell Closeout Raster.app",
+      "bundle_id": "dev.cell.closeout.raster.ca75",
+      "display_name": "Cell Closeout Raster",
+      "binary_sha256": "28e0004f2ea8bcd6953de58e0f6cc802d3073165fe39b974c19289a619d4e950",
+      "linked_artifacts": {
+        "cell_editor": {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/libcell_editor.rlib",
+          "sha256": "0ccb91a09249d37b87d0f9cb260916b7ff491f8b2f6c9bfef6a7a144f646754e"
+        },
+        "log": {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/liblog-ea2893f0371b69b1.rlib",
+          "sha256": "efcb50704c9fc31818ad62692ff21d644c543f3d2c3074ea734d37b890fe2682"
+        }
+      },
+      "main_source_sha256": "d6b5fa102c6389252a89dc260dc24158cf24de332400277ebd2c371268c8413c",
+      "template_sha256": "a968ad32d284d6826f336e09bc4c305e0bcd9d1e5c0d022c5ef1ad935fd7cb45",
+      "only_host_change": "log path; cell_editor::run unchanged",
+      "GUI_executed": false,
+      "GPU_executed": false
+    },
+    {
+      "mode": "trace",
+      "command": [
+        "cargo",
+        "build",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_editor",
+        "--lib",
+        "--message-format=json-render-diagnostics",
+        "--features",
+        "pathtrace"
+      ],
+      "features": [
+        "pathtrace"
+      ],
+      "project": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/CloseoutMaterials.cell",
+      "source_head": "5ba8932e96d4c7e357aaaf1504291926854d16b1",
+      "source_dirty": true,
+      "source_state_manifest": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/source-before/proof.json",
+      "source_patch_sha256": "7e195e6bf4515b1e2f40f1979052247174017299c49deeaf2b6b7284851831dd",
+      "build_inputs_sha256": "4499d6a5d219e6d8152359555188e0242f2bb49ee19ac0046d010010aec37084",
+      "after_mode_source_manifest": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/source-after-trace/proof.json",
+      "app": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/trace/Cell Closeout Trace.app",
+      "bundle_id": "dev.cell.closeout.trace.ca75",
+      "display_name": "Cell Closeout Trace",
+      "binary_sha256": "172b00976ab6bd00cf3f1dd3a5407a764715c40048afd7bb86d2baa576a0c142",
+      "linked_artifacts": {
+        "cell_editor": {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/libcell_editor.rlib",
+          "sha256": "5ac7fed895583cf8505dcdfc9136b8a2d4b35eb63c5437f76dd7a1df85099765"
+        },
+        "log": {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/liblog-ea2893f0371b69b1.rlib",
+          "sha256": "efcb50704c9fc31818ad62692ff21d644c543f3d2c3074ea734d37b890fe2682"
+        }
+      },
+      "main_source_sha256": "606b3dff0de2935a0d52ccbf4894b33b489427ee16f38f4b131f7f42f704dfb4",
+      "template_sha256": "a968ad32d284d6826f336e09bc4c305e0bcd9d1e5c0d022c5ef1ad935fd7cb45",
+      "only_host_change": "log path; cell_editor::run unchanged",
+      "GUI_executed": false,
+      "GPU_executed": false
+    }
+  ]
+}

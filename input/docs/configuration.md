@@ -4,7 +4,6 @@
 
 ```ron
 (
-    format_generation: "cell-baseline-1",
     schema_id: "cell.input_config",
     schema_version: 1,
     contexts: [
@@ -292,7 +291,6 @@ triggers: [(type: "chord", action: "player.aim")]
 
 ```ron
 (
-    format_generation: "cell-baseline-1",
     schema_id: "cell.input_config",
     schema_version: 1,
     contexts: [

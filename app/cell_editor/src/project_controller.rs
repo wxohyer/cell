@@ -82,17 +82,25 @@ use crate::editor_registry::{EditorKind, EditorRegistry};
 use cell_project::task_host::{ProjectTaskDispatch, ProjectTaskHost};
 use resource_browser::{BrowserProjection, decode_browser_state, encode_browser_state};
 
-const SCENE_TOOL_STATE_KEY: &str = "cell-baseline-1-scene-viewport-tools";
+const SCENE_TOOL_STATE_KEY: &str = "cell-scene-viewport-tools";
 
-const PROJECT_BROWSER_VIEW_STATE_KEY: &str = "cell-baseline-1-project-browser-view";
+const PROJECT_BROWSER_VIEW_STATE_KEY: &str = "cell-project-browser-view";
 const PROJECT_BROWSER_SOURCE_ID: &str = "project";
 const PROJECT_BROWSER_STATE_DEBOUNCE: Duration = Duration::from_millis(150);
 mod asset_thumbnails;
 mod audio;
 mod effects;
+mod hdr_imports;
 mod images;
+mod material_author;
+mod material_author_preview;
+mod material_draft_preview;
 mod material_previews;
 mod model_previews;
+mod render_recipe_author;
+mod render_recipe_preview;
+#[cfg(feature = "pathtrace")]
+mod trace_recipe_preview;
 pub use crate::image_decode::{ImagePreview, ImageRaster};
 pub use asset_preview::material_data::MaterialPreviewData;
 pub use asset_preview::model_data::{
@@ -103,11 +111,23 @@ use images::ImageControllerState;
 use material_previews::MaterialPreviewState;
 use model_previews::ModelPreviewState;
 
+#[cfg(not(target_arch = "wasm32"))]
+type ProjectPresentationSource = std::sync::Weak<dyn ProjectSessionPort + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type ProjectPresentationSource = std::rc::Weak<dyn ProjectSessionPort>;
+
+struct ProjectAccessPresentation {
+    source: ProjectPresentationSource,
+    binding_generation: u64,
+    writable: bool,
+}
+
 pub struct ProjectController {
     package_export: Option<Vec<u8>>,
     resource_cache: Arc<editor_resources::resource_cache::ResourceCache>,
     model: ProjectExplorerModel,
     session: Option<ProjectSessionHandle>,
+    access_presentation: std::cell::RefCell<Option<ProjectAccessPresentation>>,
     session_binding_generation: u64,
     #[cfg(feature = "memory-authoring-test")]
     authoring_activation_retry: production_authoring::AuthoringActivationRetry,
@@ -125,6 +145,14 @@ pub struct ProjectController {
     images: ImageControllerState,
     asset_thumbnails: AssetThumbnailState,
     material_previews: MaterialPreviewState,
+    author_material_previews: material_author_preview::MaterialAuthorPreviewState,
+    material_draft_previews: material_draft_preview::MaterialDraftPreviewState,
+    material_author: material_author::MaterialAuthorState,
+    render_recipe_author: render_recipe_author::RecipeAuthorState,
+    recipe_previews: render_recipe_preview::RecipePreviewState,
+    #[cfg(feature = "pathtrace")]
+    recipe_traces: trace_recipe_preview::TraceRecipeState,
+    hdr_imports: hdr_imports::HdrImportState,
     model_previews: ModelPreviewState,
     browser_state_writer: ProjectUserStateWriter,
     debug_breakpoints: debug_breakpoints::BreakpointControllerState,
@@ -214,7 +242,6 @@ struct SceneRequestKey {
 #[cfg(feature = "memory-authoring-test")]
 enum SceneSessionPlan {
     Scalar(SceneEditRequest),
-    History(ProjectCommand),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -223,6 +250,7 @@ pub enum ProjectAssetTemplate {
     Ui,
     Scene,
     Prefab,
+    RenderRecipe,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -280,7 +308,7 @@ pub struct ProjectControllerOutcome {
     /// Terminal author-edit rejection/no-op; unrelated status warnings leave previews alone.
     pub discard_submitted_edit: bool,
     /// Command acknowledgement, independent of presentation/read success.
-    pub blueprint_submission: Option<BlueprintSubmissionReceipt>,
+    pub blueprint_submission: Option<Box<BlueprintSubmissionReceipt>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -369,6 +397,37 @@ enum ProjectTaskEvent {
         scene_tool_state: Option<FloatingToolPanelState>,
         scene_tool_warning: Option<String>,
     },
+    HdrImportCompleted(Box<hdr_imports::HdrTaskReply>),
+    HdrImportVerified(Box<hdr_imports::HdrVerificationReply>),
+    RecipeOutcomeVerified {
+        history_reset: bool,
+        owner: Arc<render_recipe_author::UnknownRecipeWrite>,
+        result: Result<cell_project::ProjectPreparedCommandOutcome, ProjectSessionPortError>,
+    },
+    RecipeAuthorRead {
+        key: render_recipe_author::RecipeReadKey,
+        result: Result<render_recipe_author::RecipeAuthorProjection, ProjectSessionPortError>,
+    },
+    RecipeAuthorApplied {
+        version: asset_preview::render_recipe_inspector::RecipeAuthorVersion,
+        lease: asset_preview::render_recipe_inspector::RecipeViewLease,
+        session: ProjectSessionHandle,
+        result: render_recipe_author::RecipeWriteResult,
+    },
+    MaterialOutcomeVerified {
+        owner: Arc<material_author::UnknownMaterialWrite>,
+        result: Result<cell_project::ProjectPreparedCommandOutcome, ProjectSessionPortError>,
+        history_reset: bool,
+    },
+    MaterialAuthorRead {
+        key: material_author::MaterialReadKey,
+        result: Result<material_author::MaterialProjection, ProjectSessionPortError>,
+    },
+    MaterialAuthorApplied {
+        request: Box<material_author::MaterialWriteRequest>,
+        session: ProjectSessionHandle,
+        result: material_author::MaterialWriteResult,
+    },
     CommandCompleted {
         result: cell_project::ProjectCommandResult,
         label: String,
@@ -386,9 +445,11 @@ enum ProjectTaskEvent {
     },
     SceneLoadAdvanced {
         key: SceneRequestKey,
-        result: Result<
-            (scene_editor::SceneLoadPlan, scene_editor::SceneLoadProgress),
-            ProjectSessionPortError,
+        result: Box<
+            Result<
+                (scene_editor::SceneLoadPlan, scene_editor::SceneLoadProgress),
+                ProjectSessionPortError,
+            >,
         >,
     },
     SceneSnapshotLoaded {
@@ -472,6 +533,7 @@ impl ProjectController {
                 )),
                 model: ProjectExplorerModel::default(),
                 session: None,
+                access_presentation: Default::default(),
                 session_binding_generation: 0,
                 #[cfg(feature = "memory-authoring-test")]
                 authoring_activation_retry: Default::default(),
@@ -488,6 +550,14 @@ impl ProjectController {
                 images: ImageControllerState::default(),
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
+                author_material_previews: Default::default(),
+                material_draft_previews: Default::default(),
+                material_author: Default::default(),
+                render_recipe_author: Default::default(),
+                recipe_previews: Default::default(),
+                #[cfg(feature = "pathtrace")]
+                recipe_traces: Default::default(),
+                hdr_imports: Default::default(),
                 model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
                 debug_breakpoints: Default::default(),
@@ -525,6 +595,7 @@ impl ProjectController {
                 )),
                 model: ProjectExplorerModel::default(),
                 session: None,
+                access_presentation: Default::default(),
                 session_binding_generation: 0,
                 #[cfg(feature = "memory-authoring-test")]
                 authoring_activation_retry: Default::default(),
@@ -540,6 +611,14 @@ impl ProjectController {
                 images: ImageControllerState::default(),
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
+                author_material_previews: Default::default(),
+                material_draft_previews: Default::default(),
+                material_author: Default::default(),
+                render_recipe_author: Default::default(),
+                recipe_previews: Default::default(),
+                #[cfg(feature = "pathtrace")]
+                recipe_traces: Default::default(),
+                hdr_imports: Default::default(),
                 model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
                 debug_breakpoints: Default::default(),
@@ -598,17 +677,52 @@ impl ProjectController {
     }
 
     pub fn can_modify_project(&self) -> bool {
-        !self.has_pending_operation() && self.has_project_write_access()
+        !self.has_pending_operation() && self.project_write_access_for_presentation()
+    }
+
+    /// Presentation only while our resource reader owns the Session gate.
+    /// Confirmed commands still recheck live access and Project authorization.
+    pub(crate) fn project_write_access_for_presentation(&self) -> bool {
+        if self.background_read_in_flight() {
+            return self.session.as_ref().is_some_and(|current| {
+                self.access_presentation
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|cached| {
+                        cached.binding_generation == self.session_binding_generation
+                            && cached.source.upgrade().is_some_and(|source| {
+                                ProjectSessionHandle::ptr_eq(&source, current)
+                            })
+                            && cached.writable
+                    })
+            });
+        }
+        self.has_project_write_access()
     }
 
     /// Access mode is independent of the temporary command-busy input gate.
     pub fn has_project_write_access(&self) -> bool {
-        self.has_open_project()
-            && self.session.as_ref().is_some_and(|session| {
-                session
-                    .access_mode()
-                    .is_ok_and(|mode| mode == ProjectAccessMode::Writable)
-            })
+        let Some(session) = self.session.as_ref() else {
+            self.access_presentation.borrow_mut().take();
+            return false;
+        };
+        match session.access_mode() {
+            Ok(mode) => {
+                let writable = mode == ProjectAccessMode::Writable;
+                *self.access_presentation.borrow_mut() = Some(ProjectAccessPresentation {
+                    source: ProjectSessionHandle::downgrade(session),
+                    binding_generation: self.session_binding_generation,
+                    writable,
+                });
+                writable
+            }
+            Err(error) => {
+                if error.code() != ProjectSessionErrorCode::Busy {
+                    self.access_presentation.borrow_mut().take();
+                }
+                false
+            }
+        }
     }
 
     pub fn can_select_project(&self) -> bool {
@@ -752,7 +866,7 @@ impl ProjectController {
     fn session_save_pending(&self) -> bool {
         #[cfg(feature = "memory-authoring-test")]
         {
-            return self.session_saves.is_pending();
+            self.session_saves.is_pending()
         }
         #[cfg(not(feature = "memory-authoring-test"))]
         {
@@ -761,6 +875,7 @@ impl ProjectController {
     }
     /// Publication is independent of author admission. Awaiters must drain this
     /// lane, but subsequent scalar edits must not be blocked by it.
+    #[cfg(test)]
     pub fn has_pending_publication(&self) -> bool {
         self.session_save_pending()
     }
@@ -814,19 +929,24 @@ impl ProjectController {
         self.external_command_pending
             || self.recovery_pending
             || self.author_read_requested()
+            || self.material_author_queued()
+            || self.render_recipe_author_queued()
             || self.scene.queued_edit.is_some()
             || (self.tasks.is_pending() && !self.scene.pending_payload)
     }
 
     /// Runtime has its own task host, but shares the Session's exclusive resource-read gate.
     /// Let cancelled/previous editor readers drain before starting the next runtime batch.
-
     #[cfg(test)]
     pub fn set_scene_payload_loading_suspended(&mut self, suspended: bool) {
         self.scene.payload_loading_suspended = suspended;
     }
 
     pub fn needs_background_poll(&self) -> bool {
+        #[cfg(feature = "pathtrace")]
+        if self.recipe_traces.is_pending() {
+            return true;
+        }
         #[cfg(feature = "memory-authoring-test")]
         let recovery_pending = self.session_recovery.has_work();
         #[cfg(not(feature = "memory-authoring-test"))]
@@ -839,12 +959,19 @@ impl ProjectController {
         self.tasks.is_pending()
             || activation_retry
             || self.session_save_pending()
+            || self.material_author_read_requested()
+            || self.render_recipe_author_read_requested()
+            || self.material_author_queued()
+            || self.render_recipe_author_queued()
             || recovery_pending
             || self.scene.queued_edit.is_some()
             || self.images.is_pending()
             || self.asset_thumbnails.needs_background_poll()
+            || self.author_material_previews.is_pending()
+            || self.material_draft_previews.is_pending()
             || self.material_previews.is_pending()
             || self.model_previews.is_pending()
+            || self.recipe_previews.is_pending()
             || self.scene.refresh_requested
             || (self.scene.load_plan.is_some() && !self.scene.payload_loading_suspended)
             || self.ui_author.refresh_requested
@@ -1486,11 +1613,13 @@ impl ProjectController {
                     asset_kind: AssetKind::Audio,
                 },
             ) => {
-                let mut source = cell_3d::audio::AudioSource::default();
-                source.clip = Some(cell_3d::asset::AssetRef {
-                    asset: id,
-                    revision: None,
-                });
+                let source = cell_3d::audio::AudioSource {
+                    clip: Some(cell_3d::asset::AssetRef {
+                        asset: id,
+                        revision: None,
+                    }),
+                    ..Default::default()
+                };
                 SceneEditRequest::CreateAudioSource {
                     parent: None,
                     name: name.clone(),
@@ -1935,6 +2064,8 @@ impl ProjectController {
         self.images.reset();
         self.asset_thumbnails.reset();
         self.material_previews.reset();
+        self.author_material_previews.reset();
+        self.material_draft_previews.reset();
         self.model_previews.reset();
         self.blueprint_author = BlueprintControllerState::default();
         self.reset_ui_state();
@@ -2189,88 +2320,83 @@ impl ProjectController {
                             "Scene selection changed before the edit was sent",
                         ));
                     }
-                    let command = match plan {
-                        SceneSessionPlan::Scalar(request) => {
-                            let read_context = OperationContext::default();
-                            let author =
-                                match crate::run_input::read_with_backoff(&read_context, || async {
-                                    session.session_author_image(
-                                        key.project,
-                                        key.scene,
-                                        revision,
-                                        cursor,
-                                        scene_editor::SceneSnapshotLimits::default()
-                                            .max_author_bytes,
-                                    )
-                                })
-                                .await
+                    let SceneSessionPlan::Scalar(request) = plan;
+                    let command = {
+                        let read_context = OperationContext::default();
+                        let author =
+                            match crate::run_input::read_with_backoff(&read_context, || async {
+                                session.session_author_image(
+                                    key.project,
+                                    key.scene,
+                                    revision,
+                                    cursor,
+                                    scene_editor::SceneSnapshotLimits::default().max_author_bytes,
+                                )
+                            })
+                            .await
+                            {
+                                Ok(image) => image.document,
+                                Err(error)
+                                    if error.code() == ProjectSessionErrorCode::Unsupported =>
                                 {
-                                    Ok(image) => image.document,
-                                    Err(error)
-                                        if error.code() == ProjectSessionErrorCode::Unsupported =>
-                                    {
-                                        let request = cell_project::ProjectAuthorDocumentRequest {
-                                            project: key.project,
-                                            asset: key.scene,
-                                            expected_project_revision: revision,
-                                            max_bytes: scene_editor::SceneSnapshotLimits::default()
-                                                .max_author_bytes,
-                                        };
-                                        let saved = crate::run_input::read_with_backoff(
-                                            &read_context,
-                                            || {
-                                                session.read_author_document(
-                                                    request.clone(),
-                                                    read_context.clone(),
-                                                )
-                                            },
-                                        )
-                                        .await?;
-                                        if saved.project != key.project
-                                            || saved.asset != key.scene
-                                            || saved.project_revision != revision
-                                            || crate::run_input::read_with_backoff(
-                                                &read_context,
-                                                || async { session.edit_cursor() },
+                                    let request = cell_project::ProjectAuthorDocumentRequest {
+                                        project: key.project,
+                                        asset: key.scene,
+                                        expected_project_revision: revision,
+                                        max_bytes: scene_editor::SceneSnapshotLimits::default()
+                                            .max_author_bytes,
+                                    };
+                                    let saved =
+                                        crate::run_input::read_with_backoff(&read_context, || {
+                                            session.read_author_document(
+                                                request.clone(),
+                                                read_context.clone(),
                                             )
-                                            .await?
-                                                != cursor
-                                        {
-                                            return Err(ProjectSessionPortError::new(
-                                                ProjectSessionErrorCode::RevisionConflict,
-                                                "Scene session edit",
-                                                "author baseline changed during read",
-                                            ));
-                                        }
-                                        saved.document
+                                        })
+                                        .await?;
+                                    if saved.project != key.project
+                                        || saved.asset != key.scene
+                                        || saved.project_revision != revision
+                                        || crate::run_input::read_with_backoff(
+                                            &read_context,
+                                            || async { session.edit_cursor() },
+                                        )
+                                        .await?
+                                            != cursor
+                                    {
+                                        return Err(ProjectSessionPortError::new(
+                                            ProjectSessionErrorCode::RevisionConflict,
+                                            "Scene session edit",
+                                            "author baseline changed during read",
+                                        ));
                                     }
-                                    Err(error) => return Err(error),
-                                };
-                            if author.domain != "cell.scene" {
-                                return Err(ProjectSessionPortError::new(
-                                    ProjectSessionErrorCode::InvalidTarget,
-                                    "Scene session edit",
-                                    "author domain mismatch",
-                                ));
-                            }
-                            let scene = scene_editor::SceneProjectAdapter::new()
-                                .decode(&author.bytes)
-                                .map_err(|error| {
-                                    ProjectSessionPortError::new(
-                                        ProjectSessionErrorCode::InvalidRequest,
-                                        "Scene session edit",
-                                        error.to_string(),
-                                    )
-                                })?;
-                            scene_editor::plan_scene_scalar_edit(
-                                key.scene,
-                                &scene,
-                                author.revision,
-                                &request,
-                                &mut cell_id::SystemIdGenerator,
-                            )?
+                                    saved.document
+                                }
+                                Err(error) => return Err(error),
+                            };
+                        if author.domain != "cell.scene" {
+                            return Err(ProjectSessionPortError::new(
+                                ProjectSessionErrorCode::InvalidTarget,
+                                "Scene session edit",
+                                "author domain mismatch",
+                            ));
                         }
-                        SceneSessionPlan::History(command) => Some(command),
+                        let scene = scene_editor::SceneProjectAdapter::new()
+                            .decode(&author.bytes)
+                            .map_err(|error| {
+                                ProjectSessionPortError::new(
+                                    ProjectSessionErrorCode::InvalidRequest,
+                                    "Scene session edit",
+                                    error.to_string(),
+                                )
+                            })?;
+                        scene_editor::plan_scene_scalar_edit(
+                            key.scene,
+                            &scene,
+                            author.revision,
+                            &request,
+                            &mut cell_id::SystemIdGenerator,
+                        )?
                     };
                     let Some(command) = command else {
                         return Ok(None);
@@ -2745,6 +2871,12 @@ impl ProjectController {
                 ("New UI", ".eui", AssetKind::Custom("ui".into()), "创建 UI")
             }
             ProjectAssetTemplate::Scene => ("New Scene", ".scene", AssetKind::Scene, "创建场景"),
+            ProjectAssetTemplate::RenderRecipe => (
+                "New Render Recipe",
+                ".cellrenderrecipe",
+                scene_editor::render_recipe_asset_kind(),
+                "创建渲染配方",
+            ),
             ProjectAssetTemplate::Prefab => {
                 ("New Prefab", ".prefab", AssetKind::Prefab, "创建预构建")
             }
@@ -3229,12 +3361,12 @@ impl ProjectController {
 
     fn refresh(&mut self) {
         if let Some(session) = self.session.clone() {
-            if !self.tasks.is_pending() {
-                if let Ok(snapshot) = session.current_explorer_snapshot() {
-                    self.document_revision =
-                        Some(cell_project::ProjectRevision::new(snapshot.generation));
-                    self.document_metadata = document_metadata_from_snapshot(&snapshot);
-                }
+            if !self.tasks.is_pending()
+                && let Ok(snapshot) = session.current_explorer_snapshot()
+            {
+                self.document_revision =
+                    Some(cell_project::ProjectRevision::new(snapshot.generation));
+                self.document_metadata = document_metadata_from_snapshot(&snapshot);
             }
             self.refresh_image_cache();
             self.refresh_asset_thumbnails();
@@ -3569,8 +3701,7 @@ impl ProjectController {
                 scene_selection,
                 effects,
             } => self.apply_session_history(
-                project,
-                session,
+                (project, session),
                 label,
                 result,
                 blueprint,
@@ -3583,25 +3714,47 @@ impl ProjectController {
                 session,
                 cursor,
                 result,
-            } => {
-                return match result {
-                    Ok(saved) if saved.command.status == ProjectCommandStatus::Applied => self
-                        .apply_session_publication(
-                            project,
-                            session,
-                            "自动保存项目".into(),
-                            Ok(saved),
-                        ),
-                    Ok(saved) => {
-                        self.session_recovery.save_failed(project, cursor);
-                        outcome(format!("自动保存未完成：{:?}", saved.command.status))
-                    }
-                    Err(error) => {
-                        self.session_recovery.save_failed(project, cursor);
-                        scene_port_outcome(error)
-                    }
-                };
+            } => match result {
+                Ok(saved) if saved.command.status == ProjectCommandStatus::Applied => self
+                    .apply_session_publication(project, session, "自动保存项目".into(), Ok(saved)),
+                Ok(saved) => {
+                    self.session_recovery.save_failed(project, cursor);
+                    outcome(format!("自动保存未完成：{:?}", saved.command.status))
+                }
+                Err(error) => {
+                    self.session_recovery.save_failed(project, cursor);
+                    scene_port_outcome(error)
+                }
+            },
+            ProjectTaskEvent::HdrImportCompleted(reply) => self.finish_hdr_import(*reply),
+            ProjectTaskEvent::HdrImportVerified(reply) => self.finish_hdr_verification(*reply),
+            ProjectTaskEvent::RecipeOutcomeVerified {
+                owner,
+                result,
+                history_reset,
+            } => self.finish_recipe_outcome(owner, result, history_reset),
+            ProjectTaskEvent::RecipeAuthorRead { key, result } => {
+                self.finish_render_recipe_author_read(key, result)
             }
+            ProjectTaskEvent::RecipeAuthorApplied {
+                version,
+                lease,
+                session,
+                result,
+            } => self.finish_render_recipe_author_apply(version, lease, session, result),
+            ProjectTaskEvent::MaterialOutcomeVerified {
+                owner,
+                result,
+                history_reset,
+            } => self.finish_material_outcome(owner, result, history_reset),
+            ProjectTaskEvent::MaterialAuthorRead { key, result } => {
+                self.finish_material_author_read(key, result)
+            }
+            ProjectTaskEvent::MaterialAuthorApplied {
+                request,
+                session,
+                result,
+            } => self.finish_material_author_apply(*request, session, result),
             #[cfg(not(target_arch = "wasm32"))]
             ProjectTaskEvent::LifecycleCompleted { sequence, event } => {
                 if self.lifecycle.active != Some(sequence) {
@@ -3787,6 +3940,13 @@ impl ProjectController {
                     self.invalidate_scene_snapshot();
                 }
                 if result.status == ProjectCommandStatus::Applied {
+                    // Undo/Redo and Save can change the author source independently of
+                    // the preview's saved material. Retire its disposable projection.
+                    self.invalidate_material_author_projection();
+                    self.invalidate_render_recipe_author_projection();
+                    // The definite receipt supplies the cache epoch even when a
+                    // concurrent disposable reader makes metadata refresh Busy.
+                    self.document_revision = Some(result.revision);
                     self.record_verified_author_edit(&result);
                     if let Some(generation) = effects.clear_clipboard_generation {
                         self.clear_clipboard_if_generation(generation);
@@ -3851,8 +4011,7 @@ impl ProjectController {
                             self.scene.selected_prefab = Some(prefab);
                         }
                         self.apply_session_history(
-                            project,
-                            session,
+                            (project, session),
                             "导入 glTF".into(),
                             Ok(accepted),
                             None,
@@ -3887,7 +4046,7 @@ impl ProjectController {
                     }
                     Err(scene_editor::GltfImportError::NotApplied(result)) => self
                         .apply_task_event(ProjectTaskEvent::CommandCompleted {
-                            result,
+                            result: *result,
                             label: "导入 glTF".into(),
                             effects: CommandCompletionEffects::default(),
                         }),
@@ -3923,7 +4082,7 @@ impl ProjectController {
                 })
             }
             ProjectTaskEvent::SceneLoadAdvanced { key, result } => {
-                self.apply_scene_load_batch(key, result)
+                self.apply_scene_load_batch(key, *result)
             }
             ProjectTaskEvent::SceneSnapshotLoaded { key, result } => {
                 let cancelled = if self
@@ -4165,7 +4324,7 @@ impl ProjectController {
                     }
                     return outcome("Scene 编辑已接受；切回时重新投影");
                 }
-                return match delivery {
+                match delivery {
                     Some(Ok(snapshot))
                         if snapshot.project == key.project && snapshot.scene_asset == key.scene =>
                     {
@@ -4185,7 +4344,7 @@ impl ProjectController {
                         self.scene.error = Some("Scene 已接受，回显等待保存后重新读取".into());
                         outcome("Scene 已接受，回显等待保存后重新读取")
                     }
-                };
+                }
             }
             #[cfg(feature = "memory-authoring-test")]
             ProjectTaskEvent::SceneSessionSaved {
@@ -4193,14 +4352,7 @@ impl ProjectController {
                 session,
                 label,
                 result,
-            } => {
-                return self.apply_document_session_publication(
-                    key.project,
-                    session,
-                    label,
-                    result,
-                );
-            }
+            } => self.apply_document_session_publication(key.project, session, label, result),
             ProjectTaskEvent::SceneEditCompleted {
                 key,
                 label,
@@ -4395,6 +4547,8 @@ impl ProjectController {
                 "正在后台保存项目…".into(),
             ));
         }
+        #[cfg(feature = "pathtrace")]
+        let trace_outcome = self.service_trace_recipe_preview();
         #[cfg(feature = "memory-authoring-test")]
         let recovery_project = self.current_project_id();
         #[cfg(feature = "memory-authoring-test")]
@@ -4462,11 +4616,32 @@ impl ProjectController {
         if let Some(result) = self.start_queued_scene_edit(&ProjectControllerOutcome::default()) {
             return Some(result);
         }
+        if let Some(result) = self.start_queued_render_recipe_author() {
+            return Some(result);
+        }
+        if self.start_render_recipe_author_read_if_requested() {
+            return Some(outcome("正在读取渲染配方…"));
+        }
+        if let Some(result) = self.start_queued_material_author() {
+            return Some(result);
+        }
+        if self.start_material_author_read_if_requested() {
+            return Some(outcome("正在读取材质作者参数…"));
+        }
         if let Some(result) = self.start_scene_refresh() {
             return Some(result);
         }
         if !self.has_pending_operation() {
             if let Some(outcome) = self.poll_model_preview() {
+                return Some(outcome);
+            }
+            if let Some(outcome) = self.poll_recipe_preview() {
+                return Some(outcome);
+            }
+            if let Some(outcome) = self.poll_material_draft_preview() {
+                return Some(outcome);
+            }
+            if let Some(outcome) = self.poll_author_material_preview() {
                 return Some(outcome);
             }
             if let Some(outcome) = self.poll_material_preview() {
@@ -4478,6 +4653,10 @@ impl ProjectController {
             if let Some(outcome) = self.poll_asset_thumbnails() {
                 return Some(outcome);
             }
+        }
+        #[cfg(feature = "pathtrace")]
+        if trace_outcome.is_some() {
+            return trace_outcome;
         }
         self.browser_state_warnings
             .pop_front()
@@ -4770,14 +4949,13 @@ fn browser_entry(source_id: &str, entry_key: impl Into<String>) -> ProjectBrowse
 }
 
 fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), String> {
-    if let Err(error) = session.register_entrypoint_policy(entrypoints::main_entrypoint_policy()) {
-        if !(error.code() == ProjectSessionErrorCode::Unsupported
+    if let Err(error) = session.register_entrypoint_policy(entrypoints::main_entrypoint_policy())
+        && !(error.code() == ProjectSessionErrorCode::Unsupported
             && session
                 .access_mode()
                 .is_ok_and(|mode| mode == ProjectAccessMode::ReadOnly))
-        {
-            return Err(error.to_string());
-        }
+    {
+        return Err(error.to_string());
     }
     let registered = match session.registered_domain_names() {
         Ok(names) => names,
@@ -4798,6 +4976,7 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
         Arc::new(scene_editor::PrefabProjectAdapter::new()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
         Arc::new(scene_editor::ImportRecordAdapter::new()),
+        Arc::new(scene_editor::RenderRecipeProjectAdapter::new()),
         Arc::new(scene_editor::EffectAdapter::new()),
     ];
     for adapter in adapters {
@@ -4863,6 +5042,7 @@ fn document_metadata_from_snapshot(
                     | EditorKind::Material
                     | EditorKind::Model
                     | EditorKind::Effect
+                    | EditorKind::RenderRecipe
             ) || is_raster_asset(asset_kind))
             .then(|| (id, entry.display_name.clone(), kind))
         })
@@ -4906,7 +5086,6 @@ fn model_from_project_snapshot(
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredSceneToolState {
-    format_generation: String,
     schema_id: String,
     schema_version: u32,
     state: FloatingToolPanelState,
@@ -4915,7 +5094,6 @@ struct StoredSceneToolState {
 fn encode_scene_tool_state(state: &FloatingToolPanelState) -> Result<Vec<u8>, String> {
     state.validate().map_err(|error| error.to_string())?;
     serde_json::to_vec(&StoredSceneToolState {
-        format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
         schema_id: "cell.scene-tool-state".into(),
         schema_version: 1,
         state: *state,
@@ -4929,10 +5107,7 @@ fn decode_scene_tool_state(bytes: &[u8]) -> Result<FloatingToolPanelState, Strin
     }
     let stored: StoredSceneToolState =
         serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    if stored.format_generation != db::CELL_FORMAT_GENERATION
-        || stored.schema_id != "cell.scene-tool-state"
-        || stored.schema_version != 1
-    {
+    if stored.schema_id != "cell.scene-tool-state" || stored.schema_version != 1 {
         return Err("不支持的偏好版本".into());
     }
     stored.state.validate().map_err(|error| error.to_string())?;
@@ -4971,7 +5146,7 @@ fn scene_tool_write_warning(error: ProjectStoreError) -> ProjectControllerOutcom
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "project_controller/tests/mod.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "project_controller/author_surface_tests.rs"]

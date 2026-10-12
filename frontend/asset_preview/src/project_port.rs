@@ -7,6 +7,84 @@ use db::AssetId;
 use std::sync::Arc;
 
 pub trait PreviewProjectPort {
+    /// Default unsupported keeps old Hosts compiling while they add one authorized read task.
+    fn request_render_recipe_author(
+        &mut self,
+        _asset: AssetId,
+    ) -> Result<bool, cell_project::ProjectSessionPortError> {
+        Err(cell_project::ProjectSessionPortError::new(
+            cell_project::ProjectSessionErrorCode::Unsupported,
+            "recipe author read",
+            "recipe author read is unavailable",
+        ))
+    }
+    /// Explicit user retry, distinct from memoized per-frame read interest.
+    fn retry_render_recipe_author(
+        &mut self,
+        asset: AssetId,
+    ) -> Result<bool, cell_project::ProjectSessionPortError> {
+        self.request_render_recipe_author(asset)
+    }
+    fn render_recipe_author_frame(
+        &self,
+        _asset: AssetId,
+    ) -> Result<
+        Option<crate::render_recipe_inspector::RecipeInspectorFrame<'_>>,
+        cell_project::ProjectSessionPortError,
+    > {
+        Err(cell_project::ProjectSessionPortError::new(
+            cell_project::ProjectSessionErrorCode::Unsupported,
+            "recipe author frame",
+            "recipe author frame is unavailable",
+        ))
+    }
+    fn request_render_recipe_preview(&mut self, _asset: AssetId) -> bool {
+        false
+    }
+    /// Current authorized author/read-key baseline, never derived from last-good preview data.
+    fn render_recipe_preview_baseline(
+        &self,
+        _asset: AssetId,
+    ) -> Option<crate::render_recipe_data::RecipePreviewBaseline> {
+        None
+    }
+    fn render_recipe_preview_baseline_state(
+        &self,
+        asset: AssetId,
+    ) -> crate::render_recipe_data::RecipePreviewBaselineState {
+        use crate::render_recipe_data::RecipePreviewBaselineState as State;
+        self.render_recipe_preview_baseline(asset)
+            .map(State::Ready)
+            .unwrap_or(State::Unavailable)
+    }
+    fn render_recipe_preview_data(
+        &self,
+        _asset: AssetId,
+    ) -> Option<Arc<crate::render_recipe_data::RecipePreviewData>> {
+        None
+    }
+    fn render_recipe_preview_error(&self, _asset: AssetId) -> Option<&str> {
+        None
+    }
+    #[cfg(feature = "pathtrace")]
+    fn request_render_recipe_trace_preview(&mut self, _asset: AssetId) -> bool {
+        false
+    }
+    #[cfg(feature = "pathtrace")]
+    fn clear_render_recipe_trace_preview(&mut self, _asset: AssetId) {}
+    #[cfg(feature = "pathtrace")]
+    fn render_recipe_trace_preview_data(
+        &self,
+        _asset: AssetId,
+    ) -> Option<Arc<crate::trace_recipe_data::TraceRecipePreviewData>> {
+        None
+    }
+    #[cfg(feature = "pathtrace")]
+    fn render_recipe_trace_preview_error(&self, _asset: AssetId) -> Option<&str> {
+        None
+    }
+    #[cfg(feature = "pathtrace")]
+    fn set_render_recipe_trace_external_cpu_bytes(&mut self, _bytes: u64) {}
     fn image_preview(&self, asset: AssetId) -> Option<&ImagePreview>;
     fn image_preview_error(&self, asset: AssetId) -> Option<&str>;
     fn request_model_preview(&mut self, asset: AssetId) -> bool;

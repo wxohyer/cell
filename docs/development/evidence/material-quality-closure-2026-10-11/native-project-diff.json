@@ -1,0 +1,15 @@
+{
+  "before_file_count": 171,
+  "after_file_count": 173,
+  "changed": [
+    ".cell/session.lock"
+  ],
+  "removed": [
+    ".cell/journal/lease-heartbeats/01a12a57-224e-7ca0-a7ff-0bbea5d1a386.json"
+  ],
+  "added": [
+    ".cell/journal/lease-heartbeats/01a12ad5-61ca-7192-866b-ed33fcecff7b.json",
+    ".cell/journal/stale-leases/01a12a57-224e-7ca0-a7ff-0bbea5d1a386-1791719656457-01a12ad0-4bad-7c62-9ae3-a9592c7bde5d.json",
+    ".cell/session.reclaim-01a12a57-224e-7ca0-a7ff-0bbea5d1a386"
+  ]
+}

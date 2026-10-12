@@ -18,36 +18,16 @@
 
 crate 内部按「契约 → 内核 → 接入 → 宿主」单向依赖组织，上层不感知下层的存储与平台细节：
 
-```text
-┌─ 编辑器 / GUI / Agent / CLI ─────────────────────────────┐
-│ 契约层   session_port command error snapshot diff revision │
-│          identity change_set                               │
-├──────────────────────────────────────────────────────────┤
-│ 会话内核 session history resource_operation transaction    │
-│          prepared authorization                            │
-├──────────────────────────────────────────────────────────┤
-│ 发布内核 publication staging managed session_refs          │
-│          retention（delta_journal 未接线）                  │
-├──────────────────────────────────────────────────────────┤
-│ 领域接入 adapter domain domain_query domain_relations      │
-│          author_read resource_read copy   │
-├──────────────────────────────────────────────────────────┤
-│ 入口管线 import_staging import_graph import_prepare        │
-│          project_import resource_package external_plan     │
-│          external_hash_cache                               │
-├──────────────────────────────────────────────────────────┤
-│ 投影状态 explorer_projection user_state_writer             │
-├──────────────────────────────────────────────────────────┤
-│ 平台宿主 store lifecycle ＋ Desktop: open registry lease   │
-│          external desktop_startup ｜ Web: web_session      │
-│          web_lease web_external web_resource_cell ｜       │
-│          Remote: remote_http                               │
-├──────────────────────────────────────────────────────────┤
-│ 支撑     host task_host test_support（cfg(test)）          │
-└──────────────────────────────────────────────────────────┘
-            ↓ 只允许向下依赖
-   cell_storage（虚拟路径/字节存储） → db（Catalog/历史内核）
-```
+| 层 | 当前模块 |
+| --- | --- |
+| 契约 | `session_port`、`command`、`error`、`snapshot`、`diff`、`revision`、`identity`、`change_set`、`access` |
+| 会话内核 | `history`、`resource_operation`、`transaction`、`prepared`、`authorization`、`session_edit` |
+| 发布与恢复 | `publication`、`staging`、`managed`、`session_refs`、`session_recovery`、`retention` |
+| 领域接入 | `domain`、`domain_query`、`domain_relations`、`author_read`、`resource_read`、`copy` |
+| 导入与外改 | `import_staging`、`import_graph`、`import_prepare`、`project_import`、`resource_package`、`external_plan`、`external_hash_cache` |
+| 投影与用户状态 | `explorer_projection`、`user_state_writer` |
+| 平台宿主 | `store`、`lifecycle`；Desktop 的 `open`、`registry`、`lease`、`external`、`desktop_startup`；Web 的 `web_session`、`web_lease`、`web_external`、`web_resource_cell`；Remote 的 `remote_http` |
+| 支撑 | `host`、`task_host`、`test_support`（仅测试） |
 
 - **契约层**：`ProjectSessionPort` 是编辑器业务层唯一持有的边界，内部拆分为 Query、
   Command、Adapter Registry、External Change 四个子接口；`ProjectSessionHandle` 在原生为
@@ -55,8 +35,8 @@ crate 内部按「契约 → 内核 → 接入 → 宿主」单向依赖组织�
   ReadOnly、Busy、LeaseBusy、PermissionDenied、Conflict、Unsupported 等失败。
 - **会话内核**：命令校验、授权核对、工作副本与 ChangeSet 准备、Undo/Redo 历史。
 - **发布内核**：唯一 Head 的不可变 Catalog/Session 发布、日志恢复、受管状态安装与保留盘点。
-- **领域接入**：`ProjectDomainAdapter` 提供编码、Action 与提交校验；`ProjectResourceAdapter` /
-  `ProjectOperation` 是更低层资源契约。领域适配器不拥有第二套历史。
+- **领域接入**：`ProjectDomainAdapter` 提供编码、Action 与提交校验；`ProjectResourceOperation`
+  组成 `ProjectChangeSet`，由会话提交到 `db::OperationHistory`。领域适配器不拥有第二套历史。
 - **入口管线**：显式暂存、领域中立候选图与 `.cellpack` / 项目文件夹 / 外部作者文件的受管进入。
 - **平台宿主**：Provider 与 Session 的 Desktop / Web / Remote 三份实现共用同一内核。
 
@@ -64,9 +44,8 @@ crate 内部按「契约 → 内核 → 接入 → 宿主」单向依赖组织�
 
 | 对象 | 定义 | 拥有 |
 | --- | --- | --- |
-| `ProjectSessionCore` | `session.rs` | 项目 ID、名称、当前 `ProjectRevision`、`ProjectSessionState`、历史快照的轻量核心 |
 | `ProjectResourceSession<S, G>` | `history.rs` | 存储、ID 生成器、`ProjectResourceState`、`OperationHistory<ProjectChangeSet>`、访问模式、恢复标记、已注册领域 Adapter、最近发布回执与导入注册表 |
-| `DesktopProjectSession` / `WebProjectSession` | `open.rs` / `web_session.rs` | 平台宿主：组合内核、租约、外改通道并实现四个 Session 子接口 |
+| `DesktopProjectSession` / `WebProjectSession` | `open.rs` / `web_session.rs` | 平台宿主：每个已打开会话必有资源内核，组合租约与外改通道并实现四个 Session 子接口；当前投影、历史与 Revision 直接查询内核 |
 | `DesktopProjectSessionRegistry` / `WebProjectSessionRegistry` | `registry.rs` / `web_session.rs` | 同一规范化路径（或同一页面同一 `ProjectId`）只返回一个 Session Handle |
 | `ProjectWriteLease` / `WebProjectWriteLease` | `lease.rs` / `web_lease.rs` | 单写者凭证；内核不自行判定并发，由宿主在打开与每次写命令前出示 |
 | `ProjectPublisher<S>` | `publication.rs` | 发布内核；调用方必须已持有写租约并完成领域校验 |
@@ -84,8 +63,8 @@ Web 使用 IndexedDB 权威 + OPFS Content 镜像的 `WebHybridStorage`；wasm �
 - 创建经 `ProjectLifecycleCommands`（`lifecycle.rs`）在 Session 存在之前接受带命令 ID 的
   Create，绑定 Host 主体后委托 Provider 原子创建：Desktop 在隐藏 staging 内初始化并验证
   reopen，再用不覆盖目标的原子 rename 一次发布到最终路径。
-- 打开（`open.rs`）先取得写租约，再恢复 / 迁移，受管读取验证 Head、Catalog 与 Session；
-  只读打开不进行恢复写入，也不会被静默升级为可写。
+- 打开（`open.rs`）先只读预检当前格式，再取得写租约、复核并恢复当前事务；受管读取验证
+  Head、Catalog 与 Session。只读打开同样持有资源内核，不进行恢复写入，也不会被静默升级为可写。
 - Desktop 启动打开由 `DesktopProjectStartup` 统一解析 `CELL_PROJECT_PATH` 与
   `CELL_PROJECT_ACCESS`；非法值阻止启动打开，不退回可写。
 
@@ -93,25 +72,36 @@ Web 使用 IndexedDB 权威 + OPFS Content 镜像的 `WebHybridStorage`；wasm �
 
 `execute_command` 的走向：宿主核对租约与外改 → `authorization.rs` 集中判定授权 →
 `transaction.rs`（crate 内部）把命令编译为 `ProjectChangeSet`，领域部分经
-`ProjectDomainAdapter::apply_action` 产出正文 → `ProjectPublisher::prepare` →
+`ProjectDomainAdapter::apply_action_with_context` 产出正文 → `ProjectPublisher::prepare` →
 `publish` → 推进 `OperationHistory` 与 Revision。`dry_run` 只做校验，不是提交令牌。
 
 两阶段路径：`prepare_command` 返回 `PreparedProjectCommand`（含精确 Diff 与已分配身份），
 `apply_prepared` 消费它并重新核对 Head、状态、Adapter 注册与当前授权；准备本身零持久写入。
 要提交审阅过的精确 Diff 必须保留 Prepared 对象，不能用 dry_run 结果代替。
 
+Project 为领域 reducer 提供只读 `ProjectDomainActionContext`：实际 ProjectId、冻结项目版本与
+checked 下一提交版本，不从 Semantic arguments 解码。作者文档 revision 在 Undo 时可回退，
+不能用它充当新对象的出生序号。仅显式声明 `requires_local_identity_allocation` 的创建操作
+从本次准备的 Project ID generator 分配 nonce；未声明的既有领域继续调用原 source-aware reducer，
+不额外分配身份。领域把 nonce 与完整所属身份构成 LocalId，调用方不能选择退休对象编号。
+丢弃／dry-run 不发布这些身份；apply_prepared 仍核对原项目版本，Undo／Redo 恢复既有对象而不重新分配。
+这不增加作者格式、客户端历史或独立发布权限。
+
 ### 发布与恢复
 
 - `ProjectPublisher` 保证唯一 Head（`.cell/HEAD.json`）；提交阶段为
   Prepared → Applying → Applied，回滚为 Reverting → Reverted，恢复验证父 Head 链，
   避免旧日志倒写新内容。
-- 所有发布写 cell-baseline-1 journal schema 1，含分块/保留依赖（包括 Undo/Redo 激活已有版本），其不可变目标只能是 `.cell/objects/<前两位>/<完整摘要>`。详见
+- 所有发布写当前 journal schema 1，含分块/保留依赖（包括 Undo/Redo 激活已有版本），其不可变目标只能是 `.cell/objects/<前两位>/<完整摘要>`。详见
   [有界资源导入暂存](import-staging.md)的「引用式发布」。
 - Applying 先逐块安装并 flush，全部校验后才发布 Content / Head；缺块或损坏不伪装成取消，
   部分安装只留下不可变块，不提前推进版本。
 - Checkpoint、策略更新、普通命令与 Undo/Redo 共享发布失败隔离；有持久日志的未知结果
   阻止新写入，提交候选调用 db 的重开不变量校验。
-- `delta_journal.rs` 只是未来持久日志的协议模型，未接入现有发布器，旧写入路径仍是权威。
+- 未接入的 Delta Journal 实验协议已退役。现存 `.cell/session/delta-journal.json` 不参与
+  作者状态恢复或发布，原字节保留供诊断；冻结历史旁车的回归测试覆盖只读和可写重开。
+- `session_recovery.rs` 保留当前作者恢复帧；显式 `memory-first-authoring` 会话的恢复与保存
+  继续受 ProjectSession 的权限、基线和发布门禁约束。
 - `retention.rs` 提供只读可达性盘点，没有删除 API。
 
 ### 导入管线
@@ -166,19 +156,18 @@ conflict；Web 经 `WebProjectGenerationChannel`（BroadcastChannel）传播最�
 | `revision.rs` | `ProjectRevision` 单调版本 |
 | `identity.rs` | `ProjectEntryRef` 稳定条目引用 |
 | `change_set.rs` | `ProjectChangeSet` 与依赖影响 |
-| `session.rs` | `ProjectSessionCore` 与访问模式 |
+| `access.rs` | `ProjectAccessMode`：只读 / 可写访问模式 |
 | `history.rs` | `ProjectResourceSession`：资源命令、Undo/Redo、导入注册表 |
 | `resource_operation.rs` | 资源操作、`ProjectResourceState`、tombstone 与工作副本 |
 | `transaction.rs` | 命令到 ChangeSet 的内部编译（`pub(crate)`） |
 | `prepared.rs` | 不可改写审阅对象与命令预览 |
 | `authorization.rs` | 授权要求集中判定 |
 | `publication.rs` | `ProjectPublisher`：唯一 Head、两阶段发布与恢复 |
-| `staging.rs` | 提交计划、阶段、恢复报告；当前作品发布辅助，无旧 staging writer |
+| `staging.rs` | 当前作品变更到发布 mutations 的编排与精确回执；恢复委托当前 managed / publisher 协议 |
 | `managed.rs` | 受管状态序列化与可重启格式安装 |
 | `session_refs.rs` | Session schema 1：与领域格式独立版本化的不可变草稿正文 |
-| `delta_journal.rs` | 未来持久日志协议模型（未接线） |
+| `session_recovery.rs` | 当前作者恢复帧、快照与有界恢复日志 |
 | `retention.rs` | 保守只读可达性盘点，无删除 API |
-| `adapter.rs` | `ProjectResourceAdapter` / `ProjectOperation` 低层资源契约 |
 | `domain.rs` | `ProjectDomainAdapter` 领域接入 trait |
 | `domain_query.rs` | 授权且绑定 Revision 的分页领域发现 |
 | `domain_relations.rs` | 冻结候选 Catalog 上的有预算关系校验描述 |

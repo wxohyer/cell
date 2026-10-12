@@ -1,0 +1,52 @@
+[
+  {
+    "case": "serial",
+    "passed": true,
+    "test_output": "Loading Wasm module...\n\nrunning 1 test\ntest web_pipeline_lifecycle_tests::original_recipes_serial_control_before_multi_fifo ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 4 filtered out; finished in 50.21s\n\n",
+    "fresh_profile": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-multi-fifo-closure-01/chrome-serial-final-01",
+    "port": 18114,
+    "native_calls": 4,
+    "queue_depth": 0,
+    "source_sha256": "f860724307a6c0b70aeef4ce4a149ce2e60c982952150414fa9b1e58de5d8362"
+  },
+  {
+    "case": "ascending",
+    "passed": true,
+    "test_output": "Loading Wasm module...\n\nrunning 1 test\ntest web_pipeline_lifecycle_tests::original_recipes_three_waiters_fifo_ascending ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 4 filtered out; finished in 47.93s\n\n",
+    "fresh_profile": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-multi-fifo-closure-01/chrome-ascending-final-01",
+    "port": 18115,
+    "native_calls": 4,
+    "queue_depth": 3,
+    "source_sha256": "f860724307a6c0b70aeef4ce4a149ce2e60c982952150414fa9b1e58de5d8362"
+  },
+  {
+    "case": "descending",
+    "passed": true,
+    "test_output": "Loading Wasm module...\n\nrunning 1 test\ntest web_pipeline_lifecycle_tests::original_recipes_three_waiters_fifo_descending ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 4 filtered out; finished in 47.30s\n\n",
+    "fresh_profile": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-multi-fifo-closure-01/chrome-descending-final-01",
+    "port": 18120,
+    "native_calls": 4,
+    "queue_depth": 3,
+    "source_sha256": "f860724307a6c0b70aeef4ce4a149ce2e60c982952150414fa9b1e58de5d8362"
+  },
+  {
+    "case": "shared",
+    "passed": true,
+    "test_output": "Loading Wasm module...\n\nrunning 1 test\ntest web_pipeline_lifecycle_tests::original_pr27_two_sources_share_the_same_actual_native_promise ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 4 filtered out; finished in 11.08s\n\n",
+    "fresh_profile": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-multi-fifo-closure-01/chrome-shared-final-01",
+    "port": 18121,
+    "native_calls": 1,
+    "queue_depth": 0,
+    "source_sha256": "f860724307a6c0b70aeef4ce4a149ce2e60c982952150414fa9b1e58de5d8362"
+  },
+  {
+    "case": "queued",
+    "passed": true,
+    "test_output": "Loading Wasm module...\n\nrunning 1 test\ntest web_pipeline_lifecycle_tests::original_pr27_distinct_sss_ticket_waits_for_original_native_promise ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 4 filtered out; finished in 18.55s\n\n",
+    "fresh_profile": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-multi-fifo-closure-01/chrome-queued-final-01",
+    "port": 18122,
+    "native_calls": 2,
+    "queue_depth": 1,
+    "source_sha256": "f860724307a6c0b70aeef4ce4a149ce2e60c982952150414fa9b1e58de5d8362"
+  }
+]

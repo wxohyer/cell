@@ -19,7 +19,7 @@ set/remove/clear 使用显式 generation，重复操作保持幂等。禁用保�
 
 ## 用户状态与项目生命周期
 
-用户状态键为 `cell-baseline-1.blueprint-breakpoints.v1`，通过
+用户状态键为 `cell.blueprint-breakpoints.v1`，通过
 `ProjectStoreProvider::read_user_state` 和现有 `ProjectUserStateWriter` 保存。
 App 不创建第二个文件通道，也不按 Native/Web 分叉配置规则。
 编码仅接受当前格式与 schema version 1；测试项目按当前格式新建，不提供旧数据迁移。

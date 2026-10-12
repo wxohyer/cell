@@ -1,0 +1,524 @@
+{
+  "scope": "phase2 actual Job and raster subset; Cycles and native/browser pending",
+  "jobs": {
+    "test": "anisotropy_actual_jobs_frames_area_nee_mis_and_two_abis",
+    "actual_pass_count": 1,
+    "adapter": "Apple M4 / Metal",
+    "area_jobs": 108,
+    "furnace_jobs": 6,
+    "size": [
+      16,
+      16
+    ],
+    "spp": 256,
+    "seeds": [
+      11,
+      37,
+      101
+    ],
+    "raw_abi_equal": true,
+    "invalid_samples": 0,
+    "max_mean_absolute_error": 0.0008155859999999931,
+    "max_sem": 0.000807736,
+    "gates": {
+      "deterministic_absolute_error": 0.003,
+      "sem_cap": 0.003,
+      "sem_multiplier": 6,
+      "furnace_absolute_error": 0.025
+    },
+    "rows": [
+      {
+        "abi": "Compact4",
+        "case": "identity0",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.174500662,
+        "mean": 0.174203911,
+        "sem": 0.000200493
+      },
+      {
+        "abi": "Compact4",
+        "case": "identity0",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.174500662,
+        "mean": 0.174181055,
+        "sem": 0.000308983
+      },
+      {
+        "abi": "Compact4",
+        "case": "identity45",
+        "emitter": false,
+        "depth": 1,
+        "target": 0.099766176,
+        "mean": 0.09895059,
+        "sem": 0.000638697
+      },
+      {
+        "abi": "Compact4",
+        "case": "identity45",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.099766176,
+        "mean": 0.099454948,
+        "sem": 0.000278601
+      },
+      {
+        "abi": "Compact4",
+        "case": "identity45",
+        "emitter": true,
+        "depth": 1,
+        "target": 0.099766176,
+        "mean": 0.099553345,
+        "sem": 0.000807736
+      },
+      {
+        "abi": "Compact4",
+        "case": "identity45",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.099766176,
+        "mean": 0.099636765,
+        "sem": 0.000478555
+      },
+      {
+        "abi": "Compact4",
+        "case": "identity90",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.020063622,
+        "mean": 0.019962226,
+        "sem": 9.9929e-05
+      },
+      {
+        "abi": "Compact4",
+        "case": "identity90",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.020063622,
+        "mean": 0.019952544,
+        "sem": 8.1692e-05
+      },
+      {
+        "abi": "Compact4",
+        "case": "authored_y",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.020063623,
+        "mean": 0.019962227,
+        "sem": 9.9929e-05
+      },
+      {
+        "abi": "Compact4",
+        "case": "authored_y",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.020063623,
+        "mean": 0.019952544,
+        "sem": 8.1692e-05
+      },
+      {
+        "abi": "Compact4",
+        "case": "negative_handedness",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.070740858,
+        "mean": 0.070592493,
+        "sem": 0.000589783
+      },
+      {
+        "abi": "Compact4",
+        "case": "negative_handedness",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.070740858,
+        "mean": 0.070368655,
+        "sem": 0.000148538
+      },
+      {
+        "abi": "Compact4",
+        "case": "mirrored_x",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.070740858,
+        "mean": 0.070728361,
+        "sem": 0.000429526
+      },
+      {
+        "abi": "Compact4",
+        "case": "mirrored_x",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.070740858,
+        "mean": 0.070504525,
+        "sem": 1.6478e-05
+      },
+      {
+        "abi": "Compact4",
+        "case": "nonuniform",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.139994925,
+        "mean": 0.139663427,
+        "sem": 0.000414162
+      },
+      {
+        "abi": "Compact4",
+        "case": "nonuniform",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.139994925,
+        "mean": 0.139654751,
+        "sem": 0.000277038
+      },
+      {
+        "abi": "Compact4",
+        "case": "fallback_local_x",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.174500662,
+        "mean": 0.174203911,
+        "sem": 0.000200493
+      },
+      {
+        "abi": "Compact4",
+        "case": "fallback_local_x",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.174500662,
+        "mean": 0.174181055,
+        "sem": 0.000308983
+      },
+      {
+        "abi": "Extended8",
+        "case": "identity0",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.174500662,
+        "mean": 0.174203911,
+        "sem": 0.000200493
+      },
+      {
+        "abi": "Extended8",
+        "case": "identity0",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.174500662,
+        "mean": 0.174181055,
+        "sem": 0.000308983
+      },
+      {
+        "abi": "Extended8",
+        "case": "identity45",
+        "emitter": false,
+        "depth": 1,
+        "target": 0.099766176,
+        "mean": 0.09895059,
+        "sem": 0.000638697
+      },
+      {
+        "abi": "Extended8",
+        "case": "identity45",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.099766176,
+        "mean": 0.099454948,
+        "sem": 0.000278601
+      },
+      {
+        "abi": "Extended8",
+        "case": "identity45",
+        "emitter": true,
+        "depth": 1,
+        "target": 0.099766176,
+        "mean": 0.099553345,
+        "sem": 0.000807736
+      },
+      {
+        "abi": "Extended8",
+        "case": "identity45",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.099766176,
+        "mean": 0.099636765,
+        "sem": 0.000478555
+      },
+      {
+        "abi": "Extended8",
+        "case": "identity90",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.020063622,
+        "mean": 0.019962226,
+        "sem": 9.9929e-05
+      },
+      {
+        "abi": "Extended8",
+        "case": "identity90",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.020063622,
+        "mean": 0.019952544,
+        "sem": 8.1692e-05
+      },
+      {
+        "abi": "Extended8",
+        "case": "authored_y",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.020063623,
+        "mean": 0.019962227,
+        "sem": 9.9929e-05
+      },
+      {
+        "abi": "Extended8",
+        "case": "authored_y",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.020063623,
+        "mean": 0.019952544,
+        "sem": 8.1692e-05
+      },
+      {
+        "abi": "Extended8",
+        "case": "negative_handedness",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.070740858,
+        "mean": 0.070592493,
+        "sem": 0.000589783
+      },
+      {
+        "abi": "Extended8",
+        "case": "negative_handedness",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.070740858,
+        "mean": 0.070368655,
+        "sem": 0.000148538
+      },
+      {
+        "abi": "Extended8",
+        "case": "mirrored_x",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.070740858,
+        "mean": 0.070728361,
+        "sem": 0.000429526
+      },
+      {
+        "abi": "Extended8",
+        "case": "mirrored_x",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.070740858,
+        "mean": 0.070504525,
+        "sem": 1.6478e-05
+      },
+      {
+        "abi": "Extended8",
+        "case": "nonuniform",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.139994925,
+        "mean": 0.139663427,
+        "sem": 0.000414162
+      },
+      {
+        "abi": "Extended8",
+        "case": "nonuniform",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.139994925,
+        "mean": 0.139654751,
+        "sem": 0.000277038
+      },
+      {
+        "abi": "Extended8",
+        "case": "fallback_local_x",
+        "emitter": false,
+        "depth": 2,
+        "target": 0.174500662,
+        "mean": 0.174203911,
+        "sem": 0.000200493
+      },
+      {
+        "abi": "Extended8",
+        "case": "fallback_local_x",
+        "emitter": true,
+        "depth": 2,
+        "target": 0.174500662,
+        "mean": 0.174181055,
+        "sem": 0.000308983
+      }
+    ],
+    "furnace": [
+      {
+        "path": "Compact4-furnace-101.f32le",
+        "mean": 0.9988626351114362,
+        "sha256": "f3d2531919172b168cf897d423a60284b1ab7362b1b6811e6e1a324206424bbd"
+      },
+      {
+        "path": "Compact4-furnace-11.f32le",
+        "mean": 1.000409699510783,
+        "sha256": "9fad61e235a82d2fe6a0dc4c69a00117f2b2bfed1e3bcf289cdb823a0563f1ff"
+      },
+      {
+        "path": "Compact4-furnace-37.f32le",
+        "mean": 0.9985016502905637,
+        "sha256": "d309d1dd274c5035e44764f05f40c261eaeddf7c301e9d42247d0dead3e8c557"
+      },
+      {
+        "path": "Extended8-furnace-101.f32le",
+        "mean": 0.9988626351114362,
+        "sha256": "f3d2531919172b168cf897d423a60284b1ab7362b1b6811e6e1a324206424bbd"
+      },
+      {
+        "path": "Extended8-furnace-11.f32le",
+        "mean": 1.000409699510783,
+        "sha256": "9fad61e235a82d2fe6a0dc4c69a00117f2b2bfed1e3bcf289cdb823a0563f1ff"
+      },
+      {
+        "path": "Extended8-furnace-37.f32le",
+        "mean": 0.9985016502905637,
+        "sha256": "d309d1dd274c5035e44764f05f40c261eaeddf7c301e9d42247d0dead3e8c557"
+      }
+    ]
+  },
+  "raster": {
+    "test": "raster_anisotropy::raster_anisotropy_direct_and_ibl_native",
+    "actual_pass_count": 1,
+    "draws": 8,
+    "size": [
+      64,
+      64
+    ],
+    "format": "RGBA8UnormSrgb",
+    "direct_roughness": 0.35,
+    "ibl_roughness": 0.7,
+    "strength": 0.75,
+    "ibl_changed_pixels": 1352,
+    "ibl_max_u8_difference": 6,
+    "images": [
+      {
+        "name": "direct-authored-y.rgba8",
+        "center": [
+          21,
+          21,
+          21,
+          255
+        ],
+        "alpha_range": [
+          255,
+          255
+        ],
+        "sha256": "1cef359bac4341753ed15a55c1252d61145b408c2311c7ae79cf458cd5bb0ad7"
+      },
+      {
+        "name": "direct0.rgba8",
+        "center": [
+          46,
+          46,
+          46,
+          255
+        ],
+        "alpha_range": [
+          255,
+          255
+        ],
+        "sha256": "8f592078229d92939b9cde179cd956bc68d3fe51a053e276cf12e667df28c69f"
+      },
+      {
+        "name": "direct45.rgba8",
+        "center": [
+          36,
+          36,
+          36,
+          255
+        ],
+        "alpha_range": [
+          255,
+          255
+        ],
+        "sha256": "267732340748260d390eceb759bb73382d3df0a9678f3e81c74fa7cf53822d24"
+      },
+      {
+        "name": "direct90.rgba8",
+        "center": [
+          21,
+          21,
+          21,
+          255
+        ],
+        "alpha_range": [
+          255,
+          255
+        ],
+        "sha256": "1cef359bac4341753ed15a55c1252d61145b408c2311c7ae79cf458cd5bb0ad7"
+      },
+      {
+        "name": "ibl-zero.rgba8",
+        "center": [
+          133,
+          131,
+          129,
+          255
+        ],
+        "alpha_range": [
+          255,
+          255
+        ],
+        "sha256": "4827c7c033c7955838082dbc1139c75b21132989244e86130ed6bc0698279429"
+      },
+      {
+        "name": "ibl0.rgba8",
+        "center": [
+          125,
+          124,
+          126,
+          255
+        ],
+        "alpha_range": [
+          255,
+          255
+        ],
+        "sha256": "ee84e2df846295a81f1e17aeb684cd54b52a73eadd4a53b793f8c95f4f3252d0"
+      },
+      {
+        "name": "ibl90.rgba8",
+        "center": [
+          126,
+          123,
+          120,
+          255
+        ],
+        "alpha_range": [
+          255,
+          255
+        ],
+        "sha256": "5e69fbad6a93156aba48073e56148355f90d3065bef4d49b88460d89ea73589f"
+      },
+      {
+        "name": "last-readback.rgba8",
+        "center": [
+          133,
+          131,
+          129,
+          255
+        ],
+        "alpha_range": [
+          255,
+          255
+        ],
+        "sha256": "4827c7c033c7955838082dbc1139c75b21132989244e86130ed6bc0698279429"
+      }
+    ],
+    "production_fix": "MaterialUniform binding0 made VERTEX_FRAGMENT: vertex now reads strength for missing-tangent fallback; uniform remains432bytes"
+  },
+  "failures_preserved": [
+    "raster-gpu-01 opaque-alpha gate",
+    "raster-gpu-02 validation binding0 fragment-only visibility and raw zeros",
+    "raster-gpu-03 test directional-light transform sign fixed",
+    "raster-gpu-04 r=.35 IBL only two u8 levels: selected planned r=.7 fixture, unchanged >=3 levels and >600 pixels gate"
+  ]
+}

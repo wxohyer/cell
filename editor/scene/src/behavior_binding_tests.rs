@@ -157,9 +157,7 @@ fn attached_inline_and_shared_bound_subtrees_reject_copy_without_changing_format
 fn scene_fragment_cannot_inject_owner_attachment() {
     let (asset, scene, _, _) = fixture();
     let mut ids = SequenceIdGenerator::new(66_001_290);
-    let scene = scene;
     let payload = serde_json::json!({
-        "format_generation": cell_3d::FORMAT_GENERATION,
         "schema_id": "cell.scene_fragment",
         "schema_version": 1,
         "source_project": ids.generate::<db::ProjectId>(),
@@ -175,9 +173,8 @@ fn scene_fragment_cannot_inject_owner_attachment() {
 fn prefab_keeps_embedded_blueprint_namespace_but_translates_host_paths() {
     let (asset, scene, entity, _) = fixture();
     let prefab = PrefabDocument {
-        format_generation: cell_3d::FORMAT_GENERATION.into(),
         schema_id: "cell.prefab".into(),
-        schema_version: 2,
+        schema_version: cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION,
         root: entity,
         scene,
     };
@@ -224,9 +221,8 @@ fn event_inventory_is_owner_specific_and_no_entity_events_are_claimed() {
     for prefab in [false, true] {
         let snapshot = if prefab {
             let document = PrefabDocument {
-                format_generation: cell_3d::FORMAT_GENERATION.into(),
                 schema_id: "cell.prefab".into(),
-                schema_version: 2,
+                schema_version: cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION,
                 root: entity,
                 scene: scene.clone(),
             };

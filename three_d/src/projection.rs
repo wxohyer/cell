@@ -95,6 +95,21 @@ pub struct ModelProjection {
     pub bounds: Option<WorldBounds>,
     pub model_nodes: usize,
 }
+/// Standalone Model light identity and f64 transform, without synthetic Scene components.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedModelLight {
+    pub model: ResourceVersion,
+    pub node: LocalId,
+    pub light: LocalId,
+    pub definition: crate::light::PunctualLight,
+    pub world: Affine3d,
+}
+/// Geometry and lights from one canonical Model hierarchy preparation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelAndLightProjection {
+    pub model: ModelProjection,
+    pub lights: Vec<ProjectedModelLight>,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectedModelPrimitive {
     /// Stable Model node identity; paired with `geometry` it identifies a draw.
@@ -467,8 +482,15 @@ fn prepare_model(
     limits: &ProjectionLimits,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<PreparedModel, ProjectionError> {
-    model.document.validate()?;
-    let document = &model.document;
+    prepare_model_parts(model.version, &model.document, limits, cancelled)
+}
+fn prepare_model_parts(
+    version: ResourceVersion,
+    document: &ModelAsset,
+    limits: &ProjectionLimits,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<PreparedModel, ProjectionError> {
+    document.validate()?;
     let nodes: BTreeMap<_, _> = document.nodes.iter().map(|node| (&node.id, node)).collect();
     let meshes: BTreeMap<_, _> = document
         .meshes
@@ -553,7 +575,7 @@ fn prepare_model(
         }
     }
     Ok(PreparedModel {
-        version: model.version,
+        version,
         nodes: nodes.len(),
         draws,
         lights: document
@@ -595,14 +617,43 @@ pub fn project_static_model(
     limits: ProjectionLimits,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ModelProjection, ProjectionError> {
+    project_static_model_from_asset(model.version, &model.document, limits, cancelled)
+}
+/// The same canonical projection over a borrowed immutable descriptor. Hosts retain its owner
+/// and exact version; this function does not clone the complete Model or authorize that version.
+pub fn project_static_model_from_asset(
+    version: ResourceVersion,
+    document: &ModelAsset,
+    limits: ProjectionLimits,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<ModelProjection, ProjectionError> {
+    Ok(project_model_parts(version, document, limits, cancelled, false)?.model)
+}
+/// Project geometry and declared lights in one bounded hierarchy pass. World positions remain
+/// f64, allowing a renderer to subtract its explicit coordinate origin before narrowing.
+pub fn project_static_model_and_lights_from_asset(
+    version: ResourceVersion,
+    document: &ModelAsset,
+    limits: ProjectionLimits,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<ModelAndLightProjection, ProjectionError> {
+    project_model_parts(version, document, limits, cancelled, true)
+}
+fn project_model_parts(
+    version: ResourceVersion,
+    document: &ModelAsset,
+    limits: ProjectionLimits,
+    cancelled: &dyn Fn() -> bool,
+    include_lights: bool,
+) -> Result<ModelAndLightProjection, ProjectionError> {
     check_cancel(cancelled)?;
     add_count(
         0,
-        model.document.nodes.len(),
+        document.nodes.len(),
         limits.max_model_nodes,
         "model nodes",
     )?;
-    let prepared = prepare_model(model, &limits, cancelled)?;
+    let prepared = prepare_model_parts(version, document, &limits, cancelled)?;
     let mut output = ModelProjection {
         model: prepared.version,
         draws: Vec::with_capacity(prepared.draws.len()),
@@ -624,7 +675,26 @@ pub fn project_static_model(
         });
     }
     check_cancel(cancelled)?;
-    Ok(output)
+    let mut lights = Vec::new();
+    if include_lights {
+        lights
+            .try_reserve_exact(prepared.lights.len())
+            .map_err(|_| ProjectionError::Budget("model light projection allocation"))?;
+        for (node, light, definition, world) in prepared.lights {
+            check_cancel(cancelled)?;
+            lights.push(ProjectedModelLight {
+                model: version,
+                node,
+                light,
+                definition,
+                world,
+            });
+        }
+    }
+    Ok(ModelAndLightProjection {
+        model: output,
+        lights,
+    })
 }
 
 fn skin_palette_for(

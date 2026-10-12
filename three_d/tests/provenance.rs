@@ -96,14 +96,12 @@ fn assert_budget(error: ProvenanceError, field: &'static str) {
 fn source_map_v1_bytes_and_persistent_identities_round_trip() {
     let map = source_map();
     map.validate().unwrap();
-    let expected = r#"{"format_generation":"cell-baseline-1","schema_id":"cell.source_map","schema_version":1,"mappings":[{"source":{"project_namespace":"project-a","object":{"kind":"persistent","id":"mesh-guid"}},"target":{"asset":"asset:00000000-0000-0000-0000-000000000001","local_id":"mesh-main","baseline_revision":"revision:00000000-0000-0000-0000-000000000011"}}]}"#;
+    let expected = r#"{"schema_id":"cell.source_map","schema_version":1,"mappings":[{"source":{"project_namespace":"project-a","object":{"kind":"persistent","id":"mesh-guid"}},"target":{"asset":"asset:00000000-0000-0000-0000-000000000001","local_id":"mesh-main","baseline_revision":"revision:00000000-0000-0000-0000-000000000011"}}]}"#;
     assert_eq!(serde_json::to_string(&map).unwrap(), expected);
     let reopened = SourceMap::decode(expected.as_bytes()).unwrap();
     assert_eq!(reopened, map);
     let bytes = reopened.encode().unwrap();
-    assert!(
-        bytes.starts_with(b"{\n  \"format_generation\": \"cell-baseline-1\",\n  \"schema_id\": ")
-    );
+    assert!(bytes.starts_with(b"{\n  \"schema_id\": "));
     assert_eq!(bytes.last(), Some(&b'}'));
     assert_eq!(bytes, serde_json::to_vec_pretty(&map).unwrap());
     let reopened = SourceMap::decode(&bytes).unwrap();
@@ -137,9 +135,7 @@ fn import_report_reads_compact_and_emits_stable_pretty_json() {
     let decoded = ImportReport::decode(&compact).unwrap();
     assert_eq!(decoded, value);
     let bytes = decoded.encode().unwrap();
-    assert!(
-        bytes.starts_with(b"{\n  \"format_generation\": \"cell-baseline-1\",\n  \"schema_id\": ")
-    );
+    assert!(bytes.starts_with(b"{\n  \"schema_id\": "));
     assert_eq!(bytes.last(), Some(&b'}'));
     assert_eq!(bytes, serde_json::to_vec_pretty(&value).unwrap());
     let reopened = ImportReport::decode(&bytes).unwrap();
@@ -556,7 +552,7 @@ fn public_codec_bounds_untrusted_records_before_parsing() {
     assert_eq!(SourceMap::decode(&map.encode().unwrap()).unwrap(), map);
     assert!(
         SourceMap::decode(
-            br#"{"format_generation":"cell-baseline-1","schema_id":"cell.source_map","schema_version":1,"mappings":[],"extra":true}"#
+            br#"{"schema_id":"cell.source_map","schema_version":1,"mappings":[],"extra":true}"#
         )
         .is_err()
     );
@@ -590,7 +586,8 @@ fn current_provenance_header_identity_is_mandatory_for_map_and_report() {
         serde_json::to_value(&map).unwrap(),
         serde_json::to_value(&report).unwrap(),
     ] {
-        for field in ["format_generation", "schema_id"] {
+        {
+            let field = "schema_id";
             let mut missing = original.clone();
             missing.as_object_mut().unwrap().remove(field);
             let bytes = serde_json::to_vec(&missing).unwrap();

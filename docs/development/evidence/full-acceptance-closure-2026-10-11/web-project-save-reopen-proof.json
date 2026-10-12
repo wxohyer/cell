@@ -1,0 +1,151 @@
+{
+  "comparison_scope": "Formal GUI-downloaded author resource packages only; no rendering raw observation or Trace image comparison",
+  "canonical_project": "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01/native-project/enabled-checkpoint-01/AdvancedMaterialsEnabled.cell",
+  "canonical_project_revision": 27,
+  "canonical_project_unchanged_in_both_checks": true,
+  "source_project_id": "project:01a12a3c-c458-75c1-9537-dd70ccc253d6",
+  "asset_count": 10,
+  "before_save_download": {
+    "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-downloads/before-save.cellpack",
+    "sha256": "7612d03c3436d6a7bb8f8543f53be27a43f57e1b638dbd0c0846f65ee288fe34",
+    "bytes": 27003
+  },
+  "after_reopen_download": {
+    "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-downloads/after-reopen.cellpack",
+    "sha256": "7612d03c3436d6a7bb8f8543f53be27a43f57e1b638dbd0c0846f65ee288fe34",
+    "bytes": 27003
+  },
+  "entire_compressed_packages_byte_equal": true,
+  "same_package_sha256": "7612d03c3436d6a7bb8f8543f53be27a43f57e1b638dbd0c0846f65ee288fe34",
+  "both_formal_validation_passed": true,
+  "both_match_canonical_export_entire_compressed_bytes": true,
+  "all_10_asset_identity_saved_revision_author_bytes_references_saved_images_equal_to_canonical_and_each_other": true,
+  "all_package_object_ids_lengths_hashes_payload_bytes_equal": true,
+  "save_scope": "Saved existing parameters; no new author parameter modifications occurred in this acceptance sequence",
+  "browser_lifecycle_reported_by_root": "Destroyed previous browser page/WASM, reloaded, officially opened same registered logical Project; not re-imported canonical files",
+  "browser_lifecycle_evidence_scope": "Root performed the browser steps; this script independently compares resulting formal downloads and canonical readonly export",
+  "asset_results": [
+    {
+      "path": "AnisotropicMetal.cellrenderrecipe",
+      "asset": "asset:01a12a3c-cddd-74b0-a92a-ba53bca6ea6c",
+      "saved_revision": "revision:01a12a3c-d088-7752-a44e-daa2e01c1b62",
+      "identity_equal": true,
+      "saved_revision_equal": true,
+      "author_document_bytes_equal": true,
+      "references_equal": true,
+      "saved_images_all_fields_equal": true,
+      "all_fields_equal": true
+    },
+    {
+      "path": "ClothSheen.cellrenderrecipe",
+      "asset": "asset:01a12a3c-cebd-78c0-bcff-956f686b0612",
+      "saved_revision": "revision:01a12a3c-d089-72d3-a625-6cbd13116918",
+      "identity_equal": true,
+      "saved_revision_equal": true,
+      "author_document_bytes_equal": true,
+      "references_equal": true,
+      "saved_images_all_fields_equal": true,
+      "all_fields_equal": true
+    },
+    {
+      "path": "Subsurface.cellrenderrecipe",
+      "asset": "asset:01a12a3c-cf9d-7203-8406-081b8d1a302c",
+      "saved_revision": "revision:01a12a3c-d089-72d3-a625-6cdb7f7fc3a2",
+      "identity_equal": true,
+      "saved_revision_equal": true,
+      "author_document_bytes_equal": true,
+      "references_equal": true,
+      "saved_images_all_fields_equal": true,
+      "all_fields_equal": true
+    },
+    {
+      "path": "SubsurfaceCube.cellmodel",
+      "asset": "asset:0bfc226a-bb3a-5bbf-b807-590d68aadeba",
+      "saved_revision": "revision:097f8997-02c5-5c63-bd07-189bdc6d079a",
+      "identity_equal": true,
+      "saved_revision_equal": true,
+      "author_document_bytes_equal": true,
+      "references_equal": true,
+      "saved_images_all_fields_equal": true,
+      "all_fields_equal": true
+    },
+    {
+      "path": "AnisotropicMetalCube.cellmodel",
+      "asset": "asset:248eed09-9bf4-58ee-9d98-9c0922c5339b",
+      "saved_revision": "revision:6647aedd-1ec6-5a10-8d62-ba3539177e1c",
+      "identity_equal": true,
+      "saved_revision_equal": true,
+      "author_document_bytes_equal": true,
+      "references_equal": true,
+      "saved_images_all_fields_equal": true,
+      "all_fields_equal": true
+    },
+    {
+      "path": "NeutralDirectionalEnvironment.celltexture",
+      "asset": "asset:66bfef27-2acd-5c02-8610-cd3aa6f7b1ba",
+      "saved_revision": "revision:e13da47f-953d-5da5-801e-d35cffbd937e",
+      "identity_equal": true,
+      "saved_revision_equal": true,
+      "author_document_bytes_equal": true,
+      "references_equal": true,
+      "saved_images_all_fields_equal": true,
+      "all_fields_equal": true
+    },
+    {
+      "path": "Subsurface.cellmaterial",
+      "asset": "asset:7fb63383-87c7-5d2d-b5d6-c6034a675360",
+      "saved_revision": "revision:01a12a55-df6f-7c21-83d9-59ac8545d0f8",
+      "identity_equal": true,
+      "saved_revision_equal": true,
+      "author_document_bytes_equal": true,
+      "references_equal": true,
+      "saved_images_all_fields_equal": true,
+      "all_fields_equal": true
+    },
+    {
+      "path": "ClothSheen.cellmaterial",
+      "asset": "asset:98646a84-6e33-5c48-9cf4-40a19749df05",
+      "saved_revision": "revision:01a12a55-df6f-7c21-83d9-59c7965d8f56",
+      "identity_equal": true,
+      "saved_revision_equal": true,
+      "author_document_bytes_equal": true,
+      "references_equal": true,
+      "saved_images_all_fields_equal": true,
+      "all_fields_equal": true
+    },
+    {
+      "path": "ClothSheenCube.cellmodel",
+      "asset": "asset:ec58749e-9b23-5b75-a4ec-b75b572ba1e7",
+      "saved_revision": "revision:b0518aea-6fa0-5043-a86c-691cf16009ad",
+      "identity_equal": true,
+      "saved_revision_equal": true,
+      "author_document_bytes_equal": true,
+      "references_equal": true,
+      "saved_images_all_fields_equal": true,
+      "all_fields_equal": true
+    },
+    {
+      "path": "AnisotropicMetal.cellmaterial",
+      "asset": "asset:f1b857ec-f2df-51b8-8904-38e77d404bbe",
+      "saved_revision": "revision:01a12a55-df6f-7c21-83d9-59eaead95c0a",
+      "identity_equal": true,
+      "saved_revision_equal": true,
+      "author_document_bytes_equal": true,
+      "references_equal": true,
+      "saved_images_all_fields_equal": true,
+      "all_fields_equal": true
+    }
+  ],
+  "evidence_sha256": {
+    "check_web_package.py": "a8fc76746a4e7b454f408aea4e7c393005adb5359ef4e0cc4b2959cf0fa31826",
+    "web-package-baseline-check-01.json": "de32a3fee82f707b4be446152e6c2905cffc9afad186a7e538296e4f6c160461",
+    "web-package-reopen-check-01.json": "814e1ca219dfcdc3ebf33c00683396464486491d59049ec3784e0d832fa0519e",
+    "package-check-runtime-01/formal_package_check.rs": "181f681074b9587386065598e33d548b3e47db887eaccce59fb1bd79ea1a4e0d",
+    "package-check-runtime-01/compile-proof.json": "1fc14bcc4af701e2364f0af59c64c51a519c76546326e78602eb57f93a785dac"
+  },
+  "source_project_or_production_files_modified": false,
+  "GUI_executed_by_package_check": false,
+  "GPU_executed": false,
+  "Cargo_executed": false,
+  "after_reopen_comparison_complete": true
+}

@@ -14,7 +14,6 @@ pub struct ProjectObjectRetention {
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct ProjectRetentionReport {
-    pub format_generation: String,
     pub schema_version: u32,
     /// Always false: concurrent writers, unsupported formats and host-held plans need review.
     pub deletion_authorized: bool,
@@ -187,7 +186,7 @@ pub async fn project_retention_report<S: AsyncStorage>(
         }
     }
     inventory.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(ProjectRetentionReport {format_generation:db::CELL_FORMAT_GENERATION.to_owned(),schema_version:1,deletion_authorized:false,root_files:roots,objects:inventory,missing_references:missing.into_iter().collect(),inventory_bytes:bytes_total,notes:vec!["Conservative retention of current and historical Catalogs, active/retired revisions, Checkpoints, drafts, Undo/Redo roots, pending/archived journals.".into(),"Unknown formats and blob-like literal strings may over-retain. An unchanged Head is not a filesystem snapshot; acquire a writer lease for a stable diagnostic. No deletion is implemented or authorized.".into()]})
+    Ok(ProjectRetentionReport {schema_version:1,deletion_authorized:false,root_files:roots,objects:inventory,missing_references:missing.into_iter().collect(),inventory_bytes:bytes_total,notes:vec!["Conservative retention of current and historical Catalogs, active/retired revisions, Checkpoints, drafts, Undo/Redo roots, pending/archived journals.".into(),"Unknown formats and blob-like literal strings may over-retain. An unchanged Head is not a filesystem snapshot; acquire a writer lease for a stable diagnostic. No deletion is implemented or authorized.".into()]})
 }
 async fn optional<S: AsyncStorage>(
     storage: &S,

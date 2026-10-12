@@ -423,13 +423,14 @@ impl BlueprintViews {
         {
             return false;
         }
-        if key == "org-title" && action.kind == UiActionKind::ValueChanged {
-            if let UiActionValue::Text(title) = &action.value {
-                if title.len() <= blueprint_editor::organization::MAX_ORGANIZATION_TEXT {
-                    state.organization_title = title.clone();
-                }
-                return true;
+        if key == "org-title"
+            && action.kind == UiActionKind::ValueChanged
+            && let UiActionValue::Text(title) = &action.value
+        {
+            if title.len() <= blueprint_editor::organization::MAX_ORGANIZATION_TEXT {
+                state.organization_title = title.clone();
             }
+            return true;
         }
         if action.kind != UiActionKind::Activated {
             return false;
@@ -795,8 +796,7 @@ impl View {
                 end,
                 edge.data_type,
                 projection::route_for_edge(document, edge),
-                origin,
-                scale,
+                (origin, scale),
                 true,
             );
         }
@@ -1524,12 +1524,10 @@ impl View {
                         document,
                         group,
                         output,
-                        id,
-                        index,
+                        (id, index),
                         position,
                         sizes.get(&group.id).copied().unwrap_or(group.size),
-                        origin,
-                        scale,
+                        (origin, scale),
                     ) else {
                         continue;
                     };
@@ -1618,8 +1616,7 @@ impl View {
                                 to,
                                 pin.data_type,
                                 None,
-                                origin,
-                                scale,
+                                (origin, scale),
                                 false,
                             );
                         }

@@ -80,27 +80,6 @@ fn selected_debug_status(state: &cell_runtime::DebugTargetState) -> &'static str
     }
 }
 
-#[cfg(test)]
-mod status_tests {
-    use super::selected_debug_status;
-    use cell_runtime::DebugTargetState;
-
-    #[test]
-    fn debugger_status_tracks_selected_task_after_external_steps() {
-        assert_eq!(
-            selected_debug_status(&DebugTargetState::Paused),
-            "当前调用已在真实节点边界暂停。"
-        );
-        assert_eq!(
-            selected_debug_status(&DebugTargetState::Waiting),
-            "当前调用正在等待异步结果；运行仍暂停。"
-        );
-        assert_eq!(
-            selected_debug_status(&DebugTargetState::Faulted),
-            "当前调用已发生故障。"
-        );
-    }
-}
 impl DebuggerUi {
     pub(super) fn template_output_mut(&mut self) -> Option<&mut eui::BuildOutput> {
         self.view.as_mut().map(DebuggerView::output_mut)
@@ -537,7 +516,7 @@ impl CellEditor {
                             }
                         })
                 })
-                .unwrap_or_else(|| {
+                .unwrap_or({
                     if self.debugger_ui.targets.is_empty() {
                         "当前没有活动调试调用。"
                     } else {
@@ -581,10 +560,11 @@ impl CellEditor {
     }
     pub(super) fn sync_runtime_debugger(&mut self) {
         // Retire widget IDs only for a changed list lease/page, not every frame.
-        if self.refresh_breakpoint_page() && self.debugger_ui.view.is_some() {
-            if let Err(error) = self.mount_runtime_debugger() {
-                self.debugger_ui.status = error;
-            }
+        if self.refresh_breakpoint_page()
+            && self.debugger_ui.view.is_some()
+            && let Err(error) = self.mount_runtime_debugger()
+        {
+            self.debugger_ui.status = error;
         }
         self.poll_runtime_breakpoint_binding();
         let inspection = self.debug_inspection_model();
@@ -816,25 +796,24 @@ impl CellEditor {
                         || old.core_pause_generation != lease.core_pause_generation
                 })
             });
-        if let Some(lease) = new_pause.cloned() {
-            if let Ok(proof) = self.authorize_debug_access(DebugAccess::Inspect) {
-                if lease.scope.run == proof.run {
-                    // Remember the actual pause, not query/policy generations: rebinding
-                    // the same pause must not steal focus for a second time.
-                    self.debugger_ui.surfaced_pause = Some(lease.clone());
-                    self.debugger_ui.proof = Some(proof);
-                    self.debugger_ui.lease = Some(lease.clone());
-                    self.debugger_ui.advancing = false;
-                    if let Err(error) = self.refresh_runtime_debugger(true) {
-                        self.report_breakpoint_error(error);
-                    }
-                    self.show_runtime_debugger_panel();
-                    if let Err(error) = self.focus_debugger_pause(&lease) {
-                        self.report_breakpoint_error(error);
-                    }
-                    return true;
-                }
+        if let Some(lease) = new_pause.cloned()
+            && let Ok(proof) = self.authorize_debug_access(DebugAccess::Inspect)
+            && lease.scope.run == proof.run
+        {
+            // Remember the actual pause, not query/policy generations: rebinding
+            // the same pause must not steal focus for a second time.
+            self.debugger_ui.surfaced_pause = Some(lease.clone());
+            self.debugger_ui.proof = Some(proof);
+            self.debugger_ui.lease = Some(lease.clone());
+            self.debugger_ui.advancing = false;
+            if let Err(error) = self.refresh_runtime_debugger(true) {
+                self.report_breakpoint_error(error);
             }
+            self.show_runtime_debugger_panel();
+            if let Err(error) = self.focus_debugger_pause(&lease) {
+                self.report_breakpoint_error(error);
+            }
+            return true;
         }
         if self.debugger_ui.view.is_none() && !self.debugger_ui.needs_frame() {
             let selected = self
@@ -865,26 +844,27 @@ impl CellEditor {
         // changing the task count or selection. Compare the bounded official
         // directory in refresh_runtime_debugger; unchanged rows keep their
         // widgets. This observation does not advance the VM, clock or Host.
-        if self.debugger_ui.view.is_some() && self.application_run_ui.shared.borrow().is_some() {
-            if let Err(error) = self.refresh_runtime_debugger(false) {
-                self.report_breakpoint_error(error);
-            }
+        let has_live_run = self.application_run_ui.shared.borrow().is_some();
+        if self.debugger_ui.view.is_some()
+            && has_live_run
+            && let Err(error) = self.refresh_runtime_debugger(false)
+        {
+            self.report_breakpoint_error(error);
         }
         if self.debugger_ui.view.is_some()
             && (self.debugger_ui.start_graph != self.project_controller.blueprint_edit_context()
                 || self.debugger_ui.start_session
                     != self.project_controller.application_session_generation())
+            && self.mount_runtime_debugger().is_ok()
         {
-            if self.mount_runtime_debugger().is_ok() {
-                self.sync_runtime_debugger();
-            }
+            self.sync_runtime_debugger();
         }
         if self.debugger_ui.proof.is_none() {
-            if self.application_run_ui.shared.borrow().is_some() {
-                if let Err(error) = self.refresh_runtime_debugger(true) {
-                    self.debugger_ui.status = error;
-                    self.sync_runtime_debugger();
-                }
+            if self.application_run_ui.shared.borrow().is_some()
+                && let Err(error) = self.refresh_runtime_debugger(true)
+            {
+                self.debugger_ui.status = error;
+                self.sync_runtime_debugger();
             }
             self.sync_runtime_debugger();
             return self.debugger_ui.needs_frame();
@@ -894,12 +874,12 @@ impl CellEditor {
             if self.debugger_ui.proof != Some(proof) {
                 return Err("调试运行已退休".into());
             }
-            if self.debugger_ui.needs_frame() {
-                if let Err(error) = self.authorize_debug_access(DebugAccess::Control) {
-                    self.debugger_ui.status = error;
-                    self.sync_runtime_debugger();
-                    return Ok(());
-                }
+            if self.debugger_ui.needs_frame()
+                && let Err(error) = self.authorize_debug_access(DebugAccess::Control)
+            {
+                self.debugger_ui.status = error;
+                self.sync_runtime_debugger();
+                return Ok(());
             }
             if let Some(permit) = self.debugger_ui.pending_install.as_ref() {
                 if !self.application_debug_install_ready(permit)? {
@@ -1022,6 +1002,7 @@ impl CellEditor {
         self.debugger_ui.advancing = lease.core_pause_generation.is_none();
         Ok(lease)
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn debug_control_with_lease(
         &mut self,
         proof: DebugHostProof,
@@ -1111,6 +1092,7 @@ fn personal_breakpoint_target(
 mod breakpoint_tests;
 
 impl CellEditor {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn debug_set_policy_with_proof(
         &mut self,
         proof: DebugHostProof,
@@ -1172,5 +1154,27 @@ impl CellEditor {
         }
         .into();
         self.refresh_runtime_debugger(true)
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::selected_debug_status;
+    use cell_runtime::DebugTargetState;
+
+    #[test]
+    fn debugger_status_tracks_selected_task_after_external_steps() {
+        assert_eq!(
+            selected_debug_status(&DebugTargetState::Paused),
+            "当前调用已在真实节点边界暂停。"
+        );
+        assert_eq!(
+            selected_debug_status(&DebugTargetState::Waiting),
+            "当前调用正在等待异步结果；运行仍暂停。"
+        );
+        assert_eq!(
+            selected_debug_status(&DebugTargetState::Faulted),
+            "当前调用已发生故障。"
+        );
     }
 }

@@ -336,3 +336,7 @@ mod generated_tests {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "hdr_mips_tests.rs"]
+mod hdr_mips_tests;

@@ -80,7 +80,7 @@ def main():
             assert tree(root) == stable, 'second recovery changed durable project state'
             records.append({'case': name, 'kill': killed, 'recovered': after, 'repeat_recovery_unchanged': True})
             print(f'{name}: SIGKILL, current-format recovery and repeat passed', flush=True)
-    result = {'format_generation': 'cell-baseline-1', 'schema_version': 1,
+    result = {'schema_version': 1,
               'platform': platform.platform(), 'seconds': time.monotonic() - started,
               'binary': {'path': str(binary), 'sha256': digest(binary)},
               'cases': records, 'notes': ['SIGKILL proves process termination recovery, not power-loss durability.',

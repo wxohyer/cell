@@ -456,7 +456,12 @@ pub(crate) fn prepare(
                     .reserve(size_of::<MaterialAsset>() + layout::ARC_HEADER)
                     .map_err(|e| e.to_string())?;
                 let input = &scene.materials[instance.material];
-                if input.maps.iter().any(Option::is_some) {
+                if input
+                    .maps
+                    .iter()
+                    .chain(input.specular_maps.iter())
+                    .any(Option::is_some)
+                {
                     return Err(
                         "temporary raster materials require canonical texture resources".into(),
                     );
@@ -469,6 +474,7 @@ pub(crate) fn prepare(
                         emissive: input.emissive.map(f64::from),
                         normal_scale: f64::from(input.normal_scale),
                         occlusion_strength: 1.,
+                        extensions: input.extensions,
                     },
                     alpha: if input.alpha_blend {
                         AlphaMode::Blend

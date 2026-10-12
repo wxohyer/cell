@@ -287,10 +287,10 @@ impl RuntimeSceneHost {
         }
     }
     pub(super) fn retire_owner_audio(&mut self, owner: OwnerHandle) {
-        if let Some(id) = self.audio.owners.remove(&owner) {
-            if let Some(engine) = self.audio.device.borrow_mut().existing() {
-                engine.retire_owner(id);
-            }
+        if let Some(id) = self.audio.owners.remove(&owner)
+            && let Some(engine) = self.audio.device.borrow_mut().existing()
+        {
+            engine.retire_owner(id);
         }
         self.audio
             .sources

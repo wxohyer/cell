@@ -1,0 +1,54 @@
+[
+  {
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "asset_preview",
+      "--lib",
+      "--features",
+      "pathtrace",
+      "document_candidate_feedback_binds_identity_and_retires_on_read_error_or_hide"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 11.567955017089844,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c2/recipe-feedback-fix-02.log",
+    "log_sha256": "8eea51d1f4ae25ead88b884c03ed5c8330b4cab8556ee3c829f9e524daaf73b4"
+  },
+  {
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--lib",
+      "actual_project_floating_dirty_dependency_unavailable_but_explicit_pin_is_preserved"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 12.19580078125,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c2/recipe-feedback-fix-03.log",
+    "log_sha256": "9386cc6b74ccfda4e638f9f5ace20529e7008ba329c5abfd1b8bf335e42ce20d"
+  },
+  {
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--lib",
+      "--features",
+      "pathtrace",
+      "recipe_trace_workbench_real_mode_buttons_install_frozen_cpu_data_without_author_edits"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 18.24016523361206,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c2/recipe-feedback-fix-04.log",
+    "log_sha256": "d6598f71123470e66205a1a65b5dae0d8c560e6f7e1eb6b27d5420a2d0c6652b"
+  }
+]

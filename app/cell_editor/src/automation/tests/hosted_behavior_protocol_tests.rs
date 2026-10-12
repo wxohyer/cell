@@ -15,7 +15,6 @@ pub(super) fn context(session: &ProjectSessionHandle) -> HostContext<'_> {
 fn dispatch(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -> Reply {
     app.dispatch(
         Envelope {
-            format_generation: db::CELL_FORMAT_GENERATION.into(),
             schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: uuid::Uuid::new_v4().to_string(),

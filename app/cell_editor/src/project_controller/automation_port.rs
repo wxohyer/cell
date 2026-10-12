@@ -10,30 +10,40 @@ impl ProjectController {
         // A runtime read waiting for a cancelled editor lane also needs its receipt wake.
         self.images.set_host_waker(wake.clone());
         self.model_previews.set_host_waker(wake.clone());
+        self.recipe_previews.set_host_waker(wake.clone());
+        #[cfg(feature = "pathtrace")]
+        self.recipe_traces.set_host_waker(wake.clone());
+        self.author_material_previews.set_host_waker(wake.clone());
+        self.material_draft_previews.set_host_waker(wake.clone());
         self.material_previews.set_host_waker(wake.clone());
         self.asset_thumbnails.set_host_waker(wake);
     }
 
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    // Native tests share this session port without enabling the Unix IPC host.
+    #[cfg(all(not(target_arch = "wasm32"), any(unix, test)))]
     pub(crate) fn automation_session(&self) -> Option<ProjectSessionHandle> {
         self.session.clone()
     }
 
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[cfg(all(not(target_arch = "wasm32"), any(unix, test)))]
     pub(crate) fn automation_generation(&self) -> u64 {
         self.session_binding_generation
     }
 
     pub(crate) fn local_pending_operation(&self) -> bool {
-        self.tasks.is_pending() || self.author_read_requested() || self.scene.queued_edit.is_some()
+        self.tasks.is_pending()
+            || self.author_read_requested()
+            || self.scene.queued_edit.is_some()
+            || self.material_author_queued()
+            || self.render_recipe_author_queued()
     }
 
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[cfg(all(not(target_arch = "wasm32"), any(unix, test)))]
     pub(crate) fn set_external_command_pending(&mut self, pending: bool) {
         self.external_command_pending = pending;
     }
 
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[cfg(all(not(target_arch = "wasm32"), any(unix, test)))]
     pub(crate) fn consume_automation_result(
         &mut self,
         project: ProjectId,
@@ -95,8 +105,7 @@ impl ProjectController {
             return outcome("原项目自动化作者操作已完成，当前视图未被替换");
         }
         self.apply_session_history(
-            project,
-            source,
+            (project, source),
             "自动化作者命令".into(),
             Ok(result),
             None,

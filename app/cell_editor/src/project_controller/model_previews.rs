@@ -445,24 +445,26 @@ async fn load_preview_with_cache(
     let data = if asset.kind == AssetKind::Model {
         let snapshot = AssetResourceSnapshot::load_with_cache(
             session.as_ref(),
-            key.project,
             key.model,
             AssetKind::Model,
-            key.project_revision,
-            SceneSnapshotLimits {
-                max_author_bytes: 0,
-                max_descriptor_bytes: DESCRIPTOR_BYTES,
-                max_resource_bytes: MESH_SOURCE_BYTES,
-                max_resources: 256,
-                max_blocks: 512,
-                projection: ProjectionLimits {
-                    max_draws: 1024,
-                    ..Default::default()
+            scene_editor::SceneSnapshotRequest {
+                project: key.project,
+                revision: key.project_revision,
+                limits: SceneSnapshotLimits {
+                    max_author_bytes: 0,
+                    max_descriptor_bytes: DESCRIPTOR_BYTES,
+                    max_resource_bytes: MESH_SOURCE_BYTES,
+                    max_resources: 256,
+                    max_blocks: 512,
+                    projection: ProjectionLimits {
+                        max_draws: 1024,
+                        ..Default::default()
+                    },
                 },
+                context: context
+                    .clone()
+                    .with_budget(DESCRIPTOR_BYTES + MESH_SOURCE_BYTES),
             },
-            context
-                .clone()
-                .with_budget(DESCRIPTOR_BYTES + MESH_SOURCE_BYTES),
             None,
             cell_3d::display::ResourceDemand::FULL,
             cache.clone(),
@@ -477,11 +479,13 @@ async fn load_preview_with_cache(
     } else if asset.kind == AssetKind::Prefab {
         let snapshot = SceneResourceSnapshot::load_with_cache(
             session.as_ref(),
-            key.project,
             key.model.asset,
-            key.project_revision,
-            SceneSnapshotLimits::default(),
-            context.clone().with_budget(600 * 1024 * 1024),
+            scene_editor::SceneSnapshotRequest {
+                project: key.project,
+                revision: key.project_revision,
+                limits: SceneSnapshotLimits::default(),
+                context: context.clone().with_budget(600 * 1024 * 1024),
+            },
             None,
             cell_3d::display::ResourceDemand::FULL,
             cache.clone(),
@@ -492,24 +496,26 @@ async fn load_preview_with_cache(
     } else if asset.kind == AssetKind::Custom("cell.effect".into()) {
         let snapshot = AssetResourceSnapshot::load_with_cache(
             session.as_ref(),
-            key.project,
             key.model,
             asset.kind.clone(),
-            key.project_revision,
-            SceneSnapshotLimits {
-                max_author_bytes: 0,
-                max_descriptor_bytes: DESCRIPTOR_BYTES,
-                max_resource_bytes: 96 * 1024 * 1024,
-                max_resources: 128,
-                max_blocks: 256,
-                projection: ProjectionLimits {
-                    max_draws: 32,
-                    ..Default::default()
+            scene_editor::SceneSnapshotRequest {
+                project: key.project,
+                revision: key.project_revision,
+                limits: SceneSnapshotLimits {
+                    max_author_bytes: 0,
+                    max_descriptor_bytes: DESCRIPTOR_BYTES,
+                    max_resource_bytes: 96 * 1024 * 1024,
+                    max_resources: 128,
+                    max_blocks: 256,
+                    projection: ProjectionLimits {
+                        max_draws: 32,
+                        ..Default::default()
+                    },
                 },
+                context: context
+                    .clone()
+                    .with_budget(DESCRIPTOR_BYTES + 96 * 1024 * 1024),
             },
-            context
-                .clone()
-                .with_budget(DESCRIPTOR_BYTES + 96 * 1024 * 1024),
             None,
             cell_3d::display::ResourceDemand::FULL,
             cache.clone(),

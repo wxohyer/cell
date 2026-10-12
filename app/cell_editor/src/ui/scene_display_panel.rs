@@ -4,11 +4,10 @@ use cell_project::task_host::ProjectTaskHost;
 use eui_components::FloatingToolPanelState;
 use serde::{Deserialize, Serialize};
 const SCHEMA_ID: &str = "cell.scene_display_panel";
-const KEY: &str = "cell-baseline-1.scene-display-panel.v1";
+const KEY: &str = "cell.scene-display-panel.v1";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Preference {
-    format_generation: String,
     schema_id: String,
     schema: u32,
     panel: FloatingToolPanelState,
@@ -17,7 +16,6 @@ pub(super) struct Preference {
 impl Default for Preference {
     fn default() -> Self {
         Self {
-            format_generation: "cell-baseline-1".into(),
             schema_id: SCHEMA_ID.into(),
             schema: 1,
             panel: scene_editor_frontend::scene_display::default_panel_state(),
@@ -27,10 +25,7 @@ impl Default for Preference {
 }
 impl Preference {
     fn validate(&self) -> bool {
-        self.format_generation == "cell-baseline-1"
-            && self.schema_id == SCHEMA_ID
-            && self.schema == 1
-            && self.panel.validate().is_ok()
+        self.schema_id == SCHEMA_ID && self.schema == 1 && self.panel.validate().is_ok()
     }
     fn decode(bytes: &[u8]) -> Option<Self> {
         (bytes.len() <= 16 * 1024)
@@ -39,9 +34,11 @@ impl Preference {
             .filter(Self::validate)
     }
 }
+type PreferenceRead = (db::ProjectId, u64, Result<Option<Vec<u8>>, String>);
+
 #[derive(Default)]
 pub(super) struct Preferences {
-    pub tasks: ProjectTaskHost<(db::ProjectId, u64, Result<Option<Vec<u8>>, String>)>,
+    pub tasks: ProjectTaskHost<PreferenceRead>,
     project: Option<db::ProjectId>,
     serial: u64,
     needs_read: bool,
@@ -62,52 +59,52 @@ impl CellEditor {
             self.display_panel_preferences.serial += 1;
             self.display_panel_preferences.needs_read = true;
         }
-        if let Some(Ok((owner, serial, result))) = self.display_panel_preferences.tasks.poll() {
-            if owner == project && serial == self.display_panel_preferences.serial {
-                match result {
-                    Ok(Some(bytes)) => {
-                        let decoded = Preference::decode(&bytes);
-                        if let Some(state) = decoded {
-                            self.display_panel_preferences.state = state;
-                            self.display_panel_preferences.applied = None;
-                        }
+        if let Some(Ok((owner, serial, result))) = self.display_panel_preferences.tasks.poll()
+            && owner == project
+            && serial == self.display_panel_preferences.serial
+        {
+            match result {
+                Ok(Some(bytes)) => {
+                    let decoded = Preference::decode(&bytes);
+                    if let Some(state) = decoded {
+                        self.display_panel_preferences.state = state;
+                        self.display_panel_preferences.applied = None;
                     }
-                    Ok(None) => {}
-                    Err(error) => {
-                        self.with_workbench_mut(|w| {
-                            w.chrome_mut().status_left = format!("显示面板偏好读取失败：{error}")
-                        });
-                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.with_workbench_mut(|w| {
+                        w.chrome_mut().status_left = format!("显示面板偏好读取失败：{error}")
+                    });
                 }
             }
         }
         if self.display_panel_preferences.needs_read
             && !self.display_panel_preferences.tasks.is_pending()
+            && let Some(provider) = self.project_controller.workspace_preference_provider()
         {
-            if let Some(provider) = self.project_controller.workspace_preference_provider() {
-                let serial = self.display_panel_preferences.serial;
-                if self
-                    .display_panel_preferences
-                    .tasks
-                    .dispatch(move || async move {
-                        (
-                            project,
-                            serial,
-                            provider
-                                .read_user_state(project, KEY)
-                                .await
-                                .map_err(|e| e.to_string()),
-                        )
-                    })
-                    .is_ok_and(|result| {
-                        matches!(
-                            result,
-                            cell_project::task_host::ProjectTaskDispatch::Pending
-                        )
-                    })
-                {
-                    self.display_panel_preferences.needs_read = false;
-                }
+            let serial = self.display_panel_preferences.serial;
+            if self
+                .display_panel_preferences
+                .tasks
+                .dispatch(move || async move {
+                    (
+                        project,
+                        serial,
+                        provider
+                            .read_user_state(project, KEY)
+                            .await
+                            .map_err(|e| e.to_string()),
+                    )
+                })
+                .is_ok_and(|result| {
+                    matches!(
+                        result,
+                        cell_project::task_host::ProjectTaskDispatch::Pending
+                    )
+                })
+            {
+                self.display_panel_preferences.needs_read = false;
             }
         }
         let Some((asset, EditorKind::Scene)) = self.project_controller.active_document() else {
@@ -161,8 +158,8 @@ impl CellEditor {
         let Some(project) = self.display_panel_preferences.project else {
             return;
         };
-        if let Some(ids) = self.editor_documents.active_scene_ids() {
-            if let Some(state) = self
+        if let Some(ids) = self.editor_documents.active_scene_ids()
+            && let Some(state) = self
                 .declarative
                 .runtime()
                 .scene()
@@ -173,21 +170,19 @@ impl CellEditor {
                         .map(|p| p.snapshot())
                 })
                 .flatten()
-            {
-                self.display_panel_preferences.state.panel = state;
-            }
+        {
+            self.display_panel_preferences.state.panel = state;
         }
         self.display_panel_preferences.serial += 1; // Retire an older asynchronous restore.
         if !self.display_panel_preferences.state.validate() {
             return;
         }
-        if let Ok(bytes) = serde_json::to_vec(&self.display_panel_preferences.state) {
-            if let Some(outcome) = self
+        if let Ok(bytes) = serde_json::to_vec(&self.display_panel_preferences.state)
+            && let Some(outcome) = self
                 .project_controller
                 .persist_workspace_preference(project, KEY, bytes)
-            {
-                self.apply_project_outcome(outcome);
-            }
+        {
+            self.apply_project_outcome(outcome);
         }
     }
     pub(super) fn display_panel_action(&mut self, action: &eui::UiAction) -> bool {
@@ -247,8 +242,6 @@ mod format_tests {
         assert_eq!(Preference::decode(&bytes), Some(current));
         let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         for (field, value) in [
-            ("format_generation", None),
-            ("format_generation", Some(serde_json::json!("old"))),
             ("schema_id", None),
             ("schema_id", Some(serde_json::json!("cell.ui"))),
             ("schema", Some(serde_json::json!(99))),

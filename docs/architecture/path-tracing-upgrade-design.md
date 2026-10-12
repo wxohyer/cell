@@ -168,9 +168,10 @@ SSS／介质、色散、置换是独立子阶段，不用一项“高级材质�
 
 ### 5.2 格式与现有作品
 
-遵守[当前格式基线](format-baseline.md)：仅接受显式 `cell-baseline-1`、身份及当前版本。
+本节的当前格式合同以 2026-10-13 更新的[格式基线](format-baseline.md)为准：
+移除格式代际标记，保留明确格式身份、版本 1 与完整正文校验。
 本提案对当前 v1 PBR 做增量扩展，不改变现有字段意义：缺少新块表示扩展关闭，中性块省略编码。
-`serde(default)` 只用于扩展 DTO；generation／版本不补默认，继续拒绝未知字段和历史文件。
+`serde(default)` 只用于扩展 DTO；格式身份与版本不补默认，继续拒绝未知字段，旧文件不受支持。
 新文件使用非中性扩展时，旧二进制会明确拒绝；关闭光追的新二进制仍能完整读写全部字段。
 
 不恢复旧 decoder、迁移菜单或 LegacyPbr。若实现发现必须改变既有字段单位、Alpha 含义或原有
@@ -332,6 +333,12 @@ GUI、缩略图和 CLI 都提交冻结的输入、配方、质量／内存／时
 迟到 Applied 必须消费，未知写入结果先恢复，不能盲目重试。
 
 ## 8 参考依据与证据边界
+
+Bevy Solari 作为补充学习对象。已核实 #25996 的 Alpha Mask、实例槽位／几何范围延后回收
+与实际 CPU 回归执行；Cell 当前没有 ReSTIR／几何索引 history 的同等生产入口。
+未来时域算法必须满足逻辑历史引用与 GPU 使用均结束后才复用的约束，预算及同帧删除创建
+验收见[光追历史引用与 GPU 资源退休](path-tracing-temporal-resource-lifetime.md)。
+本条补充未来设计边界，不将实验性硬件光追直接视为 Cell Metal／WebGPU 已支持能力。
 
 - Cell 当前源码和相关 README 为事实；早期[现代三维渲染提案](three-d-rendering-system.md)只提供长期方向。
 - 本机 DropMesh 归档：`/Volumes/App/AppAnatomy/extracted/compiled/webgpu-raytrace.shader.wgsl`，

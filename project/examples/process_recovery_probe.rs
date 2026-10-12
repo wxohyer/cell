@@ -229,10 +229,7 @@ mod native {
         )
         .await
         .unwrap();
-        println!(
-            "{}",
-            serde_json::json!({"seed_schema":1,"format_generation":db::CELL_FORMAT_GENERATION})
-        );
+        println!("{}", serde_json::json!({"seed_schema":1}));
     }
     pub fn run() {
         let args: Vec<_> = std::env::args().collect();

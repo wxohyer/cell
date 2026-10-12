@@ -26,6 +26,7 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
     baseline: Option<Vec<u8>>,
     ids: &mut G,
     descriptors: &crate::ProjectDomainDescriptors,
+    context: &crate::ProjectDomainActionContext<'_>,
 ) -> Result<ProjectChangeSet, ProjectCommandError> {
     let record = state
         .catalog
@@ -65,12 +66,13 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
             adapter.domain()
         )));
     }
-    let applied = adapter.apply_action_with_sources(
+    let applied = adapter.apply_action_with_context(
         asset,
         &before_copy.bytes,
         before_copy.revision,
         request,
         descriptors,
+        context,
     )?;
     adapter.validate_document(&applied.bytes)?;
     let source_reads =
@@ -1032,7 +1034,12 @@ pub(crate) fn import_requires_adapter(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, extension)| {
         matches!(
             extension.to_ascii_lowercase().as_str(),
-            "cellmodel" | "cellmaterial" | "celltexture" | "cellimport" | "blueprint_library"
+            "cellmodel"
+                | "cellmaterial"
+                | "celltexture"
+                | "cellimport"
+                | "cellrenderrecipe"
+                | "blueprint_library"
         )
     })
 }
@@ -1048,6 +1055,7 @@ pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
         Some("scene") => db::AssetKind::Scene,
         Some("prefab") => db::AssetKind::Prefab,
         Some("cellimport") => db::AssetKind::Custom("cell.import_record".into()),
+        Some("cellrenderrecipe") => db::AssetKind::Custom("cell.render_recipe".into()),
         Some("material" | "cellmaterial") => db::AssetKind::Material,
         // Source image files stay generic Image assets. `Texture` is reserved for Cell's
         // authored texture format and its renderer-specific metadata.
@@ -1061,21 +1069,6 @@ pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
         Some("anim" | "animation") => db::AssetKind::Animation,
         Some("wav" | "mp3" | "ogg") => db::AssetKind::Audio,
         _ => db::AssetKind::Binary,
-    }
-}
-
-#[cfg(test)]
-mod gaussian_source_classification_tests {
-    #[test]
-    fn raw_gaussian_sources_use_extensible_kind_without_claiming_mesh_geometry() {
-        for name in ["cloud.ply", "cloud.SPLAT", "cloud.ksplat", "cloud.KSPLAT"] {
-            assert_eq!(
-                super::imported_kind(name),
-                db::AssetKind::Custom("gaussian-splat".into())
-            );
-        }
-        assert_eq!(super::imported_kind("cloud.bin"), db::AssetKind::Binary);
-        assert_eq!(super::imported_kind("model.glb"), db::AssetKind::Model);
     }
 }
 
@@ -1242,18 +1235,17 @@ pub(crate) fn validate_domain_reference_list(
                 "asset kind does not match the domain reference slot",
             ));
         }
-        if let Some(revision) = reference.pinned_revision {
-            if !state
+        if let Some(revision) = reference.pinned_revision
+            && !state
                 .catalog
                 .revisions
                 .get(&revision)
                 .is_some_and(|record| record.asset_id == reference.asset)
-            {
-                return Err(ProjectCommandError::new(
-                    ProjectErrorCode::InvalidTarget,
-                    "pinned domain reference has a missing revision or wrong owner",
-                ));
-            }
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidTarget,
+                "pinned domain reference has a missing revision or wrong owner",
+            ));
         }
     }
     Ok(())
@@ -1286,5 +1278,32 @@ mod blueprint_extension_tests {
             imported_kind("Shared.blueprint_library"),
             db::AssetKind::Custom("blueprint_library".into())
         );
+    }
+}
+
+#[cfg(test)]
+mod gaussian_source_classification_tests {
+    #[test]
+    fn canonical_render_recipe_sources_require_a_registered_domain_adapter() {
+        for name in ["Studio.cellrenderrecipe", "Studio.CELLRENDERRECIPE"] {
+            assert_eq!(
+                super::imported_kind(name),
+                db::AssetKind::Custom("cell.render_recipe".into())
+            );
+            assert!(super::import_requires_adapter(name));
+        }
+        assert_eq!(super::imported_kind("Studio.recipe"), db::AssetKind::Binary);
+        assert!(!super::import_requires_adapter("Studio.recipe"));
+    }
+    #[test]
+    fn raw_gaussian_sources_use_extensible_kind_without_claiming_mesh_geometry() {
+        for name in ["cloud.ply", "cloud.SPLAT", "cloud.ksplat", "cloud.KSPLAT"] {
+            assert_eq!(
+                super::imported_kind(name),
+                db::AssetKind::Custom("gaussian-splat".into())
+            );
+        }
+        assert_eq!(super::imported_kind("cloud.bin"), db::AssetKind::Binary);
+        assert_eq!(super::imported_kind("model.glb"), db::AssetKind::Model);
     }
 }

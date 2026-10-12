@@ -303,8 +303,10 @@ fn capture_vm_budget_preflight_is_atomic_even_when_later_vm_cannot_fit() {
         .prepared
         .clone();
     let task = fixture.session.scheduler.tasks.get_mut(&last).unwrap();
-    let mut limits = ExecutionLimits::default();
-    limits.retained_bytes = 1024;
+    let mut limits = ExecutionLimits {
+        retained_bytes: 1024,
+        ..ExecutionLimits::default()
+    };
     let error = ProgramInvocation::new_prepared(
         prepared.clone(),
         fixture.key,

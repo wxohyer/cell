@@ -25,9 +25,13 @@ pub(super) struct MaterialPreviewState {
     completed: Option<PreviewEvent>,
     read: ReadTaskControl,
     interest: MaterialPreviewInterest,
+    key_refresh_requested: bool,
     key_retry_scope: Option<KeyRetryScope>,
     key_busy_retries: u8,
     key_retry_at: Option<Instant>,
+    busy_retries: u8,
+    retry_at: Option<Instant>,
+    author_source_active: bool,
 }
 
 impl Default for MaterialPreviewState {
@@ -38,14 +42,56 @@ impl Default for MaterialPreviewState {
             completed: None,
             read: ReadTaskControl::default(),
             interest: MaterialPreviewInterest::default(),
+            key_refresh_requested: false,
             key_retry_scope: None,
             key_busy_retries: 0,
             key_retry_at: None,
+            busy_retries: 0,
+            retry_at: None,
+            author_source_active: false,
         }
     }
 }
 
 impl MaterialPreviewState {
+    pub(super) fn use_author_source(&mut self, active: bool) {
+        self.author_source_active = active;
+        if active {
+            self.read.cancel();
+            // The author reader owns the visible material now. A legacy result
+            // waiting for its final authorization must not install afterward.
+            self.completed = None;
+        }
+    }
+    pub(super) fn author_selection(&self, asset: AssetId) -> Option<(Option<AssetId>, u64)> {
+        self.interest
+            .wanted()
+            .filter(|(id, _)| *id == asset)
+            .map(|(_, model)| (model, self.interest.generation()))
+    }
+    fn reset_retry(&mut self) {
+        self.busy_retries = 0;
+        self.retry_at = None;
+    }
+    fn retry_due(&self) -> bool {
+        self.retry_at.is_none_or(|at| Instant::now() >= at)
+    }
+    fn read_failed(&mut self, error: PreviewReadError) {
+        match error {
+            PreviewReadError::Cancelled => self.retry_at = None,
+            PreviewReadError::Busy(_) if self.busy_retries < 32 => {
+                self.busy_retries += 1;
+                self.retry_at = Some(Instant::now() + Duration::from_millis(100));
+                if let Some((material, model)) = self.interest.wanted() {
+                    self.interest.retry(material, model);
+                }
+            }
+            PreviewReadError::Busy(message) | PreviewReadError::Failed(message) => {
+                self.retry_at = None;
+                self.interest.fail_key(message);
+            }
+        }
+    }
     pub(super) fn set_host_waker(&self, wake: eui_winit::HostWaker) {
         self.tasks.set_completion_waker(Some(wake));
     }
@@ -65,20 +111,40 @@ impl MaterialPreviewState {
     }
 
     pub(super) fn reset(&mut self) {
+        self.author_source_active = false;
         self.read.cancel();
         // Consume old in-flight receipts before starting another reader, including across
         // project switches. At most one bundle plus one bounded read can be alive here.
         self.interest.reset();
+        self.key_refresh_requested = false;
         self.completed = None;
         self.key_retry_scope = None;
         self.key_busy_retries = 0;
         self.key_retry_at = None;
+        self.reset_retry();
     }
 
+    #[cfg(test)]
+    pub(super) fn debug_state(&self) -> String {
+        format!(
+            "key={:?} data_pr={:?} wanted={:?} retry={}",
+            self.interest.key(),
+            self.interest
+                .data()
+                .map(|data| data.material.project_revision),
+            self.interest.wanted(),
+            self.busy_retries
+        )
+    }
     pub(super) fn is_pending(&self) -> bool {
+        if self.author_source_active {
+            return self.read_in_flight();
+        }
         self.interest.is_pending(
             self.tasks.is_pending(),
-            self.pending.is_some() || self.completed.is_some(),
+            self.pending.is_some()
+                || self.completed.is_some()
+                || (self.key_refresh_requested && self.interest.error().is_none()),
         )
     }
 
@@ -88,16 +154,38 @@ impl MaterialPreviewState {
 }
 
 impl ProjectController {
+    /// Session history can change the current resource version without advancing
+    /// Published. Revalidate its exact key after author reads finish; an unchanged
+    /// key retains the existing immutable preview and performs no payload read.
+    pub(super) fn invalidate_saved_material_preview_key(&mut self) {
+        let Some((material, model)) = self.material_previews.interest.wanted() else {
+            return;
+        };
+        self.material_previews.key_refresh_requested = true;
+        self.material_previews.key_busy_retries = 0;
+        self.material_previews.key_retry_at = None;
+        self.material_previews.reset_retry();
+        if self.material_previews.interest.error().is_some() {
+            self.material_previews.interest.retry(material, model);
+        }
+    }
+
     /// Release heavy immutable inputs when the central host leaves the material viewer.
     pub fn clear_material_preview(&mut self) {
+        if self.author_material_previews.wanted_asset().is_some() {
+            self.author_material_previews.reset();
+        }
         if self.material_previews.interest.wanted().is_some() {
             self.material_previews.reset();
+        } else {
+            self.material_previews.use_author_source(false);
         }
     }
 
     /// Select the active preview's immutable inputs. Primitive choices use `model: None`.
     /// Inactive tabs retain only their lightweight view preferences in the document host.
     pub fn request_material_preview(&mut self, material: AssetId, model: Option<AssetId>) -> bool {
+        let old_wanted = self.material_previews.interest.wanted();
         if !self.material_previews.interest.request(
             material,
             model,
@@ -105,6 +193,9 @@ impl ProjectController {
             self.document_revision,
         ) {
             return false;
+        }
+        if old_wanted != Some((material, model)) {
+            self.material_previews.reset_retry();
         }
         self.material_previews.read.cancel();
         self.start_material_preview();
@@ -118,12 +209,14 @@ impl ProjectController {
         self.material_previews.interest.retry(material, model);
         self.material_previews.key_busy_retries = 0;
         self.material_previews.key_retry_at = None;
+        self.material_previews.reset_retry();
         self.start_material_preview()
     }
 
     pub fn material_preview_data(&self, asset: AssetId) -> Option<Arc<MaterialPreviewData>> {
         let key = self.material_previews.interest.key()?;
         (key.material.asset == asset
+            && !self.material_previews.key_refresh_requested
             && self.current_project_id() == Some(key.project)
             && self.document_revision == Some(key.project_revision))
         .then(|| self.material_previews.interest.data().cloned())
@@ -172,6 +265,9 @@ impl ProjectController {
     }
 
     pub(super) fn forget_material_preview(&mut self, asset: AssetId) {
+        if self.author_material_previews.wanted_asset() == Some(asset) {
+            self.author_material_previews.reset();
+        }
         if self.material_previews.interest.wanted().map(|(id, _)| id) == Some(asset) {
             self.material_previews.reset();
         }
@@ -254,6 +350,7 @@ impl ProjectController {
             self.material_previews.interest.retry(material, model);
         }
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Material)
+            || !self.material_previews.retry_due()
             || self.material_previews.read_in_flight()
             || self.material_previews.interest.error().is_some()
             || self
@@ -265,7 +362,16 @@ impl ProjectController {
         }
         match self.material_preview_key(material, model) {
             Ok(key) => {
+                if self
+                    .material_previews
+                    .interest
+                    .key()
+                    .is_some_and(|old| old != key)
+                {
+                    self.material_previews.reset_retry();
+                }
                 self.material_previews.interest.set_key(key);
+                self.material_previews.key_refresh_requested = false;
                 self.material_previews.key_busy_retries = 0;
                 self.material_previews.key_retry_at = None;
                 true
@@ -288,16 +394,33 @@ impl ProjectController {
     }
 
     fn start_material_preview(&mut self) -> bool {
+        if self.material_previews.author_source_active {
+            return false;
+        }
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Material)
+            || !self.material_previews.retry_due()
             || self.material_previews.pending.is_some()
             || self.material_previews.tasks.is_pending()
             || self.material_previews.completed.is_some()
-            || self.material_previews.interest.data().is_some()
             || self.material_previews.interest.error().is_some()
         {
             return false;
         }
-        if !self.refresh_material_preview() {
+        if self.material_previews.interest.data().is_some()
+            && !self.material_previews.key_refresh_requested
+            && self.material_previews.interest.key().is_some_and(|key| {
+                Some(key.project) == self.current_project_id()
+                    && Some(key.project_revision) == self.document_revision
+            })
+        {
+            return false;
+        }
+        // A retained old bundle must not prevent acquiring the current request key.
+        if !self.refresh_material_preview()
+            || !self.material_previews.retry_due()
+            || self.material_previews.interest.error().is_some()
+            || self.material_previews.interest.data().is_some()
+        {
             return false;
         }
         let Some(key) = self.material_previews.interest.key() else {
@@ -371,9 +494,10 @@ impl ProjectController {
                 match event.result {
                     Ok(data) => {
                         self.material_previews.interest.install(event.key, data);
+                        self.material_previews.reset_retry();
                     }
                     Err(PreviewReadError::Cancelled) => {}
-                    Err(error) => self.material_previews.interest.fail(error),
+                    Err(error) => self.material_previews.read_failed(error),
                 }
             }
             self.start_material_preview();
@@ -418,12 +542,14 @@ async fn load_preview_with_cache(
         // descriptors and payloads are not replayed when a later stage is Busy.
         AssetResourceSnapshot::load_with_reader(
             &reader,
-            key.project,
             root,
             kind,
-            key.project_revision,
-            limits,
-            context.clone().with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
+            scene_editor::SceneSnapshotRequest {
+                project: key.project,
+                revision: key.project_revision,
+                limits,
+                context: context.clone().with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
+            },
             None,
             demand,
             cache.clone(),
@@ -466,6 +592,55 @@ mod tests {
         CandidateAssetKey, ImportBudget, ImportCandidateAsset, ImportCandidateGraph,
     };
 
+    #[test]
+    fn material_preview_busy_is_backed_off_and_bounded_but_budget_failure_is_terminal() {
+        let (_dir, mut controller) = controller_fixture("MaterialBusyPolicy");
+        let (material, _) = import_resources(&mut controller);
+        controller.material_previews.interest.request(
+            material,
+            None,
+            controller.current_project_id(),
+            controller.document_revision,
+        );
+        let before = controller.image_authority_for_test();
+        controller
+            .material_previews
+            .read_failed(PreviewReadError::Busy("occupied".into()));
+        assert!(controller.material_preview_error(material).is_none());
+        assert_eq!(controller.material_previews.busy_retries, 1);
+        assert!(!controller.material_previews.retry_due());
+        assert!(!controller.start_material_preview());
+        for _ in 1..32 {
+            controller
+                .material_previews
+                .read_failed(PreviewReadError::Busy("occupied".into()));
+        }
+        assert_eq!(controller.material_previews.busy_retries, 32);
+        controller
+            .material_previews
+            .read_failed(PreviewReadError::Busy("occupied".into()));
+        assert_eq!(
+            controller.material_preview_error(material),
+            Some("occupied")
+        );
+        controller.material_previews.interest.retry(material, None);
+        controller.material_previews.reset_retry();
+        controller.material_previews.read_failed(
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::BudgetExceeded,
+                "read material",
+                "resource bytes",
+            )
+            .into(),
+        );
+        assert_eq!(
+            controller.material_preview_error(material),
+            Some("resource bytes")
+        );
+        assert_eq!(controller.material_previews.busy_retries, 0);
+        assert_eq!(controller.image_authority_for_test(), before);
+    }
+
     fn import_resources(controller: &mut ProjectController) -> (AssetId, AssetId) {
         let session = controller.session.clone().unwrap();
         let revision = controller.image_authority_for_test().0;
@@ -490,6 +665,7 @@ mod tests {
                             emissive: [0.0; 3],
                             normal_scale: 1.0,
                             occlusion_strength: 1.0,
+                            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
                         },
                         alpha: AlphaMode::Opaque,
                         double_sided: false,
@@ -673,6 +849,42 @@ mod tests {
         }
         assert!(controller.material_preview_data(material).is_none());
         assert!(controller.material_preview_error(material).is_none());
+    }
+
+    #[test]
+    fn material_author_source_retires_saved_preview_waiting_for_final_authorization() {
+        let (_dir, mut controller) = controller_fixture("MaterialAuthorDeferredPreview");
+        let (material, _) = import_resources(&mut controller);
+        let before = controller.image_authority_for_test();
+        controller.request_material_preview(material, None);
+        assert!(controller.material_previews.pending.is_some());
+
+        // Delay only the final metadata admission while the real resource worker
+        // finishes. Its result must never cross the switch to the author source.
+        controller.external_command_pending = true;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while controller.material_previews.completed.is_none() {
+            controller.poll_material_preview();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(
+            controller
+                .material_previews
+                .completed
+                .as_ref()
+                .unwrap()
+                .result
+                .is_ok()
+        );
+        controller.material_previews.use_author_source(true);
+        controller.external_command_pending = false;
+        controller.poll_material_preview();
+
+        assert!(controller.material_previews.completed.is_none());
+        assert!(controller.material_preview_data(material).is_none());
+        assert!(!controller.material_previews.is_pending());
+        assert_eq!(controller.image_authority_for_test(), before);
     }
 
     #[test]

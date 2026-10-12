@@ -249,7 +249,7 @@ impl Widget for ActionButton {
         self.button.mark_clean();
     }
     fn apply_theme(&mut self, theme: &Theme) {
-        self.theme = theme.clone();
+        self.theme = *theme;
         self.style();
     }
     fn as_any(&self) -> &dyn std::any::Any {
@@ -565,7 +565,12 @@ impl Widget for TitlebarToolbar {
         let mut x = bounds.min.x + self.name_width + if self.name_width > 0. { 12. } else { 0. };
         self.separators.clear();
         let mut previous = None;
-        let height = bounds.height().min(28.).max(0.);
+        let height = bounds.height();
+        let height = if height.is_nan() {
+            28.
+        } else {
+            height.clamp(0., 28.)
+        };
         let y = bounds.min.y + (bounds.height() - height).max(0.) * 0.5;
         for (item, group) in items {
             if let Some(previous) = previous {
@@ -831,7 +836,7 @@ impl Widget for TitlebarToolbar {
         WidgetSemantics::default().with_label(self.model.description.clone())
     }
     fn apply_theme(&mut self, theme: &Theme) {
-        self.theme = theme.clone();
+        self.theme = *theme;
         self.doc_icon.apply_theme(theme);
         for b in &mut self.buttons {
             b.apply_theme(theme)
@@ -896,7 +901,7 @@ fn fit_measured_text(text: &str, width: f32, mut measure: impl FnMut(&str) -> f3
     let mut low = 0;
     let mut high = boundaries.len().saturating_sub(2);
     while low < high {
-        let middle = (low + high + 1) / 2;
+        let middle = (low + high).div_ceil(2);
         let candidate = format!("{}…", &text[..boundaries[middle]]);
         if measure(&candidate) <= width {
             low = middle;

@@ -261,14 +261,13 @@ impl AudioEngine {
         if !self.mounted.contains(&source.owner) {
             return Err("audio owner is not mounted".into());
         }
-        if !one_shot {
-            if let Some(voice) = self
+        if !one_shot
+            && let Some(voice) = self
                 .voices
                 .iter()
                 .find(|v| v.key == key && !v.one_shot && v.ending.is_none())
-            {
-                return Ok(voice.serial);
-            }
+        {
+            return Ok(voice.serial);
         }
         if self.voices.len() >= MAX_VOICES || self.events.len() + self.voices.len() + 1 > MAX_EVENTS
         {
@@ -328,15 +327,14 @@ impl AudioEngine {
         if manually_paused {
             handle.pause(tween(0.0));
         }
-        if active >= usize::from(config.max_voices) {
-            if let Some(oldest) = self
+        if active >= usize::from(config.max_voices)
+            && let Some(oldest) = self
                 .voices
                 .iter_mut()
                 .find(|v| v.key == key && v.ending.is_none())
-            {
-                oldest.handle.stop(tween(config.fade_out_seconds));
-                oldest.ending = Some(EndReason::Stolen);
-            }
+        {
+            oldest.handle.stop(tween(config.fade_out_seconds));
+            oldest.ending = Some(EndReason::Stolen);
         }
         let serial = self.next_serial;
         self.next_serial = next;

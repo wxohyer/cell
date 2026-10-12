@@ -1,0 +1,15 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+error[E0599]: no associated function or constant named `default` found for struct `cell_3d::asset::TextureTransform` in the current scope
+  --> render/src/pathtrace/prepare/refit_digest_tests.rs:23:38
+   |
+23 |         transform: TextureTransform::default(),
+   |                                      ^^^^^^^ associated function or constant not found in `cell_3d::asset::TextureTransform`
+
+error[E0599]: no associated function or constant named `default` found for struct `cell_3d::asset::Sampler` in the current scope
+  --> render/src/pathtrace/prepare/refit_digest_tests.rs:24:27
+   |
+24 |         sampler: Sampler::default(),
+   |                           ^^^^^^^ associated function or constant not found in `cell_3d::asset::Sampler`
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `render` (lib test) due to 2 previous errors

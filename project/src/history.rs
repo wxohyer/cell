@@ -7,6 +7,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
+#[path = "prepared_outcome.rs"]
+mod prepared_outcome;
+pub use prepared_outcome::{
+    ProjectPreparedCommandOutcome, ProjectPreparedOutcomeTicket,
+    ProjectPreparedOutcomeUnknownReason,
+};
+
 use crate::{
     ProjectAccessMode, ProjectChange, ProjectChangeSet, ProjectCommand, ProjectCommandError,
     ProjectCommandRequest, ProjectCommandResult, ProjectCommandStatus, ProjectDiagnostic,
@@ -89,11 +96,16 @@ pub use session_save::{
 };
 
 pub(crate) struct StoredProjectResourceState {
-    pub(crate) schema_version: u32,
     pub(crate) revision: ProjectRevision,
     pub(crate) state: ProjectResourceState,
     pub(crate) published_state: Option<ProjectResourceState>,
     pub(crate) retained: Option<crate::session_refs::RetainedAuthor>,
+}
+
+struct DomainReferenceChange {
+    source: db::AssetId,
+    role: String,
+    targets: std::collections::BTreeSet<(db::AssetId, Option<db::AssetRevisionId>)>,
 }
 
 pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
@@ -133,6 +145,8 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     domain_adapters: Vec<Arc<dyn ProjectDomainAdapter>>,
     last_publication: Option<crate::ProjectPublicationReceipt>,
     imports: import_staging::ImportRegistry,
+    prepared_outcomes: prepared_outcome::PreparedOutcomes,
+    prepared_publication_fault: Option<prepared_outcome::PreparedPublicationFault>,
 }
 
 impl<S> ProjectResourceSession<S, SystemIdGenerator>
@@ -236,12 +250,14 @@ where
             history: OperationHistory::new(limits),
             access_mode,
             recovery_required: false,
+            prepared_outcomes: Default::default(),
+            prepared_publication_fault: None,
             domain_adapters: Vec::new(),
             last_publication: None,
             imports: import_staging::ImportRegistry::default(),
         };
         initialize_resource_state(&session.storage, session.revision, &session.state).await?;
-        session.last_publication = Some(session.authoritative_receipt().await?);
+        session.last_publication = Some(session.authoritative_receipt(None).await?.0);
         Ok(session)
     }
 
@@ -318,18 +334,32 @@ where
             history: restored_history,
             access_mode,
             recovery_required: false,
+            prepared_outcomes: Default::default(),
+            prepared_publication_fault: None,
             domain_adapters: Vec::new(),
             last_publication: None,
             imports: import_staging::ImportRegistry::default(),
         };
-        session.last_publication = Some(session.authoritative_receipt().await?);
+        session.last_publication = Some(session.authoritative_receipt(None).await?.0);
         Ok(session)
     }
 
     async fn authoritative_receipt(
         &self,
-    ) -> Result<crate::ProjectPublicationReceipt, ProjectResourceSessionError> {
-        let published = self.published_state.as_ref().unwrap_or(&self.state);
+        candidate: Option<(&ProjectResourceState, ProjectRevision)>,
+    ) -> Result<
+        (
+            crate::ProjectPublicationReceipt,
+            crate::publication::ProjectHead,
+        ),
+        ProjectResourceSessionError,
+    > {
+        let (published, revision) = candidate.unwrap_or_else(|| {
+            (
+                self.published_state.as_ref().unwrap_or(&self.state),
+                self.revision,
+            )
+        });
         let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
             &self.storage,
         ));
@@ -337,9 +367,9 @@ where
             .load_state_with_head_image()
             .await?
             .ok_or_else(|| crate::ProjectCommitError::InvalidPlan("managed Head missing".into()))?;
-        if head.generation != self.revision.value()
+        if head.generation != revision.value()
             || serde_json::from_slice::<db::ResourceCatalog>(&catalog)? != published.catalog
-            || !crate::managed::session_matches(&session, published, self.revision)?
+            || !crate::managed::session_matches(&session, published, revision)?
         {
             return Err(crate::ProjectCommitError::RecoveryRequired {
                 path: crate::publication::PROJECT_HEAD_PATH.into(),
@@ -379,7 +409,7 @@ where
                 .paths
                 .insert(format!("Content/{}", asset.path.as_str()), hash);
         }
-        Ok(receipt)
+        Ok((receipt, head))
     }
 
     pub fn last_publication(&self) -> Option<&crate::ProjectPublicationReceipt> {
@@ -542,32 +572,89 @@ where
         if self.has_uncommitted_changes() {
             return Err(ProjectResourceSessionError::DirtyExternalReload);
         }
+        self.reload_validated_publication(false).await
+    }
+
+    /// Explicit recovery on the original writer. This resets saved Undo/Redo
+    /// only after a complete validated publication is installed. Dirty confirmed
+    /// author data is never discarded, and a healthy session cannot use this
+    /// operation as an unrestricted history reset.
+    pub async fn recover_failed_publication_and_reset_history(
+        &mut self,
+        expected_revision: ProjectRevision,
+    ) -> Result<(), ProjectResourceSessionError> {
+        if self.access_mode != ProjectAccessMode::Writable {
+            return Err(ProjectResourceSessionError::Command(
+                ProjectCommandError::new(
+                    ProjectErrorCode::PermissionDenied,
+                    "publication recovery requires the original writable session",
+                ),
+            ));
+        }
+        if self.revision != expected_revision {
+            return Err(ProjectResourceSessionError::Command(
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "publication recovery baseline changed",
+                ),
+            ));
+        }
+        if !self.recovery_required {
+            return Err(ProjectResourceSessionError::Command(
+                ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    "session has no failed publication to recover",
+                ),
+            ));
+        }
+        if self.state.working_copies.values().any(|copy| copy.dirty) {
+            return Err(ProjectResourceSessionError::DirtyExternalReload);
+        }
+        self.reload_validated_publication(true).await
+    }
+
+    async fn reload_validated_publication(
+        &mut self,
+        confirm_prepared_outcomes: bool,
+    ) -> Result<(), ProjectResourceSessionError> {
         if self.access_mode == ProjectAccessMode::Writable {
             recover_resource_state(&self.storage).await?;
         }
         let stored = crate::managed::load(&self.storage).await?;
         stored.state.validate()?;
-        let before_state = self.state.clone();
-        let before_revision = self.revision;
-        self.install_state(stored.state, stored.revision);
-        let receipt = match self.authoritative_receipt().await {
-            Ok(mut receipt) => {
-                for asset in before_state.catalog.assets.values() {
-                    receipt
-                        .paths
-                        .entry(format!("Content/{}", asset.path.as_str()))
-                        .or_insert(None);
-                }
-                receipt
-            }
-            Err(error) => {
-                self.install_state(before_state, before_revision);
-                return Err(error);
-            }
+        // All fallible/awaiting work uses a candidate. Cancellation cannot install
+        // a partial in-memory authority or clear earlier accepted history.
+        let (mut receipt, installed_head) = self
+            .authoritative_receipt(Some((&stored.state, stored.revision)))
+            .await?;
+        for asset in self.state.catalog.assets.values() {
+            receipt
+                .paths
+                .entry(format!("Content/{}", asset.path.as_str()))
+                .or_insert(None);
+        }
+        let outcomes = if confirm_prepared_outcomes {
+            self.collect_prepared_outcomes_after_recovery(&installed_head)
+                .await
+        } else {
+            Vec::new()
         };
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        if publisher.head().await?.as_ref() != Some(&installed_head) {
+            return Err(crate::ProjectCommitError::RecoveryRequired {
+                path: crate::publication::PROJECT_HEAD_PATH.into(),
+                message: "Head changed before installing recovered writer state".into(),
+            }
+            .into());
+        }
+        // No await after this point: the Host disarms its write guard in the same poll.
+        self.install_state(stored.state, stored.revision);
         self.last_publication = Some(receipt);
         self.history.clear();
         self.recovery_required = false;
+        self.prepared_outcomes.install_recovered(outcomes);
         Ok(())
     }
 
@@ -584,7 +671,7 @@ where
                 "recover before domain document read",
             ));
         }
-        self.authoritative_receipt().await.map_err(|error| {
+        self.authoritative_receipt(None).await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         let document = crate::domain_query::read_document(
@@ -595,7 +682,7 @@ where
             asset,
         )
         .await?;
-        self.authoritative_receipt().await.map_err(|error| {
+        self.authoritative_receipt(None).await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         Ok(document)
@@ -612,7 +699,7 @@ where
                 "recover before domain query",
             ));
         }
-        self.authoritative_receipt().await.map_err(|error| {
+        self.authoritative_receipt(None).await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         let view = crate::domain_query::query(
@@ -625,7 +712,7 @@ where
             request,
         )
         .await?;
-        self.authoritative_receipt().await.map_err(|error| {
+        self.authoritative_receipt(None).await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         Ok(view)
@@ -817,6 +904,9 @@ where
             ));
         }
         Ok(crate::PreparedProjectCommand {
+            outcome_ticket: self
+                .prepared_outcomes
+                .ticket(self.state.catalog.project_id, request),
             request: request.clone(),
             change,
             next_ids,
@@ -828,6 +918,43 @@ where
     }
 
     pub async fn apply_prepared(
+        &mut self,
+        prepared: crate::PreparedProjectCommand<G>,
+    ) -> ProjectCommandResult {
+        if !self.prepared_outcomes.matches_plan(
+            &prepared.outcome_ticket,
+            self.state.catalog.project_id,
+            &prepared.request,
+        ) {
+            return self.failure(
+                &prepared.request,
+                ProjectCommandError::new(
+                    ProjectErrorCode::InvalidTarget,
+                    "prepared command belongs to another session or preparation identity",
+                ),
+            );
+        }
+        let ticket = prepared.outcome_ticket.clone();
+        if !self
+            .prepared_outcomes
+            .begin(ticket.clone(), prepared.head.clone())
+        {
+            return self.failure(
+                &prepared.request,
+                ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    "prepared command has already been attempted",
+                ),
+            );
+        }
+        self.prepared_publication_fault = None;
+        let result = self.apply_prepared_inner(prepared).await;
+        let fault = self.prepared_publication_fault.take();
+        self.prepared_outcomes.finish(&ticket, &result, fault);
+        result
+    }
+
+    async fn apply_prepared_inner(
         &mut self,
         prepared: crate::PreparedProjectCommand<G>,
     ) -> ProjectCommandResult {
@@ -1077,13 +1204,35 @@ where
                     &self.state,
                     &request.principal,
                     &self.domain_adapters,
-                    adapter.as_ref(),
-                    *asset,
-                    &source_bytes,
+                    crate::domain_relations::DomainSourceDocument {
+                        adapter: adapter.as_ref(),
+                        asset: *asset,
+                        bytes: &source_bytes,
+                    },
                     action,
                     &cell_storage::OperationContext::default().with_budget(64 * 1024 * 1024),
                 )
                 .await?;
+                let mut action_context = crate::ProjectDomainActionContext::new(
+                    self.state.catalog.project_id,
+                    *asset,
+                    &self
+                        .state
+                        .catalog
+                        .assets
+                        .get(asset)
+                        .ok_or_else(|| {
+                            ProjectCommandError::new(
+                                ProjectErrorCode::TargetNotFound,
+                                "action owner missing",
+                            )
+                        })?
+                        .kind,
+                    self.revision,
+                )?;
+                if adapter.requires_local_identity_allocation(action) {
+                    action_context = action_context.with_allocated_identity(ids.next_raw());
+                }
                 crate::transaction::prepare_domain_change_set_with_sources(
                     &self.state,
                     *asset,
@@ -1095,6 +1244,7 @@ where
                     baseline,
                     ids,
                     &descriptors,
+                    &action_context,
                 )
                 .map(|change| {
                     change.with_source_reads(&self.state.catalog, descriptors.asset_ids())
@@ -1493,6 +1643,15 @@ where
                 Ok(())
             }
             Err(error) => {
+                self.prepared_publication_fault = Some(match &error {
+                    crate::ProjectCommitError::PublishIncomplete { id, .. } => {
+                        prepared_outcome::PreparedPublicationFault::Incomplete(*id)
+                    }
+                    crate::ProjectCommitError::RecoveryRequired { .. } => {
+                        prepared_outcome::PreparedPublicationFault::Uncertain
+                    }
+                    _ => prepared_outcome::PreparedPublicationFault::BeforePublication,
+                });
                 self.recovery_required |= matches!(
                     error,
                     crate::ProjectCommitError::PublishIncomplete { .. }
@@ -1725,14 +1884,7 @@ where
         principal: &PrincipalContext,
         change: &ProjectChangeSet,
         reverse: bool,
-    ) -> Result<
-        Vec<(
-            db::AssetId,
-            String,
-            std::collections::BTreeSet<(db::AssetId, Option<db::AssetRevisionId>)>,
-        )>,
-        ProjectCommandError,
-    > {
+    ) -> Result<Vec<DomainReferenceChange>, ProjectCommandError> {
         let state = self.referenced_state(change, reverse);
         let mut records = Vec::new();
         for operation in change.operations() {
@@ -1759,14 +1911,14 @@ where
                         adapter.as_ref(),
                         &copy.bytes,
                     )?;
-                    records.push((
-                        *asset,
-                        format!("domain:{}", adapter.domain()),
-                        reads
+                    records.push(DomainReferenceChange {
+                        source: *asset,
+                        role: format!("domain:{}", adapter.domain()),
+                        targets: reads
                             .into_iter()
                             .map(|reference| (reference.asset, reference.pinned_revision))
                             .collect(),
-                    ));
+                    });
                 }
             }
         }
@@ -1792,7 +1944,12 @@ where
             .unwrap_or_else(|| self.state.catalog.dependencies.clone());
         let mut after = before.clone();
         let mut reads = std::collections::BTreeSet::new();
-        for (source, role, targets) in references {
+        for DomainReferenceChange {
+            source,
+            role,
+            targets,
+        } in references
+        {
             after.retain(|edge| !(edge.source == source && edge.role == role));
             after.extend(targets.iter().map(|(target, revision)| db::DependencyEdge {
                 source,
@@ -2005,6 +2162,13 @@ fn operation_error(error: impl std::fmt::Display) -> ProjectCommandError {
 
 fn persistence_error(error: ProjectResourceSessionError) -> ProjectCommandError {
     let code = match &error {
+        ProjectResourceSessionError::Commit(crate::ProjectCommitError::ReadAdmission(
+            crate::ProjectReadAdmissionError::BudgetExceeded
+            | crate::ProjectReadAdmissionError::Overflow,
+        )) => ProjectErrorCode::BudgetExceeded,
+        ProjectResourceSessionError::Commit(crate::ProjectCommitError::ReadAdmission(
+            crate::ProjectReadAdmissionError::Unavailable,
+        )) => ProjectErrorCode::Unsupported,
         ProjectResourceSessionError::Commit(crate::ProjectCommitError::PreconditionConflict {
             ..
         }) => ProjectErrorCode::RevisionConflict,
@@ -2015,6 +2179,35 @@ fn persistence_error(error: ProjectResourceSessionError) -> ProjectCommandError 
         _ => ProjectErrorCode::OperationFailed,
     };
     ProjectCommandError::new(code, error.to_string())
+}
+
+#[cfg(test)]
+mod read_admission_error_tests {
+    use super::*;
+
+    #[test]
+    fn read_quota_failure_is_not_a_publication_recovery_fault() {
+        for (error, expected) in [
+            (
+                crate::ProjectReadAdmissionError::BudgetExceeded,
+                ProjectErrorCode::BudgetExceeded,
+            ),
+            (
+                crate::ProjectReadAdmissionError::Overflow,
+                ProjectErrorCode::BudgetExceeded,
+            ),
+            (
+                crate::ProjectReadAdmissionError::Unavailable,
+                ProjectErrorCode::Unsupported,
+            ),
+        ] {
+            let mapped = persistence_error(ProjectResourceSessionError::Commit(
+                crate::ProjectCommitError::ReadAdmission(error),
+            ));
+            assert_eq!(mapped.code, expected);
+            assert_ne!(mapped.code, ProjectErrorCode::RecoveryRequired);
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -2029,10 +2222,6 @@ pub enum ProjectResourceSessionError {
     Operation(#[from] crate::ProjectResourceOperationError),
     #[error(transparent)]
     Commit(#[from] crate::ProjectCommitError),
-    #[error(transparent)]
-    DeltaJournal(#[from] crate::delta_journal::DeltaJournalStorageError),
-    #[error(transparent)]
-    DeltaJournalProtocol(#[from] crate::delta_journal::DeltaJournalError),
     #[error("resource transaction state schema {actual} is unsupported; expected {expected}")]
     UnsupportedSchema { expected: u32, actual: u32 },
     #[error("resource transaction storage must provide writable atomic replacement")]

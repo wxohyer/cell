@@ -1,0 +1,370 @@
+{
+  "schema": "cell.v06a1.independent-owner-review.v1",
+  "baseline": "2c6190e3c7806b96f46492c52590a21d9c4ea5ae",
+  "review_scope": "independent read-only review of cache/App and Root model-bridge admission hook; own previously-written foundation separately identified",
+  "source_frozen_against_root_final_source": true,
+  "reviewer_modified_source": false,
+  "reviewer_cargo_executed": false,
+  "reviewer_gpu_executed": false,
+  "blocking_findings": [],
+  "bounded_conclusion": "No unresolved blocker found in final known-subset admission/ownership integration. SourceLoader and all11 Missing remain open. Runtime/CPU evidence belongs to owner/Root runs, not reviewer execution.",
+  "checks": [
+    {
+      "id": "same-domain-control",
+      "status": "source_verified",
+      "facts": "Actual domain Arc/state/Mutex control charged before construction; constructor keeper/cache/tree/vector controls precede allocation; only one domain. Fixed domaincontrol stayscharged, cover totalP subtracts it once; existing cache defaults/locks/manifests unchanged."
+    },
+    {
+      "id": "global-local-atomic",
+      "status": "source_verified",
+      "facts": "Strict gate lookup ready/flight first; leader reserves temporary amount before local planning. Local/global cap failure precedes LRUcommit. Plans/scratch/retired entries declared before guards; failed witnesses drop outside locks. Successful actualcover precedes oldentries detach and producer execution."
+    },
+    {
+      "id": "same-key-once",
+      "status": "source_verified",
+      "facts": "Ready/follower paths alias original entry/flight and do not charge anotherproducer; concurrency governed by same keeper gate, originallocalcaps/FIFO producer interest unchanged."
+    },
+    {
+      "id": "future-and-retirement",
+      "status": "source_verified",
+      "facts": "Actual producer Future dropped before completion; conservative aggregate never refunds admitted histories on cancel/abandon/error/evict. Last cache/Scope caller controls lifetime. Strict candidate/payload/waiter/waker retirement outside cache/gate/keeper locks; barepayload/Weak/privateactor tails remainMissing."
+    },
+    {
+      "id": "capacity-and-order",
+      "status": "source_verified",
+      "facts": "Resolved small-Vec minimumcapacity issue with max4or2n plus ReadyEntry, perflight/wholewake/flightscan types. Strict total(tick,key) unstable noheap sorter equals original stabletick over BTree key order; None path unchanged."
+    },
+    {
+      "id": "atomic-P-transfer",
+      "status": "source_verified",
+      "facts": "Entry+realC0 consumed by same private cover; newreceiptmax(oldowned, P-fixedcontrol), global adds onlydifference, no refundgap/P+C0. Keeper historical upper remains conservative, successful oldDrop cannot refund twice."
+    },
+    {
+      "id": "actual-peak-and-smaller-caller",
+      "status": "source_verified",
+      "facts": "Source/factory/inspection/render stats retain max(originaltypedP,domainactualpeak); smaller caller cap rejects preexisting scopepeak before mutation. None oldnumericgate retained; covers remainwithin536870912."
+    },
+    {
+      "id": "wrapper-fieldorder",
+      "status": "source_verified",
+      "facts": "Frozen/Inspection hold sameScope last. PhaseBase and TraceRecipeInput finalScope fields keep charges after original/configured/prepared/plan payload fields. Derived/new constructors propagate sameScope; outerManagedCliAdmission lives afterslot/worker and RenderFailure finalfield holds afterjob/denoise."
+    },
+    {
+      "id": "failure-drain",
+      "status": "source_verified",
+      "facts": "Render handler and retry_drain use originalJob/worker, no replay. Managedowner retained even afterInspection drop and emptydrain; no async completion inferred from directpublicfailureDrop. Unsettledjob/worker/callbacktails notgranted."
+    },
+    {
+      "id": "model-bridge-beforeallocation",
+      "status": "source_verified",
+      "facts": "Old planner wrappers enter sameimplementation with no-op observer. Newcaller admission called before borrowedmeshlookup, projection/plan metadata and descriptor validation scratch. App passes base+unchangedtypedpeak to same scope; cancellation checked aftercallback; noProject/UI/toolsdependency or shader change."
+    }
+  ],
+  "resolved_review_risks": [
+    "Tinycandidate/victim/retired Vec minimumcapacity and unstable-sort scratch avoided",
+    "WakeVec minimumcapacity split into perflight/whole/flightscan",
+    "Finaltyped PhaseBase/TraceRecipeInput scope fieldorder",
+    "Smallercaller cap versus existingdomainpeak"
+  ],
+  "owner_runtime_evidence": {
+    "cache_cpu_final": {
+      "passed": 47,
+      "failed": 0,
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/cache-tests-02.log",
+      "sha256": "952e62a98ce966408ba9e2e91c0388a337a53ea4e572251d1c87c9ff46520b69"
+    },
+    "app_final_managed_cpu": {
+      "passed": 6,
+      "failed": 0,
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-managed-cpu-final-04.log",
+      "sha256": "fbe6db04e8eae7a8b2389de1f5e5fc900b1c606ba5fdab03b079bbd84419f5d2"
+    },
+    "app_final_trace_cpu": {
+      "passed": 17,
+      "failed": 0,
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-trace-cpu-final-05.log",
+      "sha256": "78a585ad440c689c2548130de168c2bbcce7988e9979dc6a93685b3d2cd0783b",
+      "overlap_with_managed": 2
+    },
+    "model_bridge_cpu": {
+      "passed": 10,
+      "failed": 0,
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/model-bridge-tests-02.log",
+      "sha256": "dcbeaa12e27af0450f501893be39c07e013638e0d967d71d6d1aee548733caff"
+    },
+    "root_final_builds": [
+      {
+        "name": "cli-build",
+        "command": [
+          "cargo",
+          "build",
+          "--locked",
+          "--offline",
+          "-p",
+          "cell_editor",
+          "--features",
+          "pathtrace",
+          "--bin",
+          "cell_render_recipe"
+        ],
+        "exit_code": 0,
+        "seconds": 23.017802953720093,
+        "log_sha256": "5c5053483ced4bd944de6e55e264fa02d8db890109b9d88835600810994f55ba"
+      },
+      {
+        "name": "wasm-tests",
+        "command": [
+          "cargo",
+          "check",
+          "--locked",
+          "--offline",
+          "-p",
+          "cell_editor",
+          "--features",
+          "pathtrace",
+          "--target",
+          "wasm32-unknown-unknown",
+          "--tests"
+        ],
+        "exit_code": 0,
+        "seconds": 20.92773699760437,
+        "log_sha256": "761033e142c717d7f1f3f9290232d373320238905cf5edabb0561857c9b33b83"
+      },
+      {
+        "name": "feature-off",
+        "command": [
+          "cargo",
+          "check",
+          "--locked",
+          "--offline",
+          "-p",
+          "cell_editor",
+          "--lib"
+        ],
+        "exit_code": 0,
+        "seconds": 7.611417293548584,
+        "log_sha256": "17fd0d5be13ab2549f866915cb4e921bea949abf29a24afd0dd95c3dd86294b7"
+      }
+    ],
+    "root_terminal_gpu_at_review": [
+      {
+        "name": "history-gpu",
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "-p",
+          "render",
+          "--features",
+          "pathtrace",
+          "--lib",
+          "pathtrace::tracer::thin_interval_legacy_raw_tests::material30_v7_and_neutral_material32_job_full_pixel80_are_bitwise_equal",
+          "--",
+          "--ignored",
+          "--exact",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "environment": {
+          "CELL_CLEARCOAT_NEUTRAL32_RUN": "v06a1-01",
+          "TMPDIR": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/tmp"
+        },
+        "exit_code": 0,
+        "actual_one_test_pass": true,
+        "wall_seconds": 6.106005907058716,
+        "log_sha256": "084ad4ec28e03747de51c107ea847f3fd175921c8612f73130a0b43c98d7421b"
+      },
+      {
+        "name": "emissive-gpu",
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "-p",
+          "cell_editor",
+          "--features",
+          "pathtrace",
+          "--lib",
+          "recipe_render_job_cli::tests::formal_imported_emissive_strength_cli_gpu_two_abis_exact_hdr_endpoints",
+          "--",
+          "--ignored",
+          "--exact",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "environment": {
+          "TMPDIR": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/tmp"
+        },
+        "exit_code": 0,
+        "actual_one_test_pass": true,
+        "wall_seconds": 13.763920783996582,
+        "log_sha256": "17d19f4b5d9e176e543e42deedb1d3ee13a5c520f06a53f37361a9e44dafae20"
+      },
+      {
+        "name": "pending-cancel-gpu",
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "-p",
+          "cell_editor",
+          "--features",
+          "pathtrace",
+          "--lib",
+          "recipe_render_job_cli::tests::cli_render_shared_job_gpu_png_two_abis_and_pending_cancel",
+          "--",
+          "--ignored",
+          "--exact",
+          "--test-threads=1",
+          "--nocapture"
+        ],
+        "environment": {
+          "TMPDIR": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/tmp"
+        },
+        "exit_code": 0,
+        "actual_one_test_pass": true,
+        "wall_seconds": 9.077191829681396,
+        "log_sha256": "e5cfcde7271022531eaf327498c1ea470c930aae99c5753e03ae334f6e836c44"
+      }
+    ],
+    "older_app_52_cpu_and31s_wasm_not_attributed_to_final_fields": true
+  },
+  "still_missing": [
+    "NativeDriverAndExternalActors",
+    "HistoricalCallbackAndSignalTails",
+    "RegisteredLedgerExternalWeakAndOrdinaryDropTails",
+    "LedgerOpenAndRetiringFrameLifetimes",
+    "PipelineExternalOwnersRetirementAndEviction",
+    "AdditionalDomainServicesAndScopedRegistryOwners",
+    "WgpuOwnedWrapperAndCallbackStorage",
+    "ReadbackNativeErrorStorage",
+    "StatsResultCountAndRetainedLifetime",
+    "HostCallbacksReportsAndFailureStorage",
+    "SourceLoaderPhaseBeforeFactoryAdmission"
+  ],
+  "remaining_limits": [
+    "Provider/open/catalog/descriptor beforefactory unknown; SourceLoader qualificationnotclosed",
+    "PublicbareArc/decoded/mips/plan/reportVec escape and externalWeak/drop/callback/nativeworker tails",
+    "Opaqueallocator/platform/nativeSDK/driver/compiler notfullRSS",
+    "Conditionalmetadataforecast andNumericSnapshot notcomplete512MiB admission",
+    "Windows/Linux/Web actualruntime notgrantedbyMetal or wasmcompile; fullRT0-RT9notcompleted"
+  ],
+  "sources": [
+    {
+      "path": "app/cell_editor/src/recipe_render_cli.rs",
+      "sha256": "ee71bc6f5516042dc6e4cfa4babbfd1960de5e9df5a0f3070692c86c21196f3e",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/app/cell_editor/src/recipe_render_cli.rs"
+    },
+    {
+      "path": "app/cell_editor/src/recipe_render_job_cli.rs",
+      "sha256": "68191107706ca7bd3f22e038413bc2e52a9cdca75ebc34facdc4aa7595a595a7",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/app/cell_editor/src/recipe_render_job_cli.rs"
+    },
+    {
+      "path": "app/cell_editor/src/render_recipe_input.rs",
+      "sha256": "8119841c8e4e10323c81b9e18da4b3efadf0b0fbbaa2534ef3724f176627222c",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/app/cell_editor/src/render_recipe_input.rs"
+    },
+    {
+      "path": "app/cell_editor/src/trace_recipe_input.rs",
+      "sha256": "336645c54171698193c3625c0c41f79e4b3ece1dff80739b6b1c683dd7dbe61a",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/app/cell_editor/src/trace_recipe_input.rs"
+    },
+    {
+      "path": "app/cell_editor/src/recipe_render_cli_tests.rs",
+      "sha256": "e12efba037b7348ae134227eb8d9415fb817c33b6fe112140926104ab8a3adbe",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/app/cell_editor/src/recipe_render_cli_tests.rs"
+    },
+    {
+      "path": "app/cell_editor/src/recipe_render_job_cli_tests.rs",
+      "sha256": "8715e6b72da011d425228b4898d36905136d2bce4dca1343071ff03261e7ae5e",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/app/cell_editor/src/recipe_render_job_cli_tests.rs"
+    },
+    {
+      "path": "app/cell_editor/src/trace_recipe_input_tests.rs",
+      "sha256": "cbc8ef51085dd870d92c1f09cc16614bf93e70dc8272ba666bbc65a5e181c5e2",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/app/cell_editor/src/trace_recipe_input_tests.rs"
+    },
+    {
+      "path": "app/cell_editor/docs/render-recipe-cli.md",
+      "sha256": "17ad6dfb31e6f9292e92c26f9440b57d2887de04b9430b53c8b80678ddbe4f52",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/app/cell_editor/docs/render-recipe-cli.md"
+    },
+    {
+      "path": "editor/resources/src/resource_cache.rs",
+      "sha256": "2f0c31f6a115c6ce55b67aa80ee41f298453c6866e1c0f0c7c0ba0669d8a2f7f",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/editor/resources/src/resource_cache.rs"
+    },
+    {
+      "path": "editor/resources/src/managed_source_admission.rs",
+      "sha256": "bd17f06a62ce40b8087abc9fb926dee8d0d893871970988d972b3591bd8a1b00",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/editor/resources/src/managed_source_admission.rs"
+    },
+    {
+      "path": "editor/resources/src/lib.rs",
+      "sha256": "6c25b68e028193d2f58e978b80d5d7c6077f6c628970fee7eaf3e331f8bd2d3b",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/editor/resources/src/lib.rs"
+    },
+    {
+      "path": "editor/resources/README.md",
+      "sha256": "6e4afb58f8e5c67c0e8eabe7b95564dd52cb6c9ffa46775b2796fec840a010e8",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/editor/resources/README.md"
+    },
+    {
+      "path": "render/src/pathtrace/managed_plan.rs",
+      "sha256": "877b94ea9a07b07b552a65838c7070430638f3b78f889e5988bf367728753380",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/render/src/pathtrace/managed_plan.rs"
+    },
+    {
+      "path": "render/src/core/frame_resources.rs",
+      "sha256": "8f6ecad989222484398dfbe0d7b273f918277eb55bb85e79723b1ed7cbb23503",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/render/src/core/frame_resources.rs"
+    },
+    {
+      "path": "Cargo.lock",
+      "sha256": "eac4081bf9745cd82b8461edc9dd0e5e21d092d3df805ec9895428b754fb6a2b",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/Cargo.lock"
+    },
+    {
+      "path": "rust-toolchain.toml",
+      "sha256": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/rust-toolchain.toml"
+    },
+    {
+      "path": "render/src/pathtrace/model_bridge.rs",
+      "sha256": "49e14e756a51bdf945070283886fd1b76000f0b11a901abbb46f39d4ea78628b",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/render/src/pathtrace/model_bridge.rs"
+    },
+    {
+      "path": "render/src/pathtrace/model_bridge_tests.rs",
+      "sha256": "9b4498ac6f76d7fe8e9bd4d26b6e91cdf8b28ec64ac7edde2c7c749e73ae9fdc",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/independent-owner-review01-source/render/src/pathtrace/model_bridge_tests.rs"
+    }
+  ],
+  "receipt_sources": [
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/final-source-01.json",
+      "sha256": "b2013698bc07475a2d04ca3b4dd9b2aeac1d9f26aeb6479ebef644723d78cb4b"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-handoff-01.json",
+      "sha256": "8d0a7d9800e8b54482950552ef10d7c0733a608e83f77ca4b2475b5068c229bf"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/cache-source-proof-01/proof.json",
+      "sha256": "7e7ab7e0724a6096a15e3b43aac7304a368dc61ca98438cff4ff16c751dd0262"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/build-results-01.json",
+      "sha256": "48a4f126a0f4d4cf5514329e605e66faae9537790e62b94e989bec9d0cdc174c"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/gpu-results-01.json",
+      "sha256": "028e1dbe370c537c904acb44f2867704a642205854859bf951240caf8a7088e0"
+    }
+  ],
+  "source_drift_before_review_publication": []
+}

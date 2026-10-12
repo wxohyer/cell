@@ -10,17 +10,32 @@ ProjectSession 或来源 SDK；`update` 不查询实时 Head。调用方必须�
 
 ## 绘制档案
 
+`fixed_camera_from_recipe` 从共享 `RecipeCamera` 生成固定 `StaticCamera`：保留精确
+f64 rebase origin 和相对 f32 eye/target，不在窗口 resize 时重新适应模型。
+显式 aspect 优先于视口比例，有限 perspective／orthographic 与无穷 perspective
+使用 WebGPU 0–1 深度。近裁面为 0、无穷 orthographic far 仍是合法作者参数，
+但当前光栅深度矩阵返回明确 Unsupported，不夹取或改写配方。
+投影系数先以 f64 计算，再校验窄化到 f32 后有限且非零；无法表示时返回 Unsupported。
+这避免极端正交边界相乘下溢、宽高差溢出，以及有限透视 far×near 提前下溢。
+四个数学回归覆盖 origin 位值、显式 aspect、深度、非法帧和极端合法参数；
+编译不是实际相机画面验收。
+
 视图通过 `ShadingSettings` 选择 `BaseColor`、`Scene` 或 `MaterialPreview`。
 默认 BaseColor 将线性基础色因子、顶点 RGBA 与 sRGB 基础纹理解码后的颜色相乘，
 保留既有无光照行为。Scene 使用投影提供的方向/点光，MaterialPreview 使用固定双灯，
 适合资源缩略图；不修改作者灯光或创建作者场景。
 
-PBR 灯光路径计算金属度/粗糙度 BRDF、法线贴图、环境项 AO 与 emissive。五个角色
-（基础色、MR、Normal、AO、Emissive）分别保存 UV0–3 选择、offset + rotation × (scale × UV)、
+PBR 灯光路径计算金属度/粗糙度 BRDF、法线贴图、环境项 AO 与 emissive。七个角色
+（基础色、MR、Normal、AO、Emissive、SpecularWeight、SpecularColor）分别保存 UV0–3 选择、offset + rotation × (scale × UV)、
 采样器与 mip 配置；无 mip 采样器将 LOD 限制为 0。所有声明的 UV 集在准备时核对，
 不因未选择灯光视图或缓存命中而忽略缺失 UV。基础色与 emissive 按 sRGB 解码，
-MR/normal/AO 按线性数据采样。同一底层纹理创建兼容的 sRGB/linear 视图，不重复像素上传。
+MR/normal/AO 按线性数据采样；SpecularWeight 取线性 alpha，SpecularColor 取 sRGB RGB。
+同一底层纹理创建兼容的 sRGB/linear 视图，不重复像素上传。
 normal scale 作用于切线空间 XY；AO 按 `mix(1, sample, strength)` 调整环境项，无图为1。
+
+IOR/specular 与标量清漆参与 direct 和 IBL；活动 ThinSheet/Solid 使用冻结不透明颜色、
+粗糙 mip 与逐对象背面深度实现[实时透射近似](raster-transmission.md)。BaseColor 保持
+颜色检查用途。实体嵌套、玻璃互相透射、透明阴影及焦散不在该实时近似的保证范围内。
 
 Unlit 保留自身颜色。MatCap 按视空间法线生成 top-left UV，再应用绑定变换，只采样一次捕获贴图；
 不读取网格 UV、不重复叠加场景灯光。无 UV 几何与相机绕转由非均匀贴图像素回归覆盖。
@@ -116,7 +131,7 @@ tie排序保留，临时灯组使用输入顺序。实际Metal回归覆盖朝向
 
 默认 Scene 上限：20 万 draw、16,384 几何、16,384 材质、4096 纹理、256 MiB 几何、
 128 MiB 纹理和一次更新累积 128 MiB 解码输出。设备实际 buffer/纹理上限同样检查。
-固定内置白纹理4字节、材质每项240字节和管线开销不计入 geometry/texture byte 字段；
+固定内置白纹理4字节、材质每项432字节（当前固定 MaterialUniform ABI）和管线开销不计入 geometry/texture byte 字段；
 材质由数量上限约束。CPU 解码输出预算不等于全部临时内存预算。
 
 每视图默认最多16 MiB实例buffer、128 MiB深度、256 MiB HDR/后处理和最长边8192；外部颜色目标另由
@@ -164,6 +179,9 @@ CPU packed 缓存另为 274,416 字节。关闭某视图的 IBL 保留 renderer 
 和 BaseColor 兼容；Native/WebGPU wrappers 使用同一测试体。测试定义不表示全部平台已执行。
 
 ### 外部 HDR 的只读 IBL 入口
+
+规范 sealed RGBA16F Texture 可经[共享有界环境桥](environment-texture.md)直接进入该
+PreparedEnvironment；feature-off可用，原RGB32借用入口、预滤波profile和GPU布局不变。
 
 Host 在 CPU worker 上调用 `PreparedEnvironment::prepare`，提供冻结的线性 Rec.709 RGB32
 等距柱状图和取消回调。默认最多 8192 单边、4194304 像素、48 MiB 输入；输入借用不复制，
@@ -267,8 +285,9 @@ cargo test --locked -p render --test material_preview_gpu -- --nocapture --test-
 
 ## 宿主线性渲染扩展
 
-`encode_with_linear_overlay` 接收与 `encode` 相同的 view、encoder、target、camera、clear，
-随后是可选 `StaticEnvironment` 和一次 `FnOnce(&mut wgpu::RenderPass<'_>)` 回调。
+`encode_with_linear_overlay` 接收 view、encoder，以及将 target、camera、clear 组合在一起的
+`StaticSceneFrame`，随后是可选 `StaticEnvironment` 和一次
+`FnOnce(&mut wgpu::RenderPass<'_>)` 回调。编辑器 overlay 入口使用同一帧参数结构。
 Mesh/环境完成后、曝光与色调映射前，render 开启一个读取已有 HDR 颜色的 pass：
 颜色格式 `Rgba16Float`，深度格式 `Depth32Float`，采样数 1，深度 attachment 只读。
 旧入口不执行这个回调，也不额外开启空 pass。

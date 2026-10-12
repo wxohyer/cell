@@ -1,0 +1,145 @@
+warning: struct `SharedGpuCreation` is never constructed
+  --> render/src/core/shared_gpu_pool.rs:69:19
+   |
+69 | pub(crate) struct SharedGpuCreation {
+   |                   ^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: enum `SharedGpuStage` is never used
+  --> render/src/core/shared_gpu_pool.rs:75:17
+   |
+75 | pub(crate) enum SharedGpuStage<T> {
+   |                 ^^^^^^^^^^^^^^
+
+warning: methods `reserve_staged` and `finish_creation` are never used
+   --> render/src/core/shared_gpu_pool.rs:235:19
+    |
+118 | impl<T> SharedGpuPool<T> {
+    | ------------------------ methods in this implementation
+...
+235 |     pub(crate) fn reserve_staged(
+    |                   ^^^^^^^^^^^^^^
+...
+300 |     pub(crate) fn finish_creation(
+    |                   ^^^^^^^^^^^^^^^
+
+warning: `render` (lib) generated 3 warnings
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.20s
+     Running tests/static_scene_gpu.rs (/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/static_scene_gpu-1be3e80b2b00e2d9)
+
+running 46 tests
+test canonical_version_changes_reuse_identical_gpu_representations_without_cpu_payloads_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test dynamic_skin_palettes_reuse_budget_and_retire_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test dynamic_view_tests::oversized_dynamic_buffers_preserve_old_view_then_recover_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test dynamic_view_tests::view_buffers_and_staging_retire_only_after_both_encoded_frames_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test dynamic_view_tests::view_constants_fail_atomically_and_owner_cannot_bypass_budget_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test editor_environment_empty_grid_depth_and_encoder_order_have_real_pixels_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test editor_overlay_pixels_restore_resources_and_keep_encoder_order_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test editor_transform_overrides_update_mirror_and_transparent_order_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test failed_candidate_batch_admission_never_uploads_partial_shared_resources_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test failed_missing_pin_uv_and_budget_updates_preserve_the_accepted_scene_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test fixed_static_initialization_obeys_frame_allowance_and_shared_hits_are_free_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test flat_color_overrides_rgb_but_preserves_alpha_coverage_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test flat_resource_demand_keeps_only_mask_and_blend_base_alpha_payloads_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test generated_mesh_and_world_lines_render_without_models_reuse_and_obey_depth_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test gpu_skin_palette_blends_joint_streams_and_deforms_geometry_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test independent_views_and_repeated_view_encoding_keep_camera_and_depth_in_encoder_order_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test linear_texture_alpha_depth_sort_and_mirror_contracts_match_pixels_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test matcap_is_view_space_without_mesh_uv_or_double_sampling_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test material_bindings_gpu::exact_material_pin_and_slot_reorder_preserve_projected_identity_and_pixels_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+D2i4_MATERIAL_METRICS {"phase":"pin_initial","model_revision":"revision:00000000-0000-0000-0000-0000043b5fc1","has_previous":false,"draws":2,"geometries":1,"materials":2,"textures":0,"geometry_bytes":324,"geometry_upload_bytes":324,"texture_upload_bytes":0,"material_upload_bytes":864,"source_block_reads":1,"draw_calls":2,"instances":2,"triangles":2,"instance_upload_bytes":224,"camera_upload_bytes":6400,"left_rgba":[0, 0, 255, 255],"right_rgba":[0, 255, 0, 255],"left_changed_pixels":0,"right_changed_pixels":0}
+
+thread 'material_bindings_gpu::exact_material_pin_and_slot_reorder_preserve_projected_identity_and_pixels_native' (317692) panicked at render/tests/static_scene_gpu.rs:2097:9:
+assertion `left == right` failed
+  left: 864
+ right: 480
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test material_bindings_gpu::projected_three_state_bindings_isolate_pixels_and_share_geometry_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+D2i4_MATERIAL_METRICS {"phase":"model_default","model_revision":"revision:00000000-0000-0000-0000-0000043b5fc1","has_previous":false,"draws":2,"geometries":1,"materials":1,"textures":0,"geometry_bytes":324,"geometry_upload_bytes":324,"texture_upload_bytes":0,"material_upload_bytes":432,"source_block_reads":1,"draw_calls":1,"instances":2,"triangles":2,"instance_upload_bytes":224,"camera_upload_bytes":6400,"left_rgba":[255, 0, 0, 255],"right_rgba":[255, 0, 0, 255],"left_changed_pixels":0,"right_changed_pixels":0}
+
+thread 'material_bindings_gpu::projected_three_state_bindings_isolate_pixels_and_share_geometry_native' (317698) panicked at render/tests/static_scene_gpu.rs:2010:17:
+assertion `left == right` failed
+  left: 432
+ right: 240
+FAILED
+test mismatched_verified_payloads_reject_without_replacing_accepted_gpu_state_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test omitted_visual_payloads_still_validate_every_declared_material_uv_set_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test primitive_cpu_fingerprint_ignores_unrelated_floor_but_tracks_streams_and_blobs_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test rejected_view_inputs_preserve_prior_stats_and_target_pixels_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test resource_demand_switches_prepare_only_required_maps_and_reuse_geometry_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test resource_preparation_metrics_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+RESOURCE_PREPARATION_BASELINE cold=StaticSceneStats { update_generation: 1, draws: 2, line_segments: 0, geometries: 1, materials: 1, textures: 1, geometry_bytes: 324, texture_bytes: 16, geometry_upload_bytes: 324, texture_upload_bytes: 16, material_upload_bytes: 432, geometry_decode_bytes: 96, texture_decode_bytes: 16, geometry_cache_hits: 0, geometry_cpu_cache_hits: 0, texture_cpu_cache_hits: 0, texture_cache_hits: 0, shared_geometry_hits: 0, shared_texture_hits: 0, shared_material_hits: 0, skin_palette_allocations: 0, skin_palette_bytes: 0, skin_palette_upload_bytes: 0 } warm=StaticSceneStats { update_generation: 2, draws: 2, line_segments: 0, geometries: 1, materials: 1, textures: 1, geometry_bytes: 324, texture_bytes: 16, geometry_upload_bytes: 0, texture_upload_bytes: 0, material_upload_bytes: 0, geometry_decode_bytes: 0, texture_decode_bytes: 0, geometry_cache_hits: 1, geometry_cpu_cache_hits: 0, texture_cpu_cache_hits: 0, texture_cache_hits: 1, shared_geometry_hits: 1, shared_texture_hits: 1, shared_material_hits: 1, skin_palette_allocations: 0, skin_palette_bytes: 0, skin_palette_upload_bytes: 0 } second=StaticSceneStats { update_generation: 1, draws: 2, line_segments: 0, geometries: 1, materials: 1, textures: 1, geometry_bytes: 324, texture_bytes: 16, geometry_upload_bytes: 0, texture_upload_bytes: 0, material_upload_bytes: 0, geometry_decode_bytes: 0, texture_decode_bytes: 0, geometry_cache_hits: 0, geometry_cpu_cache_hits: 0, texture_cpu_cache_hits: 0, texture_cache_hits: 0, shared_geometry_hits: 1, shared_texture_hits: 1, shared_material_hits: 1, skin_palette_allocations: 0, skin_palette_bytes: 0, skin_palette_upload_bytes: 0 }
+ok
+test scoped_scene_renderers_share_working_set_and_keep_inflight_cost_after_close_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test shadow_tests::area_emitter_is_one_sided_and_changes_actual_pixels_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test shadow_tests::directional_shadow_visible_cast_receive_and_budget_switch_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test shadow_tests::shadow_mask_skin_and_two_views_keep_independent_results_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test shadow_tests::shadow_upload_budget_failure_preserves_base_frame_and_rolls_back_map_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test shadow_tests::spot_cone_faces_receiver_and_turns_off_when_reversed_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test shadow_tests::transient_light_candidate_changes_pixels_without_replacing_scene_resources_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test shared_instances_transform_updates_and_floating_texture_revision_have_real_pixels_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test sheen::cloth_direct_and_studio_draws_preserve_geometry_and_restore_disabled_pixels ... ignored, actual raster geometry and HDR IBL; exclusive queue and fresh CELL_SHEEN_RASTER_DRAW_OUTPUT
+test silhouette_hover_and_selection_follow_geometry_and_restore_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test six_orthographic_views_render_matching_grid_planes_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test static_auxiliary_is_device_shared_and_only_compiles_drawn_variants_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test studio_budget_rejection_preserves_existing_view_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test studio_initialization_defers_display_atomically_and_charges_once_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test subsurface::subsurface_raster_material_changes_angular_diffuse_and_restores_neutral ... ignored, actual raster SSS material readback; coordinate the GPU queue
+test transmission::glass_preview_host_sizes_fit_complete_targets_native ... ignored, requires an actual GPU; serialized with native preview acceptance
+test transmission::glass_screen_snapshot_absorption_and_restore_native ... ignored, requires an actual GPU; serialized with renderer acceptance
+test unprepared_lit_view_rejects_without_mutating_pixels_or_accepted_stats_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test verified_cpu_payloads_are_reused_by_two_independent_gpu_renderers_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test zero_scale_model_draw_is_hidden_until_animation_reveals_it_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+
+failures:
+
+failures:
+    material_bindings_gpu::exact_material_pin_and_slot_reorder_preserve_projected_identity_and_pixels_native
+    material_bindings_gpu::projected_three_state_bindings_isolate_pixels_and_share_geometry_native
+
+test result: FAILED. 40 passed; 2 failed; 4 ignored; 0 measured; 0 filtered out; finished in 12.35s
+
+error: test failed, to rerun pass `-p render --test static_scene_gpu`

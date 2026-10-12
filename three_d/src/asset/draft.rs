@@ -74,7 +74,6 @@ pub enum ResourceDraftData {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResourceImportDraft {
-    pub format_generation: String,
     pub schema_id: String,
     pub schema_version: u32,
     pub data: ResourceDraftData,
@@ -82,7 +81,6 @@ pub struct ResourceImportDraft {
 impl ResourceImportDraft {
     pub fn new(data: ResourceDraftData) -> Self {
         Self {
-            format_generation: crate::FORMAT_GENERATION.into(),
             schema_id: "cell.resource_import".into(),
             schema_version: crate::CURRENT_SCHEMA_VERSION,
             data,
@@ -137,8 +135,7 @@ impl ResourceImportDraft {
         Ok(document)
     }
     fn validate_profile(&self) -> AssetResult<()> {
-        if self.format_generation != crate::FORMAT_GENERATION
-            || self.schema_id != "cell.resource_import"
+        if self.schema_id != "cell.resource_import"
             || self.schema_version != crate::CURRENT_SCHEMA_VERSION
         {
             return Err(AssetError::Unsupported);

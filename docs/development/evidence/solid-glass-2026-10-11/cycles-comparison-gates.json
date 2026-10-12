@@ -1,0 +1,22 @@
+{
+  "schema": "closed-glass-oblique-pre-gates-v1",
+  "before_Cell_glass_visual_GPU": true,
+  "fixture_sha256": "f885b907027239a54253589ce25349a769664d87775152b114e62d1fc2ff497c",
+  "same_author_parameters": true,
+  "ROI": {
+    "x": [
+      48,
+      80
+    ],
+    "y": [
+      48,
+      80
+    ],
+    "interpretation": "center32x32, both compare whole rectangle; no data-driven mask selection"
+  },
+  "four_seed_ROI_absolute_RGB_mean_difference_max": 0.03125,
+  "four_seed_full_frame_linear_RGB_RMSE_max": 0.0625,
+  "invalid_samples": 0,
+  "finite_nonnegative_alpha1": true,
+  "limitations": "Finite fixed-scene stochastic comparison. Different RNG and direct sampling estimators. Does not establish all-scene/distribution parity. Must verify environment direction convention before applying image gates."
+}

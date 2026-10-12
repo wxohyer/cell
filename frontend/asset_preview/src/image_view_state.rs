@@ -149,7 +149,7 @@ impl ImageViewState {
     }
 
     pub fn rotated_size(&self) -> Vec2 {
-        let size = if self.quarter_turns % 2 == 0 {
+        let size = if self.quarter_turns.is_multiple_of(2) {
             self.source
         } else {
             Vec2::new(self.source.y, self.source.x)
@@ -253,7 +253,7 @@ impl ImageViewState {
             self.zoom = 1.0;
             return;
         }
-        let source = if self.quarter_turns % 2 == 0 {
+        let source = if self.quarter_turns.is_multiple_of(2) {
             self.source
         } else {
             Vec2::new(self.source.y, self.source.x)

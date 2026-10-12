@@ -42,7 +42,7 @@ fn a_logic_only_graph_has_a_non_mutating_default_view() {
 }
 
 #[test]
-fn explicit_migration_preserves_logic_identity_and_original_bytes() {
+fn retired_node_layout_is_rejected_without_rewriting_original_bytes() {
     let mut ids = SequenceIdGenerator::new(9_101_000);
     let asset = ids.generate();
     use cell_project::ProjectDomainAdapter;
@@ -67,7 +67,7 @@ fn explicit_migration_preserves_logic_identity_and_original_bytes() {
         }
     }
     if let BehaviorSource::Inline { definition: stored } = &mut document.attachment.source {
-        *stored = definition;
+        **stored = definition;
     }
     let bytes = encode_program(&document).unwrap();
     let mut legacy: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -85,10 +85,7 @@ fn explicit_migration_preserves_logic_identity_and_original_bytes() {
     }
     let original = serde_json::to_vec(&legacy).unwrap();
     let backup = original.clone();
-    let migrated = presentation_migration::migrate_node_presentation(&original).unwrap();
+    assert!(decode_program(&original).is_err());
     assert_eq!(original, backup);
-    assert_eq!(
-        decode_program(&migrated).unwrap(),
-        decode_program(&bytes).unwrap()
-    );
+    assert_eq!(decode_program(&bytes).unwrap(), document);
 }

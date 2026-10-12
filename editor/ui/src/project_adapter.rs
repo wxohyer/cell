@@ -105,25 +105,20 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         let mut snapshot = self.query_snapshot_with_project(project, asset, bytes, revision)?;
         let doc = self.decode_layout(bytes)?;
         for node in &mut snapshot.nodes {
-            if let Ok(id) = reference_widget(&node.reference) {
-                if let Some(instance) = doc
+            if let Ok(id) = reference_widget(&node.reference)
+                && let Some(instance) = doc
                     .nodes
                     .get(&id)
                     .and_then(|n| n.resource_instance.as_ref())
-                {
-                    node.properties.insert(
-                        name("ui.resource_contract"),
-                        SemanticProperty {
-                            value: resource_relations::instance_contract(
-                                self,
-                                instance,
-                                descriptors,
-                            )?,
-                            mutable: false,
-                            sensitive: false,
-                        },
-                    );
-                }
+            {
+                node.properties.insert(
+                    name("ui.resource_contract"),
+                    SemanticProperty {
+                        value: resource_relations::instance_contract(self, instance, descriptors)?,
+                        mutable: false,
+                        sensitive: false,
+                    },
+                );
             }
         }
         if let Some(attachment) = doc.attachment.as_ref().filter(|a| {

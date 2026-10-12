@@ -1,0 +1,29 @@
+{
+  "status": "pass",
+  "jobs": 4,
+  "resolution": [
+    128,
+    128
+  ],
+  "spp": 64,
+  "invalid": 0,
+  "outputs": [
+    {
+      "format": "exr",
+      "abi_bytes_equal": true,
+      "sha256": "338d069732b307da36b589a02d97f5bb4d01d11a626ca18023b150690e46a4e2",
+      "bytes": 264589
+    },
+    {
+      "format": "png",
+      "abi_bytes_equal": true,
+      "sha256": "3ed60f204961491cd525cc408bc408b1f4402ae97727f4da68085c4a23ae6d8d",
+      "bytes": 65773
+    }
+  ],
+  "linear_finite_nonnegative": true,
+  "alpha_one": true,
+  "png_vs_independent_display_max_lsb": 0,
+  "original_source_and_binary_seal_unchanged": true,
+  "scope": "formal saved recipe through CLI, Metal two ABIs; GUI checked separately"
+}

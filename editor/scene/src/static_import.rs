@@ -1,19 +1,18 @@
 //! Host-driven conversion through trusted project staging. No source bytes enter Undo.
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::import_sink::{ProjectBlobSink, sink_error, staged_blocks};
 use cell_3d::{
     asset::{BlobSpan, DataBlock, ResourceDraftData},
     import_record::*,
     provenance::{ImportBudget as ReportBudget, SourceIdentity},
 };
-use cell_3d_tools::{
-    BlobSink, ImportControl, ImportDraft, ImportError, ImportFuture, ImportOptions, SourceResolver,
-};
+use cell_3d_tools::{ImportControl, ImportDraft, ImportError, ImportOptions, SourceResolver};
 use cell_id::IdGenerator;
 use cell_project::{
-    CandidateAssetKey, ImportAssetTarget, ImportBudget, ImportCandidateAsset, ImportCandidateBlob,
-    ImportCandidateGraph, ImportRun, ProjectEntryRef, ProjectPreparedCommand, ProjectRevision,
-    ProjectSessionCommandPort, StagedBlob,
+    CandidateAssetKey, ImportAssetTarget, ImportBudget, ImportCandidateAsset, ImportCandidateGraph,
+    ImportRun, ProjectEntryRef, ProjectPreparedCommand, ProjectRevision, ProjectSessionCommandPort,
+    StagedBlob,
 };
 use cell_storage::OperationContext;
 use db::{AssetKind, AssetPath, BlobId};
@@ -128,14 +127,7 @@ impl StaticGltfImport {
         ids: &mut G,
         destination: ProjectEntryRef,
     ) -> Result<ProjectPreparedCommand, ImportError> {
-        let mut sink = ProjectBlobSink {
-            port,
-            run: &self.run,
-            context: &self.context,
-            blobs: BTreeMap::new(),
-            bytes: 0,
-            chunks: 0,
-        };
+        let mut sink = ProjectBlobSink::new(port, &self.run, &self.context);
         let cancelled = || self.context.cancellation.is_cancelled();
         let control = ImportControl::new(&cancelled);
         let draft = if self.animated {
@@ -185,9 +177,6 @@ impl StaticGltfImport {
         .map_err(sink_error)
     }
 }
-fn sink_error(error: impl std::fmt::Display) -> ImportError {
-    ImportError::Sink(error.to_string())
-}
 fn invalid(message: &str) -> ImportError {
     ImportError::Invalid(message.into())
 }
@@ -198,51 +187,6 @@ fn source_label(path: &str) -> &str {
         end -= 1;
     }
     &name[..end]
-}
-struct ProjectBlobSink<'a, P: ?Sized> {
-    port: &'a P,
-    run: &'a ImportRun,
-    context: &'a OperationContext,
-    blobs: BTreeMap<BlobId, StagedBlob>,
-    bytes: u64,
-    chunks: u64,
-}
-impl<P: ProjectSessionCommandPort + ?Sized> BlobSink for ProjectBlobSink<'_, P> {
-    fn emit<'a>(&'a mut self, bytes: &'a [u8]) -> ImportFuture<'a, BlobId> {
-        Box::pin(async move {
-            let blob = self
-                .port
-                .stage_import_blob(self.run, bytes, self.context.clone())
-                .await
-                .map_err(sink_error)?;
-            self.bytes = self
-                .bytes
-                .checked_add(blob.len())
-                .ok_or(ImportError::Budget("staged bytes"))?;
-            self.chunks += 1;
-            let id = blob.blob_id();
-            self.blobs.insert(id, blob);
-            Ok(id)
-        })
-    }
-}
-fn staged_blocks(
-    blocks: &[DataBlock],
-    staged: &BTreeMap<BlobId, StagedBlob>,
-) -> Result<Vec<ImportCandidateBlob>, ImportError> {
-    blocks
-        .iter()
-        .map(|block| {
-            let blob = staged
-                .get(&block.blob)
-                .filter(|blob| blob.len() == block.len)
-                .ok_or_else(|| invalid("converter references an unstaged block"))?;
-            Ok(ImportCandidateBlob {
-                role: block.role.clone(),
-                blob: blob.clone(),
-            })
-        })
-        .collect()
 }
 fn candidate_graph(
     draft: ImportDraft,
@@ -437,7 +381,6 @@ fn candidate_graph(
     }
     let l = &options.limits;
     let record = ImportRecordDraft {
-        format_generation: cell_3d::FORMAT_GENERATION.into(),
         schema_id: "cell.import_record_draft".into(),
         schema_version: 1,
         recipe: ImportRecipe {
@@ -447,7 +390,7 @@ fn candidate_graph(
                 "gltf.static.v2".into()
             },
             root_name: options.source_name.clone(),
-            selected_scene: draft.selected_scene,
+            selected_scene: Some(draft.selected_scene),
             snapshot_digest: draft.snapshot_digest,
             sidecar,
         },

@@ -1038,7 +1038,6 @@ impl EuiApplication for UiShowcase {
     fn input_config() -> InputConfig {
         InputConfig::from_ron_str(
             r#"(
-                format_generation: "cell-baseline-1",
                 schema_id: "cell.input_config",
                 schema_version: 1,
                 contexts: [(

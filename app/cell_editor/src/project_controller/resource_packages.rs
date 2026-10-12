@@ -124,13 +124,12 @@ impl ProjectController {
                 if let Some(cursor) = author_cursor {
                     return match session.accept_prepared_session_edit(prepared, cursor).await {
                         Ok(accepted) => {
-                            if accepted.status != cell_project::ProjectSessionEditStatus::AcceptedInSession {
-                                if let Err(cleanup) = session.cancel_import(&run, OperationContext::default()).await {
+                            if accepted.status != cell_project::ProjectSessionEditStatus::AcceptedInSession
+                                && let Err(cleanup) = session.cancel_import(&run, OperationContext::default()).await {
                                     return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(
                                         cleanup.code(), "import resource package",
                                         format!("资源包未被会话接受，暂存清理失败：{cleanup}"),
                                     )));
-                                }
                             }
                             ProjectTaskEvent::SessionHistoryCompleted {
                                 project: selected.project,

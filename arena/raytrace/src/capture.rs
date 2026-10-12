@@ -186,7 +186,7 @@ fn capture_with_metadata(
     };
     let metadata = json!({
         "schema_id": METADATA_SCHEMA,
-        "schema_version": 2,
+        "schema_version": 1,
         "complete": true,
         "working_rgb": "linear-srgb-assumed-no-icc-adaptation",
         "image": {
@@ -483,6 +483,7 @@ mod tests {
             normals: Some(vec![[0., 1., 0.]]),
             samples: vec![16],
             invalid_samples: 0,
+            diagnostics: Default::default(),
             debug_mode: 0,
             background_mode: 4,
         }
@@ -551,7 +552,7 @@ mod tests {
         let metadata: Value =
             serde_json::from_reader(File::open(path.join("metadata.json")).unwrap()).unwrap();
         assert_eq!(metadata["schema_id"], METADATA_SCHEMA);
-        assert_eq!(metadata["schema_version"], 2);
+        assert_eq!(metadata["schema_version"], 1);
         assert_eq!(metadata["complete"], true);
         assert_eq!(
             metadata["working_rgb"],
@@ -767,7 +768,7 @@ mod tests {
         assert!(metadata_bytes.len() <= MAX_METADATA_BYTES);
         let metadata: Value = serde_json::from_slice(&metadata_bytes).unwrap();
         assert_eq!(metadata["schema_id"], "cell.render_numeric_capture");
-        assert_eq!(metadata["schema_version"], 2);
+        assert_eq!(metadata["schema_version"], 1);
         assert_eq!(
             metadata["shadow_receiver"],
             json!({

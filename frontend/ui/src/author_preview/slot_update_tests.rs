@@ -282,7 +282,11 @@ fn grid_cell_and_dock_region_changes_require_rebuild() {
 #[ignore = "explicit Release performance acceptance; no GPU/FPS claim"]
 fn retained_author_drag_release() {
     use std::{hint::black_box, time::Instant};
-    assert!(!cfg!(debug_assertions), "run this fixture with --release");
+    // Keep this guard at runtime so the ignored fixture still compiles in debug builds.
+    assert!(
+        !black_box(cfg!(debug_assertions)),
+        "run this fixture with --release"
+    );
     let registry = WidgetFactoryRegistry::new();
     let viewport = Vec2::new(2000.0, 600.0);
     for count in [100, 1_000] {

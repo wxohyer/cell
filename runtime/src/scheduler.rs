@@ -461,8 +461,8 @@ impl RunSession {
         let mut task = self.scheduler.tasks.remove(&scope.task).unwrap();
         self.retain_debug_terminal(&task, DebugTargetState::Faulted, Some(&message));
         let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
-        error.scope = Some(scope);
-        error.source = source;
+        error.scope = Some(Box::new(scope));
+        error.source = source.map(Box::new);
         self.diagnose(error);
         {
             let mut bridge = RuntimeHost {
@@ -622,14 +622,14 @@ impl RunSession {
                         self.scheduler.active.insert(owner, work.task);
                         work.task
                     } else {
-                        if let Some(payload) = &work.resume {
-                            if let Err(error) = self.validate_resume_references(payload) {
-                                self.retain_debug_task_failure(work.task, &error.message);
-                                self.diagnose(error);
-                                self.cancel_runtime_task(work.task, host);
-                                report.faults += 1;
-                                continue;
-                            }
+                        if let Some(payload) = &work.resume
+                            && let Err(error) = self.validate_resume_references(payload)
+                        {
+                            self.retain_debug_task_failure(work.task, &error.message);
+                            self.diagnose(error);
+                            self.cancel_runtime_task(work.task, host);
+                            report.faults += 1;
+                            continue;
                         }
                         let Some(task) = self.scheduler.tasks.get_mut(&work.task) else {
                             continue;
@@ -638,8 +638,8 @@ impl RunSession {
                             if let Err(message) = task.vm.resume(payload.clone()) {
                                 let mut error =
                                     RuntimeError::new(RuntimeErrorKind::Protocol, message.clone());
-                                error.scope = Some(task.scope);
-                                error.source = task.vm.source_location();
+                                error.scope = Some(Box::new(task.scope));
+                                error.source = task.vm.source_location().map(Box::new);
                                 self.retain_debug_task_failure(work.task, &message);
                                 self.diagnose(error);
                                 self.cancel_runtime_task(work.task, host);
@@ -798,7 +798,7 @@ impl RunSession {
                             RuntimeErrorKind::Budget,
                             "completed result cannot fit bounded observation storage",
                         );
-                        error.scope = Some(task.scope);
+                        error.scope = Some(Box::new(task.scope));
                         self.diagnose(error);
                         report.faults += 1;
                     }
@@ -813,8 +813,8 @@ impl RunSession {
                     self.scheduler.active.remove(&owner);
                     self.finish_public_vm(task_id, Err(message.clone()));
                     let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
-                    error.scope = Some(task.scope);
-                    error.source = task.vm.source_location();
+                    error.scope = Some(Box::new(task.scope));
+                    error.source = task.vm.source_location().map(Box::new);
                     self.diagnose(error);
                     {
                         let mut bridge = RuntimeHost {

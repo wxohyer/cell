@@ -720,10 +720,12 @@ mod tests {
         let a = panel
             .push(Surface::new(true), AnchorSlot::default())
             .unwrap();
-        let mut slot = AnchorSlot::default();
-        slot.x = AnchorAxis::Point {
-            at: 0.0,
-            offset: 80.0,
+        let slot = AnchorSlot {
+            x: AnchorAxis::Point {
+                at: 0.0,
+                offset: 80.0,
+            },
+            ..Default::default()
         };
         let b = panel.push(Surface::new(true), slot).unwrap();
         assert!(panel.reorder_child(a, 1));

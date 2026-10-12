@@ -399,7 +399,7 @@ impl Widget for AnchorPresetPickerWidget {
                     );
                 }
                 UiKey::ArrowLeft if self.open => {
-                    if self.highlighted % AnchorPresetPicker::COLUMNS > 0 {
+                    if !self.highlighted.is_multiple_of(AnchorPresetPicker::COLUMNS) {
                         self.highlighted -= 1;
                     }
                 }
@@ -529,7 +529,7 @@ impl Widget for AnchorPresetPickerWidget {
         self.dirty = false;
     }
     fn apply_theme(&mut self, theme: &eui::Theme) {
-        self.theme = theme.clone();
+        self.theme = *theme;
         self.dirty = true;
     }
     fn as_any(&self) -> &dyn std::any::Any {

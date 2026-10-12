@@ -1,0 +1,24 @@
+{
+  "commit": "fbe6228777e7",
+  "scope": "Official pinned Cycles source provenance for the scripted Glossy closure; source files are local reference artifacts, not Cell code.",
+  "files": [
+    {
+      "path": "intern/cycles/kernel/closure/bsdf_microfacet.h",
+      "url": "https://raw.githubusercontent.com/blender/blender/fbe6228777e7/intern/cycles/kernel/closure/bsdf_microfacet.h",
+      "bytes": 57248,
+      "sha256": "9beda8985de2e6aba8003ace3e4ed2e599e26c27863ab848f1e8fcca12e3ff6e"
+    },
+    {
+      "path": "intern/cycles/kernel/svm/closure.h",
+      "url": "https://raw.githubusercontent.com/blender/blender/fbe6228777e7/intern/cycles/kernel/svm/closure.h",
+      "bytes": 59373,
+      "sha256": "585a5e6a6a9507e76983a2cf2e5fdb757f70e9213c5f1b151e6b8ed47842c673"
+    },
+    {
+      "path": "intern/cycles/kernel/closure/bsdf_util.h",
+      "url": "https://raw.githubusercontent.com/blender/blender/fbe6228777e7/intern/cycles/kernel/closure/bsdf_util.h",
+      "bytes": 23170,
+      "sha256": "8ec1cdd7b124d33752f3fa0f95092ee749069ea26c0677d6bfcb69a5abac2dd7"
+    }
+  ]
+}

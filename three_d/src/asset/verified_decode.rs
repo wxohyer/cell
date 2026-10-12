@@ -43,7 +43,7 @@ impl VerifiedPrimitive {
         // proof here would remesh/scan a large object on the UI thread for every cache adoption.
         if n == 0
             || decoded.indices.is_empty()
-            || decoded.indices.len() % 3 != 0
+            || !decoded.indices.len().is_multiple_of(3)
             || decoded.normals.as_ref().is_none_or(|v| v.len() != n)
             || decoded.tangents.as_ref().is_none_or(|v| v.len() != n)
             || decoded.texcoords.len() != 1
@@ -157,9 +157,7 @@ impl VerifiedTextureMips {
             + self
                 .decoded
                 .iter()
-                .map(|m| {
-                    m.rgba8.capacity() as u64 + std::mem::size_of::<DecodedTextureMip>() as u64
-                })
+                .map(|m| m.capacity_bytes() + std::mem::size_of::<DecodedTextureMip>() as u64)
                 .sum::<u64>()
     }
 }
@@ -205,7 +203,7 @@ impl ModelAsset {
         streams.into_iter().try_fold(0u64, |n, s| {
             n.checked_add(
                 s.count
-                    .checked_mul(s.format.size() as u64)
+                    .checked_mul(s.format.size())
                     .ok_or(AssetError::Budget)?,
             )
             .ok_or(AssetError::Budget)
@@ -233,7 +231,7 @@ impl TextureAsset {
             n.checked_add(
                 u64::from(m.width)
                     .checked_mul(u64::from(m.height))
-                    .and_then(|v| v.checked_mul(4))
+                    .and_then(|v| v.checked_mul(self.format.bytes_per_pixel()))
                     .ok_or(AssetError::Budget)?,
             )
             .ok_or(AssetError::Budget)
@@ -268,7 +266,7 @@ mod generated_origin_tests {
         decoded.push(Arc::new(DecodedTextureMip {
             width: 1,
             height: 1,
-            rgba8,
+            pixels: crate::asset::TexturePixels::Rgba8Unorm(rgba8),
         }));
         let proof = VerifiedTextureMips {
             fingerprint: BlobId::for_bytes(b"layout"),

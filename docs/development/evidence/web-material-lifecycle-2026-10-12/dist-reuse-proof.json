@@ -1,0 +1,18 @@
+{
+  "dist": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-material-lifecycle-closure-01/web-dist-d93a9f02-01",
+  "baseline": "d93a9f02305d45d4519fd7fade138703fbfc95d0",
+  "features": [
+    "pathtrace"
+  ],
+  "hashes_match_verified_original": true,
+  "hashes": {
+    "index.html": "e4d27d23404d37d5dc76b0a11a131c7a7501b0e80ca25f16f073e08a85feaae2",
+    "cell_editor-643c8e3aea405048_bg.wasm": "cda7c2750c27bb309067ecc4c48f6d080a6ad5311b2fc8bce0619b316aebf146",
+    "web-splash-cosmic-ark-v7.png": "2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903",
+    "cell_editor-643c8e3aea405048.js": "ea816f94cff8c7d484e9cb37f64624f395ccf2264cc433d220d932264c721a2e",
+    "app-icons/apple-touch-icon.png": "ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780",
+    "app-icons/favicon.png": "fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab",
+    "app-icons/favicon.svg": "924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761"
+  },
+  "scope": "previous build, no production code changes since; README/Trunk watch only after build"
+}

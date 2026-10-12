@@ -632,16 +632,15 @@ pub fn extract_selection(
                 "internal control cycles require a separate loop extraction proof",
             ));
         }
-        if let Some(next) = continuation {
-            if reach(data, [next.0], &BTreeSet::new())
+        if let Some(next) = continuation
+            && reach(data, [next.0], &BTreeSet::new())
                 .iter()
                 .any(|id| selected.contains(id))
-            {
-                return Err(fail(
-                    ExtractionErrorCode::ControlBoundary,
-                    "control cycle crosses the selection boundary",
-                ));
-            }
+        {
+            return Err(fail(
+                ExtractionErrorCode::ControlBoundary,
+                "control cycle crosses the selection boundary",
+            ));
         }
         for id in &selected_flow {
             let n = node(data, *id);

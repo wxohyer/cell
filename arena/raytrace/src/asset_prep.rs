@@ -1,5 +1,6 @@
 //! Native-only, read-only source preprocessing for derived GLB previews.
 //! The canonical importer remains responsible for semantic validation afterwards.
+use crate::source_observation::{SourceEvent, SourceOutcome, SourcePhase, emit};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -20,7 +21,7 @@ const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 const MAX_CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const TIME_LIMIT: Duration = Duration::from_secs(120);
-pub const MODEL_PREPARATION_PROFILE: &str = "gltf-prep-v2;usage-box=linear-color-data;maxtri=200000;full-mip-texels=6291456;decoded=134217728";
+pub const MODEL_PREPARATION_PROFILE: &str = "gltf-prep-v4;usage-box=linear-color-data-ior-specular;raw-pbr=strict-f64;resize=rgba8-only;maxtri=200000;full-mip-texels=6291456;decoded=134217728";
 static REQUEST_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +96,29 @@ pub fn prepare_model_with_texture_limit(
     cancelled: &dyn Fn() -> bool,
     max_texture_edge: u32,
 ) -> Result<PreparedModel, String> {
+    prepare_model_with_texture_limit_and_observer(path, cancelled, max_texture_edge, None)
+}
+/// Same preparation/cache transaction; observer is borrowed and must not alter inputs.
+pub fn prepare_model_with_texture_limit_and_observer(
+    path: &Path,
+    cancelled: &dyn Fn() -> bool,
+    max_texture_edge: u32,
+    observer: Option<&dyn Fn(SourceEvent)>,
+) -> Result<PreparedModel, String> {
+    emit(observer, SourceEvent::Begin(SourcePhase::ModelPreparation));
+    let prepared = prepare_model_impl(path, cancelled, max_texture_edge, observer)?;
+    emit(
+        observer,
+        SourceEvent::End(SourcePhase::ModelPreparation, SourceOutcome::Success),
+    );
+    Ok(prepared)
+}
+fn prepare_model_impl(
+    path: &Path,
+    cancelled: &dyn Fn() -> bool,
+    max_texture_edge: u32,
+    observer: Option<&dyn Fn(SourceEvent)>,
+) -> Result<PreparedModel, String> {
     check_cancel(cancelled)?;
     if !valid_texture_edge(max_texture_edge) {
         return Err("texture edge must be 512, 1024, 2048 or 0 (original)".into());
@@ -103,6 +127,10 @@ pub fn prepare_model_with_texture_limit(
         .canonicalize()
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cache = asset_cache_directory(
+        base,
+        std::env::var_os("RAYTRACE_ASSET_CACHE_DIR").as_deref(),
+    )?;
     // Bound path/key/temp-name metadata separately from the two GLB buffers.
     // Current control flow holds fewer than 64 such strings at once.
     let _path_metadata_upper = path
@@ -110,11 +138,21 @@ pub fn prepare_model_with_texture_limit(
         .as_encoded_bytes()
         .len()
         .checked_add(base.as_os_str().as_encoded_bytes().len())
+        .and_then(|n| n.checked_add(cache.as_os_str().as_encoded_bytes().len()))
         .and_then(|n| n.checked_add(512))
         .and_then(|n| n.checked_mul(64))
         .filter(|n| *n <= 1024 * 1024)
         .ok_or("GLB Host path metadata exceeds 1 MiB")?;
+    emit(observer, SourceEvent::Begin(SourcePhase::BoundedSourceRead));
     let source = read_bounded(&path, MAX_BYTES, cancelled)?;
+    emit(
+        observer,
+        SourceEvent::End(SourcePhase::BoundedSourceRead, SourceOutcome::Success),
+    );
+    emit(
+        observer,
+        SourceEvent::Begin(SourcePhase::ToolHashAndProfile),
+    );
     let tool = base.join("tools/gltf-prep");
     let script = tool.join("convert.mjs");
     let lock = tool.join("package-lock.json");
@@ -145,12 +183,16 @@ pub fn prepare_model_with_texture_limit(
         texture_edge: max_texture_edge,
         tools,
     };
-    let cache = base.join("target/asset-cache");
     fs::create_dir_all(&cache).map_err(|e| format!("create asset cache: {e}"))?;
     let key = db::BlobId::for_bytes(&key).hex();
     let cached = cache.join(format!("{key}.glb"));
     let digest = cache.join(format!("{key}.sha256"));
     let diagnostic = cache.join(format!("{key}.diagnostics"));
+    emit(
+        observer,
+        SourceEvent::End(SourcePhase::ToolHashAndProfile, SourceOutcome::Success),
+    );
+    emit(observer, SourceEvent::Begin(SourcePhase::CacheCheck));
     if cached.is_file() && digest.is_file() && diagnostic.is_file() {
         let bytes = read_bounded(&cached, MAX_BYTES, cancelled)?;
         let expected = read_bounded(&digest, 128, cancelled)?;
@@ -158,6 +200,10 @@ pub fn prepare_model_with_texture_limit(
             let mut diagnostics = read_diagnostics(&diagnostic, cancelled)?;
             diagnostics
                 .push("Derived preview cache hit; original source remains unchanged.".into());
+            emit(
+                observer,
+                SourceEvent::End(SourcePhase::CacheCheck, SourceOutcome::Success),
+            );
             return Ok(PreparedModel {
                 receipt: receipt(&bytes),
                 bytes,
@@ -165,6 +211,10 @@ pub fn prepare_model_with_texture_limit(
             });
         }
     }
+    emit(
+        observer,
+        SourceEvent::End(SourcePhase::CacheCheck, SourceOutcome::Success),
+    );
     if !tool
         .join("node_modules/@gltf-transform/core/package.json")
         .is_file()
@@ -208,6 +258,7 @@ pub fn prepare_model_with_texture_limit(
             .map(std::ffi::OsString::from)
             .unwrap_or_else(|| "node".into())
     });
+    emit(observer, SourceEvent::Begin(SourcePhase::NodeChild));
     let child = Command::new(node)
         .arg("--max-old-space-size=1024")
         .arg(&script)
@@ -259,15 +310,29 @@ pub fn prepare_model_with_texture_limit(
         }
         thread::sleep(Duration::from_millis(20));
     }
+    emit(
+        observer,
+        SourceEvent::End(SourcePhase::NodeChild, SourceOutcome::Success),
+    );
+    emit(observer, SourceEvent::Begin(SourcePhase::ConvertedRead));
     let bytes = read_bounded(&output, MAX_BYTES, cancelled)?;
     let mut diagnostics = read_diagnostics(&output_diagnostics, cancelled)?;
     check_cancel(cancelled)?;
+    emit(
+        observer,
+        SourceEvent::End(SourcePhase::ConvertedRead, SourceOutcome::Success),
+    );
+    emit(observer, SourceEvent::Begin(SourcePhase::CachePublish));
     // Publish complete output only. Concurrent jobs use different staging names.
     fs::rename(&output, &cached).map_err(|e| format!("publish derived GLB cache: {e}"))?;
     fs::rename(&output_diagnostics, &diagnostic)
         .map_err(|e| format!("publish GLB diagnostics: {e}"))?;
     fs::write(&digest, db::BlobId::for_bytes(&bytes).hex())
         .map_err(|e| format!("write GLB cache checksum: {e}"))?;
+    emit(
+        observer,
+        SourceEvent::End(SourcePhase::CachePublish, SourceOutcome::Success),
+    );
     diagnostics.push(format!(
         "Local preview prepared in {:.2}s; source unchanged; log: {}",
         started.elapsed().as_secs_f64(),
@@ -278,6 +343,28 @@ pub fn prepare_model_with_texture_limit(
         bytes,
         diagnostics,
     })
+}
+
+/// Native derived-cache location only; receipts, cache keys, source bytes and
+/// preparation profile are independent of this Host output path. A dedicated
+/// empty QA cache exercises real cold conversion without moving shared caches.
+fn asset_cache_directory(
+    base: &Path,
+    selected: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf, String> {
+    let Some(selected) = selected else {
+        return Ok(base.join("target/asset-cache"));
+    };
+    if selected.is_empty() || selected.as_encoded_bytes().len() > 512 {
+        return Err(
+            "RAYTRACE_ASSET_CACHE_DIR must be a nonempty absolute path up to 512 bytes".into(),
+        );
+    }
+    let path = Path::new(selected);
+    if !path.is_absolute() {
+        return Err("RAYTRACE_ASSET_CACHE_DIR must be absolute".into());
+    }
+    Ok(path.to_owned())
 }
 
 fn error_tail(bytes: &[u8]) -> String {
@@ -457,6 +544,30 @@ mod tests {
                 .contains("4096 bytes")
         );
         assert!(read_diagnostics(&path, &|| true).is_err());
+    }
+    #[test]
+    fn cache_location_default_and_explicit_absolute_path_leave_profile_unchanged() {
+        let base = Path::new("/Volumes/App/codex/cache-location-fixture");
+        assert_eq!(
+            asset_cache_directory(base, None).unwrap(),
+            base.join("target/asset-cache")
+        );
+        let selected = Path::new("/Volumes/App/codex/dedicated-cold-cache");
+        assert_eq!(
+            asset_cache_directory(base, Some(selected.as_os_str())).unwrap(),
+            selected
+        );
+    }
+    #[test]
+    fn cache_location_rejects_empty_relative_and_unbounded_paths() {
+        let base = Path::new("/Volumes/App/codex/cache-location-fixture");
+        for selected in [
+            "".to_owned(),
+            "relative-cache".to_owned(),
+            format!("/{}", "x".repeat(512)),
+        ] {
+            assert!(asset_cache_directory(base, Some(std::ffi::OsStr::new(&selected))).is_err());
+        }
     }
     #[test]
     fn error_tail_preserves_last_scalars_without_converting_the_entire_log() {

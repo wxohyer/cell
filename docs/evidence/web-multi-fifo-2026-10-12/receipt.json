@@ -1,0 +1,111 @@
+{
+  "baseline": "3bdeae45b8f59866faf6348c592217a637afa2ec",
+  "qa_root": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-multi-fifo-closure-01",
+  "copied_evidence": [
+    {
+      "file": "ascending-browser-result-final-01.json",
+      "bytes": 15587,
+      "sha256": "9bf20b74cb81bcb1f6ba91d71c3ba11be80f96ac1bb063b53c9f9a395f172306"
+    },
+    {
+      "file": "ascending-output-final-01.png",
+      "bytes": 36352,
+      "sha256": "97b90d9c76288646808664da439137e7b2c69a099abb467bf8d881b4d2426a87"
+    },
+    {
+      "file": "ascending-sss-quality-final-01.json",
+      "bytes": 1203,
+      "sha256": "6fa22a1c7eab05aadf41434e369804dc23b8699fa165cdb66520bddadb45eaaf"
+    },
+    {
+      "file": "browser-receipts-final-01.json",
+      "bytes": 2851,
+      "sha256": "93217462680b3ddc0ff93189299470021d99faa580981dc7a72ed618b2dd14ba"
+    },
+    {
+      "file": "console-diagnostics-final-01.json",
+      "bytes": 3679,
+      "sha256": "c2bf36defb3e6057026f8cff3f203a54765c2b7a08ffaa651c154661e232b796"
+    },
+    {
+      "file": "descending-browser-result-final-01.json",
+      "bytes": 15588,
+      "sha256": "ae5b9c7cf0e2f5603841bdff51f631a785b8b9857318026bb0e798169fab3947"
+    },
+    {
+      "file": "descending-output-final-01.png",
+      "bytes": 36169,
+      "sha256": "61d9bb5569f6426f895b058d1f616de83e7c0cd65afa85df80ede4fded0778f3"
+    },
+    {
+      "file": "descending-sss-quality-final-01.json",
+      "bytes": 1203,
+      "sha256": "6fa22a1c7eab05aadf41434e369804dc23b8699fa165cdb66520bddadb45eaaf"
+    },
+    {
+      "file": "fifo-order-proof-final-01.json",
+      "bytes": 3558,
+      "sha256": "011cdc613fc899bfbe989f3cb7733f7c066e5981766eb9d274e2c687e9eeb069"
+    },
+    {
+      "file": "frozen-review-03.md",
+      "bytes": 3499,
+      "sha256": "4d94be8bf5b8d937f4727f363f47c7a2f2f501e3f41300d724a8fd9a204b655d"
+    },
+    {
+      "file": "original-byte-comparison-final-01.json",
+      "bytes": 4228,
+      "sha256": "e8a70249f086aba81d90bcc743fc6ae34e8d60876a9130f74e4e409ecade620d"
+    },
+    {
+      "file": "original-input-proof-01.json",
+      "bytes": 119557,
+      "sha256": "bbe55f99887a3ab1d660f3c8b4fc25e837879c9a9540e2ccde4ae9dd3a9ca78b"
+    },
+    {
+      "file": "queued-browser-result-final-01.json",
+      "bytes": 8773,
+      "sha256": "211600b394405536beb142a2cf16fc1a38e6a9e1b287e9200a246bc1043e3c9e"
+    },
+    {
+      "file": "regression-byte-comparison-final-01.json",
+      "bytes": 930,
+      "sha256": "cac86b32465bce34b87139f657c0ca5d4635bfd85dd13383e782122718ba9fca"
+    },
+    {
+      "file": "serial-browser-result-final-01.json",
+      "bytes": 17495,
+      "sha256": "e3218b5606088bcf9d136777285c32f8b1b643d6934a1a56052ef2ab620d011e"
+    },
+    {
+      "file": "serial-sss-quality-final-01.json",
+      "bytes": 1203,
+      "sha256": "6fa22a1c7eab05aadf41434e369804dc23b8699fa165cdb66520bddadb45eaaf"
+    },
+    {
+      "file": "shared-browser-result-final-01.json",
+      "bytes": 5577,
+      "sha256": "95881275d4f0f3f30c96de411b1c14d947bcc1562b7954b36c3168d127c98933"
+    },
+    {
+      "file": "source-and-build-proof-final-01.json",
+      "bytes": 1262,
+      "sha256": "7c6ef963e54e713f48fc95d44a193802c9ec399a5dd1bde82b63ee57b67ffe2c"
+    },
+    {
+      "file": "summary.json",
+      "bytes": 3664,
+      "sha256": "991fb0e9bfac15fa5e9acb3ff7ad17d48ffa6a9bf2419999b0cdd2226131ae4e"
+    },
+    {
+      "file": "fixture-proof-01.json",
+      "bytes": 1383,
+      "sha256": "0ab6f703e125e2358b6d0f553091b4d6c871092bf113bc0e8c30f852237c8a72"
+    }
+  ],
+  "profiles_wasm_raw_not_archived": true,
+  "runtime_scope": "five separate fresh-profile actual Browser integration cases; prior normal GUI evidence retained",
+  "security_scope": "configured chromiumSandbox=true and initScript=[]; post-test argv was not captured, not claimed as measured launch flags",
+  "all_test_browsers_runners_and_fixture_server_closed": true,
+  "large_pixel_payload_absent": true
+}

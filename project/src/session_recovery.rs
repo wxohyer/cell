@@ -26,6 +26,7 @@ pub(crate) fn recovery_epoch_root(
 
 /// Best-effort pruning after a Head publication has already succeeded. A failed
 /// cleanup leaves stale-base sidecars visible for diagnosis, never replayable.
+#[cfg(feature = "memory-first-authoring")]
 pub(crate) async fn discard_published_segments<S: AsyncStorage>(
     storage: &S,
     session: ProjectEditSessionId,
@@ -76,7 +77,6 @@ pub(crate) async fn discard_published_segments<S: AsyncStorage>(
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RecoveryHeader {
-    pub format_generation: String,
     pub schema_version: u32,
     pub project: ProjectId,
     pub base_head: BlobId,
@@ -289,6 +289,7 @@ pub(crate) struct PendingRecoveryFrame {
 
 /// Cheap immutable capture taken while the ProjectSession lock is held.
 /// `prepare` may run on a separate worker while later EditSeq values are accepted.
+#[cfg(feature = "memory-first-authoring")]
 #[derive(Clone, Debug)]
 pub(crate) struct RecoveryBatchSnapshot {
     pub(crate) log: RecoveryLog,
@@ -296,6 +297,7 @@ pub(crate) struct RecoveryBatchSnapshot {
     pub(crate) synced_seq: u64,
 }
 
+#[cfg(feature = "memory-first-authoring")]
 pub(crate) struct PreparedRecoveryBatch {
     pub(crate) log: RecoveryLog,
     pub(crate) path: VirtualPath,
@@ -306,6 +308,7 @@ pub(crate) struct PreparedRecoveryBatch {
     pub(crate) object_payloads: std::collections::BTreeMap<BlobId, Vec<u8>>,
 }
 
+#[cfg(feature = "memory-first-authoring")]
 impl RecoveryBatchSnapshot {
     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
         let pending_count = self.pending.len();
@@ -333,6 +336,7 @@ impl RecoveryBatchSnapshot {
     }
 }
 
+#[cfg(feature = "memory-first-authoring")]
 impl PreparedRecoveryBatch {
     pub(crate) async fn persist<S: AsyncStorage>(
         &self,
@@ -362,6 +366,8 @@ impl PreparedRecoveryBatch {
         Ok(())
     }
 }
+
+type RecoveryStorageFrame = (RecoveryFrame, Option<(BlobId, Vec<u8>)>);
 
 impl PendingRecoveryFrame {
     pub(crate) fn with_checkpoint(mut self, change: &crate::ProjectChangeSet) -> Self {
@@ -514,9 +520,7 @@ impl PendingRecoveryFrame {
         })
     }
 
-    pub(crate) fn to_storage_frame(
-        &self,
-    ) -> Result<(RecoveryFrame, Option<(BlobId, Vec<u8>)>), RecoveryLogError> {
+    pub(crate) fn to_storage_frame(&self) -> Result<RecoveryStorageFrame, RecoveryLogError> {
         let frame = self.to_frame_bounded(MAX_RECOVERY_OBJECT_BYTES)?;
         let bytes = serde_json::to_vec(&frame).map_err(|_| RecoveryLogError::Corrupt)?;
         if bytes.len() > MAX_RECOVERY_OBJECT_BYTES {
@@ -542,6 +546,7 @@ impl PendingRecoveryFrame {
         Ok((wrapper, Some((hash, bytes))))
     }
 
+    #[cfg(feature = "memory-first-authoring")]
     pub(crate) fn seq(&self) -> u64 {
         self.seq
     }
@@ -769,9 +774,7 @@ impl RecoveryLog {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, RecoveryLogError> {
-        if self.header.format_generation != db::CELL_FORMAT_GENERATION
-            || self.header.schema_version != 1
-        {
+        if self.header.schema_version != 1 {
             return Err(RecoveryLogError::Corrupt);
         }
         let mut bytes = Vec::with_capacity(self.encoded_len);
@@ -791,7 +794,7 @@ impl RecoveryLog {
         }
         let (header, mut offset): (RecoveryHeader, usize) =
             read_record(bytes, MAGIC.len())?.ok_or(RecoveryLogError::Corrupt)?;
-        if header.format_generation != db::CELL_FORMAT_GENERATION || header.schema_version != 1 {
+        if header.schema_version != 1 {
             return Err(RecoveryLogError::Corrupt);
         }
         let mut log = Self::new(header);
@@ -967,7 +970,6 @@ mod tests {
         assert_eq!(patch.apply(Some(&old)).unwrap(), Some(new.clone()));
         assert_eq!(patch.apply(None), Err(RecoveryLogError::Precondition));
         let header = RecoveryHeader {
-            format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
             schema_version: 1,
             project: cell_id::SystemIdGenerator.generate(),
             base_head: BlobId::for_bytes(b"published"),
@@ -1034,7 +1036,6 @@ mod tests {
     fn persists_only_explicit_batches() {
         pollster::block_on(async {
             let header = RecoveryHeader {
-                format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                 schema_version: 1,
                 project: cell_id::SystemIdGenerator.generate(),
                 base_head: BlobId::for_bytes(b"published"),

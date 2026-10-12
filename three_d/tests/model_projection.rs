@@ -33,6 +33,86 @@ fn project(model: &Versioned<ModelAsset>) -> ModelProjection {
     project_static_model(model, ProjectionLimits::default(), &|| false).unwrap()
 }
 
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn borrowed_model_projection_matches_versioned_without_changing_descriptor() {
+    let model = triangle();
+    let before = model.document.clone();
+    let borrowed = project_static_model_from_asset(
+        model.version,
+        &model.document,
+        ProjectionLimits::default(),
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(borrowed, project(&model));
+    assert_eq!(model.document, before);
+    assert!(matches!(
+        project_static_model_from_asset(
+            model.version,
+            &model.document,
+            ProjectionLimits::default(),
+            &|| true
+        ),
+        Err(ProjectionError::Cancelled)
+    ));
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn model_and_light_projection_keeps_original_identity_and_large_f64_world() {
+    use cell_3d::light::{ModelLight, ModelLightBinding, ModelLighting, PunctualLight};
+    let mut model = triangle();
+    let parent = model.document.nodes[0].id.clone();
+    model.document.nodes[0].transform.translation = [1.0e12; 3];
+    model.document.nodes.push(ModelNode {
+        id: local("light-placement"),
+        name: "Actual light placement".into(),
+        parent: Some(parent),
+        transform: Transform {
+            translation: [0.25, 0.5, 0.75],
+            ..Default::default()
+        },
+        mesh: None,
+    });
+    let definition = PunctualLight::Point {
+        color_linear: [0.25, 0.5, 1.],
+        intensity_candela: 12.,
+        range_meters: Some(3.),
+    };
+    model.document.lighting = Some(ModelLighting {
+        lights: vec![ModelLight {
+            id: local("actual-light"),
+            name: "Actual light".into(),
+            light: definition.clone(),
+        }],
+        bindings: vec![ModelLightBinding {
+            node: local("light-placement"),
+            light: local("actual-light"),
+        }],
+    });
+    let before = model.document.clone();
+    let paired = project_static_model_and_lights_from_asset(
+        model.version,
+        &model.document,
+        ProjectionLimits::default(),
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(paired.model, project(&model));
+    assert_eq!(paired.lights.len(), 1);
+    let light = &paired.lights[0];
+    assert_eq!(light.model, model.version);
+    assert_eq!(light.node, local("light-placement"));
+    assert_eq!(light.light, local("actual-light"));
+    assert_eq!(light.definition, definition);
+    assert_eq!(
+        light.world.transform_point([0.; 3]),
+        [1.0e12 + 0.25, 1.0e12 + 0.5, 1.0e12 + 0.75]
+    );
+    assert_eq!(model.document, before);
+}
+
 fn near(actual: [f64; 3], expected: [f64; 3]) {
     for (actual, expected) in actual.into_iter().zip(expected) {
         assert!((actual - expected).abs() < 1e-11, "{actual} != {expected}");

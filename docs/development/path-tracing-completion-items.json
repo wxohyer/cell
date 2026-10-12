@@ -1,0 +1,2590 @@
+{
+  "schema": "cell.rt0-rt9-completion-tracker.v1",
+  "baseline": "e798fefc4b866b4710f1c7c0f03eef82f1f5e8d0",
+  "date": "2026-10-12",
+  "overall_status": "active",
+  "original_plan": "path-tracing-implementation-plan-2026-10-05.md",
+  "original_plan_sha256": "9607310fcc9eac8f2000592b842e30a92f8eacee602fccf4799600b7ac658741",
+  "completion_rule": "所有原计划必做条款有实现、原门测试和对应实际运行证据后才关闭；conditional按原触发条件处理。Implemented不是验收完成。条款数量不代表完成百分比。",
+  "next_version": "C0 closeout baseline: reconcile and independently finish existing V06a2.1 WIP; then finite optional-feature/material/user-flow acceptance per path-tracing-closeout-plan-2026-10-12.md. Do not automatically expand into new parser/catalog work or require every future RT0 dependency before later stages.",
+  "items": [
+    {
+      "id": "RT0-01",
+      "stage": "RT0",
+      "clause": "固定模型、环境摘要、相机、光照、曝光、贴图准备profile、种子和设备信息",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "V04a原12哈希一致的历史shader再现完成，repo/旧tmp兼容入口24hash验证；原producer/sourceSHA当时未登记仍不倒填。当前严格来源身份已有；V04b344项当前来源/配方/ABI/metadata完整证书与实测矩阵已封存",
+      "remaining": "原未qualified室内与独立参考来源继续；原producer归档未找回，恢复的是认证原hash数值再现",
+      "next_step": "验证当前fixture与全部比较输入；历史12hash保持只读，当前算法与历史profile分开",
+      "evidence": "arena/raytrace/src/snapshot.rs; capture.rs; bin/headless.rs:825-879; RT1 capture-metadata; RT4a plan.json; evidence/pathtrace-rt0-history-recovery-2026-10-12/README.md; evidence/pathtrace-rt0-current-matrix-2026-10-12/README.md",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT0-02",
+      "stage": "RT0",
+      "clause": "分转换/解码、BVH、上传、首完整图、采样、降噪、readback/编码耗时与峰值内存",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "V03a正式Core CPU阶段观测已实际验收：原三场景BLAS/TLAS精确次数，observer开关/历史payload逐位等价；Host固定928B owner，managed CPU账本有peak但范围有限；V03b实际上传/readback/ticket/first CPU image计量通过，三原source+C4/E8/off严格payload等价，真实多chunk/publish/原Job及NoWake回归通过；V03c19真实source阶段+设备账本mutation高水位、独立cache真实cold/warm、12进程原payload身份通过；managed范围明确；V04b344实测统计分段/managed峰值完成当前qualified域，未知范围不补假数字；V06a.1私有CLI早期同域准入、真实cache leader与typedfactory/output/受控error保活已验证，原镜面/历史/发光端点/pending取消均再次通过",
+      "remaining": "当前qualified域矩阵已完成；未qualified原室内/独立参照/GUI屏幕/map-ready/driverNode物理与完整预算覆盖继续；Provider/catalog/descriptor、公开payload/prepared/plan/report逃逸与直接failure Drop异步尾部仍未完整事前/寿命覆盖，11Missing保持",
+      "next_step": "V04恢复原件并封存当前fixture资格；原重复/双轨统计后量化波动，必要预算覆盖缺项按既有owner补齐",
+      "evidence": "headless.rs:881-912; cpu_budget.rs:112-121; RT4a README; evidence/pathtrace-rt0-cpu-stages-2026-10-12/README.md; evidence/pathtrace-rt0-encoded-work-2026-10-12/README.md; evidence/pathtrace-rt0-source-peaks-2026-10-12/README.md; evidence/pathtrace-source-admission-2026-10-12/README.md",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT0-03",
+      "stage": "RT0",
+      "clause": "原光栅、Scene/UI编辑、缩略图/headless对照；小型数学场景",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "V05M当前真实Metal解析/radiometry/uniform黑环境/Mask/194白炉与46光栅回归通过；Native首次SSS、缩略图、Scene/UI编辑保存、不同进程重开和UI测试画面完成；全wasm tests编译和19Native CPU测试通过；V05P候选实际64镜面2.384e-8≤3e-7、v7/v8历史前80全8pair零ULP、463Core/17Job与9Web实际队列回归通过",
+      "remaining": "候选344完整矩阵与Native应用/保存重开64SPP已通过；完整独立参照/GUI输入延迟/完整预算和全计划其它scope继续",
+      "next_step": "提交精度版本后推进最早RT0 CPU生命周期预算未关闭条款",
+      "evidence": "RT2c native-modes; native-startup GUI/CLI; asset_thumbnail.rs; render/tests/pathtrace_job.rs/bsdf/abi; evidence/pathtrace-rt0-math-compatibility-2026-10-12/README.md; evidence/pathtrace-accumulation-precision-2026-10-12/README.md",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT0-04",
+      "stage": "RT0",
+      "clause": "成功/不支持/失败均记录，不把本机模型全标可用",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "V04a原四supported来源实际捕获，原浴室2camera/Veach1camera实际Unsupported记录，不换中性材质/场景，不计green",
+      "remaining": "完整全计划来源资格矩阵继续；室内transmission/volume来源保真按原RT5/6补齐，当前完整质量scope未通过",
+      "next_step": "来源拒绝保留；测已qualified固定scene，必要跨阶段材质前置按原owner补齐",
+      "evidence": "arena/raytrace/src/catalog.rs:241; material_input.rs; RT2f refusals; RT4a failures; evidence/pathtrace-rt0-history-recovery-2026-10-12/current-fixture-qualification.json",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT0-A",
+      "stage": "RT0",
+      "clause": "固定配方可重复；同SPP与同耗时都有线性与元数据；阈值从波动定",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "V04b当前四qualified原来源344实际jobs完成：80pairedcache重复、192quality(8seed/16-64-256SPP)、8self1024参考、64same-time；344完整identity/ABI/meta/counts门+40pairs/96ABI/4referenceROI通过",
+      "remaining": "原未qualified室内／匹配独立bias参照与原图降噪／GUI交互等全计划通用门继续；self1024不当无偏，drivercold未知；V05P候选原mirror3e-7/历史零ULP已实测通过，候选344完整链/共同参考诊断与Native保存重开已通过",
+      "next_step": "保留当前实测波动基线；补原独立参照/小数学/原UI与必要材质source前置，按原门对照候选",
+      "evidence": "RT4a rt4a.py 33jobs/5重复; headless.rs:628-630; capture.rs:108-109; evidence/pathtrace-rt0-current-matrix-2026-10-12/README.md",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT1-01",
+      "stage": "RT1",
+      "clause": "提升核心不同时改BSDF/BVH，Arena去重复实现",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "已完成，Arena re-export正式render::pathtrace；Host wrapper不是算法副本",
+      "remaining": "旧lifting输出raw断链仅SHA；当前故意RT3/RT6变化不能继承旧逐位结论",
+      "next_step": "保留lifting历史证据，当前插桩同输入before/after独立核对，不替换旧参考",
+      "evidence": "arena/raytrace/src/lib.rs; render/src/pathtrace; RT1 baseline-equivalence/host-equivalence 12/12",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT1-02",
+      "stage": "RT1",
+      "clause": "pathtrace默认关闭，App/frontend转发；OIDN/bake按需feature",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "pathtrace/OIDN已完成；未找到pathtrace-bake声明或模块",
+      "remaining": "bake feature需要随RT9真实能力接入；不能用空feature宣称完成",
+      "next_step": "默认/开启构建运行由Root复验；bake条款与RT9保留明确未闭合",
+      "evidence": "render/Cargo.toml:7-9; app/cell_editor/Cargo.toml; frontend/asset_preview/Cargo.toml",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT1-03",
+      "stage": "RT1",
+      "clause": "冻结Job状态机、profile/reasons；4/8ABI选择，初始保留4槽",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "已实现两ABI、state/diagnostics/强失败、共享管线身份",
+      "remaining": "本次未运行GPU；旧8槽结果不代替当前源码",
+      "next_step": "复用现有exact_eight_slot和exact_four_slot拒绝门，按改动影响排程",
+      "evidence": "render/src/pathtrace/job.rs/tracer.rs/mod.rs; render/tests/pathtrace_abi.rs",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT1-04",
+      "stage": "RT1",
+      "clause": "启动required/preferred固定profile；不预留8则回退4或重启提示；模式不新设备",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "已实现resolve/request；CellEditor按feature登记gpu_requirements；V01同版本Arena lock入口恢复，Native构建和独立wasm check通过",
+      "remaining": "Arena锁定入口已恢复；required/preferred profile、设备不足8槽拒绝/回退、模式共享设备的完整原平台资格继续",
+      "next_step": "RT0闭合后补当前各Host实际设备能力和模式运行，不把wasm编译当浏览器验收",
+      "evidence": "render/src/core/device_profile.rs; app/cell_editor/src/ui.rs:3082; eui_winit",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT1-05",
+      "stage": "RT1",
+      "clause": "无surface继续pump；DeviceResources/inflight复用",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "已实现Core窗口无关与Host prepare/encode/retire；真实最小化历史64新sweeps",
+      "remaining": "本次未重跑当前Arena最小化；Web后台/隐藏不由Native证明",
+      "next_step": "必要当前Native最小化新batch验证，保留原Occluded到64sweep门",
+      "evidence": "render/src/pathtrace/job.rs; arena/raytrace/src/job.rs; eui_winit无surface服务; RT2b minimized log",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT1-06",
+      "stage": "RT1",
+      "clause": "Core拆poll/submit/额度；Host统一有限准入，缩略图不等整设备空闲",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "已实现Host encoder/pins/submit与共享4:1:1 scheduler；thumbnail看slot capacity",
+      "remaining": "不授CPU/GPU耗时上限或已提交抢占；不同Host仍需各自运行",
+      "next_step": "复用原共享Job/thumbnail真实GPU门，不为形式另建scheduler",
+      "evidence": "gpu_work.rs; arena/job.rs; asset_thumbnail.rs:106,178; RT1 Host证据",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT1-A",
+      "stage": "RT1",
+      "clause": "feature关/开；提升等价；最小化/cancel/resize/loss/late/close；无窗口同配方",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "历史Native与当前Web cancel/resize/promise/关闭证据丰富",
+      "remaining": "物理device-loss恢复/清理不能由budget.invalidate或偶发driver崩溃替代；当前feature/源码全组未本次重跑",
+      "next_step": "按原门补真实terminal-loss路径及当前入口资格；不将真实正常Web排空外推设备失效",
+      "evidence": "RT1 progress精确commands; RT2b; web-material/resize/shared/multi/fifo-cancel evidence",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT2-01",
+      "stage": "RT2",
+      "clause": "模型/scene/HDR库、source cameras/原灯/环境、支持原因",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "已实现catalog、source_camera、canonical loader/diagnostics",
+      "remaining": "真实复杂室内sample完整材质运行未在所查证据找到；import preflight不等render acceptance",
+      "next_step": "用原资源目录中室内来源真实运行，原材质保留；具体Unsupported单列",
+      "evidence": "arena/catalog.rs/source_camera.rs/loader.rs; RT2b camera/source tests",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT2-02",
+      "stage": "RT2",
+      "clause": "对象/场景/输出重组右侧；Raster/Trace/same-camera Split",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "已实现Arena UI与正式StaticSceneRenderer同域同镜头",
+      "remaining": "本次没有当前窗口重验；Arena Web Host明确Native-only",
+      "next_step": "复用真实GUI原controls+导出门；不以wasm lib/正式App不同页面替代Arena工作台",
+      "evidence": "arena/ui/lab.eui.xml; app/*.rs; raster.rs; RT2c/native-startup实际Split",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT2-03",
+      "stage": "RT2",
+      "clause": "8light+8stage可编辑，修改变Custom",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "已实现两个ALL各8，component/lock/custom保持",
+      "remaining": "当前8+8没有重跑；source model不是全部室内",
+      "next_step": "现成preset-runs可逐项复用，当前字段修改/切页/取消保留，不造新preset",
+      "evidence": "three_d/src/render_recipe/mod.rs; arena/stage.rs/app/recipe_controls.rs; RT2a 16逐项Metal与Native修改保持",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT2-04",
+      "stage": "RT2",
+      "clause": "照明/可见背景/接地独立，环境+灯，原灯选择",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "已实现shared grounded WGSL、独立camera miss与lighting",
+      "remaining": "默认背景图不能证明灯光独立；真实GUI接地历史存在锁屏限制",
+      "next_step": "复用透视/正交primary-only门并做GUI真实参数修改",
+      "evidence": "grounded.rs; three_d/grounded_background.wgsl; RT2e实际关闭/启用equal; StudioRecipe.include_source_lights",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT2-05",
+      "stage": "RT2",
+      "clause": "合法来源manifest，EXR实际decode/render",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "已实现bounded EXR与官方HDR/EXRmanifest，历史Metal成功",
+      "remaining": "未核对旧EXR本机cache当前可用，非支持DWA/deep/multipart等",
+      "next_step": "按原manifest取得同SHA EXR，当前解码/渲染；不换其它格式伪通过",
+      "evidence": "environment_decode.rs; RT2b/environment-manifest.json; source-camera-gpu-runs",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT2-06",
+      "stage": "RT2",
+      "clause": "shadow catcher/实体地面互斥，透明PNG合同",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "已实现独立直接光receiver与UDC/coverage合同、互斥",
+      "remaining": "原首版只直接光有限一致比值；GUI Native/Browser操作未由RT2f解锁，当时锁屏",
+      "next_step": "按原receiver范围补实际控制/透明导出；完整反射间接不冒充首版能力",
+      "evidence": "render_recipe/catcher.rs; shader/CPUresolve; RT2f metrics/refusals/equivalence",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT2-07",
+      "stage": "RT2",
+      "clause": "共享RenderRecipe参数，先临时只读导出；项目与HDR资源RT5",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "已实现临时Arena DTO且后来RT5正式recipe/HDR资产已接",
+      "remaining": "不是未实现；Arena原临时状态与正式Project作者合同不能混称",
+      "next_step": "直接复用现有完整DTO与Author/Project门，不新建配方authority",
+      "evidence": "three_d/render_recipe; arena/snapshot.rs; app/render_recipe_input/trace_recipe_input",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT2-08",
+      "stage": "RT2",
+      "clause": "baseline1/v1作业snapshot+内容/依赖/import profile，CLI严格核对",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "已实现strict encode/decode/replay/full digests与identity",
+      "remaining": "旧JSON固定shader/profile不能自动兼容当前；当原RT0raw丢失不得改hash复用",
+      "next_step": "保持拒绝旧身份，不更改envelope放行；取当前合法快照配对原证据",
+      "evidence": "arena/snapshot.rs; capture.rs; render-job-snapshots.md; RT2d等价/拒绝",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT2-A",
+      "stage": "RT2",
+      "clause": "8+8、model+room、背景照明/ground only、自定义保持、GUI/CLI same seed，复杂材质不替换",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "大部分有严格历史GPU/真实GUI证据；源码能力仍在",
+      "remaining": "真实完整室内、部分ground/catcher交互及当前完整case组需补；MathCornell不自动算资源库复杂室内",
+      "next_step": "在对应RT5/6能力已存在后补原复杂scene，保留原材质/units/camera/seed/曝光",
+      "evidence": "RT2a 16case; RT2e/f equal; native-startup/gui-cli-equality.json; source_replay",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "COMMON-Q",
+      "stage": "COMMON",
+      "clause": "固定来源；16/64/256SPP+same-time，>=5cold/hot，>=8seed；error/memory/latency记录",
+      "implementation_state": "partial_or_unverified",
+      "acceptance_state": "open",
+      "current_facts": "V04b四qualified原来源344实际Metal作业完成，5cold/warm、8seed、16/64/256SPP及同耗时、误差与managed峰值已封存，独立纯读复核通过",
+      "remaining": "原未qualified室内、独立bias/原图与降噪、GUI/Web延迟与完整预算继续；自身1024参考不授无偏，OS/driver cold未知",
+      "next_step": "不发明threshold；原样扩原fixture/seed/dimension矩阵，warm/cold限定实际可控状态，先测波动",
+      "evidence": "plan原约定; RT4a 33jobs; RT4d compare; RT3 quality evidence; evidence/pathtrace-rt0-current-matrix-2026-10-12/README.md",
+      "source_audit": "audit-rt0-rt2.json"
+    },
+    {
+      "id": "RT3-01",
+      "stage": "RT3",
+      "clause": "实际 beauty 样本产生浮点 guide；filter/coverage 一致；预算计新增存储",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "生产 PathSample 与 Pixel80/44B 读回、coverage/OIDN 条件均值合同存在。RT3a 曾量化 Rover；改善误差但 seed 方差上升，不称普遍闪烁改善。",
+      "remaining": "RT0 固定当前 source/profile 后重用实际 guide/alpha fixture；完整细边运动是 RT3-13。",
+      "next_step": "RT0 固定当前 source/profile 后重用实际 guide/alpha fixture；完整细边运动是 RT3-13。",
+      "owners": [
+        "render/src/pathtrace/shaders/trace.wgsl",
+        "render/src/pathtrace/tracer.rs",
+        "render/src/pathtrace/denoise_oidn.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt3a-2026-10-06/README.md",
+        "docs/development/evidence/pathtrace-rt3b-2026-10-06/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-02",
+      "stage": "RT3",
+      "clause": "用途正确 mip/footprint；512/1K/2K/原图；总预算",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "Color线性平均、Normal向量均值、MR分离；primary differential 已接。非 primary footprint 明确零，因此 secondary/shadow/NEE emitter LOD0。质量档仅已确认 Arena texture-edge；正式 Recipe 保存原纹理并未提供同样质量档选择。",
+      "remaining": "实现并验收剩余 footprint 传播及 emitter/shadow 一致性；严格预算、精确 source/profile 和真实运动细节对照。质量档是否正式 App提供须先归属方案。",
+      "next_step": "实现并验收剩余 footprint 传播及 emitter/shadow 一致性；严格预算、精确 source/profile 和真实运动细节对照。质量档是否正式 App提供须先归属方案。",
+      "owners": [
+        "render/src/pathtrace/shaders/trace.wgsl",
+        "render/src/pathtrace/prepare/textures.rs",
+        "arena/raytrace/src/loader.rs",
+        "arena/raytrace/src/app/source_views.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt3c-2026-10-06/README.md",
+        "docs/development/evidence/pathtrace-rt3d-2026-10-06/README.md",
+        "docs/development/evidence/pathtrace-rt3i-2026-10-06/README.md",
+        "docs/development/evidence/pathtrace-rt3j-2026-10-06/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-03",
+      "stage": "RT3",
+      "clause": "f/cos/PDF/delta；视角能量 lobe 概率与补偿",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "共同 evaluator/full mixture PDF/delta 路径和SS/MS/D、IOR/spec已实现；后续粗糙PBR/Aniso/Sheen扩展沿同合同。已有194炉、数值及历史 Pixel80。实现存在不等于任意材质/所有 f32 输入物理证明。",
+      "remaining": "当前版本复用原严格数值门，未支持组合依RT6/7按其批准范围闭合。",
+      "next_step": "当前版本复用原严格数值门，未支持组合依RT6/7按其批准范围闭合。",
+      "owners": [
+        "render/src/pathtrace/shaders/bsdf.wgsl",
+        "render/src/pathtrace/shaders/thin_bsdf.wgsl",
+        "render/src/pathtrace/shaders/solid_bsdf.wgsl"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt3e-2026-10-06/README.md",
+        "docs/development/evidence/pathtrace-rt3l-2026-10-06/README.md",
+        "docs/development/evidence/material-quality-closure-2026-10-11/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-04",
+      "stage": "RT3",
+      "clause": "环境/灯光 PMF、发光贴图权重与原 MIS",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "功率估计4x4 emitter/5%均匀混合、HDR与光源2%支持、实际f32CDF差作PDF已接；有限估计不保证捕捉所有亮点。",
+      "remaining": "复用原 PDF/sample/支持 fixture，在当前同 source/profile 上核验；footprint缺口归 RT3-02。",
+      "next_step": "复用原 PDF/sample/支持 fixture，在当前同 source/profile 上核验；footprint缺口归 RT3-02。",
+      "owners": [
+        "render/src/pathtrace/prepare/lights.rs",
+        "render/src/pathtrace/shaders/trace.wgsl"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt3f-2026-10-06/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-05",
+      "stage": "RT3",
+      "clause": "固定随机维度/seed；有据低差异/分层档案",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "CounterHash与渐进scrambled Sobol4、targetSPP无关前缀/域分离实现。RT3g 262084地址与320解析小图；Cornell16SPP曾退化，默认不因有限结果强改。",
+      "remaining": "复用独立整数oracle/prefix/pause/tile与8seed；原算法来源固定，不据Sobol名称授无偏。",
+      "next_step": "复用独立整数oracle/prefix/pause/tile与8seed；原算法来源固定，不据Sobol名称授无偏。",
+      "owners": [
+        "render/src/pathtrace/shaders/sampling.wgsl",
+        "three_d/src/render_recipe/parameters.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt3g-2026-10-06/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-06",
+      "stage": "RT3",
+      "clause": "线性HDR/显示/预乘alpha/导出；曝光复用累积",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "共享 display 和linear TraceImage、PNG直alpha/resolve预乘、EXR正式CLI、显示热派生已接。正式Web cellpack只导出作者资源；新raw观察器不是formal PNG/linear export。",
+      "remaining": "不同平台出口逐层区分；若后续要求Web正式图像出口，沿已有CLI/Host合同归RT8，不伪装观察raw。",
+      "next_step": "不同平台出口逐层区分；若后续要求Web正式图像出口，沿已有CLI/Host合同归RT8，不伪装观察raw。",
+      "owners": [
+        "render/src/display.rs",
+        "app/cell_editor/src/recipe_render_png.rs",
+        "app/cell_editor/src/recipe_render_exr.rs",
+        "frontend/asset_preview/src/trace_recipe_preview.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt3h-2026-10-06/README.md",
+        "docs/development/evidence/material-quality-closure-2026-10-11/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-07",
+      "stage": "RT3",
+      "clause": "白炉与解析场景",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "194case BSDF、Blend解析coverage和新材质独立参考存在；不同阶段有限误差/SEM/raw门不能合并为全域证明。",
+      "remaining": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "next_step": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "owners": [
+        "render/src/pathtrace/shaders/trace.wgsl",
+        "render/src/pathtrace/shaders/bsdf.wgsl"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt3e-2026-10-06/README.md",
+        "docs/development/evidence/pathtrace-rt3g-2026-10-06/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-08",
+      "stage": "RT3",
+      "clause": "掠射角与 roughness 网格",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "RT3l 固定法线/光滑极限及后续IOR/Aniso/coat有独立矩阵，未发现覆盖所有材质/贴图/运动的当前统一矩阵。",
+      "remaining": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "next_step": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "owners": [
+        "render/src/pathtrace/shaders/trace.wgsl",
+        "render/src/pathtrace/shaders/bsdf.wgsl"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt3l-2026-10-06/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-09",
+      "stage": "RT3",
+      "clause": "黑 HDR 与强光",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "RT3e/h/k 黑HDR/三发光面/单位校准及RT6小亮窗有实际证据；历史复杂共用图亮度差未等同所有模型已一致。",
+      "remaining": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "next_step": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "owners": [
+        "render/src/pathtrace/shaders/trace.wgsl",
+        "render/src/pathtrace/shaders/bsdf.wgsl"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt3h-2026-10-06/README.md",
+        "docs/development/evidence/pathtrace-rt3k-2026-10-06/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-10",
+      "stage": "RT3",
+      "clause": "Mask/Blend 边缘",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "primary-base-material可选保孔、alpha凸范围端点/Blend解析均覆盖；真实alpha模型运动和所有路径过滤仍缺。",
+      "remaining": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "next_step": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "owners": [
+        "render/src/pathtrace/shaders/trace.wgsl",
+        "render/src/pathtrace/shaders/bsdf.wgsl"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt3j-2026-10-06/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-11",
+      "stage": "RT3",
+      "clause": "原图与降噪图分别量化",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "RT3a/b/c 有Rover 16/64/256×8seed和raw/OIDN对照；当前新材质Web只Raw，OIDN Native库/worker合同不同，未有当前完整通用矩阵。",
+      "remaining": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "next_step": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "owners": [
+        "render/src/pathtrace/shaders/trace.wgsl",
+        "render/src/pathtrace/shaders/bsdf.wgsl"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt3a-2026-10-06/README.md",
+        "docs/development/evidence/pathtrace-rt3b-2026-10-06/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-12",
+      "stage": "RT3",
+      "clause": "多 seed 平均不能引入新能量偏差",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "RT3f均值差/SEM与g解析320run存在，但Cornell256Sobol均值差约2.8SEM保留；新SSS64与独立参考通过不能覆盖全部原质量矩阵。",
+      "remaining": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "next_step": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "owners": [
+        "render/src/pathtrace/shaders/trace.wgsl",
+        "render/src/pathtrace/shaders/bsdf.wgsl"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt3f-2026-10-06/README.md",
+        "docs/development/evidence/pathtrace-rt3g-2026-10-06/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-13",
+      "stage": "RT3",
+      "clause": "同尺寸细节与闪烁运动对照",
+      "implementation_state": "unverified",
+      "acceptance_state": "open",
+      "current_facts": "RT3i153策略多seed为固定镜头；小起伏MSE约3.1倍退化保留默认关闭。未找到有贴图真实模型运动/同尺寸时间残差当前闭合。",
+      "remaining": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "next_step": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "owners": [
+        "render/src/pathtrace/shaders/trace.wgsl",
+        "render/src/pathtrace/shaders/bsdf.wgsl"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt3i-2026-10-06/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-14",
+      "stage": "RT3",
+      "clause": "每项独立前后对照",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "guide/texture/BSDF/PMF/sampling/display各 dated档案存在；新阶段不可用旧shader/hash/截图伪作当前回归。",
+      "remaining": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "next_step": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "owners": [
+        "render/src/pathtrace/shaders/trace.wgsl",
+        "render/src/pathtrace/shaders/bsdf.wgsl"
+      ],
+      "evidence": [
+        "docs/development/path-tracing-implementation-progress-2026-10-05.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-15",
+      "stage": "RT3",
+      "clause": "16/64/256SPP、8seed及同耗时双轨",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "历史rt3f/g有8seed×3SPP同SPP语料，尚缺完整当前按同耗时、全部建议场景比较。",
+      "remaining": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "next_step": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "owners": [
+        "render/src/pathtrace/shaders/trace.wgsl",
+        "render/src/pathtrace/shaders/bsdf.wgsl"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt3g-2026-10-06/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT3-16",
+      "stage": "RT3",
+      "clause": "线性/显示PSNR/SSIM/边缘/firefly-invalid与独立偏差参考",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "历史多组线性MSE/SEM与display指标存在，新的SSS原ROI独立null/Cycles4096已有；完整原注册多场景多指标含运动尚未统一。",
+      "remaining": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "next_step": "先RT0封存当前 source/相机/贴图/显示/预算与注册门，再补该原验收范围，保留失败/未知能力，不降原门。",
+      "owners": [
+        "render/src/pathtrace/shaders/trace.wgsl",
+        "render/src/pathtrace/shaders/bsdf.wgsl"
+      ],
+      "evidence": [
+        "docs/development/evidence/material-quality-closure-2026-10-11/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-01",
+      "stage": "RT4",
+      "clause": "保持BVH2；有界binnedSAH、退化回退、取消/深度限制",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "16-bin objectSAH、leaf≤4/depth≤47、64stack、median fallback/取消存在；28B raw ordinal工作项保留，不冒称压缩永久288B三角形。",
+      "remaining": "在RT0当前固定source再测当前builder；性能门由重复波动决定。",
+      "next_step": "在RT0当前固定source再测当前builder；性能门由重复波动决定。",
+      "owners": [
+        "render/src/pathtrace/prepare/bvh.rs",
+        "render/src/pathtrace/prepare.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4b-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4d-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4e-2026-10-07/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-02",
+      "stage": "RT4",
+      "clause": "共享索引/紧凑求交；非求交属性拆分；全驻留/上传峰值",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前仍AoS288T+typed/packed；HC01 48T热区+240T冷区加16B、5对Cornell+14.3%/instances+15.1%已拒绝撤生产，不是已启用压缩。仅28B builder scratch优化。",
+      "remaining": "共享索引/真正属性去重候选必须按原算法、完整字段身份与全生命周期峰值做对照；无收益保持关闭。",
+      "next_step": "共享索引/真正属性去重候选必须按原算法、完整字段身份与全生命周期峰值做对照；无收益保持关闭。",
+      "owners": [
+        "render/src/pathtrace/prepare.rs",
+        "render/src/pathtrace/tracer.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4e-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4f-2026-10-07/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-03",
+      "stage": "RT4",
+      "clause": "同算法增强8槽对照4槽；材质能力一致",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "new_with_abi/C4默认/E8显式与同canonical owner、同算法已有；历史5对三场景收益有限本机；本轮Web只C4，不能外推E8。",
+      "remaining": "当前全部支持材质的双ABI原raw门复用；设备不足8明确拒绝，不暗换能力。",
+      "next_step": "当前全部支持材质的双ABI原raw门复用；设备不足8明确拒绝，不暗换能力。",
+      "owners": [
+        "render/src/pathtrace/tracer.rs",
+        "render/src/pathtrace/shaders/types.wgsl"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4g-2026-10-07/README.md",
+        "docs/development/evidence/material-quality-closure-2026-10-11/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-04",
+      "stage": "RT4",
+      "clause": "测驱动批次；只证实遍历瓶颈后才BVH4/有限特化",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "RT4j48次tile矩阵是Host submit→callback桶p95，包含poll/readback，不是GPUtimestamp/纯遍历。BVH4未生产启用。当前20key正式static运输/advanced特化已为身份和兼容接通，不授遍历加速。",
+      "remaining": "先分离纯builder/traversal与Host计量，在原场景矩阵确认瓶颈；再决定是否需要BVH4，禁止先实现后拼收益结论。",
+      "next_step": "先分离纯builder/traversal与Host计量，在原场景矩阵确认瓶颈；再决定是否需要BVH4，禁止先实现后拼收益结论。",
+      "owners": [
+        "arena/raytrace/src/bin/headless.rs",
+        "render/src/pathtrace/job.rs",
+        "render/src/pathtrace/pipelines.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4j-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4g-2026-10-07/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-05",
+      "stage": "RT4",
+      "clause": "实例TRS TLASrefit、emitter面积；形变/拓扑refit-rebuild策略",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "CPU exclusive/shared candidate与GPU三段增量/receipt/late票据已接，emitter/CDF/HDR重算；Arena RT4q是真实临时pose GUI。正式Project TRS→Trace refit、自动退化质量→rebuild尚缺；形变/拓扑/membership/material/灯变化目前要求完整prepare。",
+      "remaining": "先现Project TRS Command/持久identity入口设计，接shared candidate Host worker；定义质量度量/自动rebuild触发与失败保旧图/作者，按GUI+currentGPU验收。",
+      "next_step": "先现Project TRS Command/持久identity入口设计，接shared candidate Host worker；定义质量度量/自动rebuild触发与失败保旧图/作者，按GUI+currentGPU验收。",
+      "owners": [
+        "render/src/pathtrace/prepare/refit.rs",
+        "render/src/pathtrace/tracer/instance_refit.rs",
+        "arena/raytrace/src/app/pose_controls.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4m-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4n-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4q-pose-controls/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-06",
+      "stage": "RT4",
+      "clause": "Cornell冷/热load与trace独立比较",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "RT4d/f/g有n5三场景、j n3批次；属于旧source限定。",
+      "remaining": "依RT0固定实际作品/import/材质资格；每场景≥5冷/热重复、分开转换/解码/BVH/上传/首图/trace/denoise/readback/编码，保source/hash/环境干扰。",
+      "next_step": "依RT0固定实际作品/import/材质资格；每场景≥5冷/热重复、分开转换/解码/BVH/上传/首图/trace/denoise/readback/编码，保source/hash/环境干扰。",
+      "owners": [
+        "render/src/pathtrace/prepare.rs",
+        "arena/raytrace/src/bin/headless.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4d-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4g-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4j-2026-10-07/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-07",
+      "stage": "RT4",
+      "clause": "Rover冷/热load与trace独立比较",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "RT4g/h/i有ABI/共享pipeline和Native严格回放；driver热状态未控制。",
+      "remaining": "依RT0固定实际作品/import/材质资格；每场景≥5冷/热重复、分开转换/解码/BVH/上传/首图/trace/denoise/readback/编码，保source/hash/环境干扰。",
+      "next_step": "依RT0固定实际作品/import/材质资格；每场景≥5冷/热重复、分开转换/解码/BVH/上传/首图/trace/denoise/readback/编码，保source/hash/环境干扰。",
+      "owners": [
+        "render/src/pathtrace/prepare.rs",
+        "arena/raytrace/src/bin/headless.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4d-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4g-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4j-2026-10-07/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-08",
+      "stage": "RT4",
+      "clause": "重复实例冷/热load与trace独立比较",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "SAH/冷热拒绝/ABI各5对及refit测试存在，但正式TRS动态交互性能未闭合。",
+      "remaining": "依RT0固定实际作品/import/材质资格；每场景≥5冷/热重复、分开转换/解码/BVH/上传/首图/trace/denoise/readback/编码，保source/hash/环境干扰。",
+      "next_step": "依RT0固定实际作品/import/材质资格；每场景≥5冷/热重复、分开转换/解码/BVH/上传/首图/trace/denoise/readback/编码，保source/hash/环境干扰。",
+      "owners": [
+        "render/src/pathtrace/prepare.rs",
+        "arena/raytrace/src/bin/headless.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4d-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4g-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4j-2026-10-07/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-09",
+      "stage": "RT4",
+      "clause": "大室内冷/热load与trace独立比较",
+      "implementation_state": "unverified",
+      "acceptance_state": "open",
+      "current_facts": "modernbathroom/veach-bidir-room原计划样本的完整当前性能矩阵未找到，不能用中性替代剔除不支持材质。",
+      "remaining": "依RT0固定实际作品/import/材质资格；每场景≥5冷/热重复、分开转换/解码/BVH/上传/首图/trace/denoise/readback/编码，保source/hash/环境干扰。",
+      "next_step": "依RT0固定实际作品/import/材质资格；每场景≥5冷/热重复、分开转换/解码/BVH/上传/首图/trace/denoise/readback/编码，保source/hash/环境干扰。",
+      "owners": [
+        "render/src/pathtrace/prepare.rs",
+        "arena/raytrace/src/bin/headless.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4d-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4g-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4j-2026-10-07/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-10",
+      "stage": "RT4",
+      "clause": "全性能阶段/至少5冷热；16/64/256SPP与同耗时",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "有旧30-run ABI/SAH与48tile局部矩阵，没有当前全部四场景×冷热×各阶段×3SPP/同耗时完整矩阵。Material32完整perf曾environment-unqualified，不能从单次7.63/8.85s或compile91.8s推出资格。",
+      "remaining": "RT0统一波动和门；driver编译/加载/上传/trace/导出分开，串行环境资格与未执行格显式登记。",
+      "next_step": "RT0统一波动和门；driver编译/加载/上传/trace/导出分开，串行环境资格与未执行格显式登记。",
+      "owners": [
+        "arena/raytrace/src/bin/headless.rs",
+        "app/cell_editor/src/recipe_render_job_cli.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4j-2026-10-07/README.md",
+        "docs/development/path-tracing-implementation-progress-2026-10-05.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-11",
+      "stage": "RT4",
+      "clause": "结果/命中/法线/索引稳定",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "全扫描2598ray、sourceAlpha3072置换、C4/E8 raw、refit全部属性/sourceorder/packed对应存在；当前运行需各来源原门，非只看PNG。",
+      "remaining": "复用这些正式productionbuffer门在当前scene/layout，不授跨所有driver逐位一致。",
+      "next_step": "复用这些正式productionbuffer门在当前scene/layout，不授跨所有driver逐位一致。",
+      "owners": [
+        "render/src/pathtrace/prepare/bvh_gpu_tests.rs",
+        "render/src/pathtrace/prepare/refit.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4b-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4f-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4g-2026-10-07/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-12",
+      "stage": "RT4",
+      "clause": "取消响应与前台影响不退化",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "Job/copy/prepare/refit取消与真实Web pending取消、queued取消/重启已有；这是正确性/退役，不是取消延迟分布与前台p95采用门。",
+      "remaining": "按固定交互工作负荷测cancel latency/最长停顿/前台影响；物理pipeline Drop no-op/opaque driver未界定不得冒称退款。",
+      "next_step": "按固定交互工作负荷测cancel latency/最长停顿/前台影响；物理pipeline Drop no-op/opaque driver未界定不得冒称退款。",
+      "owners": [
+        "render/src/pathtrace/job.rs",
+        "frontend/asset_preview/src/trace_recipe_preview.rs",
+        "render/src/pathtrace/pipelines.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/web-material-lifecycle-2026-10-12/README.md",
+        "docs/development/evidence/web-resize-cold-closure-2026-10-12/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-13",
+      "stage": "RT4",
+      "clause": "真实输入→完整新图p50/p95、停顿、停止→正式图、混epoch撕裂",
+      "implementation_state": "unverified",
+      "acceptance_state": "open",
+      "current_facts": "RT4k只读导航collector及Native导出存在；回调桶p95不是GUI输入p95。WebResize/状态/像素正确性不能代替正式交互完整图时延矩阵。",
+      "remaining": "复用collector但冻结真实输入/首完整发布/呈现时间边界，重复当前实际App Native/Web，各metrics先波动后门。",
+      "next_step": "复用collector但冻结真实输入/首完整发布/呈现时间边界，重复当前实际App Native/Web，各metrics先波动后门。",
+      "owners": [
+        "arena/raytrace/src/app/navigation_diagnostics_controls.rs",
+        "frontend/asset_preview/src/trace_recipe_preview.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4k-2026-10-07/README.md",
+        "docs/development/evidence/web-resize-cold-closure-2026-10-12/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-14",
+      "stage": "RT4",
+      "clause": "峰值CPU/GPU工作集与完整生命周期不退化",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "管理payload/ledger/旧新DTO共存/prepare上界已经算；完整CPU Plan始终Incomplete，静态CLI13→12→11缺口。driver/allocator/RSS与logicalBuffer必须分开；峰值RSS不能冒硬预算。",
+      "remaining": "先逐owner解决 RT4-20..30，定义managed闭包与明确opaque排除；另测GPU peak及old/new/refit/resize/readback重叠，不简单相加统计或进程RSS。",
+      "next_step": "先逐owner解决 RT4-20..30，定义managed闭包与明确opaque排除；另测GPU peak及old/new/refit/resize/readback重叠，不简单相加统计或进程RSS。",
+      "owners": [
+        "render/src/pathtrace/managed_plan.rs",
+        "render/src/core/resource_budget/cpu_metadata.rs",
+        "render/src/core/shared_gpu_pool/cpu_metadata.rs",
+        "app/cell_editor/src/trace_recipe_input.rs"
+      ],
+      "evidence": [
+        "docs/development/path-tracing-implementation-progress-2026-10-05.md",
+        "render/docs/device-resources.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-15",
+      "stage": "RT4",
+      "clause": "无收益可选优化不默认开启",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "HC01已撤生产；C4/BVH2默认；法线过滤对小起伏退化默认关闭；E8明确opt-in。新async Web prepare为可靠性修复，不可写成普遍性能加速。",
+      "remaining": "每新候选保同源对照/前后/失败原件；门不过关闭，保持能力/预算原语义。",
+      "next_step": "每新候选保同源对照/前后/失败原件；门不过关闭，保持能力/预算原语义。",
+      "owners": [
+        "render/src/pathtrace/tracer.rs",
+        "render/src/pathtrace/normal_filter.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4f-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4g-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt3i-2026-10-06/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-16",
+      "stage": "RT4",
+      "clause": "纯BVH与纯traversal瓶颈证据",
+      "implementation_state": "unverified",
+      "acceptance_state": "open",
+      "current_facts": "现矩阵Host wall混encode/poll/queue/readback，当前文档明确没有纯GPU timestamp/纯traversal；实际hit正确性不是性能。",
+      "remaining": "定义稳定builder-only/traversal-only测量，不能把benchmark harness flags变作者/生产第二实现。",
+      "next_step": "定义稳定builder-only/traversal-only测量，不能把benchmark harness flags变作者/生产第二实现。",
+      "owners": [
+        "render/src/pathtrace/prepare.rs",
+        "render/src/pathtrace/prepare/bvh_gpu_tests.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4f-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4g-2026-10-07/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-17",
+      "stage": "RT4",
+      "clause": "完整Scene/refit复制/上传旧新峰值",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "candidate48T/160N/80L、scratch24T/24N/8L、base强保活与≤4MiB上传receipt已计；不是allocator实测或完整CLI生命周期。",
+      "remaining": "正式Project接入后核所有旧candidate/job/source/input域共存以及额度拒绝/退款；依RT4-05/14。",
+      "next_step": "正式Project接入后核所有旧candidate/job/source/input域共存以及额度拒绝/退款；依RT4-05/14。",
+      "owners": [
+        "render/src/pathtrace/prepare/refit.rs",
+        "render/src/pathtrace/tracer/instance_refit.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/pathtrace-rt4m-2026-10-07/README.md",
+        "docs/development/evidence/pathtrace-rt4n-2026-10-07/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-18",
+      "stage": "RT4",
+      "clause": "不同ABI材质能力与当前严格兼容",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "高级材质/历史Pixel80已在RT6最终Native两ABI通过，Web本轮只Compact4；没有完整当前性能矩阵或BrowserE8。",
+      "remaining": "保持原源/固定原Pixel80零ULP；新增WebE8须独立设备资格与验收，不由wasm通过推定。",
+      "next_step": "保持原源/固定原Pixel80零ULP；新增WebE8须独立设备资格与验收，不由wasm通过推定。",
+      "owners": [
+        "render/src/pathtrace/tracer.rs",
+        "render/src/pathtrace/prepare.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/material-quality-closure-2026-10-11/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-19",
+      "stage": "RT4",
+      "clause": "共享pipeline/真实FIFO Browser阶段与性能限定",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "最新Q shared same-state原Promise/Ready共享；multiFIFO正反3waiters实际长度0/1/2/3、take[1,2,8]/[8,2,1]、五formaljobs/原raw/SSS门通过。当前App仍single-active，Browser集成测试不冒GUI多visible qualified job，并非公平吞吐/全性能矩阵。",
+      "remaining": "沿当前串行真实device证据保scope；完整互动p95/并发吞吐/总CPUphysical仍依RT4-13/14。",
+      "next_step": "沿当前串行真实device证据保scope；完整互动p95/并发吞吐/总CPUphysical仍依RT4-13/14。",
+      "owners": [
+        "render/src/pathtrace/pipelines.rs",
+        "frontend/asset_preview/src/trace_recipe_preview.rs",
+        "app/cell_editor/src/web_pipeline_lifecycle_tests.rs"
+      ],
+      "evidence": [
+        "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-shared-promise-queue-closure-01/runtime-final-proof-01.json",
+        "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-multi-fifo-closure-01/fifo-order-proof-final-01.json"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-20",
+      "stage": "RT4",
+      "clause": "完整CPU Missing: NativeDriverAndExternalActors",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前 managed_plan.rs 13固定Missing中仅静态Job与fixedNoWakeFrame两项由严格CLI discharge，其余11始终true；本项仍缺完整可执行边界。",
+      "remaining": "原生driver/外部actor：确定managed边界与opaque排除，不能用opaque bytes0授全部RSS。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "next_step": "原生driver/外部actor：确定managed边界与opaque排除，不能用opaque bytes0授全部RSS。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "owners": [
+        "render/src/pathtrace/managed_plan.rs",
+        "app/cell_editor/src/recipe_render_job_cli.rs"
+      ],
+      "evidence": [
+        "render/docs/device-resources.md",
+        "docs/development/path-tracing-implementation-progress-2026-10-05.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-21",
+      "stage": "RT4",
+      "clause": "完整CPU Missing: HistoricalCallbackAndSignalTails",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前 managed_plan.rs 13固定Missing中仅静态Job与fixedNoWakeFrame两项由严格CLI discharge，其余11始终true；本项仍缺完整可执行边界。",
+      "remaining": "callback/signal历史尾：有界数量/代次/实际完成后退休，取消不得丢真实回执。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "next_step": "callback/signal历史尾：有界数量/代次/实际完成后退休，取消不得丢真实回执。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "owners": [
+        "render/src/pathtrace/managed_plan.rs",
+        "app/cell_editor/src/recipe_render_job_cli.rs"
+      ],
+      "evidence": [
+        "render/docs/device-resources.md",
+        "docs/development/path-tracing-implementation-progress-2026-10-05.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-22",
+      "stage": "RT4",
+      "clause": "完整CPU Missing: RegisteredLedgerExternalWeakAndOrdinaryDropTails",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前 managed_plan.rs 13固定Missing中仅静态Job与fixedNoWakeFrame两项由严格CLI discharge，其余11始终true；本项仍缺完整可执行边界。",
+      "remaining": "外部Weak/普通Drop尾：登记与退出控制布局，strong0不代表Weak/控制块已释放。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "next_step": "外部Weak/普通Drop尾：登记与退出控制布局，strong0不代表Weak/控制块已释放。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "owners": [
+        "render/src/pathtrace/managed_plan.rs",
+        "app/cell_editor/src/recipe_render_job_cli.rs"
+      ],
+      "evidence": [
+        "render/docs/device-resources.md",
+        "docs/development/path-tracing-implementation-progress-2026-10-05.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-23",
+      "stage": "RT4",
+      "clause": "完整CPU Missing: LedgerOpenAndRetiringFrameLifetimes",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前 managed_plan.rs 13固定Missing中仅静态Job与fixedNoWakeFrame两项由严格CLI discharge，其余11始终true；本项仍缺完整可执行边界。",
+      "remaining": "open/retiring帧：数量/回执/完成callback保活生命周期与限额。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "next_step": "open/retiring帧：数量/回执/完成callback保活生命周期与限额。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "owners": [
+        "render/src/pathtrace/managed_plan.rs",
+        "app/cell_editor/src/recipe_render_job_cli.rs"
+      ],
+      "evidence": [
+        "render/docs/device-resources.md",
+        "docs/development/path-tracing-implementation-progress-2026-10-05.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-24",
+      "stage": "RT4",
+      "clause": "完整CPU Missing: PipelineExternalOwnersRetirementAndEviction",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前 managed_plan.rs 13固定Missing中仅静态Job与fixedNoWakeFrame两项由严格CLI discharge，其余11始终true；本项仍缺完整可执行边界。",
+      "remaining": "pipeline外部owner/退休/驱逐：缓存/租约/creation/wasm detachedPromise真实settle，driver存储仍排除。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "next_step": "pipeline外部owner/退休/驱逐：缓存/租约/creation/wasm detachedPromise真实settle，driver存储仍排除。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "owners": [
+        "render/src/pathtrace/managed_plan.rs",
+        "app/cell_editor/src/recipe_render_job_cli.rs"
+      ],
+      "evidence": [
+        "render/docs/device-resources.md",
+        "docs/development/path-tracing-implementation-progress-2026-10-05.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-25",
+      "stage": "RT4",
+      "clause": "完整CPU Missing: AdditionalDomainServicesAndScopedRegistryOwners",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前 managed_plan.rs 13固定Missing中仅静态Job与fixedNoWakeFrame两项由严格CLI discharge，其余11始终true；本项仍缺完整可执行边界。",
+      "remaining": "设备domain额外服务/registry owners：枚举全部服务闭包/有界共存。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "next_step": "设备domain额外服务/registry owners：枚举全部服务闭包/有界共存。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "owners": [
+        "render/src/pathtrace/managed_plan.rs",
+        "app/cell_editor/src/recipe_render_job_cli.rs"
+      ],
+      "evidence": [
+        "render/docs/device-resources.md",
+        "docs/development/path-tracing-implementation-progress-2026-10-05.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-26",
+      "stage": "RT4",
+      "clause": "完整CPU Missing: WgpuOwnedWrapperAndCallbackStorage",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前 managed_plan.rs 13固定Missing中仅静态Job与fixedNoWakeFrame两项由严格CLI discharge，其余11始终true；本项仍缺完整可执行边界。",
+      "remaining": "wgpu wrapper/callback存储：Cell边界与opaque区分，不能由sizeof占位覆盖未知量。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "next_step": "wgpu wrapper/callback存储：Cell边界与opaque区分，不能由sizeof占位覆盖未知量。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "owners": [
+        "render/src/pathtrace/managed_plan.rs",
+        "app/cell_editor/src/recipe_render_job_cli.rs"
+      ],
+      "evidence": [
+        "render/docs/device-resources.md",
+        "docs/development/path-tracing-implementation-progress-2026-10-05.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-27",
+      "stage": "RT4",
+      "clause": "完整CPU Missing: ReadbackNativeErrorStorage",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前 managed_plan.rs 13固定Missing中仅静态Job与fixedNoWakeFrame两项由严格CLI discharge，其余11始终true；本项仍缺完整可执行边界。",
+      "remaining": "readback原生错误存储：错误文本/回调/result保活上界、完成排空。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "next_step": "readback原生错误存储：错误文本/回调/result保活上界、完成排空。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "owners": [
+        "render/src/pathtrace/managed_plan.rs",
+        "app/cell_editor/src/recipe_render_job_cli.rs"
+      ],
+      "evidence": [
+        "render/docs/device-resources.md",
+        "docs/development/path-tracing-implementation-progress-2026-10-05.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-28",
+      "stage": "RT4",
+      "clause": "完整CPU Missing: StatsResultCountAndRetainedLifetime",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前 managed_plan.rs 13固定Missing中仅静态Job与fixedNoWakeFrame两项由严格CLI discharge，其余11始终true；本项仍缺完整可执行边界。",
+      "remaining": "stats结果数量/保活：限制外部retain和查询结果，不仅一次query临时值。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "next_step": "stats结果数量/保活：限制外部retain和查询结果，不仅一次query临时值。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "owners": [
+        "render/src/pathtrace/managed_plan.rs",
+        "app/cell_editor/src/recipe_render_job_cli.rs"
+      ],
+      "evidence": [
+        "render/docs/device-resources.md",
+        "docs/development/path-tracing-implementation-progress-2026-10-05.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-29",
+      "stage": "RT4",
+      "clause": "完整CPU Missing: HostCallbacksReportsAndFailureStorage",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前 managed_plan.rs 13固定Missing中仅静态Job与fixedNoWakeFrame两项由严格CLI discharge，其余11始终true；本项仍缺完整可执行边界。",
+      "remaining": "Host callback/report/failure：失败路径/并存报表/未知写结果的有界保活。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "next_step": "Host callback/report/failure：失败路径/并存报表/未知写结果的有界保活。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "owners": [
+        "render/src/pathtrace/managed_plan.rs",
+        "app/cell_editor/src/recipe_render_job_cli.rs"
+      ],
+      "evidence": [
+        "render/docs/device-resources.md",
+        "docs/development/path-tracing-implementation-progress-2026-10-05.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT4-30",
+      "stage": "RT4",
+      "clause": "完整CPU Missing: SourceLoaderPhaseBeforeFactoryAdmission",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前 managed_plan.rs 13固定Missing中仅静态Job与fixedNoWakeFrame两项由严格CLI discharge，其余11始终true；本项仍缺完整可执行边界。；V06a.1私有CLI早期同域准入、真实cache leader与typedfactory/output/受控error保活已验证，原镜面/历史/发光端点/pending取消均再次通过",
+      "remaining": "loader早于factory准入：storage/provider目录/授权map/decode/第三方scratch与当前旧source同驻留，需要前置完整预算。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。；Provider/catalog/descriptor、公开payload/prepared/plan/report逃逸与直接failure Drop异步尾部仍未完整事前/寿命覆盖，11Missing保持",
+      "next_step": "loader早于factory准入：storage/provider目录/授权map/decode/第三方scratch与当前旧source同驻留，需要前置完整预算。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。",
+      "owners": [
+        "render/src/pathtrace/managed_plan.rs",
+        "app/cell_editor/src/recipe_render_job_cli.rs"
+      ],
+      "evidence": [
+        "render/docs/device-resources.md",
+        "docs/development/path-tracing-implementation-progress-2026-10-05.md",
+        ";",
+        " ",
+        "e",
+        "v",
+        "i",
+        "d",
+        "e",
+        "n",
+        "c",
+        "e",
+        "/",
+        "p",
+        "a",
+        "t",
+        "h",
+        "t",
+        "r",
+        "a",
+        "c",
+        "e",
+        "-",
+        "s",
+        "o",
+        "u",
+        "r",
+        "c",
+        "e",
+        "-",
+        "a",
+        "d",
+        "m",
+        "i",
+        "s",
+        "s",
+        "i",
+        "o",
+        "n",
+        "-",
+        "2",
+        "0",
+        "2",
+        "6",
+        "-",
+        "1",
+        "0",
+        "-",
+        "1",
+        "2",
+        "/",
+        "R",
+        "E",
+        "A",
+        "D",
+        "M",
+        "E",
+        ".",
+        "m",
+        "d"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-01",
+      "stage": "RT5",
+      "clause": "唯一Pbr模型/纹理角色/预算；v1中性与严格拒绝",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "九PbrExtensions共享严格schema/中性wire、7 Trace角色+MatCap作者角色存在；架构明确RT3/5新增diffuse roughness但当前PbrBase/Extensions无此字段。其它coat/aniso/sheentextures归对应RT6/7范围，不能提前宣全部列表完整。",
+      "remaining": "先按原架构登记diffuse roughness语义/DTO/预算/中性wire、命令/渲染闭合；后阶段字段不提前实现，保严格v1和旧拒绝。",
+      "next_step": "先按原架构登记diffuse roughness语义/DTO/预算/中性wire、命令/渲染闭合；后阶段字段不提前实现，保严格v1和旧拒绝。",
+      "owners": [
+        "three_d/src/asset/material.rs",
+        "three_d/src/asset/texture.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/material-definition-author/README.md",
+        "render/docs/material-composition.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-02",
+      "stage": "RT5",
+      "clause": "Material参数/纹理与Recipe语义、schema/Diff/Refs/一次tx",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "完整definition_set、旧标量/扩展/绑定AddSetRemove、真实生成LocalId、Recipe五组DTO单Command，完整正反Diff/引用预算/身份已经存在。",
+      "remaining": "逐新字段复用唯一DomainAdapter/Command，不设GUI写旁路；最新source后相关tests由Root阶段重用。",
+      "next_step": "逐新字段复用唯一DomainAdapter/Command，不设GUI写旁路；最新source后相关tests由Root阶段重用。",
+      "owners": [
+        "editor/scene/src/material_definition_actions.rs",
+        "editor/scene/src/material_texture_actions.rs",
+        "editor/scene/src/render_recipe_actions.rs",
+        "app/cell_editor/src/project_controller/material_author.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/material-definition-author/README.md",
+        "docs/development/evidence/render-recipe-author/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-03",
+      "stage": "RT5",
+      "clause": "HDR/glTF分批映射；required/optional、copy重绑、需求读",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "HDRTexture+Record真实SHA/finiteRGBA16F已完成；glTF完整support IOR/specular；sheen optional scalar Approximate，required sheen拒绝。transmission/volume/clearcoat/aniso未映射仍中性+Loss，required拒绝。Exact只代表作者映射不是renderer。；V05a KHR emissive strength Exact source已实现，96tools/9Node/901既有App、6正式callerCPUcase、10实际Metal HDR端点及独立2560像素0ULP复核通过；原复杂Veach仍Unsupported",
+      "remaining": "按RT6/7已有明确参数/真实source语义分批补映射、Loss与sidecar身份；不把KHRvolume误thin、不改array位置当ID。复杂样本等对应能力后复验，copy/pin保持闭包。",
+      "next_step": "按RT6/7已有明确参数/真实source语义分批补映射、Loss与sidecar身份；不把KHRvolume误thin、不改array位置当ID。复杂样本等对应能力后复验，copy/pin保持闭包。",
+      "owners": [
+        "three_d_tools/src/material_extensions.rs",
+        "three_d_tools/src/source.rs",
+        "editor/scene/src/hdr_import.rs",
+        "editor/scene/src/asset_resource_snapshot.rs"
+      ],
+      "evidence": [
+        "three_d_tools/docs/static-gltf.md",
+        "docs/development/evidence/material-hdr-import/README.md",
+        "docs/development/evidence/material-hdr-environment/README.md",
+        ";",
+        " ",
+        "e",
+        "v",
+        "i",
+        "d",
+        "e",
+        "n",
+        "c",
+        "e",
+        "/",
+        "p",
+        "a",
+        "t",
+        "h",
+        "t",
+        "r",
+        "a",
+        "c",
+        "e",
+        "-",
+        "e",
+        "m",
+        "i",
+        "s",
+        "s",
+        "i",
+        "v",
+        "e",
+        "-",
+        "s",
+        "t",
+        "r",
+        "e",
+        "n",
+        "g",
+        "t",
+        "h",
+        "-",
+        "2",
+        "0",
+        "2",
+        "6",
+        "-",
+        "1",
+        "0",
+        "-",
+        "1",
+        "2",
+        "/",
+        "R",
+        "E",
+        "A",
+        "D",
+        "M",
+        "E",
+        ".",
+        "m",
+        "d"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-04",
+      "stage": "RT5",
+      "clause": "float texture字节/对齐/nonfinite/decode/display/thumbnail/GPU；RGBA8不变",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "Rgba16Float LE8B、strict长度/half有限/角色、解码/TextureImage/通用pool/upload，原RGBA8解释保持；HDRradiance消费另验非负RGB/alpha忽略。",
+      "remaining": "复用原format/half全域有限转换/role/GPU/upload/thumbnail门；不同GPU平台实测单列。",
+      "next_step": "复用原format/half全域有限转换/role/GPU/upload/thumbnail门；不同GPU平台实测单列。",
+      "owners": [
+        "three_d/src/asset/texture.rs",
+        "three_d_tools/src/hdr_texture/mod.rs",
+        "frontend/asset_preview/src/image_decode/hdr_texture_display.rs",
+        "render/src/pathtrace/environment_texture.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/material-hdr-texture/README.md",
+        "docs/development/evidence/material-hdr-import/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-05",
+      "stage": "RT5",
+      "clause": "feature-off保存/重开/再次编辑；旧bin非中性拒绝明确",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "无renderer feature作者crate全字段保存与featureoff测试/Native实际纹理Draft链有证据；九块最新roundtrip/关闭保值CPU+NativePR23/27存在。完整feature-off AppGUI逐高级字段再次编辑/旧bin拒绝矩阵未单列完整证据。",
+      "remaining": "封存featureoff实际bin，正式Command往返/重开再次编辑所有新增块；旧bin固定身份运行strict拒绝，禁止升级历史作品迁移作通过。",
+      "next_step": "封存featureoff实际bin，正式Command往返/重开再次编辑所有新增块；旧bin固定身份运行strict拒绝，禁止升级历史作品迁移作通过。",
+      "owners": [
+        "three_d/src/asset/material.rs",
+        "app/cell_editor/src/project_controller/material_author.rs",
+        "frontend/asset_preview/src/material_definition_inspector.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/material-draft-preview/README.md",
+        "render/docs/material-composition.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-06",
+      "stage": "RT5",
+      "clause": "Raster逐材质能力/近似可见；作者不因Unsupported丢字段",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "Capability/Unsupported保留作者值。Scalar Aniso/Sheen/SSS及Solid预览已实际两后端验收且文档说明近似，合法同材质组合作者保留、renderer拒绝；贴图能力仍按每材质门。",
+      "remaining": "新增glTF/字段逐支持原因显示，RT6/7未支持项显式拒绝；不将oldunsupported状态当current单scalar。",
+      "next_step": "新增glTF/字段逐支持原因显示，RT6/7未支持项显式拒绝；不将oldunsupported状态当current单scalar。",
+      "owners": [
+        "render/src/three_d/scene.rs",
+        "frontend/asset_preview/src/material_preview.rs",
+        "frontend/asset_preview/src/material_definition_inspector.rs"
+      ],
+      "evidence": [
+        "render/docs/material-composition.md",
+        "docs/development/evidence/advanced-materials-2026-10-11/summary.json"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-07",
+      "stage": "RT5",
+      "clause": "GUI/无窗口同Command等价",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "真实Project命令/窗口基础PBR/完整Texture/高级三块Apply已见，但当前全部新字段全组合GUI≈headless系统矩阵未完整封存。",
+      "remaining": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "next_step": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "owners": [
+        "editor/scene/src/material_definition_actions.rs",
+        "app/cell_editor/src/project_controller/material_author.rs",
+        "frontend/asset_preview/src/material_definition_inspector.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/material-draft-preview/README.md",
+        "render/docs/material-composition.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-08",
+      "stage": "RT5",
+      "clause": "Draft不改dirty/revision/history",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "完整Inspector lease/cursor/Draft与realframe/Project回归，原Native Cancel像素0和参数未写存在；Web高级材质本轮保存既有参数，不能冒新增Web编辑。",
+      "remaining": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "next_step": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "owners": [
+        "editor/scene/src/material_definition_actions.rs",
+        "app/cell_editor/src/project_controller/material_author.rs",
+        "frontend/asset_preview/src/material_definition_inspector.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/material-draft-preview/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-09",
+      "stage": "RT5",
+      "clause": "确认一次事务/无变化零history",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "完整九块definition与binding同一tx、nonce/localID、nofieldchange零计划tests存在，Native三个各一次Apply持久PR。",
+      "remaining": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "next_step": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "owners": [
+        "editor/scene/src/material_definition_actions.rs",
+        "app/cell_editor/src/project_controller/material_author.rs",
+        "frontend/asset_preview/src/material_definition_inspector.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/material-definition-author/README.md",
+        "render/docs/material-composition.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-10",
+      "stage": "RT5",
+      "clause": "取消/冲突/撤权/迟到未知写结果",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "旧lateApplied跨Session回归、UNKNOWN不blindRetry、waker/Busy/drain已接，旧失败保留；全字段真实Appfault窗口/全部Webauthor竞态未闭合。",
+      "remaining": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "next_step": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "owners": [
+        "editor/scene/src/material_definition_actions.rs",
+        "app/cell_editor/src/project_controller/material_author.rs",
+        "frontend/asset_preview/src/material_definition_inspector.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/material-draft-preview/README.md",
+        "docs/development/evidence/material-hdr-import/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-11",
+      "stage": "RT5",
+      "clause": "Undo/Redo完整值/引用/身份",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "后端真实Projectundo/redo与Inspector基础Native证据；advanced关闭保值/completeDiff覆盖，所有新GUI字段矩阵未查得逐项实窗。",
+      "remaining": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "next_step": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "owners": [
+        "editor/scene/src/material_definition_actions.rs",
+        "app/cell_editor/src/project_controller/material_author.rs",
+        "frontend/asset_preview/src/material_definition_inspector.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/material-definition-author/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-12",
+      "stage": "RT5",
+      "clause": "Save/reopen完整作者/References/saved_images",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "NativeHDR/完整MaskUV/双面/九块PR27和正式cellpackbefore-after全包作者一致已有。最新Web重开是销毁旧page/WASM→同Project正式open，不再import；保存既有参数无新增作者修改。",
+      "remaining": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "next_step": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "owners": [
+        "editor/scene/src/material_definition_actions.rs",
+        "app/cell_editor/src/project_controller/material_author.rs",
+        "frontend/asset_preview/src/material_definition_inspector.rs"
+      ],
+      "evidence": [
+        "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-package-baseline-check-01.json",
+        "render/docs/material-composition.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-13",
+      "stage": "RT5",
+      "clause": "完整Diff与依赖授权/当前root",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "wholeAuthorAnchor+ProjectReader+精确Model/HDR/materialRefs、fakeWarmProof拒绝，floating当前head冻结后交Renderer；有热派生无IO/late权限检查。",
+      "remaining": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "next_step": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "owners": [
+        "editor/scene/src/material_definition_actions.rs",
+        "app/cell_editor/src/project_controller/material_author.rs",
+        "frontend/asset_preview/src/material_definition_inspector.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/material-author-preview/README.md",
+        "docs/development/evidence/material-draft-preview/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-14",
+      "stage": "RT5",
+      "clause": "当前普通v1不变、历史文件仍拒绝",
+      "implementation_state": "implemented",
+      "acceptance_state": "open",
+      "current_facts": "canonical中性SHA/未知重复严格拒绝、导入sidecar exactshape/sourceHash与snapshot旧profile拒绝回归存在；renderer新能力不是版本迁移。",
+      "remaining": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "next_step": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "owners": [
+        "editor/scene/src/material_definition_actions.rs",
+        "app/cell_editor/src/project_controller/material_author.rs",
+        "frontend/asset_preview/src/material_definition_inspector.rs"
+      ],
+      "evidence": [
+        "docs/development/evidence/material-definition-author/README.md",
+        "render/docs/material-composition.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT5-15",
+      "stage": "RT5",
+      "clause": "feature-off扩展完整往返不丢字段",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前domain/headless完整9blocks往返以及originaldisabled dormant保值已覆盖；featureoff shared编译不能当所有新GUI/Browser再次编辑验收。",
+      "remaining": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "next_step": "先RT0固定当前项目/source；复用现正式Command/DTO/授权/历史/Storage并按本条缺项补验，平台/CPU/GUI/GPU分层，未执行不计通过。",
+      "owners": [
+        "editor/scene/src/material_definition_actions.rs",
+        "app/cell_editor/src/project_controller/material_author.rs",
+        "frontend/asset_preview/src/material_definition_inspector.rs"
+      ],
+      "evidence": [
+        "render/docs/material-composition.md",
+        "docs/development/evidence/material-draft-preview/README.md"
+      ],
+      "source_audit": "audit-rt3-rt5.json"
+    },
+    {
+      "id": "RT6-01",
+      "stage": "RT6",
+      "clause": "IOR/Fresnel/specular、粗糙/光滑透射、thin-wall、TIR、Beer",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "Scalar thin、Solid GGX/镜面/TIR、吸收均已实现并有两ABI/解析/Cycles/CLI/Native正例",
+      "remaining": "Thin仅smooth/nonmetal；Solid仅factor1/white/scalar、外部相机；扩展贴图缺口另列RT6-03。不能标完整日常材质域",
+      "next_step": "按原RT6批准参数冻结明确完整可交付域，补尚缺的原参数组合，不用现有Unsupported当完整支持",
+      "owners": "render::pathtrace + cell_3d + scene_editor",
+      "evidence": [
+        "render/src/pathtrace/material_input.rs",
+        "render/docs/solid-glass.md",
+        "docs/development/evidence/solid-glass-2026-10-11/README.md"
+      ],
+      "depends_on": [],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT6-02",
+      "stage": "RT6",
+      "clause": "分层clearcoat及正确能量/PDF配对",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "Smooth/matched-IOR与IOR1.5 rough[.25,1] scalar PBR/Lambert已生产接入并sealed joint/194BSDF实测",
+      "remaining": "一般rough IOR/roughness及独立层normal/map不齐；不能将234rows有限资格泛化任意coat",
+      "next_step": "先固定rough覆盖规格；在原门下补缺域与独立参考，保持当前neutral Pixel80回归",
+      "owners": "render::pathtrace::{rough_pbr,rough_lambert,material_input}",
+      "evidence": [
+        "render/src/pathtrace/material_input.rs",
+        "three_d/src/asset/material.rs",
+        "docs/development/evidence/web-resize-cold-closure-2026-10-12/README.md"
+      ],
+      "depends_on": [],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT6-03",
+      "stage": "RT6",
+      "clause": "清漆独立normal/map；玻璃透射/各向异性扩展图",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "Base Normal及specular weight/color用途存在；PbrClearcoat只有weight/roughness/ior/tint",
+      "remaining": "TextureUsage无CoatNormal/CoatWeight/CoatRoughness/Transmission/Aniso用途；活动Solid/Aniso及rough coat拒绝maps。独立coat normal也没有作者字段",
+      "next_step": "作者/绑定/导入/采样/两后端完整链；normal坐标、UV/负缩放、mip与混合PDF，GUI/Command一次事务保存重开",
+      "owners": "cell_3d::asset + scene_editor + frontend/asset_preview + render",
+      "evidence": [
+        "three_d/src/asset/material.rs",
+        "render/src/pathtrace/material_input.rs",
+        "render/docs/anisotropic-metal.md",
+        "render/docs/solid-glass.md"
+      ],
+      "depends_on": [
+        "RT6-01",
+        "RT6-02"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT6-04",
+      "stage": "RT6",
+      "clause": "补完glTF常用扩展导入、开放transmission/clearcoat样本",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "IOR/specular及其图已generic f64映射；optional scalar sheen有明确Approximate；V05a KHR emissive strength Exact source已实现，96tools/9Node/901既有App、6正式callerCPUcase、10实际Metal HDR端点及独立2560像素0ULP复核通过；原复杂Veach仍Unsupported",
+      "remaining": "KHR transmission/volume/clearcoat/aniso不在supported_extension；required拒绝，optional只留source loss；不能用Cell手工作者项目替代glTF支持",
+      "next_step": "保真映射scalar+对应图/独立normal/厚度；原required样本正式导入并源材质不删，loss与unsupported仍明确",
+      "owners": "cell_3d_tools::{source,material_extensions} + scene_editor",
+      "evidence": [
+        "three_d_tools/src/material_extensions.rs",
+        "three_d_tools/src/source.rs",
+        "render/docs/solid-glass.md",
+        "render/docs/anisotropic-metal.md",
+        ";",
+        " ",
+        "e",
+        "v",
+        "i",
+        "d",
+        "e",
+        "n",
+        "c",
+        "e",
+        "/",
+        "p",
+        "a",
+        "t",
+        "h",
+        "t",
+        "r",
+        "a",
+        "c",
+        "e",
+        "-",
+        "e",
+        "m",
+        "i",
+        "s",
+        "s",
+        "i",
+        "v",
+        "e",
+        "-",
+        "s",
+        "t",
+        "r",
+        "e",
+        "n",
+        "g",
+        "t",
+        "h",
+        "-",
+        "2",
+        "0",
+        "2",
+        "6",
+        "-",
+        "1",
+        "0",
+        "-",
+        "1",
+        "2",
+        "/",
+        "R",
+        "E",
+        "A",
+        "D",
+        "M",
+        "E",
+        ".",
+        "m",
+        "d"
+      ],
+      "depends_on": [
+        "RT6-03"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT6-05",
+      "stage": "RT6",
+      "clause": "玻璃球/杯、不同厚度、嵌套、粗糙玻璃、车漆、拉丝金属独立参照",
+      "implementation_state": "unverified",
+      "acceptance_state": "open",
+      "current_facts": "杯/凹体/旋转非均匀/同IOR嵌套Job、cube粗糙玻璃Cycles；Aniso平面与54份CPU参考、Native材质预览已验",
+      "remaining": "未找到完整玻璃球独立图、车漆真实有图模型、Aniso曲面完整品质矩阵的当前封存验收；现有平面/函数/材质球不能全替代原案例集",
+      "next_step": "复用已通过杯/薄片/吸收/嵌套，补缺案例而非重跑一切；真实图保留参数/相机/世界尺度且独立参考",
+      "owners": "Root QA + render tests + app",
+      "evidence": [
+        "docs/development/evidence/solid-glass-2026-10-11/README.md",
+        "docs/development/evidence/anisotropic-metal-2026-10-11/README.md",
+        "docs/development/evidence/material-quality-closure-2026-10-11/README.md"
+      ],
+      "depends_on": [
+        "RT6-01",
+        "RT6-02",
+        "RT6-03"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT6-06",
+      "stage": "RT6",
+      "clause": "浴室保留原材质与相机运行",
+      "implementation_state": "unverified",
+      "acceptance_state": "open",
+      "current_facts": "原plan明确modernbathroom；当前formal model/recipe和小fixture图已运行",
+      "remaining": "源/版本证据没有浴室真实正式导入+原材质原相机出图；搜索命中只有原计划提及",
+      "next_step": "记录原source/material/camera seal，正式导入、完整Scene来源资格、Native/Web对应域运行，unsupported不可静默删",
+      "owners": "cell_3d_tools + app QA",
+      "evidence": [
+        "three_d_tools/src/material_extensions.rs",
+        "three_d_tools/src/source.rs",
+        "docs/development/evidence/solid-glass-2026-10-11/README.md"
+      ],
+      "depends_on": [
+        "RT6-04",
+        "RT6-03"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7a-01",
+      "stage": "RT7",
+      "clause": "Fuzz/Sheen与布料边缘、准确近似档案",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "LTC volume microfiber scalar sheen有系数hash/许可、完整Job/数值/Cycles与Native/Web canonical；近似说明准确",
+      "remaining": "Sheen color/roughness/weight扩展图未表示；专门布料边缘/复杂织物画质验收未找到，scalar canonical不是完整矩阵",
+      "next_step": "保留已通过LTC参考；补扩展图与原布料边缘case/模型、disabled原字节、双方可见近似说明",
+      "owners": "cell_3d + render::sheen + asset_preview",
+      "evidence": [
+        "three_d/src/asset/material.rs",
+        "render/docs/cloth-sheen.md",
+        "three_d_tools/src/material_extensions.rs",
+        "docs/development/evidence/material-quality-closure-2026-10-11/README.md",
+        "docs/development/evidence/web-resize-cold-closure-2026-10-12/README.md"
+      ],
+      "depends_on": [],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7a-02",
+      "stage": "RT7",
+      "clause": "RGB薄膜干涉：weight/IOR/nm厚度/map与膜厚网格",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "无PbrThinFilm作者块、纹理用途或生产shader",
+      "remaining": "作者/输入/两后端闭包/Inspector与膜厚网格全部未实现",
+      "next_step": "先参数/单位/关闭neutral与RGB近似档案；独立光谱参考膜厚网格，避免与波长色散同名",
+      "owners": "cell_3d + scene_editor + render",
+      "evidence": [
+        "three_d/src/asset/material.rs",
+        "render/src/pathtrace/mod.rs"
+      ],
+      "depends_on": [
+        "RT6-03"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7a-03",
+      "stage": "RT7",
+      "clause": "波长色散与棱镜对照",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "Solid相同RGB IOR标量，仅RGB吸收",
+      "remaining": "无dispersion作者/波长采样/折射色散或棱镜case；RGB Beer不等于dispersion",
+      "next_step": "固定波长/IOR模型、独立样本维度与噪声预算，棱镜reference与关闭逐字节回归",
+      "owners": "cell_3d + render::pathtrace",
+      "evidence": [
+        "three_d/src/asset/material.rs",
+        "render/docs/solid-glass.md",
+        "render/src/pathtrace/mod.rs"
+      ],
+      "depends_on": [
+        "RT6-01"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7b-01",
+      "stage": "RT7",
+      "clause": "薄片漫透射与厚度模型区分",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "thin_sheet是smooth dielectric/specular透射；Raster SSS包裹余弦只是局部近似",
+      "remaining": "没有独立Lambert/diffuse translucency作者closure；不得将thin specular或Raster背面补光授漫透射完成",
+      "next_step": "薄片/有厚度两档物理定义、双面PDF/能量、路径长度尺度与独立参考，GUI/CLI统一作者",
+      "owners": "cell_3d + render::pathtrace + raster",
+      "evidence": [
+        "three_d/src/asset/material.rs",
+        "render/src/pathtrace/material_input.rs",
+        "render/docs/subsurface-scattering.md"
+      ],
+      "depends_on": [],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7b-02",
+      "stage": "RT7",
+      "clause": "SSS与均匀介质：尺度、路径长度、能量与预算",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "均匀RGB混合free-flight/HG闭壳随机游走、8层栈、matchedIOR NEE+MIS；原64质量门当前Browser反复保持",
+      "remaining": "活动SSS拒maps；IOR非1粗糙界面、曲面厚薄/实例尺度综合独立图矩阵不足；异质介质明确不扩入",
+      "next_step": "保留7676/.25/.015/64/源HDR门；补原尺度/薄厚/非1界面有限案例，深度收敛与GPU预算分别给证据",
+      "owners": "cell_3d + render::subsurface + QA",
+      "evidence": [
+        "render/docs/subsurface-scattering.md",
+        "docs/development/evidence/material-quality-closure-2026-10-11/README.md",
+        "docs/development/evidence/web-resize-cold-closure-2026-10-12/README.md"
+      ],
+      "depends_on": [
+        "RT6-03"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7c-01",
+      "stage": "RT7",
+      "clause": "shader bevel半径/采样，轮廓不变",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "普通几何/shading normals与法线过滤存在",
+      "remaining": "无bevel作者/邻近几何采样/法线替换profile；mesh生成不是shader bevel",
+      "next_step": "固定半径单位和样本预算；silhouette字节/轮廓保持、边角独立图、明确光栅近似",
+      "owners": "cell_3d + render::pathtrace",
+      "evidence": [
+        "three_d/src/asset/material.rs",
+        "render/src/pathtrace/mod.rs"
+      ],
+      "depends_on": [],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7c-02",
+      "stage": "RT7",
+      "clause": "displacement height/scale与必要细分，更新bounds/BVH且预览导出几何一致",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "有普通mesh/parametric几何、BLAS/TLAS/refit核心",
+      "remaining": "无displacement作者图/细分预算/派生几何链，不能用TRS refit替代顶点改变",
+      "next_step": "只必要细分、面/内存/取消预算；位移后的bounds/BVH重建，geometry导出与预览同seal",
+      "owners": "cell_3d_tools + render::pathtrace prepare + app",
+      "evidence": [
+        "three_d/src/asset/material.rs",
+        "three_d_tools/src/lib.rs",
+        "render/src/pathtrace/mod.rs"
+      ],
+      "depends_on": [
+        "RT6-03"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7c-03",
+      "stage": "RT7",
+      "clause": "程序纹理与投影输入",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "image纹理UV0-3/transform/sampler已有；FX procedural sprites属另一领域",
+      "remaining": "未找到正式PBR程序纹理输入/evaluator/投影profiles；不扩任意节点网络",
+      "next_step": "先固定必要程序纹理/投影小集合和颜色/data语义、有界求值/缓存；未知网络拒绝",
+      "owners": "cell_3d + cell_3d_tools + render",
+      "evidence": [
+        "three_d/src/asset/material.rs",
+        "three_d_tools/src/lib.rs"
+      ],
+      "depends_on": [
+        "RT6-03"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7d-01",
+      "stage": "RT7",
+      "clause": "相机景深，镜头/焦点/光圈单位",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "TraceCamera/RecipeCamera只有pinhole perspective/ortho、near/far",
+      "remaining": "没有lens aperture/focus DOF作者/射线采样；orbit focus_distance是pivot，非DOF",
+      "next_step": "正式薄镜头采样，lens随机维度不扰旧seed；focus/aperture单位/零光圈bitwise；不同焦平面reference",
+      "owners": "cell_3d::render_recipe + render::pathtrace::camera + app",
+      "evidence": [
+        "render/src/pathtrace/input.rs",
+        "three_d/src/render_recipe/parameters.rs"
+      ],
+      "depends_on": [],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7d-02",
+      "stage": "RT7",
+      "clause": "HDR Bloom只作用场景，不影响EUI/linear export",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "DisplayRequest.bloom存在，但RenderPolicyCapabilities.bloom=false并报告BloomUnavailable",
+      "remaining": "无HDR提取/downsample/合成生产pass；有字段不授功能",
+      "next_step": "scene-linear HDR bloom在display前，EUI合成后不处理UI；阈值/增益预算；EXR/raw保持原值",
+      "owners": "render display/output + asset_preview",
+      "evidence": [
+        "render/src/three_d/policy.rs",
+        "render/src/display.rs"
+      ],
+      "depends_on": [
+        "RT7d-03"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7d-03",
+      "stage": "RT7",
+      "clause": "AgX、曝光/对比/饱和度固定顺序色彩控件",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前NarkowiczFit/LinearClamp与EV[-20,20]共享CPU/WGSL；display改变不改radiance",
+      "remaining": "RecipeDisplayProfile无AgX，contrast/saturation/gain控制链未实现（EV gain≠全色彩控件）",
+      "next_step": "固定AgX出处/色域/顺序、保留旧display profiles；CPU/GPU/PNG一致、线性EXR不应用",
+      "owners": "cell_3d::render_recipe + render::display + app",
+      "evidence": [
+        "three_d/src/render_recipe/parameters.rs",
+        "render/src/display.rs"
+      ],
+      "depends_on": [],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7d-04",
+      "stage": "RT7",
+      "clause": "白模临时材质覆盖",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "Raster FlatColor显示策略存在",
+      "remaining": "无正式Trace白模临时override；FlatColor不是物理white BSDF且不可修改作者材质冒充",
+      "next_step": "临时view override不写author/history，清晰选择全材质/玻璃策略；退出恢复、保存重开不污染作者",
+      "owners": "app + frontend + render",
+      "evidence": [
+        "render/src/three_d/policy.rs",
+        "three_d/src/asset/material.rs",
+        "frontend/asset_preview/src/trace_recipe_preview.rs"
+      ],
+      "depends_on": [],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7d-05",
+      "stage": "RT7",
+      "clause": "后处理不污染EUI/linear，改曝光不清累计",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "当前Scene display和ExternalImage/EUI分离；CLI线性EXR与EV/display链已有真实门",
+      "remaining": "新增DOF/Bloom/AgX/白模还不存在，对新功能的层次/失效矩阵未验",
+      "next_step": "新增功能明确radiance重置vs仅display失效；GUI曝光SPP不归零、PNG/EXR与EUI像素独立门",
+      "owners": "render + app",
+      "evidence": [
+        "render/src/display.rs",
+        "app/cell_editor/docs/render-recipe-cli.md",
+        "docs/development/evidence/material-quality-closure-2026-10-11/README.md"
+      ],
+      "depends_on": [
+        "RT7d-01",
+        "RT7d-02",
+        "RT7d-03",
+        "RT7d-04"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7e-01",
+      "stage": "RT7",
+      "clause": "Native GPU OIDN评估与适配，CPU/raw fallback明确",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "OIDN2动态库CPU专用worker/guide/aux prefilter、CLI OIDN实际CPU验收；new_device(1)明确CPU",
+      "remaining": "没有Native GPU device/interop适配或评估结果；GUI TraceRecipe仍Off-only；不应称CPU实现完成GPU阶段",
+      "next_step": "核官方所选OIDN版本设备/Metal支持与guide合同；支持GPU则窄interop+预算/取消、fallback；不可只newDevice default",
+      "owners": "render::denoise_oidn + narrow Native Host",
+      "evidence": [
+        "render/src/pathtrace/denoise_oidn.rs",
+        "app/cell_editor/docs/render-recipe-cli.md"
+      ],
+      "depends_on": [
+        "RT7d-05"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7e-02",
+      "stage": "RT7",
+      "clause": "如需WebGPU降噪：模型/权重/调度/精度/预算",
+      "implementation_state": "conditional",
+      "acceptance_state": "conditional",
+      "current_facts": "Wasm不编译Native libloading CPU OIDN；Browser canonical当前Off",
+      "remaining": "原计划是条件分支，尚无Web降噪模型；若未选WebGPU，不应无条件扩成新必做项",
+      "next_step": "Root确定该条件是否选择；选择才冻结model/weights/license/precision/预算与CPU/raw降级，不扩任意AI模型",
+      "owners": "render + Web Host",
+      "evidence": [
+        "render/src/pathtrace/denoise_oidn.rs",
+        "app/cell_editor/docs/render-recipe-cli.md",
+        "docs/development/evidence/web-resize-cold-closure-2026-10-12/README.md"
+      ],
+      "depends_on": [],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7-total-01",
+      "stage": "RT7",
+      "clause": "材质/贴图/展示/输出矩阵逐项有实际结果",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "很多scalar/旧display/PNG/EXR/C4E8/Native与Web有限矩阵通过",
+      "remaining": "RT6-03/RT7a/b/c/d/e缺口仍多；不能scalar三canonical+shader分支替代整个architecture matrix",
+      "next_step": "使用以上ID追踪每一格author/import/raster/trace/UI/输出/独立reference，原门不放宽",
+      "owners": "Root + owners",
+      "evidence": [
+        "docs/development/evidence/material-quality-closure-2026-10-11/README.md",
+        "docs/development/evidence/web-resize-cold-closure-2026-10-12/README.md"
+      ],
+      "depends_on": [
+        "RT6-03",
+        "RT7a-01",
+        "RT7a-02",
+        "RT7a-03",
+        "RT7b-01",
+        "RT7b-02",
+        "RT7c-01",
+        "RT7c-02",
+        "RT7c-03",
+        "RT7d-05",
+        "RT7e-01"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT8-01",
+      "stage": "RT8",
+      "clause": "现coordinator/授权缓存增加可选Trace thumbnail generator固定配方",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "AssetThumbnailHost/Coordinator/Jobs授权/预算/晚回执/缓存现有且使用StaticSceneRenderer192²",
+      "remaining": "未接Trace thumbnail generator，THUMBNAIL_PROFILE1不是TraceRecipe配方身份",
+      "next_step": "沿原coordinator加generator，使用公开冻结Recipe+RenderJob，失败显式保留Raster，不设第二Session",
+      "owners": "asset_preview + cell_editor Host",
+      "evidence": [
+        "frontend/asset_preview/src/asset_thumbnail.rs",
+        "frontend/asset_preview/src/thumbnail_coordinator.rs",
+        "frontend/asset_preview/src/trace_recipe_preview.rs"
+      ],
+      "depends_on": [
+        "RT6-03"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT8-02",
+      "stage": "RT8",
+      "clause": "Model/Material与Scene视口接同服务、实际mode/reasons",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "正式Recipe Raster/Trace producer＋Host工作帧有实际Native/Web；Model/Material/Scene现StaticSceneRenderer",
+      "remaining": "只有Recipe可Trace，正式Model/Material/Scene视口未Trace；保留Gizmo/Draft/runtime/旧图等待与picking完整冻结未测",
+      "next_step": "同service冻结source/Pose/camera/pickidentity；能力显式；真实Model/Scene编辑保存重开，unsupported不静默消失",
+      "owners": "asset_preview + scene_view + cell_editor",
+      "evidence": [
+        "frontend/asset_preview/src/model_preview.rs",
+        "frontend/scene_view/src/scene_preview.rs",
+        "frontend/asset_preview/src/trace_recipe_preview.rs"
+      ],
+      "depends_on": [
+        "RT8-01",
+        "RT7-total-01"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT8-03",
+      "stage": "RT8",
+      "clause": "批量source×recipe，驻留复用，PNG/linearEXR+manifest",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "单Recipe正式CLI PNG/EXR已存在；共享GPU池/prepare输入有复用基础",
+      "remaining": "无正式batch service/CLI source×recipe清单、跨Job驻留/结果列表",
+      "next_step": "单bounded service依次 source×recipe，与原factory/Job/输出writer复用，缺项失败隔离，不用Arena当生产",
+      "owners": "app formal Host + asset_preview + render",
+      "evidence": [
+        "app/cell_editor/src/bin/cell_render_recipe.rs",
+        "app/cell_editor/docs/render-recipe-cli.md",
+        "frontend/asset_preview/src/thumbnail_coordinator.rs"
+      ],
+      "depends_on": [
+        "RT8-01"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT8-04",
+      "stage": "RT8",
+      "clause": "正式CLI同核心同配方无隐藏窗口",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "cell_render_recipe已独立read-only saved Session、原尺寸SPP、C4E8、PNG/EXR、fresh guard及真实出图",
+      "remaining": "单Job CLI完成子域；批量CLI/Model/Scene共享仍缺，完整CPU lifecycle loader/owner契约仍Incomplete",
+      "next_step": "继续原组合入口，batch扩展；依赖Root RT0–5完整budget门，不能把297M测试payload当全部512MiB",
+      "owners": "app::recipe_* CLI + render",
+      "evidence": [
+        "app/cell_editor/src/bin/cell_render_recipe.rs",
+        "app/cell_editor/docs/render-recipe-cli.md",
+        "app/cell_editor/src/trace_recipe_input.rs"
+      ],
+      "depends_on": [
+        "RT8-03"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT8-05",
+      "stage": "RT8",
+      "clause": "pause/resume same-process、cancel/timeout/failure isolation/bounded concurrency/interactive priority",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "Recipe producer pause/取消/回执排空、正式CLIdeadline与retry_drain；共享GpuWorkPriority已存在",
+      "remaining": "未有批量job scheduler完整暂停恢复/失败隔离；pipelineFIFO专项不等于batch功能",
+      "next_step": "暂停采样但排空；同进程resume，cancel当前+queued，item超时后隔离，不创建隐藏Window，交互优先统计",
+      "owners": "app batch Host + render::core",
+      "evidence": [
+        "frontend/asset_preview/src/trace_recipe_preview.rs",
+        "app/cell_editor/docs/render-recipe-cli.md",
+        "docs/evidence/web-fifo-cancel-2026-10-12/README.md"
+      ],
+      "depends_on": [
+        "RT8-03"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT8-06",
+      "stage": "RT8",
+      "clause": "缓存完整source/environment/material/algorithm/color；export/hit复核权限",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "现thumbnail source revision/profile+依赖授权，Recipe/sourceDigest和pipeline cache已有",
+      "remaining": "Trace thumbnail/output cache完整Recipe/HDR/display/denoise身份未实现；不能把pipeline key当图片缓存key",
+      "next_step": "完整key与缓存版本；cold/hot/dependencychange/权限撤回/导出freshchecks，derived不变作者",
+      "owners": "asset_preview + app Host",
+      "evidence": [
+        "frontend/asset_preview/src/thumbnail_coordinator.rs",
+        "frontend/asset_preview/src/asset_thumbnail.rs",
+        "frontend/asset_preview/src/trace_recipe_preview.rs"
+      ],
+      "depends_on": [
+        "RT8-01",
+        "RT8-03"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT8-07",
+      "stage": "RT8",
+      "clause": "100图标/取消切项目/cold-hot/dependency/reopen/bounded memory",
+      "implementation_state": "unverified",
+      "acceptance_state": "open",
+      "current_facts": "现少量thumbnailGPU与当前Recipe lifecycle positive",
+      "remaining": "无100-Trace批量实际清单、取消/换project/冷热/重开/峰值统计；任意100个CPU测试不替代",
+      "next_step": "原100项完整batch并中途取消/切project；结果清单/缓存命中率/共存内存，主界面响应统计",
+      "owners": "Root actual QA",
+      "evidence": [
+        "frontend/asset_preview/src/asset_thumbnail.rs",
+        "docs/development/evidence/full-acceptance-closure-2026-10-11/README.md"
+      ],
+      "depends_on": [
+        "RT8-03",
+        "RT8-05",
+        "RT8-06"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT8-08",
+      "stage": "RT8",
+      "clause": "GUI配方与headless一致、后台UI响应统计",
+      "implementation_state": "unverified",
+      "acceptance_state": "open",
+      "current_facts": "单Recipe GUI/CLI读同author/factory，各自已有actual；性能wallclock包括等待不能作响应门",
+      "remaining": "批量GUI vs无窗口完整源/参数/输出等价、无隐藏窗口与背景任务UI响应尚未验",
+      "next_step": "对同冻结输入两个Host逐输出比较，进程窗口inventory、输入响应分位数；不要把一次截图/耗时当统计",
+      "owners": "Root QA",
+      "evidence": [
+        "app/cell_editor/docs/render-recipe-cli.md",
+        "docs/development/evidence/web-resize-cold-closure-2026-10-12/README.md"
+      ],
+      "depends_on": [
+        "RT8-02",
+        "RT8-03",
+        "RT8-07"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT9-01",
+      "stage": "RT9",
+      "clause": "已有UV AO/直接-间接-组合漫反射辐照度，coverage/chart/overlap/padding/mip/坐标",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "Mesh UV0–3、Texture RGBA8/16F、常规mip与几何解码已有",
+      "remaining": "无UV texel surface/chart/overlap校验或AO/irradiance Bake；FX bake_view和FBX animation bake不属本阶段",
+      "next_step": "先已有合格UV，known AO/irradiance单位/E÷pi，无UV/重叠diagnostic，chart内padding+mip，预算/取消",
+      "owners": "cell_3d_tools + render::pathtrace::bake",
+      "evidence": [
+        "three_d_tools/src/lib.rs",
+        "render/src/pathtrace/mod.rs",
+        "three_d/src/asset/mod.rs"
+      ],
+      "depends_on": [
+        "RT8-04"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT9-02",
+      "stage": "RT9",
+      "clause": "抽象采样起点复用积分器；方向性作为后续",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "Core camera primary rays固定入口，表面BSDF可复用",
+      "remaining": "无UV surface launch；不复制第二相机integrator，directional output原计划后续不先扩入",
+      "next_step": "相机/烘焙共用transport，起点面法线/coverage/occlusionprofile明确，直接间接分离原种子可复核",
+      "owners": "render::pathtrace",
+      "evidence": [
+        "render/src/pathtrace/mod.rs",
+        "render/src/pathtrace/input.rs"
+      ],
+      "depends_on": [
+        "RT9-01"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT9-03",
+      "stage": "RT9",
+      "clause": "file export与publish/apply两个明确目的地",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "现CLI image output为外部fresh目录，HDR Texture正式resource存在",
+      "remaining": "无Bake CLI/UI source定义、Bake file results、项目候选目的地；PNG写出本身不授Bake完成",
+      "next_step": "规范Bake descriptor/provenance+HDR结果；外部输出不改project，publish显式prepare/apply",
+      "owners": "app + cell_3d + scene_editor",
+      "evidence": [
+        "three_d/src/asset/mod.rs",
+        "app/cell_editor/docs/render-recipe-cli.md"
+      ],
+      "depends_on": [
+        "RT9-01",
+        "RT9-02"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT9-04",
+      "stage": "RT9",
+      "clause": "创建结果资源+绑定已有Scene，一次atomic transaction/Undo",
+      "implementation_state": "partial",
+      "acceptance_state": "open",
+      "current_facts": "Project PreparedCommand/publication/outcome恢复与ExtractDomainArtifact可原子新artifact+owner修改已存在",
+      "remaining": "不存在Bake domain候选/Scene binding；Extraction现仅一个artifact且不支持auxblobs/arbitraryassets，ImportGraph仅新资源不足完整Texture/blob+Scene绑定",
+      "next_step": "先小协议设计复用Project allocator/opaque outcome/atomicpublish；领域候选包含新Texture/Bake/blocks+已有Scene更新，一次Undo",
+      "owners": "cell_project + scene_editor Adapter + cell_3d",
+      "evidence": [
+        "project/src/command.rs",
+        "project/src/domain_extraction.rs",
+        "project/src/publication.rs"
+      ],
+      "depends_on": [
+        "RT9-03"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT9-05",
+      "stage": "RT9",
+      "clause": "source依赖/UV/geometry-transform/light-range/algorithm档案与失效",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "ResourceVersion/source provenance/frozenRecipe原权威已有",
+      "remaining": "无Bake descriptor dependency与实例UV/atlas binding；共享Model不同实例不能误复用照明",
+      "next_step": "Bake身份记录精确依赖/几何变换/UV/算法/光照；源改检测stale，实例binding可独立选择",
+      "owners": "cell_3d + scene_editor",
+      "evidence": [
+        "three_d/src/asset/mod.rs",
+        "project/src/domain_extraction.rs"
+      ],
+      "depends_on": [
+        "RT9-03"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT9-06",
+      "stage": "RT9",
+      "clause": "runtime/光栅消费避免双重照明并reference比较",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "StaticPBR有普通texture/lighting",
+      "remaining": "无irradiance/lightmap用途/消费E÷pi或实时光贡献禁用策略",
+      "next_step": "直接/间接/组合消费范围明确，baseColor×E/pi，AO不重复GI，静态像素/reference与实时光开关检查",
+      "owners": "cell_3d + render::three_d + runtime Host",
+      "evidence": [
+        "three_d/src/asset/material.rs",
+        "three_d/src/asset/mod.rs"
+      ],
+      "depends_on": [
+        "RT9-05"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT9-07",
+      "stage": "RT9",
+      "clause": "显式自动UV展开，固定license/version/resourcebudget",
+      "implementation_state": "absent",
+      "acceptance_state": "open",
+      "current_facts": "仅已有UV保留，无xatlas/unwrap工具入口或dependency",
+      "remaining": "显式autoUV backend未实现；不能仅因为UV0–3存在授自动展开",
+      "next_step": "先现UV版后独立autoUV选项；许可/固定版本/取消预算，避免隐式改作者geometry或自动升级依赖",
+      "owners": "cell_3d_tools + workspace deps",
+      "evidence": [
+        "three_d_tools/src/lib.rs"
+      ],
+      "depends_on": [
+        "RT9-01"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT9-08",
+      "stage": "RT9",
+      "clause": "AO known occluder/UV seams-overlap/sharedinst/direct-indirect/no-double-light",
+      "implementation_state": "unverified",
+      "acceptance_state": "open",
+      "current_facts": "无相关Bake运行链",
+      "remaining": "原六类图像与几何case均未执行，不从GLB导入/普通render tests外推",
+      "next_step": "小场景冻结原UV/几何/light范围、独立reference、seam/padding/overlap拒绝/transform两instance",
+      "owners": "Root QA",
+      "evidence": [
+        "render/src/pathtrace/mod.rs",
+        "three_d_tools/src/lib.rs"
+      ],
+      "depends_on": [
+        "RT9-01",
+        "RT9-02",
+        "RT9-06"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT9-09",
+      "stage": "RT9",
+      "clause": "GUI/CLI/Agent命令等价、冲突取消失败Unknown/Undo/保存重开",
+      "implementation_state": "unverified",
+      "acceptance_state": "open",
+      "current_facts": "Project通用语义命令/准备/Unknown恢复已有大量实际测试",
+      "remaining": "Bake应用没有命令，所以所有Bake专用write/GUI/reopen/failure等价未验；通用Project tests不授Bake流程",
+      "next_step": "同候选经三入口一次事务/Undo；publish失败零作者改，Unknown先query原ticket、迟到Applied消费，重开同不变量",
+      "owners": "Root QA + scene_editor + app",
+      "evidence": [
+        "project/src/command.rs",
+        "project/src/domain_extraction.rs",
+        "project/src/publication.rs"
+      ],
+      "depends_on": [
+        "RT9-04",
+        "RT9-05",
+        "RT9-06"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT6-C01",
+      "stage": "RT6",
+      "clause": "介质栈封闭壳体/嵌套/预算/非法几何诊断",
+      "implementation_state": "implemented_bounded",
+      "acceptance_state": "accepted_bounded",
+      "current_facts": "8个活动实体、单壳16384面、64MiB资格；杯/凹体/嵌套/变换和fault均实测，不要求异质介质或专用caustics",
+      "remaining": "父阶段其它范围继续；有限子条款通过不关闭父阶段",
+      "next_step": "复用原证据，仅在受影响时重验",
+      "evidence": [
+        "render/docs/solid-glass.md",
+        "docs/development/evidence/solid-glass-2026-10-11/README.md",
+        "docs/development/evidence/web-resize-cold-closure-2026-10-12/README.md"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT6-C02",
+      "stage": "RT6",
+      "clause": "透明阴影声明近似；普通NEE焦散限制披露",
+      "implementation_state": "implemented_bounded",
+      "acceptance_state": "accepted_bounded",
+      "current_facts": "ordinary visibility glass遮挡；matched-IOR SSS连接单列，非折射透明影。无MNEE承诺符合原限制",
+      "remaining": "父阶段其它范围继续；有限子条款通过不关闭父阶段",
+      "next_step": "复用原证据，仅在受影响时重验",
+      "evidence": [
+        "render/docs/solid-glass.md",
+        "render/docs/subsurface-scattering.md"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT6-C03",
+      "stage": "RT6",
+      "clause": "Alpha Mask/Blend coverage与光学transmission分开",
+      "implementation_state": "implemented_bounded",
+      "acceptance_state": "accepted_bounded",
+      "current_facts": "原alpha用途独立，Solid首域Opaque；合法unsupported明确并保留作者",
+      "remaining": "父阶段其它范围继续；有限子条款通过不关闭父阶段",
+      "next_step": "复用原证据，仅在受影响时重验",
+      "evidence": [
+        "three_d/src/asset/material.rs",
+        "render/src/pathtrace/material_input.rs",
+        "render/docs/solid-glass.md"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7b-C01",
+      "stage": "RT7",
+      "clause": "均匀RGB/HG介质与SSS低采样quality子域",
+      "implementation_state": "implemented_bounded",
+      "acceptance_state": "accepted_bounded",
+      "current_facts": "原PR27 128²64/.25/.015/7676；Native与当前Browser结果、独立Cycles null4096及尺度物理定义存在；不授所有曲面或粗糙IOR",
+      "remaining": "父阶段其它范围继续；有限子条款通过不关闭父阶段",
+      "next_step": "复用原证据，仅在受影响时重验",
+      "evidence": [
+        "render/docs/subsurface-scattering.md",
+        "docs/development/evidence/material-quality-closure-2026-10-11/README.md",
+        "docs/evidence/web-fifo-cancel-2026-10-12/README.md"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT7d-C01",
+      "stage": "RT7",
+      "clause": "旧display共享、曝光不清raw、linearEXR无display",
+      "implementation_state": "implemented_bounded",
+      "acceptance_state": "accepted_bounded",
+      "current_facts": "Narkowicz/LinearClamp/EV与正式CLI FLOAT EXR已验，不授AgX/Bloom",
+      "remaining": "父阶段其它范围继续；有限子条款通过不关闭父阶段",
+      "next_step": "复用原证据，仅在受影响时重验",
+      "evidence": [
+        "render/src/display.rs",
+        "app/cell_editor/docs/render-recipe-cli.md"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    },
+    {
+      "id": "RT8-C01",
+      "stage": "RT8",
+      "clause": "正式单Recipe无窗口组合入口",
+      "implementation_state": "implemented_bounded",
+      "acceptance_state": "accepted_bounded",
+      "current_facts": "cell_render_recipe同savedSession/factory/RenderJob，png/exr/OIDNCPU、deadline/freshguards；无Arena依赖，不授batch",
+      "remaining": "父阶段其它范围继续；有限子条款通过不关闭父阶段",
+      "next_step": "复用原证据，仅在受影响时重验",
+      "evidence": [
+        "app/cell_editor/src/bin/cell_render_recipe.rs",
+        "app/cell_editor/docs/render-recipe-cli.md",
+        "docs/development/evidence/material-quality-closure-2026-10-11/README.md"
+      ],
+      "source_audit": "audit-rt6-rt9.json"
+    }
+  ],
+  "prerequisite_versions": [
+    {
+      "id": "V01-ARENA-LOCK",
+      "status": "verified",
+      "scope": "same-version standalone locked entry restore",
+      "evidence": "evidence/pathtrace-rt0-entry-2026-10-12/README.md"
+    },
+    {
+      "id": "V02-COMPARISON-WINDOW",
+      "status": "verified_bounded",
+      "scope": "sampling-wall-window mechanism; normal output parity; full measurement matrix remains open",
+      "evidence": "evidence/pathtrace-rt0-time-window-2026-10-12/README.md"
+    },
+    {
+      "id": "V03A-CPU-STAGES",
+      "status": "verified_bounded",
+      "scope": "exact synchronous Core preparation observations, fixed Host collector; three-fixture/default-off payload parity, broader RT0 measurement remains open",
+      "evidence": "evidence/pathtrace-rt0-cpu-stages-2026-10-12/README.md"
+    },
+    {
+      "id": "V03B-ENCODED-WORK",
+      "status": "verified_bounded",
+      "scope": "actual static scene-copy/ticket/readback/first CPU-image observations with original callback; raw parity and affected GPU lifecycle gates; broader RT0 open",
+      "evidence": "evidence/pathtrace-rt0-encoded-work-2026-10-12/README.md"
+    },
+    {
+      "id": "V03C-SOURCE-PEAKS",
+      "status": "verified_bounded",
+      "scope": "actual source borrowed observations + exact managed device-ledger high water; dedicated real cold/warm and original output parity; full RT0 matrix/coverage still open",
+      "evidence": "evidence/pathtrace-rt0-source-peaks-2026-10-12/README.md"
+    },
+    {
+      "id": "V04A-HISTORY-RECOVERY",
+      "status": "verified_bounded",
+      "scope": "e810 historical shader hash-identical12 reconstruction and24 entry checks; current original fixture qualification; current qualified matrix subsequently completed in V04b; full original scope remains open",
+      "evidence": "evidence/pathtrace-rt0-history-recovery-2026-10-12/README.md"
+    },
+    {
+      "id": "V04B-CURRENT-MATRIX",
+      "status": "verified_bounded",
+      "scope": "344 current qualified original-source jobs with full metadata/source/ABI/count validation and registered variance/performance metrics; unqualified interiors/independent bias/UI/coverage open",
+      "evidence": "evidence/pathtrace-rt0-current-matrix-2026-10-12/README.md"
+    },
+    {
+      "id": "V05M-MATH-COMPATIBILITY",
+      "status": "verified_bounded",
+      "scope": "Current bounded independent analytic/GPU and raster compatibility + Native author save/reopen; mirror original gate FAILED, full RT0/Web/independent bias still open",
+      "evidence": "evidence/pathtrace-rt0-math-compatibility-2026-10-12/README.md"
+    },
+    {
+      "id": "V05A-EMISSIVE-STRENGTH",
+      "status": "verified_bounded",
+      "scope": "Exact raw source strength conversion + original Veach CPU preservation + formal import/save/freeze/readonly reopen/ten Metal single-sample endpoints; original full transmission/volume scene remains unsupported",
+      "evidence": "evidence/pathtrace-emissive-strength-2026-10-12/README.md"
+    },
+    {
+      "id": "V05P-ACCUMULATION-PRECISION",
+      "status": "verified_bounded",
+      "scope": "Observed02 original mirror3e-7 and original8pair Pixel80 zeroULP same-source GPU passed; affected Core/GPU/Web regressions passed; full original344 comparison and fixed Native app/save/reopen64SPP passed; no full RT0 closure",
+      "evidence": "evidence/pathtrace-accumulation-precision-2026-10-12/README.md"
+    },
+    {
+      "id": "V06A1-MANAGED-SOURCE-ADMISSION",
+      "status": "verified_bounded",
+      "scope": "One512MiB known-layout domain; actual strict cache producer, typed source/factory/output cover and controlled failure ownership; original mirror/history/emissive/pendingcancel real Metal passed; all11Missing remain",
+      "evidence": "evidence/pathtrace-source-admission-2026-10-12/README.md"
+    }
+  ],
+  "closeout_review": {
+    "date": "2026-10-12",
+    "baseline": "f33f4c28d2a8f1585bfebedb2e0f493684998861",
+    "plan": "path-tracing-closeout-plan-2026-10-12.md",
+    "recommended_release": "Optional pathtrace core and RenderRecipe rendering foundation",
+    "original_plan_completion_claimed": false,
+    "original_gates_changed": false,
+    "item_states_changed": false,
+    "status": "review_and_implementation_plan"
+  }
+}

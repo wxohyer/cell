@@ -318,7 +318,7 @@ fn ellipsize_tab_title(title: &str, font_size: f32, width: f32) -> String {
     let mut low = 0;
     let mut high = boundaries.len() - 1;
     while low < high {
-        let middle = (low + high + 1) / 2;
+        let middle = (low + high).div_ceil(2);
         let candidate = format!("{}…", &title[..boundaries[middle]]);
         if estimate_text_size(&candidate, font_size).x <= width {
             low = middle;

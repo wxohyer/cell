@@ -409,9 +409,11 @@ async fn linear_overlay_shares_mesh_depth_color_and_encoder_order() {
             .encode_with_linear_overlay(
                 &mut view,
                 &mut encoder,
-                &target,
-                camera,
-                [0., 0., 0., 1.],
+                render::three_d::StaticSceneFrame {
+                    target: &target,
+                    camera,
+                    clear: [0., 0., 0., 1.],
+                },
                 None,
                 |pass| {
                     calls.set(calls.get() + 1);
@@ -430,9 +432,11 @@ async fn linear_overlay_shares_mesh_depth_color_and_encoder_order() {
         renderer.encode_with_linear_overlay(
             &mut view,
             &mut encoder,
-            &target,
-            invalid,
-            [0., 0., 0., 1.],
+            render::three_d::StaticSceneFrame {
+                target: &target,
+                camera: invalid,
+                clear: [0., 0., 0., 1.]
+            },
             None,
             |_| calls.set(calls.get() + 1),
         ),
@@ -460,9 +464,11 @@ async fn linear_overlay_shares_mesh_depth_color_and_encoder_order() {
         .encode_with_linear_overlay(
             &mut view,
             &mut encoder,
-            &target,
-            camera(0.),
-            [0., 0., 0., 1.],
+            render::three_d::StaticSceneFrame {
+                target: &target,
+                camera: camera(0.),
+                clear: [0., 0., 0., 1.],
+            },
             None,
             |pass| {
                 pass.set_pipeline(&pipeline);

@@ -1,0 +1,2604 @@
+{
+  "scan_scope": [
+    "/Volumes/App/worktrees/ca75/Cell/arena/raytrace/captures/oct04",
+    "/Volumes/App/worktrees/ca75/Cell/docs/development/evidence/pathtrace-rt2b-2026-10-05",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean"
+  ],
+  "scanned_png_npy": 177,
+  "rt0_hash_matches": [],
+  "rt4a_jobs": [
+    {
+      "id": "parity-old-off",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-old-off/output.png",
+          "exists": true,
+          "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-old-off/recipe.json",
+          "exists": true,
+          "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-old-off/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-old-off/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-old-off/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-old-off/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-old-off/raw/metadata.json",
+          "exists": true,
+          "sha256": "a43743c7e2c54ca5c737b585612f26ea7674cffee27a8b3a9fdbc1eac2d29f1e"
+        }
+      ]
+    },
+    {
+      "id": "parity-new-off",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-new-off/output.png",
+          "exists": true,
+          "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-new-off/recipe.json",
+          "exists": true,
+          "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-new-off/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-new-off/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-new-off/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-new-off/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-new-off/raw/metadata.json",
+          "exists": true,
+          "sha256": "a43743c7e2c54ca5c737b585612f26ea7674cffee27a8b3a9fdbc1eac2d29f1e"
+        }
+      ]
+    },
+    {
+      "id": "parity-new-on",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-new-on/output.png",
+          "exists": true,
+          "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-new-on/recipe.json",
+          "exists": true,
+          "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-new-on/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-new-on/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-new-on/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-new-on/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/parity-new-on/raw/metadata.json",
+          "exists": true,
+          "sha256": "a43743c7e2c54ca5c737b585612f26ea7674cffee27a8b3a9fdbc1eac2d29f1e"
+        }
+      ]
+    },
+    {
+      "id": "cornell-source-01",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-01/output.png",
+          "exists": true,
+          "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-01/recipe.json",
+          "exists": true,
+          "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-01/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-01/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-01/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-01/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-01/raw/metadata.json",
+          "exists": true,
+          "sha256": "a43743c7e2c54ca5c737b585612f26ea7674cffee27a8b3a9fdbc1eac2d29f1e"
+        }
+      ]
+    },
+    {
+      "id": "rover-source-01",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-01/output.png",
+          "exists": true,
+          "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-01/recipe.json",
+          "exists": true,
+          "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-01/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-01/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-01/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-01/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-01/raw/metadata.json",
+          "exists": true,
+          "sha256": "27e3b6fe1b37e30253363f5e33d082385f5a8122274463ba0a1b3751ce15befb"
+        }
+      ]
+    },
+    {
+      "id": "instances-source-01",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-01/output.png",
+          "exists": true,
+          "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-01/recipe.json",
+          "exists": true,
+          "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-01/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-01/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-01/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-01/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-01/raw/metadata.json",
+          "exists": true,
+          "sha256": "374a6fca20f71d15174a5a4b6e53d72c41189a16177aeaff8c32f47b8fc07d04"
+        }
+      ]
+    },
+    {
+      "id": "cornell-source-02",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-02/output.png",
+          "exists": true,
+          "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-02/recipe.json",
+          "exists": true,
+          "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-02/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-02/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-02/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-02/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-02/raw/metadata.json",
+          "exists": true,
+          "sha256": "a43743c7e2c54ca5c737b585612f26ea7674cffee27a8b3a9fdbc1eac2d29f1e"
+        }
+      ]
+    },
+    {
+      "id": "rover-source-02",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-02/output.png",
+          "exists": true,
+          "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-02/recipe.json",
+          "exists": true,
+          "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-02/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-02/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-02/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-02/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-02/raw/metadata.json",
+          "exists": true,
+          "sha256": "27e3b6fe1b37e30253363f5e33d082385f5a8122274463ba0a1b3751ce15befb"
+        }
+      ]
+    },
+    {
+      "id": "instances-source-02",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-02/output.png",
+          "exists": true,
+          "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-02/recipe.json",
+          "exists": true,
+          "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-02/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-02/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-02/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-02/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-02/raw/metadata.json",
+          "exists": true,
+          "sha256": "374a6fca20f71d15174a5a4b6e53d72c41189a16177aeaff8c32f47b8fc07d04"
+        }
+      ]
+    },
+    {
+      "id": "cornell-source-03",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-03/output.png",
+          "exists": true,
+          "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-03/recipe.json",
+          "exists": true,
+          "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-03/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-03/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-03/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-03/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-03/raw/metadata.json",
+          "exists": true,
+          "sha256": "a43743c7e2c54ca5c737b585612f26ea7674cffee27a8b3a9fdbc1eac2d29f1e"
+        }
+      ]
+    },
+    {
+      "id": "rover-source-03",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-03/output.png",
+          "exists": true,
+          "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-03/recipe.json",
+          "exists": true,
+          "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-03/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-03/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-03/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-03/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-03/raw/metadata.json",
+          "exists": true,
+          "sha256": "27e3b6fe1b37e30253363f5e33d082385f5a8122274463ba0a1b3751ce15befb"
+        }
+      ]
+    },
+    {
+      "id": "instances-source-03",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-03/output.png",
+          "exists": true,
+          "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-03/recipe.json",
+          "exists": true,
+          "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-03/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-03/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-03/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-03/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-03/raw/metadata.json",
+          "exists": true,
+          "sha256": "374a6fca20f71d15174a5a4b6e53d72c41189a16177aeaff8c32f47b8fc07d04"
+        }
+      ]
+    },
+    {
+      "id": "cornell-source-04",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-04/output.png",
+          "exists": true,
+          "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-04/recipe.json",
+          "exists": true,
+          "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-04/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-04/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-04/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-04/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-04/raw/metadata.json",
+          "exists": true,
+          "sha256": "a43743c7e2c54ca5c737b585612f26ea7674cffee27a8b3a9fdbc1eac2d29f1e"
+        }
+      ]
+    },
+    {
+      "id": "rover-source-04",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-04/output.png",
+          "exists": true,
+          "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-04/recipe.json",
+          "exists": true,
+          "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-04/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-04/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-04/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-04/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-04/raw/metadata.json",
+          "exists": true,
+          "sha256": "27e3b6fe1b37e30253363f5e33d082385f5a8122274463ba0a1b3751ce15befb"
+        }
+      ]
+    },
+    {
+      "id": "instances-source-04",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-04/output.png",
+          "exists": true,
+          "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-04/recipe.json",
+          "exists": true,
+          "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-04/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-04/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-04/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-04/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-04/raw/metadata.json",
+          "exists": true,
+          "sha256": "374a6fca20f71d15174a5a4b6e53d72c41189a16177aeaff8c32f47b8fc07d04"
+        }
+      ]
+    },
+    {
+      "id": "cornell-source-05",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-05/output.png",
+          "exists": true,
+          "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-05/recipe.json",
+          "exists": true,
+          "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-05/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-05/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-05/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-05/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-source-05/raw/metadata.json",
+          "exists": true,
+          "sha256": "a43743c7e2c54ca5c737b585612f26ea7674cffee27a8b3a9fdbc1eac2d29f1e"
+        }
+      ]
+    },
+    {
+      "id": "rover-source-05",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-05/output.png",
+          "exists": true,
+          "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-05/recipe.json",
+          "exists": true,
+          "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-05/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-05/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-05/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-05/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-source-05/raw/metadata.json",
+          "exists": true,
+          "sha256": "27e3b6fe1b37e30253363f5e33d082385f5a8122274463ba0a1b3751ce15befb"
+        }
+      ]
+    },
+    {
+      "id": "instances-source-05",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-05/output.png",
+          "exists": true,
+          "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-05/recipe.json",
+          "exists": true,
+          "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-05/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-05/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-05/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-05/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-05/raw/metadata.json",
+          "exists": true,
+          "sha256": "374a6fca20f71d15174a5a4b6e53d72c41189a16177aeaff8c32f47b8fc07d04"
+        }
+      ]
+    },
+    {
+      "id": "cornell-replay-01",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-01/output.png",
+          "exists": true,
+          "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-01/recipe.json",
+          "exists": true,
+          "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-01/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-01/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-01/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-01/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-01/raw/metadata.json",
+          "exists": true,
+          "sha256": "a43743c7e2c54ca5c737b585612f26ea7674cffee27a8b3a9fdbc1eac2d29f1e"
+        }
+      ]
+    },
+    {
+      "id": "rover-replay-01",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-01/output.png",
+          "exists": true,
+          "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-01/recipe.json",
+          "exists": true,
+          "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-01/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-01/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-01/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-01/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-01/raw/metadata.json",
+          "exists": true,
+          "sha256": "27e3b6fe1b37e30253363f5e33d082385f5a8122274463ba0a1b3751ce15befb"
+        }
+      ]
+    },
+    {
+      "id": "instances-replay-01",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-01/output.png",
+          "exists": true,
+          "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-01/recipe.json",
+          "exists": true,
+          "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-01/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-01/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-01/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-01/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-01/raw/metadata.json",
+          "exists": true,
+          "sha256": "374a6fca20f71d15174a5a4b6e53d72c41189a16177aeaff8c32f47b8fc07d04"
+        }
+      ]
+    },
+    {
+      "id": "cornell-replay-02",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-02/output.png",
+          "exists": true,
+          "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-02/recipe.json",
+          "exists": true,
+          "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-02/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-02/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-02/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-02/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-02/raw/metadata.json",
+          "exists": true,
+          "sha256": "a43743c7e2c54ca5c737b585612f26ea7674cffee27a8b3a9fdbc1eac2d29f1e"
+        }
+      ]
+    },
+    {
+      "id": "rover-replay-02",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-02/output.png",
+          "exists": true,
+          "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-02/recipe.json",
+          "exists": true,
+          "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-02/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-02/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-02/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-02/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-02/raw/metadata.json",
+          "exists": true,
+          "sha256": "27e3b6fe1b37e30253363f5e33d082385f5a8122274463ba0a1b3751ce15befb"
+        }
+      ]
+    },
+    {
+      "id": "instances-replay-02",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-02/output.png",
+          "exists": true,
+          "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-02/recipe.json",
+          "exists": true,
+          "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-02/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-02/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-02/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-02/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-02/raw/metadata.json",
+          "exists": true,
+          "sha256": "374a6fca20f71d15174a5a4b6e53d72c41189a16177aeaff8c32f47b8fc07d04"
+        }
+      ]
+    },
+    {
+      "id": "cornell-replay-03",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-03/output.png",
+          "exists": true,
+          "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-03/recipe.json",
+          "exists": true,
+          "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-03/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-03/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-03/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-03/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-03/raw/metadata.json",
+          "exists": true,
+          "sha256": "a43743c7e2c54ca5c737b585612f26ea7674cffee27a8b3a9fdbc1eac2d29f1e"
+        }
+      ]
+    },
+    {
+      "id": "rover-replay-03",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-03/output.png",
+          "exists": true,
+          "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-03/recipe.json",
+          "exists": true,
+          "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-03/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-03/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-03/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-03/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-03/raw/metadata.json",
+          "exists": true,
+          "sha256": "27e3b6fe1b37e30253363f5e33d082385f5a8122274463ba0a1b3751ce15befb"
+        }
+      ]
+    },
+    {
+      "id": "instances-replay-03",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-03/output.png",
+          "exists": true,
+          "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-03/recipe.json",
+          "exists": true,
+          "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-03/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-03/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-03/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-03/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-03/raw/metadata.json",
+          "exists": true,
+          "sha256": "374a6fca20f71d15174a5a4b6e53d72c41189a16177aeaff8c32f47b8fc07d04"
+        }
+      ]
+    },
+    {
+      "id": "cornell-replay-04",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-04/output.png",
+          "exists": true,
+          "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-04/recipe.json",
+          "exists": true,
+          "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-04/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-04/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-04/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-04/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-04/raw/metadata.json",
+          "exists": true,
+          "sha256": "a43743c7e2c54ca5c737b585612f26ea7674cffee27a8b3a9fdbc1eac2d29f1e"
+        }
+      ]
+    },
+    {
+      "id": "rover-replay-04",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-04/output.png",
+          "exists": true,
+          "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-04/recipe.json",
+          "exists": true,
+          "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-04/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-04/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-04/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-04/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-04/raw/metadata.json",
+          "exists": true,
+          "sha256": "27e3b6fe1b37e30253363f5e33d082385f5a8122274463ba0a1b3751ce15befb"
+        }
+      ]
+    },
+    {
+      "id": "instances-replay-04",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-04/output.png",
+          "exists": true,
+          "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-04/recipe.json",
+          "exists": true,
+          "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-04/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-04/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-04/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-04/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-04/raw/metadata.json",
+          "exists": true,
+          "sha256": "374a6fca20f71d15174a5a4b6e53d72c41189a16177aeaff8c32f47b8fc07d04"
+        }
+      ]
+    },
+    {
+      "id": "cornell-replay-05",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-05/output.png",
+          "exists": true,
+          "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-05/recipe.json",
+          "exists": true,
+          "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-05/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-05/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-05/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-05/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/cornell-replay-05/raw/metadata.json",
+          "exists": true,
+          "sha256": "a43743c7e2c54ca5c737b585612f26ea7674cffee27a8b3a9fdbc1eac2d29f1e"
+        }
+      ]
+    },
+    {
+      "id": "rover-replay-05",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-05/output.png",
+          "exists": true,
+          "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-05/recipe.json",
+          "exists": true,
+          "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-05/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-05/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-05/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-05/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/rover-replay-05/raw/metadata.json",
+          "exists": true,
+          "sha256": "27e3b6fe1b37e30253363f5e33d082385f5a8122274463ba0a1b3751ce15befb"
+        }
+      ]
+    },
+    {
+      "id": "instances-replay-05",
+      "files": [
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-05/output.png",
+          "exists": true,
+          "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-05/recipe.json",
+          "exists": true,
+          "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-05/raw/beauty-rgba.npy",
+          "exists": true,
+          "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-05/raw/albedo-rgb.npy",
+          "exists": true,
+          "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-05/raw/normal-rgb.npy",
+          "exists": true,
+          "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-05/raw/samples.npy",
+          "exists": true,
+          "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+        },
+        {
+          "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-replay-05/raw/metadata.json",
+          "exists": true,
+          "sha256": "374a6fca20f71d15174a5a4b6e53d72c41189a16177aeaff8c32f47b8fc07d04"
+        }
+      ]
+    }
+  ],
+  "rt4a_repeat_checks": [
+    {
+      "case": "cornell",
+      "job": "cornell-source-01",
+      "channel": "beauty-rgba.npy",
+      "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-01",
+      "channel": "albedo-rgb.npy",
+      "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-01",
+      "channel": "normal-rgb.npy",
+      "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-01",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-01",
+      "channel": "output.png",
+      "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-01",
+      "channel": "recipe.json",
+      "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-02",
+      "channel": "beauty-rgba.npy",
+      "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-02",
+      "channel": "albedo-rgb.npy",
+      "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-02",
+      "channel": "normal-rgb.npy",
+      "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-02",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-02",
+      "channel": "output.png",
+      "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-02",
+      "channel": "recipe.json",
+      "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-03",
+      "channel": "beauty-rgba.npy",
+      "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-03",
+      "channel": "albedo-rgb.npy",
+      "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-03",
+      "channel": "normal-rgb.npy",
+      "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-03",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-03",
+      "channel": "output.png",
+      "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-03",
+      "channel": "recipe.json",
+      "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-04",
+      "channel": "beauty-rgba.npy",
+      "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-04",
+      "channel": "albedo-rgb.npy",
+      "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-04",
+      "channel": "normal-rgb.npy",
+      "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-04",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-04",
+      "channel": "output.png",
+      "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-04",
+      "channel": "recipe.json",
+      "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-05",
+      "channel": "beauty-rgba.npy",
+      "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-05",
+      "channel": "albedo-rgb.npy",
+      "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-05",
+      "channel": "normal-rgb.npy",
+      "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-05",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-05",
+      "channel": "output.png",
+      "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-source-05",
+      "channel": "recipe.json",
+      "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-01",
+      "channel": "beauty-rgba.npy",
+      "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-01",
+      "channel": "albedo-rgb.npy",
+      "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-01",
+      "channel": "normal-rgb.npy",
+      "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-01",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-01",
+      "channel": "output.png",
+      "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-01",
+      "channel": "recipe.json",
+      "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-02",
+      "channel": "beauty-rgba.npy",
+      "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-02",
+      "channel": "albedo-rgb.npy",
+      "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-02",
+      "channel": "normal-rgb.npy",
+      "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-02",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-02",
+      "channel": "output.png",
+      "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-02",
+      "channel": "recipe.json",
+      "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-03",
+      "channel": "beauty-rgba.npy",
+      "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-03",
+      "channel": "albedo-rgb.npy",
+      "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-03",
+      "channel": "normal-rgb.npy",
+      "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-03",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-03",
+      "channel": "output.png",
+      "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-03",
+      "channel": "recipe.json",
+      "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-04",
+      "channel": "beauty-rgba.npy",
+      "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-04",
+      "channel": "albedo-rgb.npy",
+      "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-04",
+      "channel": "normal-rgb.npy",
+      "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-04",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-04",
+      "channel": "output.png",
+      "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-04",
+      "channel": "recipe.json",
+      "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-05",
+      "channel": "beauty-rgba.npy",
+      "sha256": "23d8c397e1eecab62c8ebf3618169ce14296d510cd8ba73c1f0d6948e8c0db27",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-05",
+      "channel": "albedo-rgb.npy",
+      "sha256": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-05",
+      "channel": "normal-rgb.npy",
+      "sha256": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-05",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-05",
+      "channel": "output.png",
+      "sha256": "bf8447376926b8877aecb61461d423925c63d2d0c4bab089215936521d73c20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "cornell",
+      "job": "cornell-replay-05",
+      "channel": "recipe.json",
+      "sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-01",
+      "channel": "beauty-rgba.npy",
+      "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-01",
+      "channel": "albedo-rgb.npy",
+      "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-01",
+      "channel": "normal-rgb.npy",
+      "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-01",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-01",
+      "channel": "output.png",
+      "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-01",
+      "channel": "recipe.json",
+      "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-02",
+      "channel": "beauty-rgba.npy",
+      "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-02",
+      "channel": "albedo-rgb.npy",
+      "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-02",
+      "channel": "normal-rgb.npy",
+      "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-02",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-02",
+      "channel": "output.png",
+      "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-02",
+      "channel": "recipe.json",
+      "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-03",
+      "channel": "beauty-rgba.npy",
+      "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-03",
+      "channel": "albedo-rgb.npy",
+      "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-03",
+      "channel": "normal-rgb.npy",
+      "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-03",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-03",
+      "channel": "output.png",
+      "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-03",
+      "channel": "recipe.json",
+      "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-04",
+      "channel": "beauty-rgba.npy",
+      "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-04",
+      "channel": "albedo-rgb.npy",
+      "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-04",
+      "channel": "normal-rgb.npy",
+      "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-04",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-04",
+      "channel": "output.png",
+      "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-04",
+      "channel": "recipe.json",
+      "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-05",
+      "channel": "beauty-rgba.npy",
+      "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-05",
+      "channel": "albedo-rgb.npy",
+      "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-05",
+      "channel": "normal-rgb.npy",
+      "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-05",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-05",
+      "channel": "output.png",
+      "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-source-05",
+      "channel": "recipe.json",
+      "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-01",
+      "channel": "beauty-rgba.npy",
+      "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-01",
+      "channel": "albedo-rgb.npy",
+      "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-01",
+      "channel": "normal-rgb.npy",
+      "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-01",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-01",
+      "channel": "output.png",
+      "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-01",
+      "channel": "recipe.json",
+      "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-02",
+      "channel": "beauty-rgba.npy",
+      "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-02",
+      "channel": "albedo-rgb.npy",
+      "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-02",
+      "channel": "normal-rgb.npy",
+      "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-02",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-02",
+      "channel": "output.png",
+      "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-02",
+      "channel": "recipe.json",
+      "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-03",
+      "channel": "beauty-rgba.npy",
+      "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-03",
+      "channel": "albedo-rgb.npy",
+      "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-03",
+      "channel": "normal-rgb.npy",
+      "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-03",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-03",
+      "channel": "output.png",
+      "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-03",
+      "channel": "recipe.json",
+      "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-04",
+      "channel": "beauty-rgba.npy",
+      "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-04",
+      "channel": "albedo-rgb.npy",
+      "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-04",
+      "channel": "normal-rgb.npy",
+      "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-04",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-04",
+      "channel": "output.png",
+      "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-04",
+      "channel": "recipe.json",
+      "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-05",
+      "channel": "beauty-rgba.npy",
+      "sha256": "f90150fe805ca9bef6dba3418a9ec43aa5b5f2948b9f4e0dbab51bcd33dbde45",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-05",
+      "channel": "albedo-rgb.npy",
+      "sha256": "d9af3715f0baa71f542a4959564607c416d62a99b149c1e4e1b191081e8614ec",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-05",
+      "channel": "normal-rgb.npy",
+      "sha256": "840065358a54fd3d3a82695d1707b4819d7f3f0b673548c6be9f7f2d463ff20e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-05",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-05",
+      "channel": "output.png",
+      "sha256": "8c8b364654f735461e273650b386c934eb8002cbd8f93a19d3e2369161c96f26",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "rover",
+      "job": "rover-replay-05",
+      "channel": "recipe.json",
+      "sha256": "ca9fc5865bcd81d3136dcc96638c7b030658778f866d66d0fabe90cfd9c1df5a",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-01",
+      "channel": "beauty-rgba.npy",
+      "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-01",
+      "channel": "albedo-rgb.npy",
+      "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-01",
+      "channel": "normal-rgb.npy",
+      "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-01",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-01",
+      "channel": "output.png",
+      "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-01",
+      "channel": "recipe.json",
+      "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-02",
+      "channel": "beauty-rgba.npy",
+      "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-02",
+      "channel": "albedo-rgb.npy",
+      "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-02",
+      "channel": "normal-rgb.npy",
+      "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-02",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-02",
+      "channel": "output.png",
+      "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-02",
+      "channel": "recipe.json",
+      "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-03",
+      "channel": "beauty-rgba.npy",
+      "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-03",
+      "channel": "albedo-rgb.npy",
+      "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-03",
+      "channel": "normal-rgb.npy",
+      "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-03",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-03",
+      "channel": "output.png",
+      "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-03",
+      "channel": "recipe.json",
+      "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-04",
+      "channel": "beauty-rgba.npy",
+      "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-04",
+      "channel": "albedo-rgb.npy",
+      "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-04",
+      "channel": "normal-rgb.npy",
+      "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-04",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-04",
+      "channel": "output.png",
+      "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-04",
+      "channel": "recipe.json",
+      "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-05",
+      "channel": "beauty-rgba.npy",
+      "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-05",
+      "channel": "albedo-rgb.npy",
+      "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-05",
+      "channel": "normal-rgb.npy",
+      "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-05",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-05",
+      "channel": "output.png",
+      "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-source-05",
+      "channel": "recipe.json",
+      "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-01",
+      "channel": "beauty-rgba.npy",
+      "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-01",
+      "channel": "albedo-rgb.npy",
+      "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-01",
+      "channel": "normal-rgb.npy",
+      "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-01",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-01",
+      "channel": "output.png",
+      "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-01",
+      "channel": "recipe.json",
+      "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-02",
+      "channel": "beauty-rgba.npy",
+      "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-02",
+      "channel": "albedo-rgb.npy",
+      "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-02",
+      "channel": "normal-rgb.npy",
+      "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-02",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-02",
+      "channel": "output.png",
+      "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-02",
+      "channel": "recipe.json",
+      "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-03",
+      "channel": "beauty-rgba.npy",
+      "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-03",
+      "channel": "albedo-rgb.npy",
+      "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-03",
+      "channel": "normal-rgb.npy",
+      "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-03",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-03",
+      "channel": "output.png",
+      "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-03",
+      "channel": "recipe.json",
+      "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-04",
+      "channel": "beauty-rgba.npy",
+      "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-04",
+      "channel": "albedo-rgb.npy",
+      "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-04",
+      "channel": "normal-rgb.npy",
+      "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-04",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-04",
+      "channel": "output.png",
+      "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-04",
+      "channel": "recipe.json",
+      "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-05",
+      "channel": "beauty-rgba.npy",
+      "sha256": "0e4b94fe940cf6a495272d3555fcd315d80aaf6a883e413f6c1964c9f14fda64",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-05",
+      "channel": "albedo-rgb.npy",
+      "sha256": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-05",
+      "channel": "normal-rgb.npy",
+      "sha256": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-05",
+      "channel": "samples.npy",
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-05",
+      "channel": "output.png",
+      "sha256": "a586b4a21b69e5371d1f64f24b15af982466572e02cf65eabf2033626a6375da",
+      "matches_original_analysis": true
+    },
+    {
+      "case": "instances",
+      "job": "instances-replay-05",
+      "channel": "recipe.json",
+      "sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8",
+      "matches_original_analysis": true
+    }
+  ],
+  "rt4a_cornell_report_identity": {
+    "base_prepared_input_sha256": "3659cb07baf9254288e1c32edccf47a9316be188cc8eda2fa29e0e47614c2140",
+    "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/bin/headless-report-m33",
+    "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+    "frozen_recipe_sha256": "fdb95428bb6fca0102bd608ecb136c44226dfad9bb0848e06c538dec2343b0ca",
+    "input_recipe_path": null,
+    "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-stable-alpha-energy-power-input-v1",
+    "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+    "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+    "trace_shader_sha256": "c42ef50ee5cc4fc1873adb9fbc4e94313e4c77d8955ba8c9de40a11acaac6827"
+  }
+}

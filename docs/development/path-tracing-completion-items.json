@@ -6,7 +6,7 @@
   "original_plan": "path-tracing-implementation-plan-2026-10-05.md",
   "original_plan_sha256": "9607310fcc9eac8f2000592b842e30a92f8eacee602fccf4799600b7ac658741",
   "completion_rule": "所有原计划必做条款有实现、原门测试和对应实际运行证据后才关闭；conditional按原触发条件处理。Implemented不是验收完成。条款数量不代表完成百分比。",
-  "next_version": "V04: RT0 historical raw recovery + current qualified fixture inventory and original full cold/hot/seed/SPP/time matrix; coverage contracts stay explicit",
+  "next_version": "V04b current original 344-job matrix: paired derived-cache repetitions, 8 seeds/16-64-256SPP, same time, both ABI; unsupported interiors and independent bias reference explicit",
   "items": [
     {
       "id": "RT0-01",
@@ -14,10 +14,10 @@
       "clause": "固定模型、环境摘要、相机、光照、曝光、贴图准备profile、种子和设备信息",
       "implementation_state": "partial_or_unverified",
       "acceptance_state": "open",
-      "current_facts": "已实现严格Snapshot、capture元数据、headless report身份字段",
-      "remaining": "原RT0 raw symlink断链，旧portable hashes仍在；新shader不能直接replay旧profile",
-      "next_step": "保留旧hash与参考，恢复归档或用锁定旧binary核对；当前测量冻结真实输入/版本/设备",
-      "evidence": "arena/raytrace/src/snapshot.rs; capture.rs; bin/headless.rs:825-879; RT1 capture-metadata; RT4a plan.json",
+      "current_facts": "V04a原12哈希一致的历史shader再现完成，repo/旧tmp兼容入口24hash验证；原producer/sourceSHA当时未登记仍不倒填。当前严格来源身份已有",
+      "remaining": "完整当前fixture／参考与原矩阵封存继续；原producer归档未找回，恢复的是认证原hash数值再现",
+      "next_step": "验证当前fixture与全部比较输入；历史12hash保持只读，当前算法与历史profile分开",
+      "evidence": "arena/raytrace/src/snapshot.rs; capture.rs; bin/headless.rs:825-879; RT1 capture-metadata; RT4a plan.json; evidence/pathtrace-rt0-history-recovery-2026-10-12/README.md",
       "source_audit": "audit-rt0-rt2.json"
     },
     {
@@ -50,10 +50,10 @@
       "clause": "成功/不支持/失败均记录，不把本机模型全标可用",
       "implementation_state": "partial_or_unverified",
       "acceptance_state": "open",
-      "current_facts": "已实现预算与材质Unsupported、catalog预检diagnostics/旧失败保留",
-      "remaining": "缺当前全部来源清单的集中结果，复杂室内资格不能从目录出现推定",
-      "next_step": "固定样本逐来源收真实结果，失败/unsupported保留，不换中性材质降低难度",
-      "evidence": "arena/raytrace/src/catalog.rs:241; material_input.rs; RT2f refusals; RT4a failures",
+      "current_facts": "V04a原四supported来源实际捕获，原浴室2camera/Veach1camera实际Unsupported记录，不换中性材质/场景，不计green",
+      "remaining": "完整全计划来源资格矩阵继续；室内transmission/volume来源保真按原RT5/6补齐，当前完整质量scope未通过",
+      "next_step": "来源拒绝保留；测已qualified固定scene，必要跨阶段材质前置按原owner补齐",
+      "evidence": "arena/raytrace/src/catalog.rs:241; material_input.rs; RT2f refusals; RT4a failures; evidence/pathtrace-rt0-history-recovery-2026-10-12/current-fixture-qualification.json",
       "source_audit": "audit-rt0-rt2.json"
     },
     {
@@ -2363,6 +2363,12 @@
       "status": "verified_bounded",
       "scope": "actual source borrowed observations + exact managed device-ledger high water; dedicated real cold/warm and original output parity; full RT0 matrix/coverage still open",
       "evidence": "evidence/pathtrace-rt0-source-peaks-2026-10-12/README.md"
+    },
+    {
+      "id": "V04A-HISTORY-RECOVERY",
+      "status": "verified_bounded",
+      "scope": "e810 historical shader hash-identical12 reconstruction and24 entry checks; current original fixture qualification; full matrix still running",
+      "evidence": "evidence/pathtrace-rt0-history-recovery-2026-10-12/README.md"
     }
   ]
 }

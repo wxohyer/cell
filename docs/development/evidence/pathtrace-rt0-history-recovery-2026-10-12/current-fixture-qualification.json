@@ -1,0 +1,760 @@
+{
+  "schema": "cell.rt0-current-fixture-qualification.v1",
+  "baseline": "09934337a8f996169d7c435129559b24869f24b1",
+  "records": [
+    {
+      "fixture": "cornell",
+      "source_args": [
+        "--scene",
+        "cornell",
+        "--lighting",
+        "original",
+        "--size",
+        "256",
+        "--spp",
+        "16",
+        "--seed",
+        "81",
+        "--sampling",
+        "counter-hash-v1",
+        "--denoise",
+        "false",
+        "--denoise-prefilter",
+        "false",
+        "--bounces",
+        "6",
+        "--tile",
+        "262144",
+        "--stage",
+        "none",
+        "--background",
+        "transparent",
+        "--display-profile",
+        "narkowicz-fit-srgb-v1",
+        "--exposure",
+        "0",
+        "--normal-filter",
+        "renormalize-v1",
+        "--mask-filter",
+        "mip-threshold-v1",
+        "--timeout",
+        "900"
+      ],
+      "exit_code": 0,
+      "process_wall_seconds": 1.2011957079994318,
+      "performance_qualification": "not performance statistics; may overlap isolated legacy CPU compilation",
+      "binary_sha256": "095776b2babaa9e45ac3301bc192510a7951cc9a2c4c6959a9ff059739021a52",
+      "status": "supported",
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/cornell/stdout.log",
+      "identity": {
+        "base_prepared_input_sha256": "5978066d27bf267bfe8ce5feeec8b89c9ceafceb6da25fe4208bbb67b7328993",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "44ebc9577abeaec0cb35a49b3cd8cdc075dae85adce094798a87068c339dca07",
+        "input_recipe_path": null,
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      "parameters": {
+        "camera": {
+          "aspect_ratio": null,
+          "far": null,
+          "fov_y_degrees": 40.0,
+          "near": 0.0,
+          "origin_f64_bits": [
+            "0000000000000000",
+            "3ff0000000000000",
+            "0000000000000000"
+          ],
+          "position": [
+            0.0,
+            0.0,
+            3.4000000953674316
+          ],
+          "projection": {
+            "kind": "perspective"
+          },
+          "target": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        "lighting": {
+          "kind": "source"
+        },
+        "material_overrides": [],
+        "output": {
+          "batch_pixels": 262144,
+          "denoise": "off",
+          "display_profile": "narkowicz-fit-srgb-v1",
+          "exposure_ev": 0.0,
+          "samples_per_pixel": 16,
+          "size": [
+            256,
+            256
+          ]
+        },
+        "stage": {
+          "kind": "none"
+        },
+        "trace": {
+          "background": "transparent",
+          "diagnostic": "beauty",
+          "diffuse_bounces": 6,
+          "environment_intensity": 1.0,
+          "environment_rotation_radians": 0.0,
+          "glossy_bounces": 6,
+          "grounded_background": null,
+          "mask_filter": "mip-threshold-v1",
+          "max_bounces": 6,
+          "normal_filter": "renormalize-v1",
+          "roulette_start": 3,
+          "sampling": "counter-hash-v1",
+          "seed": 81,
+          "shadow_catcher": null
+        }
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 16,
+        "mean_spp": 16.0,
+        "min_spp": 16,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/cornell/image.png",
+        "target_complete": true,
+        "target_spp": 16,
+        "width": 256
+      },
+      "recipe": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/cornell/recipe.json",
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      },
+      "payload_sha256": {
+        "image.png": "43e66d2de25f3f1ab15a98c53b4b2f0e47c3c3e802ec34d03b9ac1e3e61d9edf",
+        "albedo-rgb.npy": "39fb7564a5e2c8c14c987353b68780bb5993c857f72c4d1dde45d48ddf22bfbd",
+        "beauty-rgba.npy": "29c5f0a447dbd8fbf3535a8b7eb882e529a2693eabedc9a07bc8669c20608f63",
+        "normal-rgb.npy": "5c25326c655b36dee431fd4d9a169eed0c42841874e58bb63ea5d714464ecdcc",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      }
+    },
+    {
+      "fixture": "rover",
+      "source_args": [
+        "--glb",
+        "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/inputs/rover.glb",
+        "--source-scene",
+        "0",
+        "--texture-edge",
+        "512",
+        "--hdr",
+        "/Volumes/App/Github/3d-demo-data/hdri/aristea_wreck_puresky_1k.hdr",
+        "--lighting",
+        "light-box",
+        "--size",
+        "256",
+        "--spp",
+        "16",
+        "--seed",
+        "81",
+        "--sampling",
+        "counter-hash-v1",
+        "--denoise",
+        "false",
+        "--denoise-prefilter",
+        "false",
+        "--bounces",
+        "6",
+        "--tile",
+        "262144",
+        "--stage",
+        "none",
+        "--background",
+        "transparent",
+        "--display-profile",
+        "narkowicz-fit-srgb-v1",
+        "--exposure",
+        "0",
+        "--normal-filter",
+        "renormalize-v1",
+        "--mask-filter",
+        "mip-threshold-v1",
+        "--timeout",
+        "900"
+      ],
+      "exit_code": 0,
+      "process_wall_seconds": 3.9637664159999986,
+      "performance_qualification": "not performance statistics; may overlap isolated legacy CPU compilation",
+      "binary_sha256": "095776b2babaa9e45ac3301bc192510a7951cc9a2c4c6959a9ff059739021a52",
+      "status": "supported",
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/rover/stdout.log",
+      "identity": {
+        "base_prepared_input_sha256": "f5852dfb4c70a37c76cda09ade6b740f3be7b04416b965ab88c566a6a9710e5f",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "83c57e3118fb2b7bdf65a59e6ffa7152cfeb1292a092f9aec728c054a596f938",
+        "input_recipe_path": null,
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      "parameters": {
+        "camera": {
+          "aspect_ratio": null,
+          "far": null,
+          "fov_y_degrees": 40.0,
+          "near": 0.0,
+          "origin_f64_bits": [
+            "bed6000000000000",
+            "3ff1decd98000000",
+            "3fd46456a1317586"
+          ],
+          "position": [
+            3.6944785118103027,
+            2.0935378074645996,
+            6.896359920501709
+          ],
+          "projection": {
+            "kind": "perspective"
+          },
+          "target": [
+            0.0,
+            2.9802322387695312e-08,
+            -1.111253644658916e-09
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        "lighting": {
+          "kind": "light_box"
+        },
+        "material_overrides": [],
+        "output": {
+          "batch_pixels": 262144,
+          "denoise": "off",
+          "display_profile": "narkowicz-fit-srgb-v1",
+          "exposure_ev": 0.0,
+          "samples_per_pixel": 16,
+          "size": [
+            256,
+            256
+          ]
+        },
+        "stage": {
+          "kind": "none"
+        },
+        "trace": {
+          "background": "transparent",
+          "diagnostic": "beauty",
+          "diffuse_bounces": 6,
+          "environment_intensity": 1.0,
+          "environment_rotation_radians": 0.0,
+          "glossy_bounces": 6,
+          "grounded_background": null,
+          "mask_filter": "mip-threshold-v1",
+          "max_bounces": 6,
+          "normal_filter": "renormalize-v1",
+          "roulette_start": 3,
+          "sampling": "counter-hash-v1",
+          "seed": 81,
+          "shadow_catcher": null
+        }
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 16,
+        "mean_spp": 16.0,
+        "min_spp": 16,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/rover/image.png",
+        "target_complete": true,
+        "target_spp": 16,
+        "width": 256
+      },
+      "recipe": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/rover/recipe.json",
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      },
+      "payload_sha256": {
+        "image.png": "34993cda6806bb6b71aed73e00adfc2d713ae4e01811a0078915a326fe3d466a",
+        "albedo-rgb.npy": "f2f6e3455c96cced8d5153caddfc93a9721fa09ab0ac09bdd0b39fe730b53878",
+        "beauty-rgba.npy": "40aa39ce59b38ee2dd6b96bb32ca6c233a876b42dc03ac45f118880b341723cd",
+        "normal-rgb.npy": "3f15b34d023f64f568ab3f75a61f269edd226fef275c223d8762b71b517729fc",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      }
+    },
+    {
+      "fixture": "instances",
+      "source_args": [
+        "--glb",
+        "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/inputs/shared-icosphere-100.glb",
+        "--source-scene",
+        "0",
+        "--texture-edge",
+        "512",
+        "--camera",
+        "100",
+        "--hdr",
+        "/Volumes/App/Github/3d-demo-data/hdri/aristea_wreck_puresky_1k.hdr",
+        "--lighting",
+        "light-box",
+        "--size",
+        "256",
+        "--spp",
+        "16",
+        "--seed",
+        "81",
+        "--sampling",
+        "counter-hash-v1",
+        "--denoise",
+        "false",
+        "--denoise-prefilter",
+        "false",
+        "--bounces",
+        "6",
+        "--tile",
+        "262144",
+        "--stage",
+        "none",
+        "--background",
+        "transparent",
+        "--display-profile",
+        "narkowicz-fit-srgb-v1",
+        "--exposure",
+        "0",
+        "--normal-filter",
+        "renormalize-v1",
+        "--mask-filter",
+        "mip-threshold-v1",
+        "--timeout",
+        "900"
+      ],
+      "exit_code": 0,
+      "process_wall_seconds": 0.5534585410005093,
+      "performance_qualification": "not performance statistics; may overlap isolated legacy CPU compilation",
+      "binary_sha256": "095776b2babaa9e45ac3301bc192510a7951cc9a2c4c6959a9ff059739021a52",
+      "status": "supported",
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/instances/stdout.log",
+      "identity": {
+        "base_prepared_input_sha256": "63ac02e2c05e534970f2d7f09badf52c3beeee3a9081b34d1d8fea38d5a8638d",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "c33f40d6e5c6a7b2362df4035b2d4aea53e9b8e63a0c488a9ab8ec3c5c989dff",
+        "input_recipe_path": null,
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      "parameters": {
+        "camera": {
+          "aspect_ratio": 1.0,
+          "far": 1000.0,
+          "fov_y_degrees": 40.0,
+          "near": 0.009999999776482582,
+          "origin_f64_bits": [
+            "0000000000000000",
+            "0000000000000000",
+            "0000000000000000"
+          ],
+          "position": [
+            21.0,
+            24.0,
+            33.0
+          ],
+          "projection": {
+            "kind": "perspective"
+          },
+          "target": [
+            20.542396545410156,
+            23.47702407836914,
+            32.280906677246094
+          ],
+          "up": [
+            -0.28077319264411926,
+            0.852347195148468,
+            -0.44121500849723816
+          ]
+        },
+        "lighting": {
+          "kind": "light_box"
+        },
+        "material_overrides": [],
+        "output": {
+          "batch_pixels": 262144,
+          "denoise": "off",
+          "display_profile": "narkowicz-fit-srgb-v1",
+          "exposure_ev": 0.0,
+          "samples_per_pixel": 16,
+          "size": [
+            256,
+            256
+          ]
+        },
+        "stage": {
+          "kind": "none"
+        },
+        "trace": {
+          "background": "transparent",
+          "diagnostic": "beauty",
+          "diffuse_bounces": 6,
+          "environment_intensity": 1.0,
+          "environment_rotation_radians": 0.0,
+          "glossy_bounces": 6,
+          "grounded_background": null,
+          "mask_filter": "mip-threshold-v1",
+          "max_bounces": 6,
+          "normal_filter": "renormalize-v1",
+          "roulette_start": 3,
+          "sampling": "counter-hash-v1",
+          "seed": 81,
+          "shadow_catcher": null
+        }
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 16,
+        "mean_spp": 16.0,
+        "min_spp": 16,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/instances/image.png",
+        "target_complete": true,
+        "target_spp": 16,
+        "width": 256
+      },
+      "recipe": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/instances/recipe.json",
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      },
+      "payload_sha256": {
+        "image.png": "a4d8780775c9537c2a6a214406d9a3882e35de0caad9c33922a798af782b01d8",
+        "albedo-rgb.npy": "2563d4cc2b8cef74deee5a3be91fb817ad32144768620450487776358dee792e",
+        "beauty-rgba.npy": "75088e7c7bef5f08aef0bb6846dec7beaeb380f458ed54b1f8f5a97b88302cbc",
+        "normal-rgb.npy": "e0d2eec0f3521b92605ef634cefc5c632f17f65485f52215a9f43b33cc397299",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      }
+    },
+    {
+      "fixture": "materials",
+      "source_args": [
+        "--scene",
+        "materials",
+        "--lighting",
+        "original",
+        "--size",
+        "256",
+        "--spp",
+        "16",
+        "--seed",
+        "81",
+        "--sampling",
+        "counter-hash-v1",
+        "--denoise",
+        "false",
+        "--bounces",
+        "6",
+        "--tile",
+        "262144",
+        "--stage",
+        "none",
+        "--background",
+        "transparent",
+        "--display-profile",
+        "narkowicz-fit-srgb-v1",
+        "--exposure",
+        "0",
+        "--normal-filter",
+        "renormalize-v1",
+        "--mask-filter",
+        "mip-threshold-v1"
+      ],
+      "exit_code": 0,
+      "process_wall_seconds": 0.4971352080001452,
+      "performance_qualification": "not performance statistics; may overlap isolated legacy CPU compilation",
+      "binary_sha256": "095776b2babaa9e45ac3301bc192510a7951cc9a2c4c6959a9ff059739021a52",
+      "status": "supported",
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/materials/stdout.log",
+      "identity": {
+        "base_prepared_input_sha256": "88d07022091699e3777d94d80bb47b6a7c9e132e7ff834d44b2d3288bfee17d0",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "25e76d3f4574207c38c1f0e7ac5a80a79326e37b3c50de84789a0c2f7f06f6cd",
+        "input_recipe_path": null,
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      "parameters": {
+        "camera": {
+          "aspect_ratio": null,
+          "far": null,
+          "fov_y_degrees": 40.0,
+          "near": 0.0,
+          "origin_f64_bits": [
+            "0000000000000000",
+            "3fdeb851eb851eb8",
+            "0000000000000000"
+          ],
+          "position": [
+            0.0,
+            1.9200000762939453,
+            5.800000190734863
+          ],
+          "projection": {
+            "kind": "perspective"
+          },
+          "target": [
+            0.0,
+            0.16999997198581696,
+            0.0
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        "lighting": {
+          "kind": "source"
+        },
+        "material_overrides": [],
+        "output": {
+          "batch_pixels": 262144,
+          "denoise": "off",
+          "display_profile": "narkowicz-fit-srgb-v1",
+          "exposure_ev": 0.0,
+          "samples_per_pixel": 16,
+          "size": [
+            256,
+            256
+          ]
+        },
+        "stage": {
+          "kind": "none"
+        },
+        "trace": {
+          "background": "transparent",
+          "diagnostic": "beauty",
+          "diffuse_bounces": 6,
+          "environment_intensity": 1.0,
+          "environment_rotation_radians": 0.0,
+          "glossy_bounces": 6,
+          "grounded_background": null,
+          "mask_filter": "mip-threshold-v1",
+          "max_bounces": 6,
+          "normal_filter": "renormalize-v1",
+          "roulette_start": 3,
+          "sampling": "counter-hash-v1",
+          "seed": 81,
+          "shadow_catcher": null
+        }
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 16,
+        "mean_spp": 16.0,
+        "min_spp": 16,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/materials/image.png",
+        "target_complete": true,
+        "target_spp": 16,
+        "width": 256
+      },
+      "recipe": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/materials/recipe.json",
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      },
+      "payload_sha256": {
+        "image.png": "d26240c0a94c0049b9b375370647305359560de5b0998b5333d9b201430b9f43",
+        "albedo-rgb.npy": "b211fb7a483d28f2f23378845b95459952cdd77d98a1f5338a06f65c668cd2d3",
+        "beauty-rgba.npy": "699ad14f04672088c9022e55fc195cec0b169bc189285e18c805afe13a1e9c6c",
+        "normal-rgb.npy": "a5f6c142a235544d48eb1e90fd27acadfc258951d48d4c66b0857f8b07432ca7",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      }
+    },
+    {
+      "fixture": "modernbathroom-camera1",
+      "source_args": [
+        "--glb",
+        "/Volumes/App/Github/3d-demo-data/models/pathtracing-bathroom/modernbathroom.glb",
+        "--source-scene",
+        "0",
+        "--camera",
+        "1",
+        "--texture-edge",
+        "512",
+        "--lighting",
+        "original",
+        "--size",
+        "256",
+        "--spp",
+        "16",
+        "--seed",
+        "81",
+        "--sampling",
+        "counter-hash-v1",
+        "--denoise",
+        "false",
+        "--bounces",
+        "6",
+        "--tile",
+        "262144",
+        "--stage",
+        "none",
+        "--background",
+        "transparent",
+        "--display-profile",
+        "narkowicz-fit-srgb-v1",
+        "--exposure",
+        "0",
+        "--normal-filter",
+        "renormalize-v1",
+        "--mask-filter",
+        "mip-threshold-v1"
+      ],
+      "exit_code": 1,
+      "process_wall_seconds": 1.5361824999999953,
+      "performance_qualification": "not performance statistics; may overlap isolated legacy CPU compilation",
+      "binary_sha256": "095776b2babaa9e45ac3301bc192510a7951cc9a2c4c6959a9ff059739021a52",
+      "status": "failed_or_unsupported",
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/modernbathroom-camera1/stdout.log",
+      "error_tail": "Error: unsupported GLB extensions: KHR_materials_transmission: Optional material extension is retained in the source snapshot; its semantics are not represented by the imported material.; KHR_materials_transmission: Optional material extension is retained in the source snapshot; its semantics are not represented by the imported material.; KHR_materials_transmission: Optional material extension is retained in the source snapshot; its semantics are not represented by the imported material.; KHR_materials_transmission: Optional extension semantics are retained in the source snapshot and omitted from this static profile.\n",
+      "unsupported_explicit": true
+    },
+    {
+      "fixture": "modernbathroom-camera3",
+      "source_args": [
+        "--glb",
+        "/Volumes/App/Github/3d-demo-data/models/pathtracing-bathroom/modernbathroom.glb",
+        "--source-scene",
+        "0",
+        "--camera",
+        "3",
+        "--texture-edge",
+        "512",
+        "--lighting",
+        "original",
+        "--size",
+        "256",
+        "--spp",
+        "16",
+        "--seed",
+        "81",
+        "--sampling",
+        "counter-hash-v1",
+        "--denoise",
+        "false",
+        "--bounces",
+        "6",
+        "--tile",
+        "262144",
+        "--stage",
+        "none",
+        "--background",
+        "transparent",
+        "--display-profile",
+        "narkowicz-fit-srgb-v1",
+        "--exposure",
+        "0",
+        "--normal-filter",
+        "renormalize-v1",
+        "--mask-filter",
+        "mip-threshold-v1"
+      ],
+      "exit_code": 1,
+      "process_wall_seconds": 0.07900545800021064,
+      "performance_qualification": "not performance statistics; may overlap isolated legacy CPU compilation",
+      "binary_sha256": "095776b2babaa9e45ac3301bc192510a7951cc9a2c4c6959a9ff059739021a52",
+      "status": "failed_or_unsupported",
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/modernbathroom-camera3/stdout.log",
+      "error_tail": "Error: unsupported GLB extensions: KHR_materials_transmission: Optional material extension is retained in the source snapshot; its semantics are not represented by the imported material.; KHR_materials_transmission: Optional material extension is retained in the source snapshot; its semantics are not represented by the imported material.; KHR_materials_transmission: Optional material extension is retained in the source snapshot; its semantics are not represented by the imported material.; KHR_materials_transmission: Optional extension semantics are retained in the source snapshot and omitted from this static profile.\n",
+      "unsupported_explicit": true
+    },
+    {
+      "fixture": "veach-room-camera0",
+      "source_args": [
+        "--glb",
+        "/Volumes/App/Github/3d-demo-data/models/bitterli-rendering-resources/veach-bidir-room.glb",
+        "--source-scene",
+        "0",
+        "--camera",
+        "0",
+        "--texture-edge",
+        "512",
+        "--lighting",
+        "original",
+        "--size",
+        "256",
+        "--spp",
+        "16",
+        "--seed",
+        "81",
+        "--sampling",
+        "counter-hash-v1",
+        "--denoise",
+        "false",
+        "--bounces",
+        "6",
+        "--tile",
+        "262144",
+        "--stage",
+        "none",
+        "--background",
+        "transparent",
+        "--display-profile",
+        "narkowicz-fit-srgb-v1",
+        "--exposure",
+        "0",
+        "--normal-filter",
+        "renormalize-v1",
+        "--mask-filter",
+        "mip-threshold-v1"
+      ],
+      "exit_code": 1,
+      "process_wall_seconds": 0.23383329199987202,
+      "performance_qualification": "not performance statistics; may overlap isolated legacy CPU compilation",
+      "binary_sha256": "095776b2babaa9e45ac3301bc192510a7951cc9a2c4c6959a9ff059739021a52",
+      "status": "failed_or_unsupported",
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v04/qualification/veach-room-camera0/stdout.log",
+      "error_tail": "Error: unsupported GLB extensions: KHR_materials_emissive_strength: Optional material extension is retained in the source snapshot; its semantics are not represented by the imported material.; KHR_materials_emissive_strength: Optional material extension is retained in the source snapshot; its semantics are not represented by the imported material.; KHR_materials_transmission: Optional material extension is retained in the source snapshot; its semantics are not represented by the imported material.; KHR_materials_volume: Optional material extension is retained in the source snapshot; its semantics are not represented by the imported material.; KHR_materials_emissive_strength: Optional extension semantics are retained in the source snapshot and omitted from this static profile.; KHR_materials_transmission: Optional extension semantics are retained in the source snapshot and omitted from this static profile.; KHR_materials_volume: Optional extension semantics are retained in the source snapshot and omitted from this static profile.\n",
+      "unsupported_explicit": true
+    }
+  ],
+  "overall_quality_matrix_complete": false
+}

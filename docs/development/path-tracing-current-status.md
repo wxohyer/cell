@@ -12,7 +12,7 @@
 
 | 阶段 | 已有能力 | 最早剩余边界 |
 | --- | --- | --- |
-| RT0 | 严格配方、线性/guide/sample捕获、阶段报告、历史重复基线 | 原RT0 12hash一致再现与持久入口已恢复；窗口捕获机制已补，CPU准备/BLAS/TLAS观测已补，静态实际上传/读回/首CPU图观测已补；来源分段/managed高水位与真实cold-warm已补；归档、完整矩阵及覆盖继续 |
+| RT0 | 严格配方、线性/guide/sample捕获、阶段报告、历史重复基线 | 原RT0 12hash一致再现与持久入口已恢复；窗口捕获机制已补，CPU准备/BLAS/TLAS观测已补，静态实际上传/读回/首CPU图观测已补；来源分段/managed高水位与真实cold-warm已补；当前四qualified来源344项完整矩阵已封存；原室内、独立bias/数学、GUI/Web及完整预算覆盖继续 |
 | RT1 | 正式核心、feature、4/8槽、Host pump、最小化、Web async共享/FIFO/取消恢复 | 独立Arena同版锁定入口已恢复；真实device loss与关闭/平台覆盖；不把RT9 bake前置为已完成 |
 | RT2 | 8灯/8展示、相机/HDR/EXR/catcher、三模式、严格GUI–CLI回放 | 全原复杂室内/材质案例与完整矩阵 |
 | RT3 | 实际guide/OIDN、primary mip、BSDF/PMF、Sobol、显示/线性、SSS质量 | secondary/shadow/emitter footprint、贴图运动细节、同尺寸/同耗时收敛矩阵 |
@@ -46,7 +46,9 @@
 
 - **V03c（2026-10-12）已验证：** 19来源阶段、原账本精确managed高水位，专用空cache真实Node与随后warm；12真实Metal进程、原配方/两ABI/off/timed身份及五payload严格等价。[证据](evidence/pathtrace-rt0-source-peaks-2026-10-12/README.md)。接下来历史raw恢复与原完整矩阵；预算覆盖/物理未知继续保留，RT0整体开放。
 
-- **V04a（2026-10-12）已验证：** 旧e810 shader三实际Metal作业12原hash全部命中，持久/旧入口24hash通过；当前四来源supported与原室内Unsupported真实记录。[证据](evidence/pathtrace-rt0-history-recovery-2026-10-12/README.md)。344原矩阵作业正在串行运行，不授完成，RT0整体开放。
+- **V04a（2026-10-12）已验证：** 旧e810 shader三实际Metal作业12原hash全部命中，持久/旧入口24hash通过；当前四来源supported与原室内Unsupported真实记录。[证据](evidence/pathtrace-rt0-history-recovery-2026-10-12/README.md)。随后V04b已完成344项当前qualified来源矩阵；历史恢复不单独关闭RT0。
+
+- **V04b（2026-10-12）已验证：** 当前四qualified原来源344实际Metal作业、两ABI/8seed/3SPP/5pairedcache/same-time全部终结，完整请求/来源/metadata/count/byte门及诊断统计通过。[证据](evidence/pathtrace-rt0-current-matrix-2026-10-12/README.md)。未qualified室内、独立bias/UI/完整预算等原门继续，RT0整体开放。
 
 ## 条款与剩余清单
 
@@ -57,11 +59,11 @@
 
 | 编号 | 条款 | 当前状态 | 剩余工作／闭合依据 |
 | --- | --- | --- | --- |
-| RT0-01 | 固定模型、环境摘要、相机、光照、曝光、贴图准备profile、种子和设备信息 | 待补齐／验收 | 完整当前fixture／参考与原矩阵封存继续；原producer归档未找回，恢复的是认证原hash数值再现 |
-| RT0-02 | 分转换/解码、BVH、上传、首完整图、采样、降噪、readback/编码耗时与峰值内存 | 待补齐／验收 | 历史raw恢复、完整原fixture/重复矩阵及完整预算覆盖继续；strict replay提前verify在既有total内，阶段内peak/map-ready/屏幕/动态未分类/Node与driver物理范围不伪已测 |
+| RT0-01 | 固定模型、环境摘要、相机、光照、曝光、贴图准备profile、种子和设备信息 | 待补齐／验收 | 原未qualified室内与独立参考来源继续；原producer归档未找回，恢复的是认证原hash数值再现 |
+| RT0-02 | 分转换/解码、BVH、上传、首完整图、采样、降噪、readback/编码耗时与峰值内存 | 待补齐／验收 | 当前qualified域矩阵已完成；未qualified原室内/独立参照/GUI屏幕/map-ready/driverNode物理与完整预算覆盖继续 |
 | RT0-03 | 原光栅、Scene/UI编辑、缩略图/headless对照；小型数学场景 | 待补齐／验收 | 本次未重跑整组；数学fixtures很多但没有单一RT0 currentbaseline清单收齐 |
 | RT0-04 | 成功/不支持/失败均记录，不把本机模型全标可用 | 待补齐／验收 | 完整全计划来源资格矩阵继续；室内transmission/volume来源保真按原RT5/6补齐，当前完整质量scope未通过 |
-| RT0-A | 固定配方可重复；同SPP与同耗时都有线性与元数据；阈值从波动定 | 待补齐／验收 | 完整原矩阵/>=5冷热重复及波动量化未完成；机制重复不代替性能/质量门 |
+| RT0-A | 固定配方可重复；同SPP与同耗时都有线性与元数据；阈值从波动定 | 待补齐／验收 | 原未qualified室内／匹配独立bias参照与原图降噪／GUI交互等全计划通用门继续；self1024不当无偏，drivercold未知 |
 
 ## RT1
 
@@ -234,4 +236,4 @@
 
 | 编号 | 条款 | 当前状态 | 剩余工作／闭合依据 |
 | --- | --- | --- | --- |
-| COMMON-Q | 固定来源；16/64/256SPP+same-time，>=5cold/hot，>=8seed；error/memory/latency记录 | 待补齐／验收 | RT4a n5source/n5replay混cache、seed81/16SPP不是原完整cold/warm/8seed矩阵；无同耗时output |
+| COMMON-Q | 固定来源；16/64/256SPP+same-time，>=5cold/hot，>=8seed；error/memory/latency记录 | 待补齐／验收 | V04b当前四qualified来源344项矩阵已通过；原未qualified室内、独立bias/降噪、GUI/Web与完整预算仍需补齐 |

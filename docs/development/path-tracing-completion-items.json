@@ -6,7 +6,7 @@
   "original_plan": "path-tracing-implementation-plan-2026-10-05.md",
   "original_plan_sha256": "9607310fcc9eac8f2000592b842e30a92f8eacee602fccf4799600b7ac658741",
   "completion_rule": "所有原计划必做条款有实现、原门测试和对应实际运行证据后才关闭；conditional按原触发条件处理。Implemented不是验收完成。条款数量不代表完成百分比。",
-  "next_version": "V04b current original 344-job matrix: paired derived-cache repetitions, 8 seeds/16-64-256SPP, same time, both ABI; unsupported interiors and independent bias reference explicit",
+  "next_version": "V05 prerequisites + RT0 remaining original independent bias/math/current UI compatibility acceptance; material source fidelity/generic Thin needed for unqualified interiors",
   "items": [
     {
       "id": "RT0-01",
@@ -14,10 +14,10 @@
       "clause": "固定模型、环境摘要、相机、光照、曝光、贴图准备profile、种子和设备信息",
       "implementation_state": "partial_or_unverified",
       "acceptance_state": "open",
-      "current_facts": "V04a原12哈希一致的历史shader再现完成，repo/旧tmp兼容入口24hash验证；原producer/sourceSHA当时未登记仍不倒填。当前严格来源身份已有",
-      "remaining": "完整当前fixture／参考与原矩阵封存继续；原producer归档未找回，恢复的是认证原hash数值再现",
+      "current_facts": "V04a原12哈希一致的历史shader再现完成，repo/旧tmp兼容入口24hash验证；原producer/sourceSHA当时未登记仍不倒填。当前严格来源身份已有；V04b344项当前来源/配方/ABI/metadata完整证书与实测矩阵已封存",
+      "remaining": "原未qualified室内与独立参考来源继续；原producer归档未找回，恢复的是认证原hash数值再现",
       "next_step": "验证当前fixture与全部比较输入；历史12hash保持只读，当前算法与历史profile分开",
-      "evidence": "arena/raytrace/src/snapshot.rs; capture.rs; bin/headless.rs:825-879; RT1 capture-metadata; RT4a plan.json; evidence/pathtrace-rt0-history-recovery-2026-10-12/README.md",
+      "evidence": "arena/raytrace/src/snapshot.rs; capture.rs; bin/headless.rs:825-879; RT1 capture-metadata; RT4a plan.json; evidence/pathtrace-rt0-history-recovery-2026-10-12/README.md; evidence/pathtrace-rt0-current-matrix-2026-10-12/README.md",
       "source_audit": "audit-rt0-rt2.json"
     },
     {
@@ -26,8 +26,8 @@
       "clause": "分转换/解码、BVH、上传、首完整图、采样、降噪、readback/编码耗时与峰值内存",
       "implementation_state": "partial_or_unverified",
       "acceptance_state": "open",
-      "current_facts": "V03a正式Core CPU阶段观测已实际验收：原三场景BLAS/TLAS精确次数，observer开关/历史payload逐位等价；Host固定928B owner，managed CPU账本有peak但范围有限；V03b实际上传/readback/ticket/first CPU image计量通过，三原source+C4/E8/off严格payload等价，真实多chunk/publish/原Job及NoWake回归通过；V03c19真实source阶段+设备账本mutation高水位、独立cache真实cold/warm、12进程原payload身份通过；managed范围明确",
-      "remaining": "历史raw恢复、完整原fixture/重复矩阵及完整预算覆盖继续；strict replay提前verify在既有total内，阶段内peak/map-ready/屏幕/动态未分类/Node与driver物理范围不伪已测",
+      "current_facts": "V03a正式Core CPU阶段观测已实际验收：原三场景BLAS/TLAS精确次数，observer开关/历史payload逐位等价；Host固定928B owner，managed CPU账本有peak但范围有限；V03b实际上传/readback/ticket/first CPU image计量通过，三原source+C4/E8/off严格payload等价，真实多chunk/publish/原Job及NoWake回归通过；V03c19真实source阶段+设备账本mutation高水位、独立cache真实cold/warm、12进程原payload身份通过；managed范围明确；V04b344实测统计分段/managed峰值完成当前qualified域，未知范围不补假数字",
+      "remaining": "当前qualified域矩阵已完成；未qualified原室内/独立参照/GUI屏幕/map-ready/driverNode物理与完整预算覆盖继续",
       "next_step": "V04恢复原件并封存当前fixture资格；原重复/双轨统计后量化波动，必要预算覆盖缺项按既有owner补齐",
       "evidence": "headless.rs:881-912; cpu_budget.rs:112-121; RT4a README; evidence/pathtrace-rt0-cpu-stages-2026-10-12/README.md; evidence/pathtrace-rt0-encoded-work-2026-10-12/README.md; evidence/pathtrace-rt0-source-peaks-2026-10-12/README.md",
       "source_audit": "audit-rt0-rt2.json"
@@ -62,10 +62,10 @@
       "clause": "固定配方可重复；同SPP与同耗时都有线性与元数据；阈值从波动定",
       "implementation_state": "partial_or_unverified",
       "acceptance_state": "open",
-      "current_facts": "V02同耗时whole-sweep窗口诊断已实现并通过五重复/原三配方机制；普通同SPP payload及target先完成端点严格等价",
-      "remaining": "完整原矩阵/>=5冷热重复及波动量化未完成；机制重复不代替性能/质量门",
-      "next_step": "补齐分段/峰值与固定归档后执行原同SPP/同耗时双轨矩阵，不以timeout失败或暂停capture宣称完整target",
-      "evidence": "RT4a rt4a.py 33jobs/5重复; headless.rs:628-630; capture.rs:108-109",
+      "current_facts": "V04b当前四qualified原来源344实际jobs完成：80pairedcache重复、192quality(8seed/16-64-256SPP)、8self1024参考、64same-time；344完整identity/ABI/meta/counts门+40pairs/96ABI/4referenceROI通过",
+      "remaining": "原未qualified室内／匹配独立bias参照与原图降噪／GUI交互等全计划通用门继续；self1024不当无偏，drivercold未知",
+      "next_step": "保留当前实测波动基线；补原独立参照/小数学/原UI与必要材质source前置，按原门对照候选",
+      "evidence": "RT4a rt4a.py 33jobs/5重复; headless.rs:628-630; capture.rs:108-109; evidence/pathtrace-rt0-current-matrix-2026-10-12/README.md",
       "source_audit": "audit-rt0-rt2.json"
     },
     {
@@ -266,10 +266,10 @@
       "clause": "固定来源；16/64/256SPP+same-time，>=5cold/hot，>=8seed；error/memory/latency记录",
       "implementation_state": "partial_or_unverified",
       "acceptance_state": "open",
-      "current_facts": "已有严格capture、多个quality gates、RT4a/4d重复runner；非一个完整RT0矩阵",
-      "remaining": "RT4a n5source/n5replay混cache、seed81/16SPP不是原完整cold/warm/8seed矩阵；无同耗时output",
+      "current_facts": "V04b四qualified原来源344实际Metal作业完成，5cold/warm、8seed、16/64/256SPP及同耗时、误差与managed峰值已封存，独立纯读复核通过",
+      "remaining": "原未qualified室内、独立bias/原图与降噪、GUI/Web延迟与完整预算继续；自身1024参考不授无偏，OS/driver cold未知",
       "next_step": "不发明threshold；原样扩原fixture/seed/dimension矩阵，warm/cold限定实际可控状态，先测波动",
-      "evidence": "plan原约定; RT4a 33jobs; RT4d compare; RT3 quality evidence",
+      "evidence": "plan原约定; RT4a 33jobs; RT4d compare; RT3 quality evidence; evidence/pathtrace-rt0-current-matrix-2026-10-12/README.md",
       "source_audit": "audit-rt0-rt2.json"
     },
     {
@@ -2369,6 +2369,12 @@
       "status": "verified_bounded",
       "scope": "e810 historical shader hash-identical12 reconstruction and24 entry checks; current original fixture qualification; full matrix still running",
       "evidence": "evidence/pathtrace-rt0-history-recovery-2026-10-12/README.md"
+    },
+    {
+      "id": "V04B-CURRENT-MATRIX",
+      "status": "verified_bounded",
+      "scope": "344 current qualified original-source jobs with full metadata/source/ABI/count validation and registered variance/performance metrics; unqualified interiors/independent bias/UI/coverage open",
+      "evidence": "evidence/pathtrace-rt0-current-matrix-2026-10-12/README.md"
     }
   ]
 }

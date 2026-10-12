@@ -10,6 +10,19 @@ use std::{
     cell::RefCell,
     path::{Path, PathBuf},
 };
+// Historical semantic records stay at their pinned 80-byte layout.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Pixel {
+    sum: [f32; 4],
+    count: [u32; 4],
+    catcher: [f32; 4],
+    albedo: [f32; 4],
+    normal: [f32; 4],
+}
+#[path = "../../../tests/support/pixel_storage.rs"]
+mod storage_wire;
+const CURRENT_PIXEL_BYTES: usize = PIXELS * ACCUMULATION_PIXEL_BYTES;
 const OLD_C4: &str = include_str!("../../../tests/fixtures/ray-interval-v4/compact4.wgsl");
 const OLD_EX8: &str = include_str!("../../../tests/fixtures/ray-interval-v4/extended8.wgsl");
 const MATERIAL30_V7_C4: &str = include_str!("../../../tests/fixtures/material30-v7/compact4.wgsl");
@@ -74,7 +87,15 @@ fn old_source(abi: TraceAbi) -> &'static str {
     source
 }
 fn current_source(abi: TraceAbi) -> &'static str {
-    let source = shader_sources_for_abi(abi)[0].1;
+    // Candidate96 identity is archived independently; historical pins below describe
+    // the actual Material32-v8 producer, never the changed candidate source.
+    shader_sources_for_abi(abi)[0].1
+}
+fn material32_v8_source(abi: TraceAbi) -> &'static str {
+    let source = match abi {
+        TraceAbi::Compact4 => include_str!("../../../tests/fixtures/material32-v8/compact4.wgsl"),
+        TraceAbi::Extended8 => include_str!("../../../tests/fixtures/material32-v8/extended8.wgsl"),
+    };
     let expected = if abi == TraceAbi::Compact4 {
         "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
     } else {
@@ -83,9 +104,78 @@ fn current_source(abi: TraceAbi) -> &'static str {
     assert_eq!(
         hash(source.as_bytes()),
         expected,
-        "this gate is pinned to the current Material32 renderer source"
+        "this gate pins the archived Material32 v8 Pixel80 producer"
     );
     source
+}
+// The archived producer was the formal neutral Job, not the shader defaults.
+// Derive and check that same capability before supplying its four declarations.
+fn material32_v8_neutral_constants(
+    profile: TraceTransportSpecialization,
+) -> &'static [(&'static str, f64)] {
+    assert!(!profile.is_thin() && !profile.is_coated() && !profile.is_solid());
+    assert!(!profile.has_advanced_surface());
+    assert_eq!(
+        profile.constants(),
+        &[
+            ("CELL_THIN_TRANSPORT", 0.0),
+            ("CELL_COAT_TRANSPORT", 0.0),
+            ("CELL_ADVANCED_SURFACE", 0.0)
+        ]
+    );
+    &[
+        ("CELL_THIN_TRANSPORT", 0.0),
+        ("CELL_COAT_TRANSPORT", 0.0),
+        ("CELL_SOLID_TRANSPORT", 0.0),
+        ("CELL_ADVANCED_SURFACE", 0.0),
+    ]
+}
+#[test]
+fn pinned_v8_replay_uses_formal_neutral_capability_constants_without_gpu() {
+    for case in 0..4 {
+        let profile = TraceTransportSpecialization::for_prepared(&fixture(case));
+        let constants = material32_v8_neutral_constants(profile);
+        for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
+            let source = material32_v8_source(abi);
+            let module = wgpu::naga::front::wgsl::parse_str(source).unwrap();
+            assert_eq!(module.overrides.len(), 4);
+            let info = wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap();
+            let constants = wgpu::naga::back::PipelineConstants::from_iter(
+                constants
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), *value)),
+            );
+            let (resolved, _) = wgpu::naga::back::pipeline_constants::process_overrides(
+                &module,
+                &info,
+                Some((wgpu::naga::ShaderStage::Compute, "trace_main")),
+                &constants,
+            )
+            .unwrap();
+            for name in [
+                "CELL_THIN_TRANSPORT",
+                "CELL_COAT_TRANSPORT",
+                "CELL_SOLID_TRANSPORT",
+                "CELL_ADVANCED_SURFACE",
+            ] {
+                let constant = resolved
+                    .constants
+                    .iter()
+                    .find(|(_, c)| c.name.as_deref() == Some(name))
+                    .unwrap()
+                    .1;
+                assert!(matches!(
+                    resolved.global_expressions[constant.init],
+                    wgpu::naga::Expression::Literal(wgpu::naga::Literal::Bool(false))
+                ));
+            }
+        }
+    }
 }
 fn material30_v7_source(abi: TraceAbi) -> &'static str {
     let (source, expected) = match abi {
@@ -416,10 +506,12 @@ fn legacy30_dispatch(
         .sum::<usize>();
     let comparison = resident
         .checked_add(legacy.bytes().len())
-        .and_then(|n| n.checked_add(6 * PIXEL_BYTES + 2 * std::mem::size_of::<TraceUniform>()))
+        .and_then(|n| {
+            n.checked_add(6 * CURRENT_PIXEL_BYTES + 2 * std::mem::size_of::<TraceUniform>())
+        })
         .ok_or("legacy GPU payload overflow")?;
     let upload = resident
-        .checked_add(3 * PIXEL_BYTES + UPLOAD_CAP)
+        .checked_add(3 * CURRENT_PIXEL_BYTES + UPLOAD_CAP)
         .ok_or("legacy GPU upload overflow")?;
     if upload.max(comparison) > LIMIT {
         return Err("legacy30 actual payload exceeds fixed512Ki cap".into());
@@ -531,13 +623,15 @@ fn payload_upper(scene: &PreparedScene, abi: TraceAbi) -> usize {
     }
     // Stage uploads are serialized and retired before another upload encoder.
     // Three full Pixel arrays conservatively dominate the real accumulation +
-    // initial two 80-byte presentation buffers during this upload-only phase.
-    let upload_peak = resident.checked_add(3 * PIXEL_BYTES + UPLOAD_CAP).unwrap();
+    // initial two 96-byte presentation buffers during this upload-only phase.
+    let upload_peak = resident
+        .checked_add(3 * CURRENT_PIXEL_BYTES + UPLOAD_CAP)
+        .unwrap();
     let legacy_bytes = Legacy30Pack::new(scene, abi).unwrap().bytes().len();
     let comparison_peak = resident
         .checked_add(legacy_bytes)
         .unwrap()
-        .checked_add(6 * PIXEL_BYTES + 2 * std::mem::size_of::<TraceUniform>())
+        .checked_add(6 * CURRENT_PIXEL_BYTES + 2 * std::mem::size_of::<TraceUniform>())
         .unwrap();
     let bytes = upload_peak.max(comparison_peak);
     assert!(bytes <= LIMIT);
@@ -568,12 +662,31 @@ impl Drop for BinaryAfter {
 }
 
 #[test]
-fn pinned_legacy_and_current_trace_main_sources_validate_both_abis_without_gpu() {
+fn pinned_historical_producers_and_candidate96_trace_main_validate_both_abis_without_gpu() {
     for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
-        for source in [
-            old_source(abi),
-            material30_v7_source(abi),
-            current_source(abi),
+        if let Ok(directory) = std::env::var("CELL_ACCUMULATION_SOURCE_PROOF") {
+            let directory = Path::new(&directory);
+            std::fs::create_dir_all(directory).unwrap();
+            for (role, source) in [
+                (
+                    "historical-material32-v8-pixel80",
+                    material32_v8_source(abi),
+                ),
+                ("candidate-pixel96", current_source(abi)),
+            ] {
+                write(directory, &format!("{abi:?}-{role}.wgsl"), source);
+                write(
+                    directory,
+                    &format!("{abi:?}-{role}.sha256"),
+                    hash(source.as_bytes()),
+                );
+            }
+        }
+        for (source, expected_stride) in [
+            (old_source(abi), HISTORICAL_PIXEL_BYTES),
+            (material30_v7_source(abi), HISTORICAL_PIXEL_BYTES),
+            (material32_v8_source(abi), HISTORICAL_PIXEL_BYTES),
+            (current_source(abi), ACCUMULATION_PIXEL_BYTES),
         ] {
             let parsed = wgpu::naga::front::wgsl::parse_str(source)
                 .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
@@ -584,6 +697,23 @@ fn pinned_legacy_and_current_trace_main_sources_validate_both_abis_without_gpu()
             .validate(&parsed)
             .unwrap();
             assert!(parsed.entry_points.iter().any(|e| e.name == "trace_main"));
+            let pixel = parsed
+                .types
+                .iter()
+                .find(|(_, ty)| ty.name.as_deref() == Some("Pixel"))
+                .expect("actual source Pixel declaration")
+                .1;
+            let wgpu::naga::TypeInner::Struct { members, span } = &pixel.inner else {
+                panic!("actual source Pixel must remain a struct");
+            };
+            assert_eq!(*span as usize, expected_stride);
+            let offsets: Vec<_> = members.iter().map(|m| m.offset).collect();
+            assert_eq!(&offsets[..5], &[0, 16, 32, 48, 64]);
+            assert_eq!(members.len(), expected_stride / 16);
+            if expected_stride == ACCUMULATION_PIXEL_BYTES {
+                assert_eq!(members[5].name.as_deref(), Some("compensation"));
+                assert_eq!(members[5].offset, HISTORICAL_PIXEL_BYTES as u32);
+            }
         }
     }
 }
@@ -791,14 +921,18 @@ fn raw(
     path: &Path,
     name: &str,
 ) -> Result<Vec<u8>, String> {
+    let storage_bytes = buffer.size() as usize;
+    if storage_bytes != PIXEL_BYTES && storage_bytes != CURRENT_PIXEL_BYTES {
+        return Err("raw pixel storage has an unknown stride".into());
+    }
     let staging = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
-        size: PIXEL_BYTES as u64,
+        size: storage_bytes as u64,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
     let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, PIXEL_BYTES as u64);
+    encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, storage_bytes as u64);
     queue.submit([encoder.finish()]);
     let (send, receive) = std::sync::mpsc::channel();
     staging
@@ -834,7 +968,17 @@ fn raw(
             return Err("range failure saved".into());
         }
     };
-    let out = view.to_vec();
+    let out = if storage_bytes == CURRENT_PIXEL_BYTES {
+        write(path, &format!("{name}-storage96.bin"), &view);
+        let compensation: Vec<u8> = view
+            .chunks_exact(ACCUMULATION_PIXEL_BYTES)
+            .flat_map(|record| record[HISTORICAL_PIXEL_BYTES..].iter().copied())
+            .collect();
+        write(path, &format!("{name}-compensation16.bin"), &compensation);
+        storage_wire::project_fields(&view, ACCUMULATION_PIXEL_BYTES)
+    } else {
+        view.to_vec()
+    };
     write(path, &format!("{name}.bin"), &out);
     drop(view);
     staging.unmap();
@@ -915,7 +1059,7 @@ fn compare_material30_with_current32(v7: bool) {
             }
             let mut stage = "current constructor";
             let attempted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                || -> Result<(Vec<u8>, Vec<u8>), String> {
+                || -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
                     let mut job = crate::pathtrace::job::RenderJob::new_with_abi(
                         domain.clone(),
                         scene.clone(),
@@ -1036,8 +1180,29 @@ fn compare_material30_with_current32(v7: bool) {
                         &path,
                         &format!("{prefix}-old"),
                     )?;
+                    stage = "pinned Material32 v8 dispatch with unchanged inputs";
+                    let v8_source = material32_v8_source(abi);
+                    write(&path, &format!("{abi:?}-material32-v8.wgsl"), v8_source);
+                    let constants = material32_v8_neutral_constants(tracer.compiled_transport());
+                    write(
+                        &path,
+                        &format!("{prefix}-material32-v8-constants.txt"),
+                        format!(
+                            "archived formal neutral Job capability={:?} explicit={constants:?}; SOLID=false matches its original false default",
+                            tracer.compiled_transport()
+                        ),
+                    );
+                    let v8 = prototype_dispatch(
+                        tracer,
+                        &uniforms,
+                        v8_source,
+                        true,
+                        Some(constants),
+                        &path,
+                        &format!("{prefix}-material32-v8"),
+                    )?;
                     drop(job);
-                    Ok((current, old))
+                    Ok((current, old, v8))
                 },
             ));
             let i = pollster::block_on(internal.pop());
@@ -1057,7 +1222,7 @@ fn compare_material30_with_current32(v7: bool) {
                     error.first.truncated
                 ),
             );
-            let (current, old) = match attempted {
+            let (current, old, v8) = match attempted {
                 Ok(Ok(pair)) => pair,
                 failure => {
                     let reason = match failure {
@@ -1101,6 +1266,7 @@ fn compare_material30_with_current32(v7: bool) {
             });
             let coverage = raw_pixels(&current).any(|p| p.normal[..3].iter().any(|v| *v != 0.));
             let pass = old == current
+                && v8 == current
                 && counts
                 && raw_pixels(&current).all(|p| p.count[2] == 0)
                 && lighting
@@ -1112,8 +1278,9 @@ fn compare_material30_with_current32(v7: bool) {
                 && error.count == 0;
             all &= pass;
             verdict += &format!(
-                "{prefix} bytes_equal={} counts2={counts} finite={finite} lighting={lighting} nonzero_guides={coverage} pass={pass} oldsha={} currentsha={}\n",
+                "{prefix} bytes_equal={} material32_v8_equal={} counts2={counts} finite={finite} lighting={lighting} nonzero_guides={coverage} pass={pass} oldsha={} currentsha={}\n",
                 old == current,
+                v8 == current,
                 hash(&old),
                 hash(&current)
             );
@@ -1212,10 +1379,10 @@ fn test_only_opaque_override_resolves_both_abis_without_gpu() {
             .enumerate()
             .map(|(slot, min)| scene.gpu_scene_bytes(abi, slot).len().max(*min))
             .sum::<usize>();
-        let upload_peak = resident + 3 * PIXEL_BYTES + UPLOAD_CAP;
+        let upload_peak = resident + 3 * CURRENT_PIXEL_BYTES + UPLOAD_CAP;
         let compare_peak = resident
             + Legacy30Pack::new(&scene, abi).unwrap().bytes().len()
-            + 7 * PIXEL_BYTES
+            + 7 * CURRENT_PIXEL_BYTES
             + 2 * std::mem::size_of::<TraceUniform>();
         assert!(upload_peak.max(compare_peak) <= LIMIT);
         println!(
@@ -1229,6 +1396,7 @@ fn prototype_dispatch(
     uniforms: &[TraceUniform],
     shader_source: &str,
     specialized: bool,
+    constants_override: Option<&[(&str, f64)]>,
     path: &Path,
     prefix: &str,
 ) -> Result<Vec<u8>, String> {
@@ -1247,7 +1415,7 @@ fn prototype_dispatch(
         bind_group_layouts: &[Some(&tracer.trace.resource.layout)],
         immediate_size: 0,
     });
-    let constants = opaque_constants(shader_source);
+    let constants = constants_override.unwrap_or_else(|| opaque_constants(shader_source));
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: None,
         layout: Some(&layout),
@@ -1259,7 +1427,12 @@ fn prototype_dispatch(
         },
         cache: None,
     });
-    let zeros = vec![0u8; PIXEL_BYTES];
+    let storage_bytes = if shader_source.contains("compensation:vec4<f32>") {
+        CURRENT_PIXEL_BYTES
+    } else {
+        PIXEL_BYTES
+    };
+    let zeros = vec![0u8; storage_bytes];
     write(path, &format!("{prefix}-initial-pixels.bin"), &zeros);
     let output = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: None,
@@ -1419,10 +1592,10 @@ fn specialized_opaque_case0_full_raw_actual_gpu() {
                     .iter()
                     .map(|b| b.buffer.size() as usize)
                     .sum::<usize>();
-                let upper = (resident + 3 * PIXEL_BYTES + UPLOAD_CAP).max(
+                let upper = (resident + 3 * CURRENT_PIXEL_BYTES + UPLOAD_CAP).max(
                     resident
                         + Legacy30Pack::new(&scene, abi)?.bytes().len()
-                        + 7 * PIXEL_BYTES
+                        + 7 * CURRENT_PIXEL_BYTES
                         + 2 * std::mem::size_of::<TraceUniform>(),
                 );
                 if upper > LIMIT {
@@ -1448,6 +1621,7 @@ fn specialized_opaque_case0_full_raw_actual_gpu() {
                     &uniforms,
                     old_source(abi),
                     false,
+                    None,
                     &path,
                     &format!("{name}-old"),
                 )?;
@@ -1457,6 +1631,7 @@ fn specialized_opaque_case0_full_raw_actual_gpu() {
                     &uniforms,
                     &specialized,
                     true,
+                    None,
                     &path,
                     &format!("{name}-specialized"),
                 )?;

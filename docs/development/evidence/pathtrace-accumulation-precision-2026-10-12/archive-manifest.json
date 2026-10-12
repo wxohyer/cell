@@ -1,0 +1,296 @@
+[
+  {
+    "artifact": "independent-current-gates.md",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/independent-current-gates.md",
+    "sha256": "62b9ef5e6d79ad30778fefec5c4cc38413500bbb69369c956acd7b7de5ac2da0",
+    "bytes": 3647
+  },
+  {
+    "artifact": "independent-current-gates.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/independent-current-gates.json",
+    "sha256": "1229ac43c6d47d80ea27eb58baa447f1515df02fee45894534f785d1646f386c",
+    "bytes": 16830
+  },
+  {
+    "artifact": "source-proof-observed-02/source-proof.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/source-proof-observed-02/source-proof.json",
+    "sha256": "b08d60d6236e2877eb6c8541de9c8190921c1bacf772e6ed376db311d3772361",
+    "bytes": 7629
+  },
+  {
+    "artifact": "mirror-observed-02/current-mirror-proof.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/mirror-observed-02/current-mirror-proof.json",
+    "sha256": "d09cda68355d9e76bfdcba45e9f213773727b737faa5394ed189f6651271803b",
+    "bytes": 2355
+  },
+  {
+    "artifact": "regression-plan-03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/regression-plan-03.json",
+    "sha256": "223ddb02c26aa8eca66268fd6b1fa30ccea2d943f136a7a3df0a2f119d9bf962",
+    "bytes": 2437
+  },
+  {
+    "artifact": "regression-results-03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/regression-results-03.json",
+    "sha256": "ea46eef9c3eda5cd31851b72ef4fe40aae8b896483c340bce551e89094288259",
+    "bytes": 3126
+  },
+  {
+    "artifact": "coat-thin-plan-03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/coat-thin-plan-03.json",
+    "sha256": "7ec9b5c66ec4d260073bea106fbbbd76dd95cad0b42ce479dd19af7de78bfcb1",
+    "bytes": 1225
+  },
+  {
+    "artifact": "coat-thin-results-03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/coat-thin-results-03.json",
+    "sha256": "fb562e2222a412c5eebd208c107141c0dbde43ffcb6610ed13ebde44ba6bc91a",
+    "bytes": 1739
+  },
+  {
+    "artifact": "history-gpu-02.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/history-gpu-02.log",
+    "sha256": "873a29b7e1e788f638c8ecdb467c982587e11d221edc4075c8a7a7da9cff5432",
+    "bytes": 1999
+  },
+  {
+    "artifact": "job-regression-03.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/job-regression-03.log",
+    "sha256": "fea3471bd87091dd7a74788e5e83f317589bbb054bef5d3a72a2fe738ca8a67a",
+    "bytes": 2642
+  },
+  {
+    "artifact": "nowake-regression-03.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/nowake-regression-03.log",
+    "sha256": "1d10705304d592f16b5a8fa5a7d4dc997a08a26d6fd9315c0e6326de224e0bad",
+    "bytes": 3705
+  },
+  {
+    "artifact": "render-lib-regression-02.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/render-lib-regression-02.log",
+    "sha256": "a84d7b9bc61dd6c5e7605a7cf023251986640b7f98938c814594ae42080a11b6",
+    "bytes": 59331
+  },
+  {
+    "artifact": "radiometry-regression-03.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/radiometry-regression-03.log",
+    "sha256": "08b125fec01398d0c146a33305c974fc31c9866e4b6ba019990c0d4db97b60e4",
+    "bytes": 3022
+  },
+  {
+    "artifact": "sampling-regression-03.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/sampling-regression-03.log",
+    "sha256": "4366a61f618a86e29200f560a8d1fdf4b9497c15598216e1ecb4d25c976cfd46",
+    "bytes": 37966
+  },
+  {
+    "artifact": "uniform-regression-03.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/uniform-regression-03.log",
+    "sha256": "df78db92e85c92c497cbdd54278342baf2ba17564c826b6dfb667a95023f7948",
+    "bytes": 1400
+  },
+  {
+    "artifact": "sss-jobs-regression-03.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/sss-jobs-regression-03.log",
+    "sha256": "43ef66269fa97b31f0cb0bc9dc542746e72368386e38b1c4af7af6cb410e30c3",
+    "bytes": 1381
+  },
+  {
+    "artifact": "wasm-tests-02.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/wasm-tests-02.log",
+    "sha256": "6c7c2a4886ba36f7641020cdb6c7cb074bb452827838d411113a3a9d3b9c11c5",
+    "bytes": 4746
+  },
+  {
+    "artifact": "web-test-build-02.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/web-test-build-02.log",
+    "sha256": "db6845a14fe6fc93b9b98b89273c22226aa3dd85754e4f0f57240b1d3f717f13",
+    "bytes": 8859
+  },
+  {
+    "artifact": "coat-thin-cpu-03.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/coat-thin-cpu-03.log",
+    "sha256": "b1343af710a32079ffd6f2ff9d78e3c531a4ec9e0b6a17b697901f421ea5b9bd",
+    "bytes": 3711
+  },
+  {
+    "artifact": "coat-positive-gpu-03.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/coat-positive-gpu-03.log",
+    "sha256": "d6eed2e6eda93f97c6816a7f2921585cfb3f71a6b3b3647c52c342feadfb0dc4",
+    "bytes": 1311
+  },
+  {
+    "artifact": "thin-positive-gpu-03.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/thin-positive-gpu-03.log",
+    "sha256": "f61aa4456a20320551ef103320ab7ba556a1333ea33c7fb78fda26a8b14522ca",
+    "bytes": 1296
+  },
+  {
+    "artifact": "native-observed-02/package-proof.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/native-observed-02/package-proof.json",
+    "sha256": "01a82405dc286c23f590c04da43eaf6db9d74154fe9cede331aa5fdd88d11b4b",
+    "bytes": 4721
+  },
+  {
+    "artifact": "native-observed-02/draft-cancel-02.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/native-observed-02/draft-cancel-02.json",
+    "sha256": "b56ac6812c3bdc9f7bdae744898f43e465490a8b53b284693e93962f2e8dcaf6",
+    "bytes": 395
+  },
+  {
+    "artifact": "native-observed-02/save-03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/native-observed-02/save-03.json",
+    "sha256": "28a7e5e2ce74c62abf1e94b691f31847e0bda03dcdc66f00649107fae21d02b6",
+    "bytes": 313
+  },
+  {
+    "artifact": "native-observed-02/reopen-03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/native-observed-02/reopen-03.json",
+    "sha256": "5ec1c43823ea540ce05de71393c6f1930d9364c57b845c4f4f69f314a7f80e07",
+    "bytes": 391
+  },
+  {
+    "artifact": "native-observed-02/runtime.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/native-observed-02/runtime.log",
+    "sha256": "2c4cf542b73bead35fbadff6842f6d552082bfe18cb9719a7098ccfd57caaeeb",
+    "bytes": 3152
+  },
+  {
+    "artifact": "web-all-02/dom-observation-receipts.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/web-all-02/dom-observation-receipts.json",
+    "sha256": "1bd5a19e76f7c7f7c18a418f9d7be39746eb57d079edb9806025b1887d8d9039",
+    "bytes": 4318
+  },
+  {
+    "artifact": "web-all-02/sss-original-quality-02.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/web-all-02/sss-original-quality-02.json",
+    "sha256": "58f8e62c1c874d90eff4856351b280c6dd3bec829cf6af99e03596dc127b882b",
+    "bytes": 1204
+  },
+  {
+    "artifact": "comparison/candidate/matrix/postvalidation.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/comparison/candidate/matrix/postvalidation.json",
+    "sha256": "0d6897a33e543813088c456039688d0a5f0e5812d892f07850b27638adadfbe3",
+    "bytes": 745932
+  },
+  {
+    "artifact": "comparison/candidate/qualification/input-comparison.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/comparison/candidate/qualification/input-comparison.json",
+    "sha256": "0eb541d34448dce12f38b857e81a838284cc80e7e2c3426ccf621f58bf3b3acd",
+    "bytes": 2636
+  },
+  {
+    "artifact": "comparison/common-reference-plan.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/comparison/common-reference-plan.json",
+    "sha256": "097961471b16afe534fc413d8a363ce9a8a2ec9d03ea85bef513a05e36d26f0d",
+    "bytes": 10697
+  },
+  {
+    "artifact": "comparison/validator-handoff.md",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/comparison/validator-handoff.md",
+    "sha256": "7ea73596da88dfaf096f2e9486349fd6394f001201ab5ac861aeac0199ff02e1",
+    "bytes": 3167
+  },
+  {
+    "artifact": "comparison/common-analysis.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/comparison/common-analysis.json",
+    "sha256": "021ab8af5a3a23e3782393ea85a20a70c2fe6095902b873bd1d303bd8353deec",
+    "bytes": 1008113
+  },
+  {
+    "artifact": "comparison/common-metrics.py",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/comparison/common-metrics.py",
+    "sha256": "c104af083f2d72703294e4a44d126ddaf931c17751fb85394e45dc8cbb6e3629",
+    "bytes": 7405
+  },
+  {
+    "artifact": "comparison/candidate/postvalidate.py",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/comparison/candidate/postvalidate.py",
+    "sha256": "cd37a80963a253ca76f78d4a88b5806d3654ae34f1a48b14852ca2b7e856b3f7",
+    "bytes": 30486
+  },
+  {
+    "artifact": "comparison-plan.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/comparison-plan.json",
+    "sha256": "faed5752978091554b5181b1e033f02d60a47f8764f17ae2d594b17afd7f32b5",
+    "bytes": 518906
+  },
+  {
+    "artifact": "comparison-plan.md",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/comparison-plan.md",
+    "sha256": "73c342506397dfd322ea5eb0d118601abe421cecb7118827b5634e7c8e8b748f",
+    "bytes": 5709
+  },
+  {
+    "artifact": "review-final-03.md",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/review-final-03.md",
+    "sha256": "91707459d3ce2afb449d0d11a8e22a3268eab47c6ab89021d6c6660774e4c83d",
+    "bytes": 4924
+  },
+  {
+    "artifact": "review-final-03.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/review-final-03.json",
+    "sha256": "2d5e27414f81b424924683e70b8a3773c857475702a8f2f7b5d7fafa8ac53178",
+    "bytes": 13908
+  },
+  {
+    "artifact": "mirror-gpu-01.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/mirror-gpu-01.log",
+    "sha256": "8f71ffe753c9bae2f5f6756742cb60f659791b64d9fc6e02b678bee59ef35a36",
+    "bytes": 2014
+  },
+  {
+    "artifact": "history-gpu-01.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/history-gpu-01.log",
+    "sha256": "38b69fb09168e0955a90214905d624e69bcbb80141907926b643eb1234e82f0a",
+    "bytes": 2500
+  },
+  {
+    "artifact": "history-gpu-01-verdict.txt",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/history-gpu-01-verdict.txt",
+    "sha256": "d93e0b7904186fe087f190b475ebcbfe91944ac0330560368c5848f05c4cda54",
+    "bytes": 2196
+  },
+  {
+    "artifact": "history-v8-replay-audit-01.md",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/history-v8-replay-audit-01.md",
+    "sha256": "20a298cd525f319c56fab65bd96975da0f621236eee5ab35a80c2de4851b7e49",
+    "bytes": 1595
+  },
+  {
+    "artifact": "history-v8-replay-audit-01.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/history-v8-replay-audit-01.json",
+    "sha256": "249dee469a43e5676ee5d442dbf15eda1c6fe9c90d349f2e070716a8cff05516",
+    "bytes": 22471
+  },
+  {
+    "artifact": "visual/cornell-compact4-256-81.png",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/comparison/candidate/matrix/jobs/quality-cornell-compact4-256-81/image.png",
+    "sha256": "b41bcda8e902a1cea0452a5edeb27b7054255f9bae0a2779bc9da20e55010869",
+    "bytes": 139694
+  },
+  {
+    "artifact": "visual/rover-compact4-256-81.png",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/comparison/candidate/matrix/jobs/quality-rover-compact4-256-81/image.png",
+    "sha256": "8a86190db48543ee723a4739dcd34e6580a512918ceeb5bfe75036a2d6ceddb0",
+    "bytes": 30364
+  },
+  {
+    "artifact": "visual/instances-compact4-256-81.png",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/comparison/candidate/matrix/jobs/quality-instances-compact4-256-81/image.png",
+    "sha256": "3c3eea71d8248b8caf579b194aa5b5eb799754800f0bdf0f352234c3547851e9",
+    "bytes": 37503
+  },
+  {
+    "artifact": "visual/materials-compact4-256-81.png",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/comparison/candidate/matrix/jobs/quality-materials-compact4-256-81/image.png",
+    "sha256": "efaff14b02dd2e6b93182eb7fb57f6f143e607b9610a00b9e80326fa9ee05c87",
+    "bytes": 86628
+  },
+  {
+    "artifact": "review-terminal04.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/review-terminal04.json",
+    "sha256": "2a294bff67f6b2ff2015b7b98c19147c9deced26b2fccc0fdb1202f57fc10c69",
+    "bytes": 12074
+  }
+]

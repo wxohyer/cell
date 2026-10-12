@@ -2,6 +2,9 @@
 //! Standalone appended function diagnostics. No material load, Job or thin render.
 #[path = "support/thin_bsdf_reference.rs"]
 mod reference;
+#[path = "support/pixel_storage.rs"]
+mod storage_wire;
+const STORAGE_BYTES: usize = CASES * 2 * render::pathtrace::tracer::ACCUMULATION_PIXEL_BYTES;
 mod coefficients {
     include!("../src/pathtrace/bsdf_energy_data.rs");
 }
@@ -615,7 +618,7 @@ fn buffer_data(abi: TraceAbi) -> Vec<Vec<u8>> {
 fn admitted_gpu_bytes(data: &[Vec<u8>]) -> usize {
     let total = data
         .iter()
-        .try_fold(256usize + OUTPUT_BYTES * 2, |a, b| a.checked_add(b.len()))
+        .try_fold(256usize + STORAGE_BYTES * 2, |a, b| a.checked_add(b.len()))
         .unwrap();
     assert!(
         total <= LIMIT,
@@ -796,7 +799,7 @@ fn standalone_thin_four_family_bsdf_actual_gpu() {
     write(
         &path,
         "layout.txt",
-        "313 cases x2 Pixel80 =50080 bytes/ABI. Original300grid+12negatives intact; row312 prepared-valid incoming2^-126/minMuHalf/back probes. First positive: R=sum,T=catcher,Dalbedo=normal,bins=count,P=albedo. First t0: legacy sample sum(dir/pdf)/catcher(weight)/count(flags,event4,0)/albedo(eval f/pdf),normal legacy PMF. Second: sample sum(dir/pdf)/catcher(weight)/count(delta,glossy,family,fault),albedo(eval f/pdf),normal(state,sample,eval,injection faults); special312 normal(tiny/below/back/0). Little endian; original source Scalar/BSDF unchanged. Fixed gates3e-6+3e-5; smallpositive5e-5; t0bitwise. No ABI material load/Job/render.\n",
+        "313 cases x2 historical fields80 =50080 bytes/ABI; actual storage stride96, raw storage96 archived independently. Original300grid+12negatives intact; row312 prepared-valid incoming2^-126/minMuHalf/back probes. First positive: R=sum,T=catcher,Dalbedo=normal,bins=count,P=albedo. First t0: legacy sample sum(dir/pdf)/catcher(weight)/count(flags,event4,0)/albedo(eval f/pdf),normal legacy PMF. Second: sample sum(dir/pdf)/catcher(weight)/count(delta,glossy,family,fault),albedo(eval f/pdf),normal(state,sample,eval,injection faults); special312 normal(tiny/below/back/0). Little endian; original source Scalar/BSDF unchanged. Fixed gates3e-6+3e-5; smallpositive5e-5; t0bitwise. No ABI material load/Job/render.\n",
     );
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
@@ -892,12 +895,15 @@ fn standalone_thin_four_family_bsdf_actual_gpu() {
             .collect();
         let output = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
-            contents: bytemuck::cast_slice(&input),
+            contents: &storage_wire::pad_fields(
+                bytemuck::cast_slice(&input),
+                render::pathtrace::tracer::ACCUMULATION_PIXEL_BYTES,
+            ),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         });
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: OUTPUT_BYTES as u64,
+            size: STORAGE_BYTES as u64,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -930,7 +936,7 @@ fn standalone_thin_four_family_bsdf_actual_gpu() {
             compute.set_bind_group(0, &group, &[]);
             compute.dispatch_workgroups(CASES as u32, 1, 1);
         }
-        encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, OUTPUT_BYTES as u64);
+        encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, STORAGE_BYTES as u64);
         queue.submit([encoder.finish()]);
         let (send, receive) = std::sync::mpsc::channel();
         readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
@@ -982,8 +988,13 @@ fn standalone_thin_four_family_bsdf_actual_gpu() {
                 panic!("mapped range stage saved");
             }
         };
-        write(&path, &format!("{prefix}-output.bin"), &mapping);
-        let pixels: Vec<Pixel> = bytemuck::cast_slice(&mapping).to_vec();
+        write(&path, &format!("{prefix}-storage96.bin"), &mapping);
+        let fields = storage_wire::project_fields(
+            &mapping,
+            render::pathtrace::tracer::ACCUMULATION_PIXEL_BYTES,
+        );
+        write(&path, &format!("{prefix}-output.bin"), &fields);
+        let pixels: Vec<Pixel> = bytemuck::cast_slice(&fields).to_vec();
         drop(mapping);
         readback.unmap();
         let (numeric, rows) = check_rows(&cases, &pixels, abi);

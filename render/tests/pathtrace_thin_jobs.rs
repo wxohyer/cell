@@ -120,7 +120,11 @@ fn forecast(scene: &TraceScene) -> usize {
         .unwrap()
         .checked_add(e.texel_bytes)
         .unwrap()
-        .checked_add(6 * (WIDTH * HEIGHT) as usize * 80 + UPLOAD as usize + 512)
+        .checked_add(
+            6 * (WIDTH * HEIGHT) as usize * render::pathtrace::tracer::ACCUMULATION_PIXEL_BYTES
+                + UPLOAD as usize
+                + 512,
+        )
         .unwrap();
     assert!(bytes <= LIMIT);
     bytes
@@ -454,7 +458,12 @@ fn positive_thin_jobs_validate_publish_and_retire_actual_gpu() {
                     let resident = (0..job.tracer.scene_buffer_count())
                         .map(|slot| job.tracer.scene_buffer_sizes(slot).unwrap().1 as usize)
                         .sum::<usize>();
-                    if resident + 6 * 16 * 16 * 80 + UPLOAD as usize + 512 > LIMIT {
+                    if resident
+                        + 6 * 16 * 16 * render::pathtrace::tracer::ACCUMULATION_PIXEL_BYTES
+                        + UPLOAD as usize
+                        + 512
+                        > LIMIT
+                    {
                         return Err(
                             "actual requested GPU scene allocation exceeds fixed payload".into(),
                         );

@@ -815,7 +815,7 @@ fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {
     solid_lane_index=id.x%64u;
 
     if id.x>=p.image.w {return;}let index=p.image.z+id.x;if index>=p.image.x*p.image.y {return;}
-    var pixel=pixels[index];if pixel.count.y!=p.state.x {pixel=Pixel(vec4<f32>(0.0),vec4<u32>(0u,p.state.x,0u,0u),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));}
+    var pixel=pixels[index];if pixel.count.y!=p.state.x {pixel=Pixel(vec4<f32>(0.0),vec4<u32>(0u,p.state.x,0u,0u),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));}
     if pixel.count.x>=16777216u {return;}
     let pixel_xy=vec2<u32>(index%p.image.x,index/p.image.x);
     let key=SampleKey(pixel_xy,pixel.count.x,p.settings.x);
@@ -845,13 +845,18 @@ fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {
     }else if all(value>=vec4<f32>(0.0)) && all(value<vec4<f32>(1e25))
         && all(albedo>=vec4<f32>(0.0)) && all(albedo<=vec4<f32>(1.0))
         && all(abs(normal.xyz)<=vec3<f32>(1.000001)) {
-        pixel.sum+=value;pixel.albedo+=albedo;pixel.normal+=normal;
+        if pixel_accumulate_radiance(&pixel,value) {
+        pixel.albedo+=albedo;pixel.normal+=normal;
         if p.state.z==0u && value.w==0.0 && p.catcher.y!=0.0 {
             let receiver=receiver_statistics(ray,key);
             pixel.catcher+=vec4<f32>(receiver.xyz,0.0);
             if receiver.w!=0.0 {
                 pixel.count.z=min(pixel.count.z+1u,255u);
             }
+        }
+        }else{
+            pixel.count.z=min(pixel.count.z+1u,255u);
+            if CELL_THIN_TRANSPORT {pixel.count.w|=THIN_PATH_NUMERIC;}
         }
     }else{
         pixel.count.z=min(pixel.count.z+1u,255u);

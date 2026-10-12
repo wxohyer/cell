@@ -68,7 +68,7 @@ digest 域独立，中性输入继续原域；算法快照按新 shader/profile 
 
 仅实际含薄片的输入要求 D/G/RR 不小于 M、普通 HDR 背景、无 debug/catcher/grounded
 background；首档不接降噪。`validate_scene_settings` 读取实际 PreparedScene，宿主不猜测
-能力或覆盖保存值。Pixel80 的 reserved count.w 聚合同 epoch 诊断，旧 invalid count
+能力或覆盖保存值。原 Pixel80 字段的 reserved count.w 聚合同 epoch 诊断，旧 invalid count
 保持唯一计数；`TraceImage::validate_diagnostics` 同时拒绝诊断位、未知位或无效样本。
 
 薄片 Job 每完成 sweep 都读回验证。私有证明绑定真实 ticket 的 owner、epoch、mutation、
@@ -800,3 +800,6 @@ GPU结果限定既有coarse transport包络，严格帧和配置前置拒绝有�
 
 已保存 QA 配方的两 ABI CLI 实际出图字节相同，静态共享帧预览与该 CLI 图像像素相同。
 这些证据及配置负例不替代实际窗口/Web GPU、通用 rough 层或完整 managed 总预算验收。
+
+内部累计、展示和读回记录现为 [Pixel96](pathtrace-accumulation-precision.md)，原前 80 字节
+字段偏移保留，新增补偿量不属于历史 raw 字段。所有真实复制与资源预算按 96 字节计算。

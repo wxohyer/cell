@@ -10,6 +10,7 @@
 - [动画静态数据复用](docs/animation-preparation-cache.md)：不可变模型身份、验证缓存和逐帧准备计数。
 - [分帧高斯预览](docs/streamed-gaussian.md)：扫描、排序、共享上传及冻结相机。
 - [静态GPU资源共享](docs/shared-static-resources.md)：内容表示键、Scene工作集、设备共池和上传/绘制保活。
+- [累计精度与内部像素布局](docs/pathtrace-accumulation-precision.md)：Pixel96、历史 Pixel80 身份与原数学门。
 - [材质组合合同](docs/material-composition.md)：Aniso／Sheen／SSS 共享作者 schema、固定 ABI、同材质互斥、不同物体场景档案与集成验证。
 - [布料微纤维光泽](docs/cloth-sheen.md)：LTC Sheen 模型、双后端范围与数值回归。
 - [次表面散射](docs/subsurface-scattering.md)：均匀体随机游走、共享闭合壳资格与光栅近似。

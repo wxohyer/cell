@@ -1,6 +1,6 @@
 # RT0–RT9 当前总进度与剩余任务
 
-核对日期：2026-10-12。当前核对基线：`e798fefc4b866b4710f1c7c0f03eef82f1f5e8d0`。
+核对日期：2026-10-12。初始盘点基线：`e798fefc4b866b4710f1c7c0f03eef82f1f5e8d0`；本版提交前HEAD：`541fde2b`。
 状态：**实施中，按原计划逐版补齐，整份计划尚未完成**。
 
 本页是当前状态入口；[原计划](path-tracing-implementation-plan-2026-10-05.md)保留范围和原门，
@@ -54,6 +54,8 @@
 
 - **V05a（2026-10-12）有限范围已验证：** 发光强度Exact导入、Node原精度保留，96tools/9Node及901既有App回归通过；正式来源6CPUcase／10MetalJob HDR端点、独立2,560像素零ULP通过。[证据](evidence/pathtrace-emissive-strength-2026-10-12/README.md)。Veach透射／体积与完整阶段继续开放。
 
+- **V05P（2026-10-12）有限范围已验证：** 通用可观察补偿累计、真实96字节预算和展示布局；原镜面3e−7与历史8pair零ULP在同源GPU已同时通过，9项实际Web与受影响GPU回归通过。候选344完整链校验、512共同参考诊断与Native当前构建应用/保存/重开64SPP完成；Thin/Coat真实stride预算回归通过。整个RT0仍开放，继续最早CPU生命周期预算缺口。[当前证据](evidence/pathtrace-accumulation-precision-2026-10-12/README.md)。
+
 ## 条款与剩余清单
 
 以下实现/证据是本次只读盘点；所有开放项逐版推进后更新。首轮盘点生成物在
@@ -65,7 +67,7 @@
 | --- | --- | --- | --- |
 | RT0-01 | 固定模型、环境摘要、相机、光照、曝光、贴图准备profile、种子和设备信息 | 待补齐／验收 | 原未qualified室内与独立参考来源继续；原producer归档未找回，恢复的是认证原hash数值再现 |
 | RT0-02 | 分转换/解码、BVH、上传、首完整图、采样、降噪、readback/编码耗时与峰值内存 | 待补齐／验收 | 当前qualified域矩阵已完成；未qualified原室内/独立参照/GUI屏幕/map-ready/driverNode物理与完整预算覆盖继续 |
-| RT0-03 | 原光栅、Scene/UI编辑、缩略图/headless对照；小型数学场景 | 待补齐／验收 | V05M数学/46光栅与Native Scene/UI保存重开已补；当前mirror原3e-7失败，完整独立参照、GUI统计和Web继续 |
+| RT0-03 | 原光栅、Scene/UI编辑、缩略图/headless对照；小型数学场景 | 待补齐／验收 | V05P候选mirror3e-7/历史前80零ULP已通过，463Core/17Job与9Web回归通过；候选344与当前Native保存重开已通过；完整独立参照/GUI统计和CPU生命周期预算继续 |
 | RT0-04 | 成功/不支持/失败均记录，不把本机模型全标可用 | 待补齐／验收 | 完整全计划来源资格矩阵继续；室内transmission/volume来源保真按原RT5/6补齐，当前完整质量scope未通过 |
 | RT0-A | 固定配方可重复；同SPP与同耗时都有线性与元数据；阈值从波动定 | 待补齐／验收 | 原未qualified室内／匹配独立bias参照与原图降噪／GUI交互等全计划通用门继续；self1024不当无偏，drivercold未知 |
 

@@ -417,6 +417,11 @@ fn accumulate_diagnostics(
     Ok(())
 }
 
+/// Historical semantic record projection, retained at its original field offsets.
+pub const HISTORICAL_PIXEL_BYTES: usize = 80;
+/// Actual accumulation/presentation/readback storage stride in this renderer.
+pub const ACCUMULATION_PIXEL_BYTES: usize = 96;
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Pixel {
@@ -425,7 +430,16 @@ struct Pixel {
     catcher: [f32; 4],
     albedo: [f32; 4],
     normal: [f32; 4],
+    compensation: [f32; 4],
 }
+const _: () = {
+    assert!(std::mem::size_of::<Pixel>() == ACCUMULATION_PIXEL_BYTES);
+    assert!(std::mem::offset_of!(Pixel, count) == 16);
+    assert!(std::mem::offset_of!(Pixel, catcher) == 32);
+    assert!(std::mem::offset_of!(Pixel, albedo) == 48);
+    assert!(std::mem::offset_of!(Pixel, normal) == 64);
+    assert!(std::mem::offset_of!(Pixel, compensation) == HISTORICAL_PIXEL_BYTES);
+};
 
 /// Retained callback outcome has no owned diagnostic heap. Keep the original
 /// wgpu error so its Display/source remains available at the Host boundary.
@@ -553,6 +567,9 @@ impl ReadbackTicket {
             let mut diagnostics = TraceDiagnosticSummary::default();
             for bytes in view.as_chunks::<{ std::mem::size_of::<Pixel>() }>().0 {
                 let p = bytemuck::pod_read_unaligned::<Pixel>(bytes);
+                if p.compensation.iter().any(|v| !v.is_finite()) {
+                    return Err("CPU readback contains nonfinite compensation".into());
+                }
                 let count = if p.count[1] == self.epoch {
                     p.count[0]
                 } else {
@@ -2001,6 +2018,7 @@ impl PathTracer {
                 catcher,
                 sum,
                 count: [samples, self.epoch, 0, 0],
+                compensation: [0.; 4],
             });
         }
         let total_bytes = total_pixels as u64 * std::mem::size_of::<Pixel>() as u64;
@@ -2799,6 +2817,137 @@ fn allocate_buffer(
 #[cfg(test)]
 mod diagnostic_settings_tests {
     use super::*;
+    #[test]
+    fn production_trace_controlled_and_resolve_share_actual96_pixel_layout() {
+        for source in [
+            super::super::INTEGRATOR_SOURCE,
+            super::super::EXTENDED_INTEGRATOR_SOURCE,
+            super::super::CONTROLLED_R1_COMPACT_SOURCE,
+            super::super::CONTROLLED_R1_EXTENDED_SOURCE,
+            super::super::RESOLVE_SOURCE,
+        ] {
+            let module = wgpu::naga::front::wgsl::parse_str(source)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+            wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap();
+            let ty = module
+                .types
+                .iter()
+                .find(|(_, ty)| ty.name.as_deref() == Some("Pixel"))
+                .unwrap()
+                .1;
+            let wgpu::naga::TypeInner::Struct { members, span } = &ty.inner else {
+                panic!("all production Pixel consumers must keep the actual struct");
+            };
+            assert_eq!(*span as usize, ACCUMULATION_PIXEL_BYTES);
+            assert_eq!(
+                members
+                    .iter()
+                    .map(|m| (m.name.as_deref().unwrap(), m.offset))
+                    .collect::<Vec<_>>(),
+                [
+                    ("sum", 0),
+                    ("count", 16),
+                    ("catcher", 32),
+                    ("albedo", 48),
+                    ("normal", 64),
+                    ("compensation", 80)
+                ]
+            );
+        }
+        assert!(super::super::CONTROLLED_R1_COMPACT_SOURCE.contains(
+            "fn controlled_r1_trace_main(@builtin(global_invocation_id) id:vec3<u32>) {\n solid_lane_index=id.x%64u;"));
+        assert!(super::super::CONTROLLED_R1_EXTENDED_SOURCE.contains(
+            "fn controlled_r1_trace_main(@builtin(global_invocation_id) id:vec3<u32>) {\n solid_lane_index=id.x%64u;"));
+        for source in [
+            super::super::INTEGRATOR_SOURCE,
+            super::super::CONTROLLED_R1_COMPACT_SOURCE,
+        ] {
+            assert!(source.contains("solid_lane_index=id.x%64u;"));
+            assert!(
+                source.contains("let adjusted=pixel_round_observed(value-(*pixel).compensation);")
+            );
+            assert!(source.contains("let next=pixel_round_observed(previous+adjusted);"));
+            assert!(source.contains("let raised=pixel_round_observed(next-previous);"));
+            assert!(source.contains("let compensation=pixel_round_observed(raised-adjusted);"));
+            assert_eq!(
+                source
+                    .matches("var<workgroup> solid_rounding_slots:")
+                    .count(),
+                1
+            );
+        }
+    }
+    #[test]
+    fn accumulation96_preserves_historical80_prefix_and_zero_compensation() {
+        let pixel = Pixel {
+            sum: [1., 2., 3., 4.],
+            count: [5, 6, 7, 8],
+            catcher: [9., 10., 11., 12.],
+            albedo: [13., 14., 15., 16.],
+            normal: [17., 18., 19., 20.],
+            compensation: [0.; 4],
+        };
+        let actual = bytemuck::bytes_of(&pixel);
+        assert_eq!(actual.len(), 96);
+        assert_eq!(std::mem::offset_of!(Pixel, sum), 0);
+        assert_eq!(std::mem::offset_of!(Pixel, compensation), 80);
+        let historical: Vec<u8> = [
+            bytemuck::cast_slice(&pixel.sum),
+            bytemuck::cast_slice(&pixel.count),
+            bytemuck::cast_slice(&pixel.catcher),
+            bytemuck::cast_slice(&pixel.albedo),
+            bytemuck::cast_slice(&pixel.normal),
+        ]
+        .concat();
+        assert_eq!(&actual[..HISTORICAL_PIXEL_BYTES], historical);
+        assert!(actual[HISTORICAL_PIXEL_BYTES..].iter().all(|v| *v == 0));
+        assert!(bytemuck::bytes_of(&Pixel::zeroed()).iter().all(|v| *v == 0));
+        // These are the same sizes used by allocation, copy, staging and upload;
+        // no resource limit changes accompany the additional lane.
+        assert_eq!(16 * 16 * std::mem::size_of::<Pixel>(), 24_576);
+        assert_eq!(
+            (u32::MAX as u64)
+                .checked_mul(u32::MAX as u64)
+                .and_then(|v| v.checked_mul(std::mem::size_of::<Pixel>() as u64)),
+            None
+        );
+    }
+    #[test]
+    fn independent_ieee_kahan_model_preserves_two_sums_and_improves_repetition() {
+        // CPU arithmetic specification only: actual shader/compiler results are
+        // separately required by the frozen GPU mirror and historical raw gates.
+        fn step(sum: &mut f32, compensation: &mut f32, value: f32) {
+            let adjusted = value - *compensation;
+            let next = *sum + adjusted;
+            *compensation = (next - *sum) - adjusted;
+            *sum = next;
+        }
+        for values in [[0.3_f32, 0.6_f32], [1., 1.0e-6], [1.0e20, 1.], [0., 0.]] {
+            let (mut sum, mut compensation) = (0., 0.);
+            step(&mut sum, &mut compensation, values[0]);
+            assert_eq!(sum.to_bits(), values[0].to_bits());
+            step(&mut sum, &mut compensation, values[1]);
+            assert_eq!(sum.to_bits(), (values[0] + values[1]).to_bits());
+        }
+        for value in [0.3_f32, 0.6_f32, 0.9_f32] {
+            let (mut sum, mut compensation, mut plain) = (0., 0., 0_f32);
+            for _ in 0..64 {
+                step(&mut sum, &mut compensation, value);
+                plain += value;
+            }
+            assert!(
+                (f64::from(sum / 64.) - f64::from(value)).abs()
+                    <= (f64::from(plain / 64.) - f64::from(value)).abs()
+            );
+            assert_eq!((sum / 64.).to_bits(), value.to_bits());
+            assert!(compensation.is_finite());
+        }
+    }
     #[test]
     fn thin_settings_gate_preserves_exact_values_and_rejects_each_unsupported_axis() {
         let valid = TraceSettings {

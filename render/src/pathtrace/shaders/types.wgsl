@@ -12,7 +12,28 @@ struct Material {
     extension_factors:vec4<f32>, specular_color:vec4<f32>, specular_maps:array<TextureBinding,2>, coat_factors:vec4<f32>, coat_tint:vec4<f32>
 }
 struct Light { header:vec4<u32>, p0:vec4<f32>, p1:vec4<f32>, p2:vec4<f32>, emission:vec4<f32> }
-struct Pixel { sum:vec4<f32>, count:vec4<u32>, catcher:vec4<f32>, albedo:vec4<f32>, normal:vec4<f32> }
+// Original semantic fields retain their first 80 bytes. Internal stride is 96.
+struct Pixel { sum:vec4<f32>, count:vec4<u32>, catcher:vec4<f32>, albedo:vec4<f32>, normal:vec4<f32>, compensation:vec4<f32> }
+// Each scalar round trip uses this invocation's existing Solid integer-atomic
+// workgroup slot. Sequential components never share a slot with another lane.
+fn pixel_round_observed(value:vec4<f32>)->vec4<f32> {
+    let x=solid_round_observed(value.x);let y=solid_round_observed(value.y);
+    let z=solid_round_observed(value.z);let w=solid_round_observed(value.w);
+    return vec4<f32>(x,y,z,w);
+}
+// All valid radiance contributions use the same ordered compensated summation.
+// Observable f32 stages prevent backend reassociation from cancelling the tail.
+// No sample-count cutoff or scene-specific value enters this operation.
+fn pixel_accumulate_radiance(pixel:ptr<function,Pixel>,value:vec4<f32>)->bool {
+    let previous=(*pixel).sum;
+    let adjusted=pixel_round_observed(value-(*pixel).compensation);
+    let next=pixel_round_observed(previous+adjusted);
+    let raised=pixel_round_observed(next-previous);
+    let compensation=pixel_round_observed(raised-adjusted);
+    if !all(next>=vec4<f32>(0.0)) || !all(next<vec4<f32>(3.4028234663852886e38))
+        || !all(abs(compensation)<vec4<f32>(3.4028234663852886e38)) {return false;}
+    (*pixel).sum=next;(*pixel).compensation=compensation;return true;
+}
 struct Parameters {
     origin:vec4<f32>, right:vec4<f32>, up:vec4<f32>, forward:vec4<f32>,
     image:vec4<u32>, settings:vec4<u32>, misc:vec4<u32>, env:vec4<u32>,

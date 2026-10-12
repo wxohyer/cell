@@ -1,4 +1,4 @@
-struct Pixel { sum: vec4<f32>, count: vec4<u32>, catcher: vec4<f32>, albedo: vec4<f32>, normal: vec4<f32> }
+struct Pixel { sum: vec4<f32>, count: vec4<u32>, catcher: vec4<f32>, albedo: vec4<f32>, normal: vec4<f32>, compensation: vec4<f32> }
 struct Parameters { image: vec4<u32>, display: vec4<f32>, output: vec4<u32> }
 @group(0) @binding(0) var<uniform> params: Parameters;
 @group(0) @binding(1) var<storage, read> pixels: array<Pixel>;

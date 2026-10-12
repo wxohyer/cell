@@ -1,5 +1,8 @@
 //! Real adapter probe of canonical 32-record material loads, six binding routes,
 //! authored mip selection, surface endpoints and visibility/light offsets.
+#[path = "../../../tests/support/pixel_storage.rs"]
+mod storage_wire;
+const STORAGE_STRIDE: usize = crate::pathtrace::tracer::ACCUMULATION_PIXEL_BYTES;
 use super::*;
 use crate::pathtrace::TraceAbi;
 use cell_3d::asset::*;
@@ -295,13 +298,13 @@ fn material32_six_roles_endpoints_mips_and_mr_patch_readback_on_exact_abis() {
             .collect();
         let output = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: (ROWS * 80) as u64,
+            size: (ROWS * STORAGE_STRIDE) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: (ROWS * 80) as u64,
+            size: (ROWS * STORAGE_STRIDE) as u64,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -353,7 +356,7 @@ fn material32_six_roles_endpoints_mips_and_mr_patch_readback_on_exact_abis() {
                 pass.set_bind_group(0, &group, &[]);
                 pass.dispatch_workgroups(1, 1, 1);
             }
-            encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, (ROWS * 80) as u64);
+            encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, (ROWS * STORAGE_STRIDE) as u64);
             queue.submit([encoder.finish()]);
             let (send, receive) = std::sync::mpsc::channel();
             readback
@@ -371,12 +374,20 @@ fn material32_six_roles_endpoints_mips_and_mr_patch_readback_on_exact_abis() {
             let mapped = readback.slice(..).get_mapped_range().unwrap();
             if let Some(path) = &artifact {
                 std::fs::write(
-                    path.join(format!("{abi:?}-patched-{patched}-readback.bin")),
+                    path.join(format!("{abi:?}-patched-{patched}-storage96.bin")),
                     &mapped,
                 )
                 .unwrap();
             }
-            let rows: &[[u32; 4]] = bytemuck::cast_slice(&mapped);
+            let fields = storage_wire::project_fields(&mapped, STORAGE_STRIDE);
+            if let Some(path) = &artifact {
+                std::fs::write(
+                    path.join(format!("{abi:?}-patched-{patched}-readback.bin")),
+                    &fields,
+                )
+                .unwrap();
+            }
+            let rows: &[[u32; 4]] = bytemuck::cast_slice(&fields);
             for (i, wanted) in bytemuck::cast_slice::<u8, [u32; 4]>(&expected)
                 .iter()
                 .enumerate()

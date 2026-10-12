@@ -1,4 +1,7 @@
 //! Private real packed-query diagnostic, not optical/transmission capability.
+#[path = "../../../tests/support/pixel_storage.rs"]
+mod storage_wire;
+const STORAGE_STRIDE: usize = crate::pathtrace::tracer::ACCUMULATION_PIXEL_BYTES;
 use super::*;
 use crate::pathtrace::TraceAbi;
 use cell_3d::asset::DecodedPrimitive;
@@ -526,7 +529,7 @@ const _: () = assert!(std::mem::size_of::<QueryPixel>() == 80);
 const ROOT: &str = "/Volumes/App/codex/Cell-raytrace-qa/rt6/transmission-core/ray-interval-query";
 const BYTE_LIMIT: usize = 512 * 1024;
 fn data_bytes(case: &Case, abi: TraceAbi) -> usize {
-    let mut bytes = 256usize + 160 * 2;
+    let mut bytes = 256usize + 2 * STORAGE_STRIDE * 2;
     for i in 0..if abi == TraceAbi::Compact4 { 3 } else { 7 } {
         let n = case.prepared.gpu_scene_bytes(abi, i).len().max(
             if abi == TraceAbi::Extended8 && i == 4 {
@@ -804,12 +807,12 @@ fn world_parameter_interval_and_exact_previous_exclusion_actual_gpu() {
             );
             let output = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: None,
-                contents: bytemuck::cast_slice(&input),
+                contents: &storage_wire::pad_fields(bytemuck::cast_slice(&input), STORAGE_STRIDE),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             });
             let readback = device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
-                size: 160,
+                size: (2 * STORAGE_STRIDE) as u64,
                 usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -842,7 +845,7 @@ fn world_parameter_interval_and_exact_previous_exclusion_actual_gpu() {
                 pass.set_bind_group(0, &group, &[]);
                 pass.dispatch_workgroups(1, 1, 1);
             }
-            encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, 160);
+            encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, (2 * STORAGE_STRIDE) as u64);
             queue.submit([encoder.finish()]);
             let (send, receive) = std::sync::mpsc::channel();
             readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
@@ -894,8 +897,10 @@ fn world_parameter_interval_and_exact_previous_exclusion_actual_gpu() {
                     panic!("map range stage error captured");
                 }
             };
-            write(&path, &format!("{prefix}-output.bin"), &map);
-            let rows: &[QueryPixel] = bytemuck::cast_slice(&map);
+            write(&path, &format!("{prefix}-storage96.bin"), &map);
+            let fields = storage_wire::project_fields(&map, STORAGE_STRIDE);
+            write(&path, &format!("{prefix}-output.bin"), &fields);
+            let rows: &[QueryPixel] = bytemuck::cast_slice(&fields);
             let old = rows[0];
             let next = rows[1];
             let baseline = old.sum.map(f32::to_bits) == old.catcher.map(f32::to_bits)

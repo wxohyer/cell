@@ -1,0 +1,54 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+warning: unused import: `input::*`
+  --> render/src/pathtrace/prepare/observation.rs:45:38
+   |
+45 |     use crate::pathtrace::{TraceAbi, input::*, prepare::*};
+   |                                      ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `diffuse_value` is never used
+  --> render/src/pathtrace/prepare/../../../tests/support/thin_bsdf_reference.rs:50:8
+   |
+50 | pub fn diffuse_value(t: f64, mu_o: f64, mu_i: f64, tint: [f64; 3], f0: f64) -> [f64; 3] {
+   |        ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `select` is never used
+  --> render/src/pathtrace/prepare/../../../tests/support/thin_bsdf_reference.rs:94:8
+   |
+94 | pub fn select(counts: [u32; 4], selector: u32) -> Option<usize> {
+   |        ^^^^^^
+
+warning: function `cosine_cdf` is never used
+   --> render/src/pathtrace/prepare/../../../tests/support/thin_bsdf_reference.rs:108:8
+    |
+108 | pub fn cosine_cdf(mu: f64) -> f64 {
+    |        ^^^^^^^^^^
+
+warning: function `cosine_density` is never used
+   --> render/src/pathtrace/prepare/../../../tests/support/thin_bsdf_reference.rs:111:8
+    |
+111 | pub fn cosine_density(mu: f64, probability: f64) -> f64 {
+    |        ^^^^^^^^^^^^^^
+
+warning: `render` (lib test) generated 5 warnings (run `cargo fix --lib -p render --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.14s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/render-9617afcac120488d)
+
+running 1 test
+test pathtrace::tracer::thin_interval_legacy_raw_tests::material30_v7_and_neutral_material32_job_full_pixel80_are_bitwise_equal ... 
+thread 'pathtrace::tracer::thin_interval_legacy_raw_tests::material30_v7_and_neutral_material32_job_full_pixel80_are_bitwise_equal' (402240) panicked at render/src/pathtrace/tracer/thin_interval_legacy_raw_tests.rs:1219:5:
+all old/current raw saved before assertions
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    pathtrace::tracer::thin_interval_legacy_raw_tests::material30_v7_and_neutral_material32_job_full_pixel80_are_bitwise_equal
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 493 filtered out; finished in 8.87s
+
+error: test failed, to rerun pass `-p render --lib`

@@ -6,7 +6,7 @@
   "original_plan": "path-tracing-implementation-plan-2026-10-05.md",
   "original_plan_sha256": "9607310fcc9eac8f2000592b842e30a92f8eacee602fccf4799600b7ac658741",
   "completion_rule": "所有原计划必做条款有实现、原门测试和对应实际运行证据后才关闭；conditional按原触发条件处理。Implemented不是验收完成。条款数量不代表完成百分比。",
-  "next_version": "V05P compensated accumulation: original mirror3e-7 and historical8pair zeroULP real GPU passed; remaining affected Native/Web and original fixed-window before/after matrix; then earliest RT0 gaps and generic material prerequisites",
+  "next_version": "V06a: earliest RT0 managed CPU lifetime gap; admit source/cache before allocation and carry ownership through freeze/Trace, preserve512MiB and all original quality gates; full provider/catalog and remaining11Missing kept explicit",
   "items": [
     {
       "id": "RT0-01",
@@ -38,10 +38,10 @@
       "clause": "原光栅、Scene/UI编辑、缩略图/headless对照；小型数学场景",
       "implementation_state": "partial_or_unverified",
       "acceptance_state": "open",
-      "current_facts": "V05M当前真实Metal解析/radiometry/uniform黑环境/Mask/194白炉与46光栅回归通过；Native首次SSS、缩略图、Scene/UI编辑保存、不同进程重开和UI测试画面完成；全wasm tests编译和19Native CPU测试通过",
-      "remaining": "镜面当前原3e-7门失败，两ABI5.12599945e-7；完整数学参照/GUI输入延迟/Web实际运行与全计划其它scope继续",
-      "next_step": "修复通用累计精度并同时核验原镜面门和历史Pixel80零ULP；补其它独立参照/当前Web和完整GUI统计",
-      "evidence": "RT2c native-modes; native-startup GUI/CLI; asset_thumbnail.rs; render/tests/pathtrace_job.rs/bsdf/abi; evidence/pathtrace-rt0-math-compatibility-2026-10-12/README.md",
+      "current_facts": "V05M当前真实Metal解析/radiometry/uniform黑环境/Mask/194白炉与46光栅回归通过；Native首次SSS、缩略图、Scene/UI编辑保存、不同进程重开和UI测试画面完成；全wasm tests编译和19Native CPU测试通过；V05P候选实际64镜面2.384e-8≤3e-7、v7/v8历史前80全8pair零ULP、463Core/17Job与9Web实际队列回归通过",
+      "remaining": "候选344完整矩阵与Native应用/保存重开64SPP已通过；完整独立参照/GUI输入延迟/完整预算和全计划其它scope继续",
+      "next_step": "提交精度版本后推进最早RT0 CPU生命周期预算未关闭条款",
+      "evidence": "RT2c native-modes; native-startup GUI/CLI; asset_thumbnail.rs; render/tests/pathtrace_job.rs/bsdf/abi; evidence/pathtrace-rt0-math-compatibility-2026-10-12/README.md; evidence/pathtrace-accumulation-precision-2026-10-12/README.md",
       "source_audit": "audit-rt0-rt2.json"
     },
     {
@@ -63,7 +63,7 @@
       "implementation_state": "partial_or_unverified",
       "acceptance_state": "open",
       "current_facts": "V04b当前四qualified原来源344实际jobs完成：80pairedcache重复、192quality(8seed/16-64-256SPP)、8self1024参考、64same-time；344完整identity/ABI/meta/counts门+40pairs/96ABI/4referenceROI通过",
-      "remaining": "原未qualified室内／匹配独立bias参照与原图降噪／GUI交互等全计划通用门继续；self1024不当无偏，drivercold未知；当前mirror解析3e-7原门实测失败，需精度修复",
+      "remaining": "原未qualified室内／匹配独立bias参照与原图降噪／GUI交互等全计划通用门继续；self1024不当无偏，drivercold未知；V05P候选原mirror3e-7/历史零ULP已实测通过，候选344完整链/共同参考诊断与Native保存重开已通过",
       "next_step": "保留当前实测波动基线；补原独立参照/小数学/原UI与必要材质source前置，按原门对照候选",
       "evidence": "RT4a rt4a.py 33jobs/5重复; headless.rs:628-630; capture.rs:108-109; evidence/pathtrace-rt0-current-matrix-2026-10-12/README.md",
       "source_audit": "audit-rt0-rt2.json"
@@ -2505,6 +2505,12 @@
       "status": "verified_bounded",
       "scope": "Exact raw source strength conversion + original Veach CPU preservation + formal import/save/freeze/readonly reopen/ten Metal single-sample endpoints; original full transmission/volume scene remains unsupported",
       "evidence": "evidence/pathtrace-emissive-strength-2026-10-12/README.md"
+    },
+    {
+      "id": "V05P-ACCUMULATION-PRECISION",
+      "status": "verified_bounded",
+      "scope": "Observed02 original mirror3e-7 and original8pair Pixel80 zeroULP same-source GPU passed; affected Core/GPU/Web regressions passed; full original344 comparison and fixed Native app/save/reopen64SPP passed; no full RT0 closure",
+      "evidence": "evidence/pathtrace-accumulation-precision-2026-10-12/README.md"
     }
   ]
 }

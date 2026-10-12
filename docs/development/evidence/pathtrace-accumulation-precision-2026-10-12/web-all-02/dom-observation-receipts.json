@@ -1,0 +1,146 @@
+{
+  "scope": "CUA read-only DOM actual Chrome interactive wasm test run; no independent reconstructed full JSON for reports blocked by download bridge",
+  "terminal_output": "9 passed; 0 failed; 0 ignored; 0 filtered; 592.59s",
+  "case_rows": [
+    {
+      "name": "fifo-descending",
+      "passed": true,
+      "native_promise_calls": 4,
+      "queue_depth": 3,
+      "raw_count": 5,
+      "source_unchanged": true,
+      "full_recipe_unchanged": true,
+      "gpu_scopes": {
+        "internal": null,
+        "oom": null,
+        "validation": null
+      }
+    },
+    {
+      "name": "fifo-ascending",
+      "passed": true,
+      "native_promise_calls": 4,
+      "queue_depth": 3,
+      "raw_count": 5,
+      "source_unchanged": true,
+      "full_recipe_unchanged": true,
+      "gpu_scopes": {
+        "internal": null,
+        "oom": null,
+        "validation": null
+      }
+    },
+    {
+      "name": "fifo-serial",
+      "passed": true,
+      "native_promise_calls": 4,
+      "queue_depth": 0,
+      "raw_count": 5,
+      "source_unchanged": true,
+      "full_recipe_unchanged": true,
+      "gpu_scopes": {
+        "internal": null,
+        "oom": null,
+        "validation": null
+      }
+    },
+    {
+      "name": "shared",
+      "passed": true,
+      "native_promise_calls": 1,
+      "queue_depth": 0,
+      "raw_count": 2,
+      "source_unchanged": true,
+      "full_recipe_unchanged": true,
+      "gpu_scopes": {
+        "internal": null,
+        "oom": null,
+        "validation": null
+      }
+    },
+    {
+      "name": "queued",
+      "passed": true,
+      "native_promise_calls": 2,
+      "queue_depth": 1,
+      "raw_count": 3,
+      "source_unchanged": true,
+      "full_recipe_unchanged": true,
+      "gpu_scopes": {
+        "internal": null,
+        "oom": null,
+        "validation": null
+      }
+    },
+    {
+      "name": "cancel-middle",
+      "passed": true,
+      "native_promise_calls": 4,
+      "queue_depth": 3,
+      "raw_count": 5,
+      "source_unchanged": true,
+      "full_recipe_unchanged": true,
+      "gpu_scopes": {
+        "internal": null,
+        "oom": null,
+        "validation": null
+      }
+    },
+    {
+      "name": "restart-pending",
+      "passed": true,
+      "native_promise_calls": 4,
+      "queue_depth": 3,
+      "raw_count": 5,
+      "source_unchanged": true,
+      "full_recipe_unchanged": true,
+      "gpu_scopes": {
+        "internal": null,
+        "oom": null,
+        "validation": null
+      }
+    },
+    {
+      "name": "restart-idle",
+      "passed": true,
+      "native_promise_calls": 5,
+      "queue_depth": 3,
+      "raw_count": 5,
+      "source_unchanged": true,
+      "full_recipe_unchanged": true,
+      "gpu_scopes": {
+        "internal": null,
+        "oom": null,
+        "validation": null
+      }
+    },
+    {
+      "name": "cancel-all",
+      "passed": true,
+      "native_promise_calls": 1,
+      "queue_depth": 3,
+      "raw_count": 0,
+      "source_unchanged": true,
+      "full_recipe_unchanged": true,
+      "gpu_scopes": {
+        "internal": null,
+        "oom": null,
+        "validation": null
+      }
+    }
+  ],
+  "common_raw_sha256": {
+    "AnisotropicMetal": "0c0609d56394c4a8d061edfaec796d45350d5a8fbd4ec204a19c7ce25ff0ec3c",
+    "ClothSheen": "453c02cf58480bf56c32034a864cdf57b97b06f7e5a51799cd5f2313e4c12c49",
+    "Subsurface": "1f7f2461877069b446d56870b27af7679a77253a7671e6c5bd22ebddbd3ac91f",
+    "ThinTransmission": "5c7a137ec249abb85b12dcbcbd62488b33f0dc6a1e24dbedaa2469eba1597fad",
+    "Clearcoat": "0c9ff43668905353429c80cbd73f3f336c29deba7f7c8be2d3aa93e59d1f0489"
+  },
+  "raw_observation": "All emitted per-case recipe readback SHA matched descending serial-control values in visible DOM; exact originals, spp and finite/invalid diagnostics observed",
+  "retained_raw": "Descending actual generated report and five raw readbacks retained; eight report DOM metadata observed, no invented filesystem receipts",
+  "limitations": [
+    "existing Chrome user profile; no driver/OS cold cache claim",
+    "Blob download path override/downloadMedia bridge unavailable; automatic later downloads did not produce files; original outputs and reported terminal state retained",
+    "Original per-case source/recipe unchanged assertions are test/DOM observations; full author facts retained in frozen fixture171 file identity"
+  ]
+}

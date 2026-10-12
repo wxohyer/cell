@@ -1,4 +1,6 @@
 //! Read-only shader echo from the same uploaded formal controlled Job owners.
+#[path = "../../../tests/support/pixel_storage.rs"]
+mod storage_wire;
 use super::*;
 use crate::core::{
     device_profile::{self, GpuRequirements},
@@ -573,13 +575,13 @@ fn actual_controlled_r1_same_job_uploaded_material_echo() {
                 });
         let output = domain.device().create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 35 * 80,
+            size: 35 * ACCUMULATION_PIXEL_BYTES as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let staging = domain.device().create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 35 * 80,
+            size: 35 * ACCUMULATION_PIXEL_BYTES as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -600,7 +602,13 @@ fn actual_controlled_r1_same_job_uploaded_material_echo() {
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(1, 1, 1);
         }
-        encoder.copy_buffer_to_buffer(&output, 0, &staging, 0, 35 * 80);
+        encoder.copy_buffer_to_buffer(
+            &output,
+            0,
+            &staging,
+            0,
+            35 * ACCUMULATION_PIXEL_BYTES as u64,
+        );
         let mut pins = domain.new_frame().unwrap();
         tracer.pin(&mut pins).unwrap();
         tracer.track_scene_use(&mut encoder).unwrap();
@@ -618,8 +626,10 @@ fn actual_controlled_r1_same_job_uploaded_material_echo() {
             .unwrap();
         rx.recv().unwrap().unwrap();
         let raw = staging.slice(..).get_mapped_range().unwrap();
-        write(&path, "raw-output.bin", &raw);
-        let words: Vec<u32> = raw
+        write(&path, "raw-storage96.bin", &raw);
+        let fields = storage_wire::project_fields(&raw, ACCUMULATION_PIXEL_BYTES);
+        write(&path, "raw-output.bin", &fields);
+        let words: Vec<u32> = fields
             .chunks_exact(4)
             .map(|x| u32::from_le_bytes(x.try_into().unwrap()))
             .collect();

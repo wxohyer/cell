@@ -798,7 +798,11 @@ fn denoised_chunk_rejection_keeps_pending_owner_and_can_retry() {
     let mut budget = FrameResourceBudget::default();
     let result =
         job.encode_next_with_image_admission(&mut encoder, &mut pins, &mut budget, |bytes| {
-            assert_eq!(bytes, 80 * 1024 + std::mem::size_of::<Vec<u8>>());
+            assert_eq!(
+                bytes,
+                render::pathtrace::tracer::ACCUMULATION_PIXEL_BYTES * 1024
+                    + std::mem::size_of::<Vec<u8>>()
+            );
             Err::<(), _>("upload rejected".into())
         });
     assert!(matches!(result, Err(ref error) if error == "upload rejected"));

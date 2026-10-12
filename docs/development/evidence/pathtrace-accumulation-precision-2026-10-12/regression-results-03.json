@@ -1,0 +1,141 @@
+[
+  {
+    "name": "job",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_job",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "environment": {},
+    "exit_code": 0,
+    "elapsed_wall_seconds": 16.506377935409546,
+    "log_sha256": "fea3471bd87091dd7a74788e5e83f317589bbb054bef5d3a72a2fe738ca8a67a"
+  },
+  {
+    "name": "nowake",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_fixed_no_wake",
+      "--",
+      "--ignored",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "environment": {},
+    "exit_code": 0,
+    "elapsed_wall_seconds": 3.2914559841156006,
+    "log_sha256": "1d10705304d592f16b5a8fa5a7d4dc997a08a26d6fd9315c0e6326de224e0bad"
+  },
+  {
+    "name": "radiometry",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_radiometry",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "environment": {},
+    "exit_code": 0,
+    "elapsed_wall_seconds": 16.853636026382446,
+    "log_sha256": "08b125fec01398d0c146a33305c974fc31c9866e4b6ba019990c0d4db97b60e4"
+  },
+  {
+    "name": "sampling",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_sampling_job",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "environment": {},
+    "exit_code": 0,
+    "elapsed_wall_seconds": 101.08312201499939,
+    "log_sha256": "4366a61f618a86e29200f560a8d1fdf4b9497c15598216e1ecb4d25c976cfd46"
+  },
+  {
+    "name": "uniform",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_uniform_lambert",
+      "--",
+      "--ignored",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "environment": {
+      "CELL_UNIFORM_ENV_OUTPUT": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/uniform-observed-03"
+    },
+    "exit_code": 0,
+    "elapsed_wall_seconds": 3.090726852416992,
+    "log_sha256": "df78db92e85c92c497cbdd54278342baf2ba17564c826b6dfb667a95023f7948"
+  },
+  {
+    "name": "sss-jobs",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--test",
+      "pathtrace_subsurface_jobs",
+      "--",
+      "--ignored",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "environment": {
+      "CELL_SUBSURFACE_JOBS_OUTPUT": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05p/sss-observed-03"
+    },
+    "exit_code": 0,
+    "elapsed_wall_seconds": 96.17886281013489,
+    "log_sha256": "43ef66269fa97b31f0cb0bc9dc542746e72368386e38b1c4af7af6cb410e30c3"
+  }
+]

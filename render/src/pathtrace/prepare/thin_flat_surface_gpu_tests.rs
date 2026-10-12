@@ -1,5 +1,8 @@
 //! Standalone diagnostic of the *existing* production Surface on actual prepared bytes.
 //! No thin capability, certificate, shader/profile change or triangle-hit claim.
+#[path = "../../../tests/support/pixel_storage.rs"]
+mod storage_wire;
+const STORAGE_STRIDE: usize = crate::pathtrace::tracer::ACCUMULATION_PIXEL_BYTES;
 use super::*;
 use crate::pathtrace::{TraceAbi, input_layout};
 use cell_3d::asset::{
@@ -397,7 +400,7 @@ fn allocation_len(prepared: &PreparedScene, abi: TraceAbi, index: usize) -> usiz
     prepared.gpu_scene_bytes(abi, index).len().max(minimum)
 }
 fn gpu_bytes(prepared: &PreparedScene, abi: TraceAbi) -> usize {
-    let mut total = 256usize.checked_add(ROWS * 80 * 2).unwrap();
+    let mut total = 256usize.checked_add(ROWS * STORAGE_STRIDE * 2).unwrap();
     for i in 0..scene_buffer_count(abi) {
         total = total.checked_add(allocation_len(prepared, abi, i)).unwrap();
     }
@@ -643,7 +646,7 @@ fn old_surface_controlled_axis_and_risk_cases_actual_gpu() {
     write(
         &path,
         "layouts.txt",
-        "little-endian Pixel80: geometric=sum@0; address/flags=count@16; ray=catcher@32; untouched=albedo@48; shading=normal@64. 54 rows,4320 bytes per ABI. 48 controlled+4 risk+2 authored. Component/length gate 2^-20. Constructed Hit; no hit-acceptance/certificate.\n",
+        "Actual storage stride96; storage96 raw retained independently; projected little-endian historical fields80: geometric=sum@0; address/flags=count@16; ray=catcher@32; untouched=albedo@48; shading=normal@64. 54 rows,4320 bytes per ABI. 48 controlled+4 risk+2 authored. Component/length gate 2^-20. Constructed Hit; no hit-acceptance/certificate.\n",
     );
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
@@ -751,12 +754,12 @@ fn old_surface_controlled_axis_and_risk_cases_actual_gpu() {
         }
         let output = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
-            contents: bytemuck::cast_slice(&f.inputs),
+            contents: &storage_wire::pad_fields(bytemuck::cast_slice(&f.inputs), STORAGE_STRIDE),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         });
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: (ROWS * 80) as u64,
+            size: (ROWS * STORAGE_STRIDE) as u64,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -789,7 +792,7 @@ fn old_surface_controlled_axis_and_risk_cases_actual_gpu() {
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(ROWS as u32, 1, 1);
         }
-        encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, (ROWS * 80) as u64);
+        encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, (ROWS * STORAGE_STRIDE) as u64);
         queue.submit([encoder.finish()]);
         let (send, receive) = std::sync::mpsc::channel();
         readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
@@ -849,8 +852,10 @@ fn old_surface_controlled_axis_and_risk_cases_actual_gpu() {
                 panic!("map range error captured at {}", path.display());
             }
         };
-        write(&path, &format!("{prefix}-output.bin"), &mapped);
-        let pixels: Vec<ProbePixel> = bytemuck::cast_slice(&mapped).to_vec();
+        write(&path, &format!("{prefix}-storage96.bin"), &mapped);
+        let fields = storage_wire::project_fields(&mapped, STORAGE_STRIDE);
+        write(&path, &format!("{prefix}-output.bin"), &fields);
+        let pixels: Vec<ProbePixel> = bytemuck::cast_slice(&fields).to_vec();
         drop(mapped);
         readback.unmap();
         all_good &= validation_result.is_none()

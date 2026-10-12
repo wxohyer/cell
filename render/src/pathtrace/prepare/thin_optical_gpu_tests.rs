@@ -1,4 +1,7 @@
 //! Standalone Optical/MIS diagnostics. Never installs a positive author scene.
+#[path = "../../../tests/support/pixel_storage.rs"]
+mod storage_wire;
+const STORAGE_STRIDE: usize = crate::pathtrace::tracer::ACCUMULATION_PIXEL_BYTES;
 use super::*;
 use crate::pathtrace::TraceAbi;
 use cell_3d::asset::*;
@@ -496,7 +499,7 @@ struct Probe {
     normal: [f32; 4],
 }
 fn buffer_bytes(c: &Case, abi: TraceAbi) -> usize {
-    let mut n = 256 + 160 + 160;
+    let mut n = 256 + 2 * STORAGE_STRIDE * 2;
     for slot in 0..if abi == TraceAbi::Compact4 { 3 } else { 7 } {
         n += patched(c, abi, slot)
             .len()
@@ -1020,12 +1023,12 @@ fn optical_shadow_and_full_pdf_anchor_actual_gpu() {
             );
             let out = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: None,
-                contents: bytemuck::cast_slice(&input),
+                contents: &storage_wire::pad_fields(bytemuck::cast_slice(&input), STORAGE_STRIDE),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             });
             let staging = device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
-                size: 160,
+                size: (2 * STORAGE_STRIDE) as u64,
                 usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -1058,7 +1061,7 @@ fn optical_shadow_and_full_pdf_anchor_actual_gpu() {
                 pass.set_bind_group(0, &group, &[]);
                 pass.dispatch_workgroups(1, 1, 1);
             }
-            encoder.copy_buffer_to_buffer(&out, 0, &staging, 0, 160);
+            encoder.copy_buffer_to_buffer(&out, 0, &staging, 0, (2 * STORAGE_STRIDE) as u64);
             queue.submit([encoder.finish()]);
             let (send, receive) = std::sync::mpsc::channel();
             staging.slice(..).map_async(wgpu::MapMode::Read, move |r| {
@@ -1103,9 +1106,11 @@ fn optical_shadow_and_full_pdf_anchor_actual_gpu() {
                     panic!("range evidence saved");
                 }
             };
-            write(&path, &format!("{name}-output.bin"), &view);
-            let a = bytemuck::pod_read_unaligned::<Probe>(&view[..80]);
-            let b = bytemuck::pod_read_unaligned::<Probe>(&view[80..]);
+            write(&path, &format!("{name}-storage96.bin"), &view);
+            let fields = storage_wire::project_fields(&view, STORAGE_STRIDE);
+            write(&path, &format!("{name}-output.bin"), &fields);
+            let a = bytemuck::pod_read_unaligned::<Probe>(&fields[..80]);
+            let b = bytemuck::pod_read_unaligned::<Probe>(&fields[80..]);
             let numeric = check(c, a, b);
             let scopes = ir.is_none() && or.is_none() && vr.is_none() && er.count == 0;
             let pass = numeric && scopes;

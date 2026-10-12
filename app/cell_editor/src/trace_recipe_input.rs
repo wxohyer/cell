@@ -16,7 +16,7 @@ use render::{
         model_bridge::{
             ConfiguredModelTraceInput, ModelTraceBridgeOptions,
             estimate_texture_descriptor_scratch, model_trace_recipe_lights,
-            plan_model_trace_recipe_input,
+            plan_model_trace_recipe_input_with_admission,
         },
         prepare::{PreparedScene, estimate_preparation_preflight_bytes},
         recipe_input::{camera_at, trace_settings_at},
@@ -26,7 +26,7 @@ use render::{
     },
     three_d::{SceneRenderSource, SourceModelOwner},
 };
-use scene_editor::AssetResourceSnapshot;
+use scene_editor::{AssetResourceSnapshot, resource_cache::ManagedCacheScope};
 use std::{mem::size_of, sync::Arc};
 const MAX_MANAGED_CPU: u64 = 512 * 1024 * 1024;
 #[derive(Clone, Copy, Debug)]
@@ -75,6 +75,8 @@ struct PhaseBase {
     prepared_origin: [f64; 3],
     input_bytes: u64,
     prepared_bytes: u64,
+    // Last: configured/prepared/original allocations retire before the shared charge.
+    _managed_scope: Option<ManagedCacheScope>,
 }
 /// Derived rendering input, never current-author qualification or job completion.
 pub struct TraceRecipeInput {
@@ -86,6 +88,9 @@ pub struct TraceRecipeInput {
     statistics: TraceRecipeStatistics,
     budget: TraceRecipeBudget,
     plan: Arc<RecipeRenderPlan>,
+    // A source or phase field can drop before later fields; retain the same
+    // opaque scope through the entire wrapper's own synchronous destruction.
+    _managed_scope: Option<ManagedCacheScope>,
 }
 impl TraceRecipeInput {
     pub fn source(&self) -> &Arc<FrozenRecipeInput> {
@@ -228,6 +233,19 @@ impl TraceRecipeInput {
         if upper > self.budget.max_managed_cpu_bytes {
             return Err("Trace preview handoff total managed CPU budget exceeded".into());
         }
+        if let Some(scope) = self.source.managed_scope() {
+            let fixed = scope
+                .snapshot()
+                .map_err(|e| e.to_string())?
+                .control_reserve_bytes;
+            scope
+                .grow_cover(
+                    upper
+                        .checked_sub(fixed)
+                        .ok_or("Trace preview managed domain control omitted")?,
+                )
+                .map_err(|e| e.to_string())?;
+        }
         let keepalive: TraceRecipeKeepalive = self.clone();
         TraceRecipePreviewData::new_from_host(
             TraceRecipeHostInput {
@@ -281,10 +299,28 @@ fn admit(
     extra: u64,
     b: TraceRecipeBudget,
     stats: &mut TraceRecipeStatistics,
+    managed: Option<&ManagedCacheScope>,
 ) -> TraceResult<u64> {
     let total = add(base, extra)?;
     if total > b.max_managed_cpu_bytes {
         return Err("Trace Recipe total managed CPU budget exceeded".into());
+    }
+    if let Some(scope) = managed {
+        let snapshot = scope.snapshot().map_err(|e| e.to_string())?;
+        if snapshot.peak_reserved_bytes > b.max_managed_cpu_bytes {
+            return Err("Trace Recipe existing managed scope exceeds caller CPU budget".into());
+        }
+        let control = snapshot.control_reserve_bytes;
+        let amount = total
+            .checked_sub(control)
+            .ok_or("Trace Recipe managed domain control was not included in factory budget")?;
+        scope.grow_cover(amount).map_err(|e| e.to_string())?;
+        stats.managed_peak_bytes = stats.managed_peak_bytes.max(
+            scope
+                .snapshot()
+                .map_err(|e| e.to_string())?
+                .peak_reserved_bytes,
+        );
     }
     stats.managed_peak_bytes = stats.managed_peak_bytes.max(total);
     Ok(total)
@@ -308,10 +344,12 @@ fn admit_preparation_preflight(
     budget: TraceRecipeBudget,
     stats: &mut TraceRecipeStatistics,
     cancelled: &dyn Fn() -> bool,
+    managed: Option<&ManagedCacheScope>,
 ) -> TraceResult<()> {
     checkpoint(cancelled)?;
     let preflight = bytes(estimate_preparation_preflight_bytes(scene, cancelled)?)?;
-    stats.preparation_preflight_peak_bytes = admit(configured_base, preflight, budget, stats)?;
+    stats.preparation_preflight_peak_bytes =
+        admit(configured_base, preflight, budget, stats, managed)?;
     checkpoint(cancelled)
 }
 struct SnapshotSource<'a>(&'a AssetResourceSnapshot);
@@ -406,6 +444,7 @@ fn environment(
     budget: TraceRecipeBudget,
     stats: &mut TraceRecipeStatistics,
     cancelled: &dyn Fn() -> bool,
+    managed: Option<&ManagedCacheScope>,
 ) -> TraceResult<TraceEnvironment> {
     checkpoint(cancelled)?;
     match source.environment_provenance() {
@@ -423,6 +462,7 @@ fn environment(
                 bytes(size_of::<TraceEnvironment>() + size_of::<[f32; 3]>())?,
                 budget,
                 stats,
+                managed,
             )?;
             let pixels = render::pathtrace::input_layout::reserve(1)?;
             let mut environment = TraceEnvironment {
@@ -456,7 +496,7 @@ fn environment(
                 .ok_or("Trace Recipe HDR descriptor missing")?;
             checkpoint(cancelled)?;
             let scratch = bytes(estimate_texture_descriptor_scratch(texture, cancelled)?)?;
-            stats.environment_descriptor_peak_bytes = admit(base, scratch, budget, stats)?;
+            stats.environment_descriptor_peak_bytes = admit(base, scratch, budget, stats, managed)?;
             checkpoint(cancelled)?;
             let proof = snapshot
                 .prepared
@@ -479,8 +519,8 @@ fn environment(
             if forecast.managed_peak_bytes > budget.max_managed_cpu_bytes {
                 return Err("Trace Recipe HDR total managed CPU budget exceeded".into());
             }
-            stats.environment_decode_peak_bytes = forecast.managed_peak_bytes;
-            stats.managed_peak_bytes = stats.managed_peak_bytes.max(forecast.managed_peak_bytes);
+            stats.environment_decode_peak_bytes =
+                admit(0, forecast.managed_peak_bytes, budget, stats, managed)?;
             checkpoint(cancelled)?;
             environment_from_texture(
                 &proof,
@@ -501,6 +541,8 @@ pub fn build_trace_recipe_input(
 ) -> TraceResult<TraceRecipeInput> {
     checkpoint(cancelled)?;
     validate_budget(budget)?;
+    let managed_scope = source.managed_scope().cloned();
+    let managed = managed_scope.as_ref();
     let source_bytes = source.statistics().retained_layout_upper_bytes;
     let mut stats = TraceRecipeStatistics {
         source_layout_upper_bytes: source_bytes,
@@ -515,7 +557,7 @@ pub fn build_trace_recipe_input(
         )?,
         wrapper_bytes()?,
     )?;
-    admit(base_bytes, 0, budget, &mut stats)?;
+    admit(base_bytes, 0, budget, &mut stats, managed)?;
     checkpoint(cancelled)?;
     source_identity(&source)?;
     let definition = source.definition();
@@ -536,7 +578,7 @@ pub fn build_trace_recipe_input(
         &definition.settings.lighting,
     )?)?;
     let base_bytes = add(base_bytes, stats.recipe_parameters_upper_bytes)?;
-    admit(base_bytes, 0, budget, &mut stats)?;
+    admit(base_bytes, 0, budget, &mut stats, managed)?;
     definition.validate().map_err(|e| e.to_string())?;
     let lights = model_trace_recipe_lights(&definition.settings)?;
     let parameters = definition.settings.parameters();
@@ -547,7 +589,7 @@ pub fn build_trace_recipe_input(
         .max_managed_cpu_bytes
         .checked_sub(base_bytes)
         .ok_or("Trace Recipe no metadata allowance")?;
-    let plan = plan_model_trace_recipe_input(
+    let plan = plan_model_trace_recipe_input_with_admission(
         source.model().root,
         &SnapshotSource(source.model()),
         ModelTraceBridgeOptions {
@@ -556,6 +598,9 @@ pub fn build_trace_recipe_input(
             metadata_limit_bytes: limit(remaining)?,
         },
         cancelled,
+        &mut |phase_peak| {
+            admit(base_bytes, bytes(phase_peak)?, budget, &mut stats, managed).map(|_| ())
+        },
     )?;
     let forecast = plan.forecast();
     stats.model_projection_peak_bytes = admit(
@@ -563,18 +608,20 @@ pub fn build_trace_recipe_input(
         bytes(forecast.projection_metadata_peak_bytes)?,
         budget,
         &mut stats,
+        managed,
     )?;
     stats.model_copy_peak_bytes = admit(
         base_bytes,
         bytes(forecast.managed_copy_peak_bytes)?,
         budget,
         &mut stats,
+        managed,
     )?;
     checkpoint(cancelled)?;
     let model = plan.build(limit(remaining)?, cancelled)?;
     let actual_model = bytes(model.retained_bytes()?)?;
     let model_base = add(base_bytes, actual_model)?;
-    admit(model_base, 0, budget, &mut stats)?;
+    admit(model_base, 0, budget, &mut stats, managed)?;
     let model = if let cell_3d::render_recipe::RecipeLighting::Lights { recipe } =
         &definition.settings.lighting
     {
@@ -584,6 +631,7 @@ pub fn build_trace_recipe_input(
             bytes(composition.additional_peak_bytes)?,
             budget,
             &mut stats,
+            managed,
         )?;
         checkpoint(cancelled)?;
         model.compose_recipe_lighting(recipe, composition.additional_peak_bytes, cancelled)?
@@ -591,19 +639,20 @@ pub fn build_trace_recipe_input(
         model
     };
     let model_base = add(base_bytes, bytes(model.retained_bytes()?)?)?;
-    admit(model_base, 0, budget, &mut stats)?;
-    let env = environment(&source, model_base, budget, &mut stats, cancelled)?;
+    admit(model_base, 0, budget, &mut stats, managed)?;
+    let env = environment(&source, model_base, budget, &mut stats, cancelled, managed)?;
     checkpoint(cancelled)?;
     let configured = model.configure(scene_camera, env);
     stats.configured_input_retained_bytes = bytes(configured.retained_bytes()?)?;
     let configured_base = add(base_bytes, stats.configured_input_retained_bytes)?;
-    admit(configured_base, 0, budget, &mut stats)?;
+    admit(configured_base, 0, budget, &mut stats, managed)?;
     admit_preparation_preflight(
         configured.scene(),
         configured_base,
         budget,
         &mut stats,
         cancelled,
+        managed,
     )?;
     let forecast = RecipeRenderPlan::estimate(configured.scene(), &parameters, origin, cancelled)?;
     stats.preparation_peak_bytes = admit(
@@ -611,6 +660,7 @@ pub fn build_trace_recipe_input(
         bytes(forecast.managed_peak_bytes)?,
         budget,
         &mut stats,
+        managed,
     )?;
     checkpoint(cancelled)?;
     let render_plan = Arc::new(RecipeRenderPlan::new(
@@ -626,6 +676,7 @@ pub fn build_trace_recipe_input(
         stats.prepared_retained_bytes,
         budget,
         &mut stats,
+        managed,
     )?;
     let prepared_origin = prepared.origin();
     checkpoint(cancelled)?;
@@ -640,6 +691,7 @@ pub fn build_trace_recipe_input(
         prepared_origin,
         input_bytes: stats.configured_input_retained_bytes,
         prepared_bytes: stats.prepared_retained_bytes,
+        _managed_scope: managed_scope.clone(),
     });
     Ok(TraceRecipeInput {
         source,
@@ -650,6 +702,7 @@ pub fn build_trace_recipe_input(
         statistics: stats,
         budget,
         plan: render_plan,
+        _managed_scope: managed_scope,
     })
 }
 /// Same source/author frame only. No Project calls, hashing, copy, decode or prepare.
@@ -685,6 +738,11 @@ pub fn derive_trace_recipe_input(
         return Err("Trace Recipe source/baseline changed; cold preparation required".into());
     }
     source_identity(&source)?;
+    let managed_scope = source
+        .managed_scope()
+        .cloned()
+        .or_else(|| previous._managed_scope.clone());
+    let managed = managed_scope.as_ref();
     let source_bytes = source.statistics().retained_layout_upper_bytes;
     let original_extra = if Arc::ptr_eq(&source, original) {
         0
@@ -722,6 +780,7 @@ pub fn derive_trace_recipe_input(
         add(phase, bytes(size_of::<TraceRecipeInput>())?)?,
         budget,
         &mut stats,
+        managed,
     )?;
     checkpoint(cancelled)?;
     let parameters = source.definition().settings.parameters();
@@ -764,6 +823,7 @@ pub fn derive_trace_recipe_input(
         statistics: stats,
         budget,
         plan: render_plan,
+        _managed_scope: managed_scope,
     })
 }
 

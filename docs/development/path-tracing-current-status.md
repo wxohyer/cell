@@ -56,6 +56,8 @@
 
 - **V05P（2026-10-12）有限范围已验证：** 通用可观察补偿累计、真实96字节预算和展示布局；原镜面3e−7与历史8pair零ULP在同源GPU已同时通过，9项实际Web与受影响GPU回归通过。候选344完整链校验、512共同参考诊断与Native当前构建应用/保存/重开64SPP完成；Thin/Coat真实stride预算回归通过。整个RT0仍开放，继续最早CPU生命周期预算缺口。[当前证据](evidence/pathtrace-accumulation-precision-2026-10-12/README.md)。
 
+- **V06a.1（2026-10-12）有限范围已验证：** 私有CLI在首次IO前建立原512MiB同域已知布局准入，cache真实leader／typed factory／输出及受控失败Owner共用keeper；47资源CPU、10Modelbridge、最终managed6/Trace17及全wasm tests/feature-off通过。原镜面3e−7、历史8pair零ULP、十个发光Metal端点及两ABI真实pending取消均再次通过。[证据](evidence/pathtrace-source-admission-2026-10-12/README.md)。Provider/catalog/descriptor与公开逃逸/异步尾部仍保留11Missing，继续V06a.2，未关闭RT0。
+
 ## 条款与剩余清单
 
 以下实现/证据是本次只读盘点；所有开放项逐版推进后更新。首轮盘点生成物在
@@ -151,7 +153,7 @@
 | RT4-27 | 完整CPU Missing: ReadbackNativeErrorStorage | 待补齐／验收 | readback原生错误存储：错误文本/回调/result保活上界、完成排空。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。 |
 | RT4-28 | 完整CPU Missing: StatsResultCountAndRetainedLifetime | 待补齐／验收 | stats结果数量/保活：限制外部retain和查询结果，不仅一次query临时值。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。 |
 | RT4-29 | 完整CPU Missing: HostCallbacksReportsAndFailureStorage | 待补齐／验收 | Host callback/report/failure：失败路径/并存报表/未知写结果的有界保活。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。 |
-| RT4-30 | 完整CPU Missing: SourceLoaderPhaseBeforeFactoryAdmission | 待补齐／验收 | loader早于factory准入：storage/provider目录/授权map/decode/第三方scratch与当前旧source同驻留，需要前置完整预算。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。 |
+| RT4-30 | 完整CPU Missing: SourceLoaderPhaseBeforeFactoryAdmission | 待补齐／验收 | V06a.1 known source/cache/factory同域基础已通过； loader早于factory准入：storage/provider目录/授权map/decode/第三方scratch与当前旧source同驻留，需要前置完整预算。 保留Incomplete直到真实证明，不以RT6已知117MB、Web持源297548377B或单phase上界关闭。 |
 
 ## RT5
 

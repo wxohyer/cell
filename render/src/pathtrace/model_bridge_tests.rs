@@ -433,6 +433,53 @@ fn metadata_and_copy_admission_precede_proof_or_deepcopy_and_cancel_preserves_so
     );
 }
 #[test]
+fn caller_planning_admission_refuses_before_projection_and_preserves_old_plan() {
+    for refused_stage in [0, 1] {
+        let source = fixture(0.);
+        let before = source.model.clone();
+        let calls = Cell::new(0);
+        let result = plan_model_trace_recipe_input_with_admission(
+            source.version,
+            &source,
+            Default::default(),
+            &|| false,
+            &mut |peak| {
+                assert!(peak > 0);
+                let stage = calls.get();
+                calls.set(stage + 1);
+                if stage == refused_stage {
+                    Err("caller source/factory coexistence refused".into())
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert!(matches!(result, Err(ref e) if e == "caller source/factory coexistence refused"));
+        assert_eq!(calls.get(), refused_stage + 1);
+        assert_eq!(source.geometry_reads.get(), 0);
+        assert_eq!(source.mip_reads.get(), 0);
+        assert!(Arc::ptr_eq(&before, &source.model));
+    }
+    let source = fixture(0.);
+    let old = plan_model_trace_recipe_input(source.version, &source, Default::default(), &|| false)
+        .unwrap();
+    let mut peaks = Vec::new();
+    let covered = plan_model_trace_recipe_input_with_admission(
+        source.version,
+        &source,
+        Default::default(),
+        &|| false,
+        &mut |peak| {
+            peaks.push(peak);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(peaks.len() >= 2);
+    assert!(peaks.windows(2).all(|p| p[0] <= p[1]));
+    assert_eq!(old.forecast(), covered.forecast());
+}
+#[test]
 fn light_conversion_uses_only_kind_parameters_and_source_none_is_explicit() {
     let source = fixture(0.);
     let point = ProjectedModelLight {

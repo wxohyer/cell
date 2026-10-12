@@ -1,6 +1,6 @@
 //! Windowless read-only Recipe inspection; rendering is a later capability.
 use crate::{
-    render_recipe_input::{RecipeInputRequest, freeze_recipe_input},
+    render_recipe_input::{RecipeInputRequest, freeze_recipe_input_with_managed_source},
     trace_recipe_input::{TraceRecipeBudget, TraceRecipeInput, build_trace_recipe_input},
 };
 use cell_3d::{
@@ -10,6 +10,8 @@ use cell_3d::{
 use cell_project::*;
 use cell_storage::{CancellationToken, OperationContext};
 use db::{AssetId, BlobId};
+use editor_resources::managed_source_admission::{ManagedSourceAdmission, ManagedSourceReceipt};
+use scene_editor::resource_cache::{ManagedCacheScope, ResourceCacheLimits};
 use serde::{Serialize, ser::SerializeSeq};
 use std::{
     collections::BTreeMap,
@@ -22,7 +24,7 @@ use std::{
 pub const INSPECTION_SCHEMA: &str = "cell.render_recipe_inspection";
 pub const INSPECTION_VERSION: u32 = 1;
 pub const MAX_REPORT_BYTES: usize = 1024 * 1024;
-const REPORT_RESERVE: u64 = 4 * 1024 * 1024;
+pub(super) const REPORT_RESERVE: u64 = 4 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Inspect,
@@ -150,6 +152,69 @@ impl Options {
         })
     }
 }
+/// Private CLI owner, created before its first new control allocation or IO.
+/// Known-only admission: Provider/catalog/descriptor and public payload escape
+/// remain outside this V06a.1 contract and do not clear renderer Missing.
+pub(super) struct ManagedCliAdmission {
+    pub(super) domain: ManagedSourceAdmission,
+    pub(super) entry: ManagedSourceReceipt,
+    pub(super) scope: Option<ManagedCacheScope>,
+    pub(super) original_renderer_reserve: u64,
+    pub(super) control_bytes: u64,
+}
+impl ManagedCliAdmission {
+    pub(super) fn new(renderer_reserve: u64) -> Result<Self, String> {
+        if renderer_reserve > 512 * 1024 * 1024 {
+            return Err("renderer managed-owner reservation exceeds CPU budget".into());
+        }
+        let domain = ManagedSourceAdmission::new(512 * 1024 * 1024).map_err(|e| e.to_string())?;
+        let control_bytes = [
+            std::mem::size_of::<Self>() as u64,
+            std::mem::size_of::<Inspection>() as u64,
+            std::mem::size_of::<DeadlineGuard>() as u64,
+            std::mem::size_of::<ProjectAuthorDocument>() as u64,
+            domain
+                .snapshot()
+                .map_err(|e| e.to_string())?
+                .control_reserve_bytes,
+        ]
+        .into_iter()
+        .try_fold(0u64, |n, b| {
+            n.checked_add(b).ok_or("CLI control layout overflow")
+        })?;
+        let total = renderer_reserve
+            .checked_add(REPORT_RESERVE)
+            .and_then(|n| n.checked_add(control_bytes))
+            .and_then(|n| n.checked_add(MAX_RENDER_RECIPE_BYTES as u64))
+            .ok_or("CLI initial known reserve overflow")?;
+        let fixed = domain
+            .snapshot()
+            .map_err(|e| e.to_string())?
+            .control_reserve_bytes;
+        let entry = domain
+            .reserve(
+                total
+                    .checked_sub(fixed)
+                    .ok_or("CLI domain control mismatch")?,
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            domain,
+            entry,
+            scope: None,
+            original_renderer_reserve: renderer_reserve,
+            control_bytes,
+        })
+    }
+    fn source_phase_reserved(&self) -> Result<u64, String> {
+        self.original_renderer_reserve
+            .checked_add(REPORT_RESERVE)
+            .and_then(|n| n.checked_add(self.control_bytes))
+            .and_then(|n| n.checked_add(MAX_RENDER_RECIPE_BYTES as u64))
+            .ok_or_else(|| "CLI source phase reserve overflow".into())
+    }
+}
+
 pub struct Inspection {
     pub(super) input: Arc<TraceRecipeInput>,
     pub(super) session: ProjectSessionHandle,
@@ -159,6 +224,8 @@ pub struct Inspection {
     pub(super) report_path: PathBuf,
     pub(super) warnings: Vec<String>,
     pub(super) settled_cache_upper: u64,
+    // Last field: covered source/input/session owners are destroyed first.
+    pub(super) managed_scope: Option<ManagedCacheScope>,
 }
 impl Inspection {
     pub fn input(&self) -> &Arc<TraceRecipeInput> {
@@ -351,6 +418,15 @@ pub(super) async fn prepare_recipe_with_reserve(
     cancel: CancellationToken,
     reserved_managed_owner_bytes: u64,
 ) -> Result<Inspection, String> {
+    let mut managed = ManagedCliAdmission::new(reserved_managed_owner_bytes)?;
+    prepare_recipe_with_admission(options, cancel, &mut managed).await
+}
+pub(super) async fn prepare_recipe_with_admission(
+    options: Options,
+    cancel: CancellationToken,
+    managed: &mut ManagedCliAdmission,
+) -> Result<Inspection, String> {
+    let reserved_managed_owner_bytes = managed.original_renderer_reserve;
     if reserved_managed_owner_bytes > 512 * 1024 * 1024 {
         return Err("renderer managed-owner reservation exceeds CPU budget".into());
     }
@@ -422,9 +498,17 @@ pub(super) async fn prepare_recipe_with_reserve(
         .map_err(|e| e.to_string())?
         .definition();
     let cursor = session.author_cursor().map_err(|e| e.to_string())?;
-    let cache = Arc::new(scene_editor::resource_cache::ResourceCache::default());
+    let cache = Arc::new(
+        scene_editor::resource_cache::ResourceCache::new_with_managed_admission(
+            ResourceCacheLimits::default(),
+            managed.domain.clone(),
+        )
+        .map_err(|e| e.to_string())?,
+    );
+    managed.scope = cache.managed_scope();
+    let phase_reserved = managed.source_phase_reserved()?;
     let source = Arc::new(
-        freeze_recipe_input(
+        freeze_recipe_input_with_managed_source(
             &session,
             RecipeInputRequest {
                 project,
@@ -437,6 +521,8 @@ pub(super) async fn prepare_recipe_with_reserve(
             context,
             cache.clone(),
             None,
+            &mut managed.entry,
+            phase_reserved,
         )
         .await
         .map_err(|e| e.to_string())?,
@@ -451,7 +537,8 @@ pub(super) async fn prepare_recipe_with_reserve(
     // settled cache again; public S cannot prove payload/metadata deduplication.
     drop(cache);
     let report_overlap = REPORT_RESERVE
-        .checked_add(author.document.bytes.len() as u64)
+        .checked_add(managed.control_bytes)
+        .and_then(|n| n.checked_add(author.document.bytes.len() as u64))
         .and_then(|n| {
             n.checked_add(
                 options.project.as_os_str().len() as u64
@@ -484,6 +571,7 @@ pub(super) async fn prepare_recipe_with_reserve(
         report_path: out.join("report.json"),
         warnings: Vec::new(),
         settled_cache_upper,
+        managed_scope: managed.scope.clone(),
     };
     Ok(inspection)
 }
@@ -731,6 +819,16 @@ fn encode_report(
     }
     let key = inspection.input.source().author_key();
     let stats = inspection.input.statistics();
+    let managed_peak = if let Some(scope) = &inspection.managed_scope {
+        stats.managed_peak_bytes.max(
+            scope
+                .snapshot()
+                .map_err(|e| e.to_string())?
+                .peak_reserved_bytes,
+        )
+    } else {
+        stats.managed_peak_bytes
+    };
     let report = InspectionReport {
         format_generation: "cell-baseline-1".into(),
         schema_id: INSPECTION_SCHEMA.into(),
@@ -781,11 +879,11 @@ fn encode_report(
         actual_abi: None,
         source_origin: inspection.input.source_origin(),
         prepared_origin: inspection.input.prepared_origin(),
-        cpu_managed_upper_bytes: stats.managed_peak_bytes,
+        cpu_managed_upper_bytes: managed_peak,
         cpu_borrowed_bytes: stats.additional_old_trace_bytes,
         prepared_retained_bytes: stats.prepared_retained_bytes,
         settled_cache_upper_bytes: inspection.settled_cache_upper,
-        loader_peak_contract: "bounded_reader_and_cache_payload_limits; settled_cache_forecast_is_after_load",
+        loader_peak_contract: "same_domain_known_cache_and_typed_phase_admission; settled_cache_forecast_is_after_load; provider_catalog_descriptor_and_public_escape_bounds_incomplete",
         confirmed_permission: true,
         permission_verified_at_unix_ms: verified.unix_ms,
         permission_is_future_token: false,

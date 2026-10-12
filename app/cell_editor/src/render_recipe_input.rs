@@ -11,7 +11,9 @@ use cell_project::{
 };
 use cell_storage::OperationContext;
 use db::{AssetId, AssetKind, AssetRevisionId, BlobId, ProjectId, ResourceCatalog};
+use editor_resources::managed_source_admission::ManagedSourceReceipt;
 use render::three_d::{EnvironmentPrepareLimits, PreparedEnvironment, environment_texture::*};
+use scene_editor::resource_cache::ManagedCacheScope;
 use scene_editor::{
     AssetResourceSnapshot, SceneSnapshotLimits, SceneSnapshotRequest, TextureSnapshotDemand,
     resource_cache::ResourceCache,
@@ -120,8 +122,13 @@ pub struct FrozenRecipeInput {
     stats: RecipeInputStatistics,
     owned_layout_upper_bytes: u64,
     front_overlap_upper_bytes: u64,
+    // Private strict CLI scope; bare exported payload Arcs remain outside this contract.
+    managed_scope: Option<ManagedCacheScope>,
 }
 impl FrozenRecipeInput {
+    pub(crate) fn managed_scope(&self) -> Option<&ManagedCacheScope> {
+        self.managed_scope.as_ref()
+    }
     pub fn author_key(&self) -> &RecipeInputAuthorKey {
         &self.key
     }
@@ -368,6 +375,45 @@ async fn floating_clean(
     Ok(())
 }
 
+fn cover_managed_source_phase(
+    cache: &ResourceCache,
+    managed: &mut Option<(&mut ManagedSourceReceipt, u64)>,
+    source_phase_peak: u64,
+) -> Result<Option<ManagedCacheScope>, Error> {
+    let Some((entry, reserved)) = managed.as_mut() else {
+        return Ok(None);
+    };
+    let cache_bytes = cache.settled_residency_upper_bytes()?;
+    let total = add(add(source_phase_peak, cache_bytes)?, *reserved)?;
+    let scope = cache.managed_scope().ok_or_else(|| {
+        error(
+            Code::BudgetExceeded,
+            "strict source cache lost its managed admission scope",
+        )
+    })?;
+    let fixed = scope
+        .snapshot()
+        .map_err(|e| error(Code::BudgetExceeded, e.to_string()))?
+        .control_reserve_bytes;
+    let amount = total.checked_sub(fixed).ok_or_else(|| {
+        error(
+            Code::BudgetExceeded,
+            "strict source total did not include domain control",
+        )
+    })?;
+    if entry.is_active() {
+        cache
+            .cover_managed_with(entry, amount)
+            .map(Some)
+            .map_err(|e| error(Code::BudgetExceeded, e.to_string()))
+    } else {
+        scope
+            .grow_cover(amount)
+            .map_err(|e| error(Code::BudgetExceeded, e.to_string()))?;
+        Ok(Some(scope))
+    }
+}
+
 /// Freeze a derived candidate on the true author basis. Kind/lease/generation are
 /// not permission inputs. Host must still check them before installing the result.
 pub async fn freeze_recipe_input(
@@ -376,6 +422,38 @@ pub async fn freeze_recipe_input(
     context: OperationContext,
     cache: Arc<ResourceCache>,
     previous: Option<&FrozenRecipeInput>,
+) -> Result<FrozenRecipeInput, Error> {
+    freeze_recipe_input_impl(session, request, context, cache, previous, None).await
+}
+/// Same resolver and authority path, with an existing private CLI admission owner.
+/// Read/catalog/descriptor bounds remain explicitly incomplete; only known typed
+/// cache/source preparation phases are covered before their producers allocate.
+pub(crate) async fn freeze_recipe_input_with_managed_source(
+    session: &ProjectSessionHandle,
+    request: RecipeInputRequest,
+    context: OperationContext,
+    cache: Arc<ResourceCache>,
+    previous: Option<&FrozenRecipeInput>,
+    entry: &mut ManagedSourceReceipt,
+    phase_reserved_bytes: u64,
+) -> Result<FrozenRecipeInput, Error> {
+    freeze_recipe_input_impl(
+        session,
+        request,
+        context,
+        cache,
+        previous,
+        Some((entry, phase_reserved_bytes)),
+    )
+    .await
+}
+async fn freeze_recipe_input_impl(
+    session: &ProjectSessionHandle,
+    request: RecipeInputRequest,
+    context: OperationContext,
+    cache: Arc<ResourceCache>,
+    previous: Option<&FrozenRecipeInput>,
+    mut managed: Option<(&mut ManagedSourceReceipt, u64)>,
 ) -> Result<FrozenRecipeInput, Error> {
     request.definition.validate().map_err(invalid)?;
     let initial = current(session, &request, &context)?;
@@ -565,6 +643,7 @@ pub async fn freeze_recipe_input(
                     format!("配方模型/环境共存准备不可用：{e}"),
                 )
             })?;
+        cover_managed_source_phase(&cache, &mut managed, estimate.managed_peak_bytes)?;
         stats.environment_preparation_peak_bytes = estimate.managed_peak_bytes;
         stats.prefilter_runs = 1;
         Arc::new(
@@ -594,6 +673,7 @@ pub async fn freeze_recipe_input(
                 "配方模型/旧front驻留超过原Raster环境准备上限",
             ));
         }
+        cover_managed_source_phase(&cache, &mut managed, peak)?;
         stats.environment_preparation_peak_bytes = peak;
         stats.prefilter_runs = 1;
         let color = if provenance == RecipeEnvironmentProvenance::Black {
@@ -670,6 +750,8 @@ pub async fn freeze_recipe_input(
     current(session, &request, &context)?;
     check(&context)?;
     stats.descriptor_bytes = budget.used_descriptors;
+    let managed_scope =
+        cover_managed_source_phase(&cache, &mut managed, stats.retained_layout_upper_bytes)?;
     Ok(FrozenRecipeInput {
         session: weak_session(session),
         cache: Arc::downgrade(&cache),
@@ -684,6 +766,7 @@ pub async fn freeze_recipe_input(
         stats,
         owned_layout_upper_bytes,
         front_overlap_upper_bytes,
+        managed_scope,
     })
 }
 
@@ -803,6 +886,7 @@ pub fn derive_recipe_input(
         authorized_assets: previous.authorized_assets.clone(),
         prepared: previous.prepared.clone(),
         stats,
+        managed_scope: previous.managed_scope.clone(),
         owned_layout_upper_bytes,
         front_overlap_upper_bytes: previous.front_overlap_upper_bytes,
     })

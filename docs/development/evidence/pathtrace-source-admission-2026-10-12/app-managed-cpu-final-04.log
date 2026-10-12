@@ -1,0 +1,46 @@
+warning: struct `SharedGpuCreation` is never constructed
+  --> render/src/core/shared_gpu_pool.rs:69:19
+   |
+69 | pub(crate) struct SharedGpuCreation {
+   |                   ^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: enum `SharedGpuStage` is never used
+  --> render/src/core/shared_gpu_pool.rs:75:17
+   |
+75 | pub(crate) enum SharedGpuStage<T> {
+   |                 ^^^^^^^^^^^^^^
+
+warning: methods `reserve_staged` and `finish_creation` are never used
+   --> render/src/core/shared_gpu_pool.rs:235:19
+    |
+118 | impl<T> SharedGpuPool<T> {
+    | ------------------------ methods in this implementation
+...
+235 |     pub(crate) fn reserve_staged(
+    |                   ^^^^^^^^^^^^^^
+...
+300 |     pub(crate) fn finish_creation(
+    |                   ^^^^^^^^^^^^^^^
+
+warning: `render` (lib) generated 3 warnings
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/ca75/Cell/app/cell_editor)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.58s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/cell_editor-d06279692f3821b0)
+
+running 6 tests
+test recipe_render_cli::tests::managed_cli_initial_reservation_refuses_before_project_or_output_io ... ok
+test recipe_render_cli::tests::managed_cli_real_source_shares_one_domain_and_survives_inspection_drop ... ok
+test recipe_render_job_cli::tests::managed_cli_error_owner_retains_admission_through_explicit_empty_drain ... ok
+test recipe_render_job_cli::tests::managed_cli_ledger_same_keeper_refusal_is_atomic_and_no_double_h ... ok
+test trace_recipe_input::tests::managed_cli_phasebase_last_scope_survives_trace_wrapper_and_retires_last_owner ... ok
+test trace_recipe_input::tests::managed_cli_trace_refuses_existing_scope_above_smaller_caller_cap_before_mutation ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 933 filtered out; finished in 2.32s
+

@@ -1,0 +1,127 @@
+[
+  {
+    "filter": "recipe_render_cli::tests",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--features",
+      "pathtrace",
+      "--lib",
+      "recipe_render_cli::tests",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "exit_code": 0,
+    "seconds": 25.156023025512695,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-cpu-final-01.log",
+    "log_sha256": "9e916893c946863ccacf35a5b42e4628f2bd5ec12b26ad14c3f96dffceceb805",
+    "test_results": [
+      "test result: ok. 14 passed; 0 failed; 1 ignored; 0 measured; 922 filtered out; finished in 11.13s"
+    ]
+  },
+  {
+    "filter": "recipe_render_job_cli::tests",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--features",
+      "pathtrace",
+      "--lib",
+      "recipe_render_job_cli::tests",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "exit_code": 0,
+    "seconds": 15.887756109237671,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-cpu-final-02.log",
+    "log_sha256": "ea9c44bd71e4fb19a50bdb36f3153673db5ce54295a73fe00fe9499e77c58710",
+    "test_results": [
+      "test result: ok. 15 passed; 0 failed; 4 ignored; 0 measured; 918 filtered out; finished in 15.39s"
+    ]
+  },
+  {
+    "filter": "render_recipe_input::tests",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--features",
+      "pathtrace",
+      "--lib",
+      "render_recipe_input::tests",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "exit_code": 0,
+    "seconds": 8.0071702003479,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-cpu-final-03.log",
+    "log_sha256": "c24ecb0e571221f87e7c6d44f35f768ede20eac9350ee6d97caede8f4b6ac87f",
+    "test_results": [
+      "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 929 filtered out; finished in 7.78s"
+    ]
+  },
+  {
+    "filter": "trace_recipe_input::tests",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--features",
+      "pathtrace",
+      "--lib",
+      "trace_recipe_input::tests",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "exit_code": 0,
+    "seconds": 33.744319915771484,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-cpu-final-04.log",
+    "log_sha256": "b8218dde1009ba605fd6be8abde59f90de2861bd228ee101fe1ba2beff4fd2d1",
+    "test_results": [
+      "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 928 filtered out; finished in 14.11s"
+    ]
+  },
+  {
+    "filter": "trace_recipe_input::controlled_tests",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--features",
+      "pathtrace",
+      "--lib",
+      "trace_recipe_input::controlled_tests",
+      "--",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "exit_code": 0,
+    "seconds": 15.776037216186523,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/app-cpu-final-05.log",
+    "log_sha256": "f26da610fd695b24457070454c5f4c00870de34ed0c85b98cd9b33b5d76366f1",
+    "test_results": [
+      "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 931 filtered out; finished in 15.17s"
+    ]
+  }
+]

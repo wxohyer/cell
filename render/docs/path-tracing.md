@@ -465,6 +465,13 @@ Host可冻结 `CameraSnapshot`，以同一TraceCamera、rebased bounds、f64 ori
 
 ## CPU准备布局预算
 
+`model_bridge::plan_model_trace_recipe_input_with_admission`复用原规划实现，先把原typed
+metadata峰交给调用方：借用mesh查找树、正式projection/plan数组及texture descriptor
+scratch分别在实际分配前准入。原入口沿同实现使用空操作callback；原forecast、metadata
+上限与来源规则保持。正式CLI可用它将当前来源/cache/caller与规划临时数据接到同一
+CPU域，拒绝不读取几何/mip或修改作者内容。callback本身不授Project权限、GPU准入、
+Provider/catalog读取或完整private-heap/Owner退休资格。
+
 `TraceImage`提供读回、clone和实际capacity布局查询。`RenderJob.image`为不可变Arc；
 Host可调用`retire_completed_with_image_admission`在数组分配前预留，完成登记后才替换旧图像。
 注册失败保留旧owner；旧epoch读回直接retire，不创建CPU数组。OIDN worker提供四个Rust

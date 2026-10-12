@@ -1,5 +1,6 @@
 //! True Project sources frozen by the established Recipe resolver.
 use super::*;
+use crate::render_recipe_input::freeze_recipe_input;
 use cell_3d::asset::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_storage::OperationContext;
@@ -913,4 +914,79 @@ fn output_container_is_explicit_host_selection_with_png_default() {
         "exr".into(),
     ]);
     assert!(Options::parse_from(duplicate).is_err());
+}
+
+#[test]
+fn managed_cli_initial_reservation_refuses_before_project_or_output_io() {
+    pollster::block_on(async {
+        let asset: AssetId = SequenceIdGenerator::new(5961).generate();
+        let options = Options {
+            project: PathBuf::from("/Volumes/App/codex/nonexistent-v06a1-source.cell"),
+            recipe_asset: asset,
+            out: PathBuf::from("/Volumes/App/codex/nonexistent-v06a1-inspection"),
+            timeout: Duration::from_secs(30),
+            abi: render::pathtrace::TraceAbi::Compact4,
+            mode: Mode::Inspect,
+            format: OutputFormat::Png,
+            oidn_library: None,
+        };
+        let error =
+            prepare_recipe_with_reserve(options.clone(), Default::default(), 512 * 1024 * 1024)
+                .await
+                .err()
+                .unwrap();
+        assert!(error.contains("managed source admission exceeds"));
+        assert!(!options.project.exists());
+        assert!(!options.out.exists());
+    });
+}
+
+#[test]
+fn managed_cli_real_source_shares_one_domain_and_survives_inspection_drop() {
+    pollster::block_on(async {
+        let f = saved_fixture().await;
+        let root = f._dir.path().join("Input.cell");
+        let before = project_image(&root);
+        let history = f.session.history_state();
+        let mut owner = ManagedCliAdmission::new(1024 * 1024).unwrap();
+        let domain = owner.domain.clone();
+        let initial = domain.snapshot().unwrap();
+        assert_eq!(initial.limit_bytes, 512 * 1024 * 1024);
+        assert!(initial.live_reserved_bytes > REPORT_RESERVE + 1024 * 1024);
+        let result = prepare_recipe_with_admission(
+            options(&f, "ManagedSameDomain"),
+            Default::default(),
+            &mut owner,
+        )
+        .await
+        .unwrap();
+        assert!(!owner.entry.is_active()); // Atomic cover consumed the original H/report witness.
+        let scope = result.managed_scope.as_ref().unwrap();
+        assert!(scope.same_domain(&domain));
+        assert!(
+            result
+                .input
+                .source()
+                .managed_scope()
+                .unwrap()
+                .same_domain(&domain)
+        );
+        let current = domain.snapshot().unwrap();
+        assert_eq!(current.active_receipts, 1);
+        assert!(result.input.statistics().managed_peak_bytes >= current.peak_reserved_bytes);
+        let trace = result.input.clone();
+        drop(result);
+        drop(owner);
+        assert_eq!(
+            domain.snapshot().unwrap().live_reserved_bytes,
+            current.live_reserved_bytes
+        );
+        assert_eq!(project_image(&root), before);
+        assert_eq!(f.session.history_state(), history);
+        drop(trace);
+        let retired = domain.snapshot().unwrap();
+        assert_eq!(retired.live_reserved_bytes, retired.control_reserve_bytes);
+        assert_eq!(retired.active_receipts, 0);
+        assert_eq!(retired.peak_reserved_bytes, current.peak_reserved_bytes);
+    });
 }

@@ -667,6 +667,7 @@ fn trace_recipe_cpu_prepare_preflight_actual_scene_boundary_precedes_estimator()
                 },
                 &mut stats,
                 &|| false,
+                None,
             )
             .err()
             .unwrap()
@@ -683,14 +684,22 @@ fn trace_recipe_cpu_prepare_preflight_actual_scene_boundary_precedes_estimator()
             },
             &mut stats,
             &|| false,
+            None,
         )
         .unwrap();
         assert_eq!(stats.preparation_preflight_peak_bytes, base + actual);
         assert!(
-            admit_preparation_preflight(scene, base, Default::default(), &mut stats, &|| true)
-                .err()
-                .unwrap()
-                .contains("cancelled")
+            admit_preparation_preflight(
+                scene,
+                base,
+                Default::default(),
+                &mut stats,
+                &|| true,
+                None
+            )
+            .err()
+            .unwrap()
+            .contains("cancelled")
         );
         assert!(Arc::ptr_eq(input.source(), &source));
         assert_eq!(f.session.history_state(), history);
@@ -1269,5 +1278,81 @@ fn trace_recipe_explicit_lights_use_source_relative_frame_and_keep_hot_phase_and
         assert!(derive_trace_recipe_input(changed, &cold, Default::default(), &|| false).is_err());
         assert_eq!(frozen.definition(), &before);
         assert_eq!(f.session.history_state(), history);
+    });
+}
+
+#[test]
+fn managed_cli_trace_refuses_existing_scope_above_smaller_caller_cap_before_mutation() {
+    use editor_resources::managed_source_admission::ManagedSourceAdmission;
+    use scene_editor::resource_cache::ResourceCacheLimits;
+    let domain = ManagedSourceAdmission::new(MAX_MANAGED_CPU).unwrap();
+    let cache =
+        ResourceCache::new_with_managed_admission(ResourceCacheLimits::default(), domain.clone())
+            .unwrap();
+    let scope = cache.managed_scope().unwrap();
+    let before = domain.snapshot().unwrap();
+    let budget = TraceRecipeBudget {
+        max_managed_cpu_bytes: before.peak_reserved_bytes - 1,
+        ..Default::default()
+    };
+    let mut stats = TraceRecipeStatistics::default();
+    let error = admit(
+        before.control_reserve_bytes + 1,
+        0,
+        budget,
+        &mut stats,
+        Some(&scope),
+    )
+    .unwrap_err();
+    assert!(error.contains("existing managed scope exceeds caller CPU budget"));
+    assert_eq!(stats, TraceRecipeStatistics::default());
+    assert_eq!(domain.snapshot().unwrap(), before);
+}
+
+#[test]
+fn managed_cli_phasebase_last_scope_survives_trace_wrapper_and_retires_last_owner() {
+    pollster::block_on(async {
+        let (_dir, options, _writer) = crate::recipe_render_cli::tests::saved_job_fixture().await;
+        let mut owner = crate::recipe_render_cli::ManagedCliAdmission::new(1024).unwrap();
+        let domain = owner.domain.clone();
+        let inspection = crate::recipe_render_cli::prepare_recipe_with_admission(
+            options,
+            Default::default(),
+            &mut owner,
+        )
+        .await
+        .unwrap();
+        let trace = inspection.input.clone();
+        let phase = trace.base.clone();
+        let before = domain.snapshot().unwrap();
+        drop(inspection);
+        drop(owner);
+        drop(trace);
+        assert_eq!(
+            domain.snapshot().unwrap().live_reserved_bytes,
+            before.live_reserved_bytes
+        );
+        // Struct field declarations define Rust destruction order. There is no
+        // synthetic GPU completion or destructor hook in this CPU-only check.
+        let source = include_str!("trace_recipe_input.rs");
+        for declaration in ["struct PhaseBase {", "pub struct TraceRecipeInput {"] {
+            let fields = source
+                .split_once(declaration)
+                .unwrap()
+                .1
+                .split_once("\n}")
+                .unwrap()
+                .0;
+            assert!(
+                fields
+                    .trim_end()
+                    .ends_with("_managed_scope: Option<ManagedCacheScope>,")
+            );
+        }
+        drop(phase);
+        let after = domain.snapshot().unwrap();
+        assert_eq!(after.live_reserved_bytes, after.control_reserve_bytes);
+        assert_eq!(after.active_receipts, 0);
+        assert_eq!(after.peak_reserved_bytes, before.peak_reserved_bytes);
     });
 }

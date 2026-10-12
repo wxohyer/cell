@@ -467,6 +467,7 @@ fn static_profile_heap_fee_stays_in_every_phase_and_failed_reserve_is_atomic() {
     let mut ledger = CpuLedger {
         base: 100,
         peak: 200,
+        managed: None,
     };
     ledger.reserve_owned_heap(40).unwrap();
     assert_eq!((ledger.base, ledger.peak), (140, 200));
@@ -1781,4 +1782,80 @@ fn formal_imported_emissive_strength_cli_gpu_two_abis_exact_hdr_endpoints() {
             );
         }
     });
+}
+
+#[test]
+fn managed_cli_ledger_same_keeper_refusal_is_atomic_and_no_double_h() {
+    use editor_resources::managed_source_admission::ManagedSourceAdmission;
+    use scene_editor::resource_cache::{ResourceCache, ResourceCacheLimits};
+    let domain = ManagedSourceAdmission::new(CPU_CAP).unwrap();
+    let cache =
+        ResourceCache::new_with_managed_admission(ResourceCacheLimits::default(), domain.clone())
+            .unwrap();
+    let mut entry = domain.reserve(4096).unwrap();
+    let fixed = domain.snapshot().unwrap().control_reserve_bytes;
+    let base = cache.managed_scope().unwrap().reserved_bytes().unwrap() + 4096 + fixed;
+    let scope = cache.cover_managed_with(&mut entry, base - fixed).unwrap();
+    assert!(!entry.is_active());
+    let before = domain.snapshot().unwrap();
+    let mut ledger = CpuLedger::from_prepared_with_reserve(base, 4096, 4096)
+        .unwrap()
+        .attach_managed_scope(scope.clone())
+        .unwrap();
+    assert_eq!(
+        domain.snapshot().unwrap().live_reserved_bytes,
+        before.live_reserved_bytes
+    );
+    ledger.admit(&[64]).unwrap();
+    assert_eq!(domain.snapshot().unwrap().live_reserved_bytes, base + 64);
+    let prior = (ledger.base, ledger.peak, domain.snapshot().unwrap());
+    assert!(ledger.admit(&[CPU_CAP]).is_err());
+    assert_eq!(
+        (ledger.base, ledger.peak, domain.snapshot().unwrap()),
+        prior
+    );
+    assert!(ledger.reserve_owned_heap(u64::MAX).is_err());
+    assert_eq!(
+        (ledger.base, ledger.peak, domain.snapshot().unwrap()),
+        prior
+    );
+    drop(cache);
+    drop(scope);
+    assert_eq!(
+        domain.snapshot().unwrap().live_reserved_bytes,
+        prior.2.live_reserved_bytes
+    );
+    drop(ledger);
+    assert_eq!(domain.snapshot().unwrap().live_reserved_bytes, fixed);
+}
+
+#[test]
+fn managed_cli_error_owner_retains_admission_through_explicit_empty_drain() {
+    use scene_editor::resource_cache::{ResourceCache, ResourceCacheLimits};
+    let mut owner = inspect::ManagedCliAdmission::new(1024).unwrap();
+    let domain = owner.domain.clone();
+    let cache =
+        ResourceCache::new_with_managed_admission(ResourceCacheLimits::default(), domain.clone())
+            .unwrap();
+    owner.scope = cache.managed_scope();
+    let total = domain.snapshot().unwrap().live_reserved_bytes;
+    let fixed = domain.snapshot().unwrap().control_reserve_bytes;
+    cache
+        .cover_managed_with(&mut owner.entry, total - fixed)
+        .unwrap();
+    drop(cache);
+    let before = domain.snapshot().unwrap();
+    let mut failure = RenderFailure {
+        message: "controlled CPU failure before GPU".into(),
+        retained_job: None,
+        retained_denoise: None,
+        managed_admission: Some(owner),
+    };
+    assert!(!failure.gpu_unsettled());
+    failure.retry_drain().unwrap();
+    assert_eq!(domain.snapshot().unwrap(), before);
+    // Empty drain is not a blanket grant for public async failure Drop. This
+    // test only verifies the private keeper remains with the typed error owner.
+    drop(failure);
+    assert_eq!(domain.snapshot().unwrap().live_reserved_bytes, fixed);
 }

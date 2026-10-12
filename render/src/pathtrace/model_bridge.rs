@@ -399,6 +399,7 @@ fn projection_forecast(
     model: &ModelAsset,
     limit: usize,
     cancelled: &dyn Fn() -> bool,
+    admission: &mut dyn FnMut(usize) -> TraceResult<()>,
 ) -> TraceResult<(usize, usize)> {
     check(cancelled)?;
     if model.nodes.len() > ProjectionLimits::default().max_model_nodes
@@ -499,6 +500,8 @@ fn projection_forecast(
     if bytes > limit {
         return Err("Model projection metadata budget exceeded before allocation".into());
     }
+    admission(bytes)?;
+    check(cancelled)?;
     // This lookup is itself admitted above and borrows descriptor IDs, not cloned Model data.
     let meshes = model
         .meshes
@@ -559,7 +562,14 @@ pub fn plan_model_trace_input(
     options: ModelTraceBridgeOptions,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<ModelTracePlan> {
-    plan_model_trace_input_impl(model_version, source, options, cancelled, false)
+    plan_model_trace_input_impl(
+        model_version,
+        source,
+        options,
+        cancelled,
+        false,
+        &mut |_| Ok(()),
+    )
 }
 /// Frozen Recipe CPU staging only. Rough candidates remain unqualified until
 /// the whole RenderPlan checks actual geometry, environment and configuration.
@@ -569,7 +579,22 @@ pub fn plan_model_trace_recipe_input(
     options: ModelTraceBridgeOptions,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<ModelTracePlan> {
-    plan_model_trace_input_impl(model_version, source, options, cancelled, true)
+    plan_model_trace_input_impl(model_version, source, options, cancelled, true, &mut |_| {
+        Ok(())
+    })
+}
+/// The same frozen Recipe planner with caller-owned coexistence admission.
+/// The callback receives each unchanged typed metadata peak before its lookup,
+/// projection/plan or descriptor scratch is allocated. It grants no source,
+/// Project, GPU or complete managed-lifetime qualification.
+pub fn plan_model_trace_recipe_input_with_admission(
+    model_version: ResourceVersion,
+    source: &dyn SceneRenderSource,
+    options: ModelTraceBridgeOptions,
+    cancelled: &dyn Fn() -> bool,
+    admission: &mut dyn FnMut(usize) -> TraceResult<()>,
+) -> TraceResult<ModelTracePlan> {
+    plan_model_trace_input_impl(model_version, source, options, cancelled, true, admission)
 }
 fn plan_model_trace_input_impl(
     model_version: ResourceVersion,
@@ -577,6 +602,7 @@ fn plan_model_trace_input_impl(
     options: ModelTraceBridgeOptions,
     cancelled: &dyn Fn() -> bool,
     recipe_staging: bool,
+    admission: &mut dyn FnMut(usize) -> TraceResult<()>,
 ) -> TraceResult<ModelTracePlan> {
     check(cancelled)?;
     if !options.coordinate_origin.iter().all(|v| v.is_finite())
@@ -598,7 +624,7 @@ fn plan_model_trace_input_impl(
         return Err("Unsupported Model trace skinning without frozen pose geometry".into());
     }
     let (draws_upper, projection_peak) =
-        projection_forecast(document, options.metadata_limit_bytes, cancelled)?;
+        projection_forecast(document, options.metadata_limit_bytes, cancelled, admission)?;
     if draws_upper == 0 {
         return Err("Model trace source has no static geometry".into());
     }
@@ -651,6 +677,8 @@ fn plan_model_trace_input_impl(
     if planning_peak > options.metadata_limit_bytes {
         return Err("Model trace plan metadata budget exceeded before allocation".into());
     }
+    admission(planning_peak)?;
+    check(cancelled)?;
     let paired = if options.lights == ModelTraceLights::Source {
         project_static_model_and_lights_from_asset(
             model_version,
@@ -766,6 +794,8 @@ fn plan_model_trace_input_impl(
                         estimate_texture_descriptor_scratch(descriptor, cancelled)?,
                         options.metadata_limit_bytes,
                     )?);
+                    admission(descriptor_peak)?;
+                    check(cancelled)?;
                     descriptor.validate().map_err(|e| e.to_string())?;
                     if let Some(old) = references.insert(binding.texture, texture_version) {
                         if old != texture_version {

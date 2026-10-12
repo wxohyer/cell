@@ -55,8 +55,9 @@ EXR encoder 只借用原 TraceImage，预准入一个 16W 字节行缓冲及真�
 Trace 准备前 checked 准入，后续共享 factory 对复制、HDR、prepare scratch 与 retained
 峰值继续执行同一 ≤512 MiB 总预算。
 
-报告中的 CPU peak 是准备与报告共存的受管上界，不是整个 loader 生命周期的精确峰值；
-`loader_peak_contract` 明确指出 settled 缓存预测发生在读取之后。没有提高缓存上限，
+报告中的 CPU peak 至少覆盖原 factory 峰值与同域实际已预留峰值（包括控制布局与保守历史 grant），
+不是整个 loader 生命周期或 RSS 的精确峰值。`loader_peak_contract` 明确保留 settled 观察发生在
+读取之后，以及 Provider/catalog/descriptor/公开逃逸的未完整边界。没有提高缓存上限，
 也没有移除 PreparedResources 所需的 accounting cache owner。
 
 报告最多 1 MiB。`encode_report` 先向有界计数 writer 序列化，准入后才分配输出 Vec，再
@@ -110,6 +111,7 @@ GPU error scope pop 与 OS I/O 仍依底层协作完成，不承诺强制打断�
 按共享 Job 的 first/final readback 计旧、新两份 image/Arc；另外检查最终 image+RGBA Vec
 和固定 PNG scratch。报告预留已经在来源 factory 的 caller/base 中，没有扣成免费额度。
 这些早检查保留每次真实 readback/RGBA capacity 的动态复核，不缩小或覆盖作者输出尺寸。
+V06a.1 的动态已知布局检查经同一个 managed scope 原子 cover，原 checked 数值限额不变。
 
 CPU 账本检查来源/缓存/prepare peak、有限 frame prepare/upload 预留、公开 Job/Frame header、
 旧/新 image、实际 readback capacities、RGBA、PNG 固定块和报告共存，已知布局总额 ≤512 MiB。
@@ -145,8 +147,8 @@ profile mismatch只阻新工作，原取消/错误清理使用qualifier保存的
 public domain/参数漂移不能被当作同一已授权作业；未排空仍保原RenderFailure Job。
 
 新增profile Arc的精确heap布局属于正式 plan 的 renderer known 子集，在Trace prepare前
-作为Host reserve计一次，后续image/export不会把它当免费。这个upper-check不是生命周期
-CPU permit，完整Hmetadata/未知owner及loader边界仍未闭合。
+作为Host reserve计一次，后续image/export不会把它当免费。这个已知upper进入同域receipt，但仍不是完整生命周期
+CPU permit，未知Hmetadata/owner及loader边界继续未闭合。
 static profile/Fixed Source接线与实际小调用方GPU证据分别记录，不以旧CLI历史GPU替代新源。
 
 ## Trace prepare 前的已知 renderer 预留
@@ -160,7 +162,7 @@ factory返回的managedpeak已含该H；render后续ledger直接使用此base，
 headers/profile Arc。GpuErrors owner与其callback Arc用真实Layout extend/padding计算，
 不能用猜测控制头当完整未知Host开销。Job资格化后复验同ABI/原限额/已知金额，但plan始终
 Incomplete；只移除实际资格覆盖的 missing。报告schema不新增，预算说明保持
-已知subset预留与未知loader/lifetime边界；非实际RSS，不授CPUpermit。
+已知subset准入与未知loader/lifetime边界；非实际RSS，不授完整CPUpermit。
 
 CLI 使用 `qualify_static_recipe_profile_with_no_wake_frames` 和该 Job 的
 `new_static_recipe_frame` 工厂。私有资格绑定原限额、owner 和不复用的帧序号；容量精确为1，
@@ -178,6 +180,46 @@ heap或SDK工作集已经有完整生命周期许可。
 source loader在factory前已经读取/解码，settled cache是after-load观察，仍不证明起点整个
 512MiB预算。Host报告/错误、native actors、callbacktails、wrapper/privateheap等剩余missing
 继续保留。生产report仅一次stats取Copy标量并drop，不把返回统计树的历史数量默认为0。
+
+## V06a.1：同域已知 CPU 准入与受控 owner 移交
+
+正式 CLI 在自己的首个新 `GpuErrors` Arc、deadline控制owner或I/O之前创建唯一
+`ManagedSourceAdmission`，上限仍为512MiB。构造本域前以实际Layout核domain控制费；
+随后预留原renderer H、4MiB报告overlap、明确的CLI控制header和原256KiB作者文档的已知
+字节上界。Provider、线程/MPSC私有heap与serde owned树没有因此被虚构为0或完整受管。
+
+仅这个严格私有路径使用ResourceCache可选同域constructor；通用未带domain的入口及其
+1GiB cache总限额保持。真实cache leader在producer开始前取得同域已知output/scratch/
+有界控制布局grant，同key follower复用既有producer。其保守grant直到最后受控scope owner
+退休，不把cancel/clear/eviction当退款。scope仅提供数值准入和保活，不能授Project权限。
+
+冻结环境的既有typed forecast在prefilter之前cover；factory的projection/planning/texture
+scratch通过共享model bridge窄callback在实际分配前cover，后续model copy、lighting、HDR、
+prepare与retained阶段也使用各自原forecast。旧未带domain入口沿同实现，callback为noop；
+模型、配方、材质、采样和shader数学不因准入改变。
+
+原阶段总峰P仍包含S、完整settled C、report与H；将cache和entry的**真实receipt**在同域
+mutex内合并，只新增不足金额，成功后旧receipt变为consumed，不能先退C0再取P，也不能
+计P+C0。domain固定control独立计一次：若数值P已经包含它，cover amount使用P−control。
+后续scope grow是整个阶段绝对峰，不是新增owner增量。一般factory若请求更小caller预算，
+既存scope历史峰已超该上限时在新分配前拒绝，原receipt和统计不改变。已保留的历史保守grant可能大于
+当前P，报告取至少max(P,实际同域peak)，不能只报告较小factory数值。新控制布局按本平台
+sizeof/Layout计入，没有手写旧header常数或扩大上限。
+
+Frozen/Trace/Inspection/cache保持同一opaque keeper，derived Frozen保持原keeper；
+Trace wrapper与PhaseBase的最后字段也保留该same-scope alias，确保其内部配置/PreparedScene/
+plan在本包装器销毁时先退休，header变化由原sizeof forecast自动计入。
+Inspection退出不能给仍活Trace或RenderJob释放金额。外层CLI owner在成功与错误清理期间
+持续持有它，`RenderFailure`的预算字段排列在原retained Job/denoise之后。受控错误handler
+与显式`retry_drain`移交原owner，只排空原作业，原取消/重试行为保持；不重发采样。
+
+**仍未完整：**首次Provider/open/manifest/catalog、descriptor读取/JSON树、外部source
+getter、公开裸raw/decoded/mip/报告Vec逃逸，以及直接丢弃未排空failure后的callback/worker尾部。
+仅把keeper放failure不是异步退休证明。本版不故意泄漏未知owner、不新增callback平行API，
+调用者仍应保留failure并排空。原ReadBudget的8MiB描述/64MiB载荷、作者256KiB、frame CPU/
+upload16MiB、device物理512MiB和renderer完整11项Missing保持；不授整个512MiB源loader、
+RSS或driver内存验收。完整Project/db/Loader事前合同留后续V06a.2，不能以本版数值snapshot
+或CPU编译替代原实际GPU/Native/Web门。
 
 ## 独立进程出图记录（2026-10-09）
 

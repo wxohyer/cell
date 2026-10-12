@@ -38,6 +38,9 @@ pub struct RenderFailure {
     message: String,
     retained_job: Option<RenderJob>,
     retained_denoise: Option<oidn::DenoiseWork>,
+    // Covered Job/worker/source owners above drop first. Direct public failure
+    // Drop still does not prove asynchronous callback retirement (Missing).
+    managed_admission: Option<inspect::ManagedCliAdmission>,
 }
 impl std::fmt::Debug for RenderFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -45,6 +48,7 @@ impl std::fmt::Debug for RenderFailure {
             .field("message", &self.message)
             .field("gpu_unsettled", &self.retained_job.is_some())
             .field("denoise_unsettled", &self.denoise_unsettled())
+            .field("managed_cpu_owner_held", &self.managed_admission.is_some())
             .finish()
     }
 }
@@ -265,10 +269,11 @@ fn validate_qualified_plan(
     }
     Ok(())
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct CpuLedger {
     base: u64,
     peak: u64,
+    managed: Option<scene_editor::resource_cache::ManagedCacheScope>,
 }
 impl CpuLedger {
     fn new(source: u64) -> Result<Self, String> {
@@ -286,7 +291,11 @@ impl CpuLedger {
         if base > CPU_CAP {
             return Err("render CPU source/frame budget exceeded".into());
         }
-        Ok(Self { base, peak: base })
+        Ok(Self {
+            base,
+            peak: base,
+            managed: None,
+        })
     }
     fn from_prepared_with_reserve(
         peak: u64,
@@ -299,10 +308,38 @@ impl CpuLedger {
         if peak > CPU_CAP || expected_reserve > peak {
             return Err("prepared renderer reserve exceeds admitted peak".into());
         }
-        Ok(Self { base: peak, peak })
+        Ok(Self {
+            base: peak,
+            peak,
+            managed: None,
+        })
     }
-    /// Numeric owned-layout reservation, retained across later phases. This is
-    /// not an allocator permit or complete private-heap lifecycle accounting.
+    fn attach_managed_scope(
+        mut self,
+        scope: scene_editor::resource_cache::ManagedCacheScope,
+    ) -> Result<Self, String> {
+        self.managed = Some(scope);
+        self.cover_total(self.base)?;
+        Ok(self)
+    }
+    fn cover_total(&mut self, total: u64) -> Result<(), String> {
+        if let Some(scope) = &self.managed {
+            let snapshot = scope.snapshot().map_err(|e| e.to_string())?;
+            let amount = total
+                .checked_sub(snapshot.control_reserve_bytes)
+                .ok_or("CLI total omitted managed domain control")?;
+            scope.grow_cover(amount).map_err(|e| e.to_string())?;
+            self.peak = self.peak.max(
+                scope
+                    .snapshot()
+                    .map_err(|e| e.to_string())?
+                    .peak_reserved_bytes,
+            );
+        }
+        Ok(())
+    }
+    /// Original numeric phase facade, now backed by the same private CLI scope.
+    /// Known typed allocations only; not complete private-heap lifecycle accounting.
     fn reserve_owned_heap(&mut self, bytes: u64) -> Result<(), String> {
         let next = self
             .base
@@ -311,6 +348,7 @@ impl CpuLedger {
         if next > CPU_CAP {
             return Err("owned heap reservation exceeds CPU budget".into());
         }
+        self.cover_total(next)?;
         self.base = next;
         self.peak = self.peak.max(next);
         Ok(())
@@ -323,6 +361,7 @@ impl CpuLedger {
         if total > CPU_CAP {
             return Err("render CPU coexistence budget exceeded".into());
         }
+        self.cover_total(total)?;
         self.peak = self.peak.max(total);
         Ok(())
     }
@@ -501,6 +540,7 @@ fn pump_inner(
             .unwrap_or(0) as u64;
         let updated_peak = std::cell::Cell::new(ledger.peak);
         let base = ledger.base;
+        let managed_scope = ledger.managed.clone();
         job.retire_completed_with_image_admission(
             |bytes| {
                 #[cfg(all(test))]
@@ -512,6 +552,7 @@ fn pump_inner(
                 let mut next = CpuLedger {
                     base,
                     peak: updated_peak.get(),
+                    managed: managed_scope.clone(),
                 };
                 next.admit(&[old, bytes as u64, 2 * std::mem::size_of::<usize>() as u64])?;
                 updated_peak.set(next.peak);
@@ -528,6 +569,7 @@ fn pump_inner(
                 let mut next = CpuLedger {
                     base,
                     peak: updated_peak.get(),
+                    managed: managed_scope.clone(),
                 };
                 next.admit(&[old, actual as u64, 2 * std::mem::size_of::<usize>() as u64])?;
                 updated_peak.set(next.peak);
@@ -707,6 +749,16 @@ pub async fn render_recipe(
     options: Options,
     cancel: CancellationToken,
 ) -> Result<RenderResult, RenderFailure> {
+    let failure = |message: String| RenderFailure {
+        message,
+        retained_job: None,
+        retained_denoise: None,
+        managed_admission: None,
+    };
+    let prospective = RendererManagedPlan::static_recipe(options.abi, cli_device_limits())
+        .map_err(|e| failure(e.to_string()))?;
+    let reserve = caller_known_reserve(&prospective).map_err(failure)?;
+    let mut managed = inspect::ManagedCliAdmission::new(reserve).map_err(failure)?;
     let mut slot = None;
     let mut validation = None;
     let mut denoise = None;
@@ -718,6 +770,7 @@ pub async fn render_recipe(
         &mut validation,
         &mut denoise,
         errors.clone(),
+        &mut managed,
     )
     .await
     {
@@ -739,6 +792,7 @@ pub async fn render_recipe(
                 message,
                 retained_job: slot,
                 retained_denoise: denoise,
+                managed_admission: Some(managed),
             })
         }
     }
@@ -750,6 +804,7 @@ async fn render_recipe_inner(
     validation: &mut Option<[wgpu::ErrorScopeGuard; 3]>,
     denoise: &mut Option<oidn::DenoiseWork>,
     errors: Arc<GpuErrors>,
+    managed: &mut inspect::ManagedCliAdmission,
 ) -> Result<RenderResult, String> {
     if options.mode != Mode::Render {
         return Err("render entry requires --mode render".into());
@@ -758,8 +813,11 @@ async fn render_recipe_inner(
     let prospective =
         RendererManagedPlan::static_recipe(options.abi, limits).map_err(|e| e.to_string())?;
     let reserved = caller_known_reserve(&prospective)?;
+    if reserved != managed.original_renderer_reserve {
+        return Err("CLI initial renderer reserve identity mismatch".into());
+    }
     let inspection =
-        inspect::prepare_recipe_with_reserve(options, cancel.clone(), reserved).await?;
+        inspect::prepare_recipe_with_admission(options, cancel.clone(), managed).await?;
     let _deadline = inspect::DeadlineGuard::new(
         inspection
             .deadline
@@ -775,6 +833,12 @@ async fn render_recipe_inner(
         stats.managed_peak_bytes,
         stats.reserved_managed_owner_bytes,
         reserved,
+    )?
+    .attach_managed_scope(
+        inspection
+            .managed_scope
+            .clone()
+            .ok_or("strict CLI inspection lost its managed scope")?,
     )?;
     let format = inspection.options.format;
     preflight_output_container(inspection.input(), &mut ledger, format)?;

@@ -1,0 +1,84 @@
+[
+  {
+    "name": "history-gpu",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--lib",
+      "pathtrace::tracer::thin_interval_legacy_raw_tests::material30_v7_and_neutral_material32_job_full_pixel80_are_bitwise_equal",
+      "--",
+      "--ignored",
+      "--exact",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "environment": {
+      "CELL_CLEARCOAT_NEUTRAL32_RUN": "v06a1-01",
+      "TMPDIR": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/tmp"
+    },
+    "exit_code": 0,
+    "actual_one_test_pass": true,
+    "wall_seconds": 6.106005907058716,
+    "log_sha256": "084ad4ec28e03747de51c107ea847f3fd175921c8612f73130a0b43c98d7421b"
+  },
+  {
+    "name": "emissive-gpu",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--features",
+      "pathtrace",
+      "--lib",
+      "recipe_render_job_cli::tests::formal_imported_emissive_strength_cli_gpu_two_abis_exact_hdr_endpoints",
+      "--",
+      "--ignored",
+      "--exact",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "environment": {
+      "TMPDIR": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/tmp"
+    },
+    "exit_code": 0,
+    "actual_one_test_pass": true,
+    "wall_seconds": 13.763920783996582,
+    "log_sha256": "17d19f4b5d9e176e543e42deedb1d3ee13a5c520f06a53f37361a9e44dafae20"
+  },
+  {
+    "name": "pending-cancel-gpu",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--features",
+      "pathtrace",
+      "--lib",
+      "recipe_render_job_cli::tests::cli_render_shared_job_gpu_png_two_abis_and_pending_cancel",
+      "--",
+      "--ignored",
+      "--exact",
+      "--test-threads=1",
+      "--nocapture"
+    ],
+    "environment": {
+      "TMPDIR": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a1/tmp"
+    },
+    "exit_code": 0,
+    "actual_one_test_pass": true,
+    "wall_seconds": 9.077191829681396,
+    "log_sha256": "e5cfcde7271022531eaf327498c1ea470c930aae99c5753e03ae334f6e836c44"
+  }
+]

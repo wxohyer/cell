@@ -20,6 +20,11 @@ KSplat 支持 0.0 压缩 0/1、0.1 压缩 0/1/2 与 0–2 阶球谐，完整分�
 
 首个实现为 [静态 glTF/GLB 档案](docs/static-gltf.md)，由 scene_editor 接入包含 Prefab 与来源 baseline 的项目候选图。
 IOR/Specular 的三字段与实际 Specular 贴图通过 generic extensions 保真映射；
+`KHR_materials_emissive_strength` 将有限非负 strength（缺省1）与原 emissiveFactor
+在 f64 中相乘，复用现有线性 HDR emissive，不截到1；原两个因子继续保存在来源快照。
+乘积溢出或正乘积下溢为零、未知成员、错误位置及与 Unlit 共用明确拒绝，required 仅对这个已验证扩展代理。
+此 Exact 只表示发光强度语义转换；transmission／volume 等未表示扩展仍报告损失或拒绝，
+不能据此宣称 Veach 等整场景已受支持，实际渲染能力仍由消费者另行验证。
 未知 required 拒绝，未知 optional 报告损失，实际渲染支持由消费者独立判断。
 输出描述、导入候选和Cell身份侧车均采用必填 `cell-baseline-1`、明确格式身份、版本1；
 不按灯光、Skin、动画选择文件版本，不读取或补齐旧侧车。第三方glTF、PNG等格式版本仍由

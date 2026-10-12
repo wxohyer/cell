@@ -48,7 +48,7 @@ pub(crate) fn convert_material(
             base_color,
             metallic: number(pbr.get("metallicFactor"), 1.)?,
             roughness: number(pbr.get("roughnessFactor"), 1.)?,
-            emissive: array(raw.get("emissiveFactor"), [0.; 3])?,
+            emissive: extensions::emissive(raw)?,
             normal_scale: number(raw["normalTexture"].get("scale"), 1.)?,
             occlusion_strength: number(raw["occlusionTexture"].get("strength"), 1.)?,
             extensions: pbr_extensions(raw)?,

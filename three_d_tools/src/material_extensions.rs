@@ -1,4 +1,4 @@
-//! Raw f64 validation for the generic glTF IOR/specular extension payloads.
+//! Raw f64 validation for generic glTF material extension payloads.
 use super::{array, integer, number};
 use crate::types::*;
 use cell_3d::asset::*;
@@ -7,6 +7,43 @@ use serde_json::{Map, Value};
 const IOR: &str = "KHR_materials_ior";
 const SPECULAR: &str = "KHR_materials_specular";
 const SHEEN: &str = "KHR_materials_sheen";
+const EMISSIVE_STRENGTH: &str = "KHR_materials_emissive_strength";
+
+/// Fold the unitless source strength into the existing linear HDR emission.
+/// Source factor and strength remain separately preserved by the source snapshot.
+/// No renderer range or display clamp belongs to this pure source conversion.
+pub(crate) fn emissive(raw: &Value) -> ImportResult<[f64; 3]> {
+    let factor = array(raw.get("emissiveFactor"), [0.; 3])?;
+    let Some(payload) = raw["extensions"].get(EMISSIVE_STRENGTH) else {
+        // Preserve the pre-existing HDR factor path, including exact signed zero.
+        return Ok(factor);
+    };
+    require(
+        raw["extensions"].get("KHR_materials_unlit").is_none(),
+        "emissive strength extension is incompatible with unlit",
+    )?;
+    object(payload, &["emissiveStrength"], &[], EMISSIVE_STRENGTH)?;
+    let strength = number(payload.get("emissiveStrength"), 1.)?;
+    require(strength >= 0., "emissive strength must be nonnegative")?;
+    require(
+        factor.iter().all(|value| *value >= 0.),
+        "emissive factor must be nonnegative",
+    )?;
+    let emission = factor.map(|value| value * strength);
+    require(
+        emission.iter().all(|value| value.is_finite()),
+        "emissive factor and strength product overflow",
+    )?;
+    require(
+        strength == 0.
+            || emission
+                .iter()
+                .zip(factor)
+                .all(|(scaled, base)| base == 0. || *scaled != 0.),
+        "emissive factor and strength positive product underflow",
+    )?;
+    Ok(emission)
+}
 
 type TextureInfo<'a> = (
     &'static str,
@@ -192,6 +229,11 @@ pub(crate) fn validate_pbr_extensions(raw: &Value) -> ImportResult<()> {
         .flatten()
     {
         pbr_extensions(material)?;
+        if material["extensions"].get(EMISSIVE_STRENGTH).is_some() {
+            // Validate before the third-party f32 document can narrow numbers
+            // and before any identity or Sink output is created.
+            emissive(material)?;
+        }
         for (_, info, ..) in specular_infos(material) {
             if let Some(info) = info {
                 validate_texture(info, texture_count)?;

@@ -52,6 +52,8 @@
 
 - **V05M（2026-10-12）有限范围已验证：** 当前解析／黑环境／Mask／194白炉与46光栅通过；修正陈旧材质记录大小断言与测试目标平台边界。Native首次SSS、Scene/UI正式编辑保存与进程重开完成。[证据](evidence/pathtrace-rt0-math-compatibility-2026-10-12/README.md)。mirror原3e−7门当前失败，RT0仍开放。
 
+- **V05a（2026-10-12）有限范围已验证：** 发光强度Exact导入、Node原精度保留，96tools/9Node及901既有App回归通过；正式来源6CPUcase／10MetalJob HDR端点、独立2,560像素零ULP通过。[证据](evidence/pathtrace-emissive-strength-2026-10-12/README.md)。Veach透射／体积与完整阶段继续开放。
+
 ## 条款与剩余清单
 
 以下实现/证据是本次只读盘点；所有开放项逐版推进后更新。首轮盘点生成物在

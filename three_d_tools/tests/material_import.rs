@@ -1019,3 +1019,223 @@ fn optional_scalar_sheen_maps_with_model_loss_and_required_or_textured_stays_exp
         matches!(m.model,MaterialModel::Pbr {extensions,..} if extensions.sheen==PbrSheen::NEUTRAL)
     );
 }
+
+fn emissive_strength_fixture(strength: Value, required: bool) -> (Value, Resolver) {
+    let (mut raw, resolver) = fixture();
+    raw["extensionsUsed"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("KHR_materials_emissive_strength"));
+    if required {
+        raw["extensionsRequired"] = json!(["KHR_materials_emissive_strength"]);
+    }
+    raw["materials"][0]["extensions"] = json!({"KHR_materials_emissive_strength":strength});
+    (raw, resolver)
+}
+fn imported_emission(draft: &ImportDraft) -> [f64; 3] {
+    let ResourceDraftData::Material(m) = &imported_material(draft).document.data else {
+        panic!()
+    };
+    let MaterialModel::Pbr { emissive, .. } = m.model else {
+        panic!()
+    };
+    emissive
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn emissive_strength_required_exact_hdr_and_texture_identity_preserve_original_source() {
+    for (factor, strength) in [
+        ([1., 1., 1.], 523.258),
+        ([1., 0.7142842914294251, 0.5142851214289271], 12048.2),
+    ] {
+        let (mut raw, mut resolver) =
+            emissive_strength_fixture(json!({"emissiveStrength":strength}), true);
+        raw["materials"][0]["emissiveFactor"] = json!(factor);
+        let original = serde_json::to_vec(&raw).unwrap();
+        let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+        let draft = result.unwrap();
+        assert_eq!(imported_emission(&draft), factor.map(|v| v * strength));
+        let asset = imported_material(&draft);
+        let ResourceDraftData::Material(m) = &asset.document.data else {
+            panic!()
+        };
+        assert_eq!(m.textures.len(), 5);
+        let emission = m
+            .textures
+            .iter()
+            .find(|t| t.usage == TextureUsage::Emissive)
+            .unwrap();
+        assert_eq!(emission.color_space, ColorSpace::Srgb);
+        assert_eq!(emission.channels, TextureChannels::Rgb);
+        assert_eq!(emission.uv_set, 0);
+        assert_eq!(asset.bindings.len(), 5);
+        let identity = &draft.sidecar.entries["binding/0/emissive"];
+        assert!(draft.mappings.iter().any(|m| &m.source.object == identity
+            && m.target.key == asset.key
+            && m.target.local_id.as_deref() == Some(emission.id.as_str())));
+        assert!(draft.outcomes.iter().any(|o| {
+            o.target
+                .as_ref()
+                .is_some_and(|t| t.key == asset.key && t.local_id.is_none())
+                && o.fidelity == cell_3d::provenance::ImportFidelity::Exact
+                && o.losses.is_empty()
+        }));
+        assert!(sink.blobs.values().any(|bytes| bytes == &original));
+        assert_eq!(serde_json::to_vec(&raw).unwrap(), original);
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn emissive_strength_defaults_zero_precision_and_existing_hdr_factor_path() {
+    let (mut base, mut resolver) = fixture();
+    base["materials"][0]["emissiveFactor"] = json!([4., -0., 0.123456789012345]);
+    let (baseline, _) = import(&base, &mut resolver, ImportLimits::default());
+    let baseline = imported_emission(&baseline.unwrap());
+    let (mut raw, mut resolver) = emissive_strength_fixture(json!({}), true);
+    raw["materials"][0]["emissiveFactor"] = base["materials"][0]["emissiveFactor"].clone();
+    let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+    let default = imported_emission(&result.unwrap());
+    assert_eq!(default.map(f64::to_bits), baseline.map(f64::to_bits));
+    assert_eq!(default[1].to_bits(), (-0f64).to_bits());
+    for strength in [0., 1.0000000000000002, 1e100] {
+        let (mut raw, mut resolver) =
+            emissive_strength_fixture(json!({"emissiveStrength":strength}), false);
+        raw["materials"][0]["emissiveFactor"] = json!([1e-12, 0.123456789012345, 1.]);
+        let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+        assert_eq!(
+            imported_emission(&result.unwrap()),
+            [1e-12 * strength, 0.123456789012345 * strength, strength]
+        );
+    }
+    let (mut raw, mut resolver) =
+        emissive_strength_fixture(json!({"emissiveStrength":f64::MAX}), true);
+    raw["materials"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("emissiveFactor");
+    let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+    assert_eq!(imported_emission(&result.unwrap()), [0.; 3]);
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn emissive_strength_bad_payload_factor_product_and_unlit_reject_before_sink() {
+    for payload in [
+        json!(null),
+        json!([]),
+        json!({"emissiveStrength":null}),
+        json!({"emissiveStrength":"2"}),
+        json!({"emissiveStrength":true}),
+        json!({"emissiveStrength":-1.}),
+        json!({"future":1}),
+        json!({"emissiveStrength":2.,"texture":{"index":0}}),
+    ] {
+        let (raw, mut resolver) = emissive_strength_fixture(payload, true);
+        let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+        assert!(result.is_err());
+        assert!(sink.blobs.is_empty());
+    }
+    for factor in [
+        json!([-1., 1., 1.]),
+        json!([1., 1.]),
+        json!("color"),
+        json!([f64::MAX, 1., 1.]),
+    ] {
+        let (mut raw, mut resolver) =
+            emissive_strength_fixture(json!({"emissiveStrength":2.}), true);
+        raw["materials"][0]["emissiveFactor"] = factor;
+        let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+        assert!(result.is_err());
+        assert!(sink.blobs.is_empty());
+    }
+    let (mut raw, mut resolver) =
+        emissive_strength_fixture(json!({"emissiveStrength":1e-300}), true);
+    raw["materials"][0]["emissiveFactor"] = json!([1e-300, 0., 0.]);
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(matches!(result, Err(ImportError::Invalid(message)) if message.contains("underflow")));
+    assert!(sink.blobs.is_empty());
+    let (mut raw, mut resolver) = emissive_strength_fixture(json!({"emissiveStrength":1.}), true);
+    raw["extensionsUsed"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("KHR_materials_unlit"));
+    raw["materials"][0]["extensions"]["KHR_materials_unlit"] = json!({});
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(
+        matches!(result, Err(ImportError::Invalid(message)) if message.contains("incompatible with unlit"))
+    );
+    assert!(sink.blobs.is_empty());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn emissive_strength_required_delegate_does_not_hide_location_or_other_validation() {
+    let (mut raw, mut resolver) = emissive_strength_fixture(json!({}), true);
+    raw["nodes"][0]["extensions"] = raw["materials"][0]["extensions"].clone();
+    raw["materials"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("extensions");
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(result.is_err());
+    assert!(sink.blobs.is_empty());
+    let (mut raw, mut resolver) = emissive_strength_fixture(json!({}), true);
+    raw["accessors"][0]["componentType"] = json!(9999);
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(result.is_err());
+    assert!(sink.blobs.is_empty());
+    let (mut raw, mut resolver) = emissive_strength_fixture(json!({}), true);
+    raw["extensionsUsed"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("EXT_unknown_required"));
+    raw["extensionsRequired"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("EXT_unknown_required"));
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(
+        matches!(result, Err(ImportError::Unsupported(message)) if message.contains("EXT_unknown_required"))
+    );
+    assert!(sink.blobs.is_empty());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn emissive_strength_never_swallows_transmission_or_volume_losses_or_required_failure() {
+    let (mut raw, mut resolver) = emissive_strength_fixture(json!({"emissiveStrength":10.}), true);
+    raw["extensionsUsed"].as_array_mut().unwrap().extend([
+        json!("KHR_materials_transmission"),
+        json!("KHR_materials_volume"),
+    ]);
+    raw["materials"][0]["extensions"]["KHR_materials_transmission"] =
+        json!({"transmissionFactor":1.});
+    raw["materials"][0]["extensions"]["KHR_materials_volume"] = json!({});
+    let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+    let draft = result.unwrap();
+    assert_eq!(imported_emission(&draft), [1., 2., 3.]);
+    for extension in ["KHR_materials_transmission", "KHR_materials_volume"] {
+        assert!(
+            draft
+                .outcomes
+                .iter()
+                .any(|o| o.losses.iter().any(|l| l.feature == extension))
+        );
+    }
+    assert!(!draft.outcomes.iter().any(|o| {
+        o.losses
+            .iter()
+            .any(|l| l.feature == "KHR_materials_emissive_strength")
+    }));
+    raw["extensionsRequired"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("KHR_materials_transmission"));
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(
+        matches!(result, Err(ImportError::Unsupported(message)) if message.contains("KHR_materials_transmission"))
+    );
+    assert!(sink.blobs.is_empty());
+}

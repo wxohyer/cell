@@ -243,3 +243,86 @@ test('specular-only 16-bit PNG cannot silently become RGBA8 and original encodin
     }
   } finally {await rm(dir,{recursive:true,force:true});}
 });
+
+test('emissive strength and raw HDR factors survive near defaults, zero and required declarations', async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'cell-v05a-emissive-'));
+  try {
+    const base=(await fixture(1025,4)).bytes;
+    for(const [i,strength] of [12048.2,1.0000000000000002,0,1e100].entries()) {
+      const original=patchRaw(base,j=>{
+        j.extensionsUsed ??= [];j.extensionsUsed.push('KHR_materials_emissive_strength');
+        j.extensionsRequired=['KHR_materials_emissive_strength'];
+        j.materials[0].extensions ??= {};
+        j.materials[0].extensions.KHR_materials_emissive_strength={emissiveStrength:strength};
+        j.materials[0].emissiveFactor=[1e-12,-0,0.7142842914294251];
+      });
+      const input=join(dir,`${i}.glb`);await writeFile(input,original);
+      for(const edge of [512,0]) {
+        const out=join(dir,`${i}-${edge}.glb`),result=convert(input,out,edge);assert.equal(result.status,0,result.stderr);
+        const json=rawJson(await readFile(out));assert.equal(json.materials[0].extensions.KHR_materials_emissive_strength.emissiveStrength,strength);
+        assert.deepEqual(json.materials[0].emissiveFactor,[1e-12,-0,0.7142842914294251]);
+        assert.ok(json.extensionsUsed.includes('KHR_materials_emissive_strength'));
+        assert.ok(json.extensionsRequired.includes('KHR_materials_emissive_strength'));
+        const doc=await io().readBinary(await readFile(out)),m=doc.getRoot().listMaterials()[0];
+        assert.equal(m.getEmissiveTexture(),m.getBaseColorTexture());
+      }
+      assert.deepEqual(await readFile(input),original);
+    }
+    const original=patchRaw(base,j=>{
+      j.extensionsUsed ??= [];j.extensionsUsed.push('KHR_materials_emissive_strength');j.extensionsRequired=['KHR_materials_emissive_strength'];
+      j.materials[0].extensions ??= {};j.materials[0].extensions.KHR_materials_emissive_strength={};j.materials[0].emissiveFactor=[4,0.5,0.25];
+    });
+    const input=join(dir,'default.glb'),out=join(dir,'default-out.glb');await writeFile(input,original);const result=convert(input,out,0);assert.equal(result.status,0,result.stderr);
+    const derived=rawJson(await readFile(out));assert.ok(derived.materials[0].extensions.KHR_materials_emissive_strength);
+    assert.deepEqual(derived.materials[0].emissiveFactor,[4,0.5,0.25]);assert.ok(derived.extensionsRequired.includes('KHR_materials_emissive_strength'));
+  } finally {await rm(dir,{recursive:true,force:true});}
+});
+
+test('emissive strength invalid shape/field/range/product and unlit fail before SDK sanitize', async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'cell-v05a-invalid-emissive-'));
+  try {
+    const base=patchRaw((await fixture(2,2)).bytes,j=>{
+      j.extensionsUsed ??= [];j.extensionsUsed.push('KHR_materials_emissive_strength');j.extensionsRequired=['KHR_materials_emissive_strength'];
+      j.materials[0].extensions ??= {};j.materials[0].extensions.KHR_materials_emissive_strength={emissiveStrength:2};
+    });
+    const mutations=[
+      j=>j.materials[0].extensions.KHR_materials_emissive_strength=null,
+      j=>j.materials[0].extensions.KHR_materials_emissive_strength=[],
+      j=>j.materials[0].extensions.KHR_materials_emissive_strength.future=1,
+      j=>j.materials[0].extensions.KHR_materials_emissive_strength.emissiveStrength=-1,
+      j=>j.materials[0].extensions.KHR_materials_emissive_strength.emissiveStrength='2',
+      j=>j.materials[0].emissiveFactor=[1,1],
+      j=>j.materials[0].emissiveFactor=[-1,1,1],
+      j=>j.materials[0].emissiveFactor=[Number.MAX_VALUE,1,1],
+      j=>{j.materials[0].emissiveFactor=[1e-300,0,0];j.materials[0].extensions.KHR_materials_emissive_strength.emissiveStrength=1e-300;},
+      j=>{j.extensionsUsed.push('KHR_materials_unlit');j.materials[0].extensions.KHR_materials_unlit={};},
+    ];
+    for(const [i,mutation] of mutations.entries()) {
+      const bytes=patchRaw(base,mutation),input=join(dir,`${i}.glb`),out=join(dir,`${i}-out.glb`);await writeFile(input,bytes);
+      const result=convert(input,out,0);assert.notEqual(result.status,0);assert.match(result.stderr,/must|Unsupported|overflow|underflow|incompatible/);
+      assert.deepEqual(await readFile(input),bytes);await assert.rejects(readFile(out));
+    }
+  } finally {await rm(dir,{recursive:true,force:true});}
+});
+
+test('emissive strength preservation does not remove transmission or volume payloads', async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'cell-v05a-other-extensions-'));
+  try {
+    const original=patchRaw((await fixture(2,2)).bytes,j=>{
+      j.extensionsUsed ??= [];j.extensionsUsed.push('KHR_materials_emissive_strength','KHR_materials_transmission','KHR_materials_volume');
+      j.materials[0].extensions ??= {};
+      j.materials[0].extensions.KHR_materials_emissive_strength={emissiveStrength:523.258};
+      j.materials[0].extensions.KHR_materials_transmission={transmissionFactor:1};
+      j.materials[0].extensions.KHR_materials_volume={};
+    });
+    const input=join(dir,'source.glb'),out=join(dir,'derived.glb');await writeFile(input,original);
+    const result=convert(input,out,0);assert.equal(result.status,0,result.stderr);
+    const derived=rawJson(await readFile(out));
+    assert.equal(derived.materials[0].extensions.KHR_materials_emissive_strength.emissiveStrength,523.258);
+    assert.equal(derived.materials[0].extensions.KHR_materials_transmission.transmissionFactor,1);
+    assert.ok(derived.materials[0].extensions.KHR_materials_volume);
+    assert.ok(derived.extensionsUsed.includes('KHR_materials_transmission'));
+    assert.ok(derived.extensionsUsed.includes('KHR_materials_volume'));
+    assert.deepEqual(await readFile(input),original);
+  } finally {await rm(dir,{recursive:true,force:true});}
+});

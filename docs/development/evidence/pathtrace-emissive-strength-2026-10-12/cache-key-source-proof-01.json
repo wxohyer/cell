@@ -1,0 +1,18 @@
+{
+  "scope": "independent reconstruction of existing production cache key; no prepare cache-hit/cold/warm execution by this proof",
+  "owner": "arena/raytrace/src/asset_prep.rs:164-187",
+  "profile": "gltf-prep-v4;usage-box=linear-color-data-ior-specular;raw-pbr=strict-f64;resize=rgba8-only;maxtri=200000;full-mip-texels=6291456;decoded=134217728",
+  "profile_changed": false,
+  "canonical_source": "/Volumes/App/Github/3d-demo-data/models/bitterli-rendering-resources/veach-bidir-room.glb",
+  "source_sha256": "cd19ed3724845f8b965f6b00dd7203f91ffa724fd92daffc5f9834707d3d7f74",
+  "edge": 512,
+  "old_converter_sha256": "b0988af7b43fbb3c50876a19c47dfea02829d2e80102419300e97d018461343d",
+  "new_converter_sha256": "a10b624a8fa9296f4cd57ab5a22c3c2a061516b7e9b52f9cf532a77b81635950",
+  "old_cache_key": "ca1226e9d9196232344ad19e28255508f7b1a819f5b1cba66c630f845153166d",
+  "new_cache_key": "a333e7fdcad59046bf4cf6727613504b368f03c68862f57211df5e129eeec5dc",
+  "keys_distinct": true,
+  "receipt_tools_updated_automatically": true,
+  "old_key_not_requested_by_current_prepare": true,
+  "snapshot_owner": "arena/raytrace/src/snapshot.rs:894-902 compares entire PreparationReceipt including tools",
+  "asset_prep_source_unmodified": true
+}

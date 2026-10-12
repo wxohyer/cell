@@ -1128,3 +1128,657 @@ fn formal_saved_thin_cli_gpu_two_abis_png_report_and_invalid_roulette() {
         );
     });
 }
+
+// Own bounded source fixtures exercise the source-to-author-to-Job caller path.
+// They do not replace or modify the unsupported original Veach room.
+#[derive(Clone, Copy)]
+struct EmissiveStrengthCase {
+    label: &'static str,
+    factor: [f64; 3],
+    strength: Option<f64>,
+    texture: Option<[u8; 4]>,
+}
+fn emissive_strength_cases() -> [EmissiveStrengthCase; 6] {
+    [
+        EmissiveStrengthCase {
+            label: "default-one",
+            factor: [0.125, 0.5, 1.],
+            strength: None,
+            texture: None,
+        },
+        EmissiveStrengthCase {
+            label: "zero",
+            factor: [0.25, 0.5, 1.],
+            strength: Some(0.),
+            texture: None,
+        },
+        EmissiveStrengthCase {
+            label: "veach-white-523",
+            factor: [1.; 3],
+            strength: Some(523.258),
+            texture: None,
+        },
+        EmissiveStrengthCase {
+            label: "veach-color-12048",
+            factor: [1., 0.7142842914294251, 0.5142851214289271],
+            strength: Some(12048.2),
+            texture: None,
+        },
+        EmissiveStrengthCase {
+            label: "white-texture-523",
+            factor: [0.125, 0.5, 1.],
+            strength: Some(523.258),
+            texture: Some([255; 4]),
+        },
+        EmissiveStrengthCase {
+            label: "colored-texture-source",
+            factor: [1., 0.7142842914294251, 0.5142851214289271],
+            strength: Some(12048.2),
+            texture: Some([128, 64, 32, 255]),
+        },
+    ]
+}
+fn emissive_quad_glb(case: EmissiveStrengthCase) -> Vec<u8> {
+    use serde_json::json;
+    let mut binary = Vec::new();
+    for position in [
+        [-10f32, -10., 0.],
+        [10., -10., 0.],
+        [10., 10., 0.],
+        [-10., 10., 0.],
+    ] {
+        for value in position {
+            binary.extend(value.to_le_bytes());
+        }
+    }
+    for _ in 0..4 {
+        for value in [0f32, 0., 1.] {
+            binary.extend(value.to_le_bytes());
+        }
+    }
+    for uv in [[0f32, 0.], [1., 0.], [1., 1.], [0., 1.]] {
+        for value in uv {
+            binary.extend(value.to_le_bytes());
+        }
+    }
+    for index in [0u16, 1, 2, 0, 2, 3] {
+        binary.extend(index.to_le_bytes());
+    }
+    assert_eq!(binary.len(), 140);
+    let payload = case
+        .strength
+        .map_or_else(|| json!({}), |value| json!({"emissiveStrength":value}));
+    let mut source = json!({
+        "asset":{"version":"2.0"},"scene":0,
+        "extensionsUsed":["KHR_materials_emissive_strength"],
+        "extensionsRequired":["KHR_materials_emissive_strength"],
+        "scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0}]}],
+        "materials":[{"name":case.label,"pbrMetallicRoughness":{"baseColorFactor":[0.,0.,0.,1.],"metallicFactor":0.,"roughnessFactor":1.},
+            "emissiveFactor":case.factor,"extensions":{"KHR_materials_emissive_strength":payload}}],
+        "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":48},
+            {"buffer":0,"byteOffset":96,"byteLength":32},{"buffer":0,"byteOffset":128,"byteLength":12}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-10.,-10.,0.],"max":[10.,10.,0.]},
+            {"bufferView":1,"componentType":5126,"count":4,"type":"VEC3"},
+            {"bufferView":2,"componentType":5126,"count":4,"type":"VEC2"},
+            {"bufferView":3,"componentType":5123,"count":6,"type":"SCALAR"}]
+    });
+    if let Some(pixel) = case.texture {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(1, 1, image::Rgba(pixel)))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let png = png.into_inner();
+        source["bufferViews"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"buffer":0,"byteOffset":140,"byteLength":png.len()}));
+        binary.extend(png);
+        source["images"] = json!([{"bufferView":4,"mimeType":"image/png"}]);
+        source["samplers"] =
+            json!([{"magFilter":9728,"minFilter":9728,"wrapS":33071,"wrapT":33071}]);
+        source["textures"] = json!([{"source":0,"sampler":0}]);
+        source["materials"][0]["emissiveTexture"] = json!({"index":0,"texCoord":0});
+    }
+    source["buffers"] = json!([{"byteLength":binary.len()}]);
+    let mut json = serde_json::to_vec(&source).unwrap();
+    while !json.len().is_multiple_of(4) {
+        json.push(b' ');
+    }
+    while !binary.len().is_multiple_of(4) {
+        binary.push(0);
+    }
+    let mut glb = Vec::new();
+    for word in [
+        0x46546c67u32,
+        2,
+        (12 + 8 + json.len() + 8 + binary.len()) as u32,
+        json.len() as u32,
+        0x4e4f534a,
+    ] {
+        glb.extend(word.to_le_bytes());
+    }
+    glb.extend(json);
+    glb.extend((binary.len() as u32).to_le_bytes());
+    glb.extend(0x004e4942u32.to_le_bytes());
+    glb.extend(binary);
+    assert!(glb.len() < 4096);
+    glb
+}
+struct EmissiveCallerFixture {
+    dir: tempfile::TempDir,
+    options: Options,
+    writer: cell_project::ProjectSessionHandle,
+    material: db::AssetId,
+    import_record: db::AssetId,
+    source_hash: db::BlobId,
+}
+async fn saved_emissive_caller_fixture(case: EmissiveStrengthCase) -> EmissiveCallerFixture {
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    use cell_project::*;
+    let artifacts = "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05a/caller-gpu";
+    std::fs::create_dir_all(artifacts).unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix(case.label)
+        .tempdir_in(artifacts)
+        .unwrap();
+    let project_path = dir.path().join("Input.cell");
+    let provider = DesktopProjectStoreProvider::with_user_state_root(dir.path().join("user-state"));
+    let writer = ProjectLifecycleCommands::trusted_local(&provider)
+        .execute(ProjectLifecycleRequest::create(ProjectCreateRequest {
+            name: case.label.into(),
+            locator: Some(ProjectLocator::DesktopPath(project_path.clone())),
+        }))
+        .await
+        .into_session()
+        .unwrap();
+    for adapter in [
+        Arc::new(scene_editor::ThreeDResourceAdapter::new()) as Arc<dyn ProjectDomainAdapter>,
+        Arc::new(scene_editor::PrefabProjectAdapter::new()),
+        Arc::new(scene_editor::ImportRecordAdapter::new()),
+        Arc::new(scene_editor::RenderRecipeProjectAdapter::new()),
+    ] {
+        writer.register_domain_adapter(adapter).unwrap();
+    }
+    let revision = |writer: &dyn ProjectSessionPort| {
+        ProjectRevision::new(writer.current_explorer_snapshot().unwrap().generation)
+    };
+    let project = writer.manifest().project_id;
+    let glb = emissive_quad_glb(case);
+    let source_hash = db::BlobId::for_bytes(&glb);
+    std::fs::write(dir.path().join("source.glb"), &glb).unwrap();
+    let mut source =
+        crate::gltf_source::GltfSource::self_contained(glb.clone(), "Endpoint.glb".into());
+    let history = writer.history_state().unwrap();
+    let imported = scene_editor::import_gltf_source(
+        writer.as_ref(),
+        project,
+        revision(writer.as_ref()),
+        &source.bytes,
+        &source.name,
+        &mut source.dependencies,
+        &mut SystemIdGenerator,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(imported.applied.status, ProjectCommandStatus::Applied);
+    assert_eq!(
+        writer.history_state().unwrap().undo_len,
+        history.undo_len + 1,
+        "one atomic source import Command"
+    );
+    assert_eq!(source.bytes, glb, "conversion must not mutate source");
+    let catalog = writer.current_catalog().unwrap();
+    let model = catalog
+        .assets
+        .values()
+        .find(|a| a.kind == db::AssetKind::Model)
+        .unwrap();
+    let model = cell_3d::asset::AssetRef {
+        asset: model.id,
+        revision: Some(model.current_revision.expect("published import model pin")),
+    };
+    let import_record = catalog
+        .assets
+        .values()
+        .find(|a| {
+            a.kind == db::AssetKind::Custom(cell_3d::import_record::IMPORT_RECORD_KIND.into())
+        })
+        .unwrap()
+        .id;
+    let material = catalog
+        .assets
+        .values()
+        .find(|a| a.kind == db::AssetKind::Material)
+        .unwrap()
+        .id;
+    assert_eq!(
+        catalog
+            .assets
+            .values()
+            .filter(|a| a.kind == db::AssetKind::Material)
+            .count(),
+        1
+    );
+    assert_eq!(
+        writer
+            .execute_command(
+                ProjectCommand::CreateAsset {
+                    parent: ProjectEntryRef::Project { id: project },
+                    name: "Endpoint.cellrenderrecipe".into(),
+                    kind: scene_editor::render_recipe_asset_kind(),
+                },
+                "Create endpoint Recipe".into()
+            )
+            .await
+            .unwrap()
+            .status,
+        ProjectCommandStatus::Applied
+    );
+    let recipe = writer
+        .current_catalog()
+        .unwrap()
+        .asset_by_path(&db::AssetPath::new("Endpoint.cellrenderrecipe").unwrap())
+        .unwrap()
+        .id;
+    let author = writer
+        .read_author_document(
+            ProjectAuthorDocumentRequest {
+                project,
+                asset: recipe,
+                expected_project_revision: revision(writer.as_ref()),
+                max_bytes: cell_3d::render_recipe::MAX_RENDER_RECIPE_BYTES as u64,
+            },
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    let mut definition = cell_3d::render_recipe::RenderRecipeAsset::decode(&author.document.bytes)
+        .unwrap()
+        .definition();
+    definition.source = cell_3d::render_recipe::RecipeSource::Model { model };
+    definition.environment = cell_3d::render_recipe::RecipeEnvironment::None;
+    definition.settings.camera.origin = [0.; 3];
+    definition.settings.camera.position = [0., 0., 2.];
+    definition.settings.camera.target = [0.; 3];
+    definition.settings.camera.up = [0., 1., 0.];
+    definition.settings.camera.projection =
+        cell_3d::render_recipe::RecipeProjection::Orthographic { half_height: 1. };
+    definition.settings.camera.aspect_ratio = Some(1.);
+    definition.settings.camera.near = 0.01;
+    definition.settings.camera.far = Some(100.);
+    definition.settings.output.size = [16, 16];
+    definition.settings.output.samples_per_pixel = 1;
+    definition.settings.output.batch_pixels = 64;
+    definition.settings.output.denoise = RecipeDenoise::Off;
+    definition.settings.trace.max_bounces = 1;
+    definition.settings.trace.diffuse_bounces = 1;
+    definition.settings.trace.glossy_bounces = 1;
+    definition.settings.trace.roulette_start = 1;
+    definition.settings.trace.background = cell_3d::render_recipe::RecipeBackground::Transparent;
+    definition.settings.trace.diagnostic = cell_3d::render_recipe::RecipeDiagnostic::Beauty;
+    definition.settings.trace.shadow_catcher = None;
+    definition.settings.trace.grounded_background = None;
+    let request = asset_preview::render_recipe_inspector::RecipeApplyRequest {
+        options_generation: 0,
+        version: asset_preview::render_recipe_inspector::RecipeAuthorVersion {
+            project,
+            asset: recipe,
+            project_revision: revision(writer.as_ref()),
+            author_revision: author.document.revision,
+        },
+        lease: asset_preview::render_recipe_inspector::RecipeViewLease {
+            session_generation: 0,
+            view_generation: 0,
+        },
+        target: scene_editor::render_recipe_root_ref(recipe),
+        definition,
+    };
+    assert_eq!(
+        writer
+            .execute_command(
+                ProjectCommand::ApplySemanticAction {
+                    asset: recipe,
+                    request: request
+                        .semantic_request(SystemIdGenerator.generate())
+                        .unwrap(),
+                },
+                "Author endpoint Recipe".into()
+            )
+            .await
+            .unwrap()
+            .status,
+        ProjectCommandStatus::Applied
+    );
+    assert_eq!(
+        writer
+            .execute_command(
+                ProjectCommand::SaveAll,
+                "Save imported endpoint and Recipe".into()
+            )
+            .await
+            .unwrap()
+            .status,
+        ProjectCommandStatus::Applied
+    );
+    let options = Options {
+        project: project_path,
+        recipe_asset: recipe,
+        out: dir.path().join("uncreated-output"),
+        timeout: Duration::from_secs(60),
+        abi: TraceAbi::Compact4,
+        mode: Mode::Render,
+        format: OutputFormat::Exr,
+        oidn_library: None,
+    };
+    EmissiveCallerFixture {
+        dir,
+        options,
+        writer,
+        material,
+        import_record,
+        source_hash,
+    }
+}
+async fn emissive_caller_author_bytes(
+    fixture: &EmissiveCallerFixture,
+    asset: db::AssetId,
+) -> Vec<u8> {
+    fixture
+        .writer
+        .read_author_document(
+            cell_project::ProjectAuthorDocumentRequest {
+                project: fixture.writer.manifest().project_id,
+                asset,
+                expected_project_revision: cell_project::ProjectRevision::new(
+                    fixture
+                        .writer
+                        .current_explorer_snapshot()
+                        .unwrap()
+                        .generation,
+                ),
+                max_bytes: 1024 * 1024,
+            },
+            Default::default(),
+        )
+        .await
+        .unwrap()
+        .document
+        .bytes
+        .to_vec()
+}
+async fn assert_emissive_caller_source(
+    fixture: &EmissiveCallerFixture,
+    case: EmissiveStrengthCase,
+) {
+    use cell_3d::asset::*;
+    let history = fixture.writer.history_state().unwrap();
+    let revision = fixture
+        .writer
+        .current_explorer_snapshot()
+        .unwrap()
+        .generation;
+    let material_bytes = emissive_caller_author_bytes(fixture, fixture.material).await;
+    let record = cell_3d::import_record::ImportRecord::decode(
+        &emissive_caller_author_bytes(fixture, fixture.import_record).await,
+    )
+    .unwrap();
+    let root = record
+        .sources
+        .iter()
+        .find(|source| source.kind == cell_3d::import_record::SourceFileKind::Root)
+        .unwrap();
+    assert_eq!(root.digest, fixture.source_hash);
+    assert_eq!(root.name, "Endpoint.glb");
+    assert_eq!(root.len, emissive_quad_glb(case).len() as u64);
+    assert!(record.report.outcomes.iter().any(|outcome| {
+        outcome
+            .target
+            .as_ref()
+            .is_some_and(|target| target.asset == fixture.material && target.local_id.is_none())
+            && outcome.fidelity == cell_3d::provenance::ImportFidelity::Exact
+            && outcome.losses.is_empty()
+    }));
+    let AssetData::Material(material) = AssetDocument::decode(&material_bytes).unwrap().data else {
+        panic!("saved material");
+    };
+    let MaterialModel::Pbr { emissive, .. } = material.model else {
+        panic!("PBR source");
+    };
+    assert_eq!(
+        emissive.map(f64::to_bits),
+        case.factor
+            .map(|v| (v * case.strength.unwrap_or(1.)).to_bits())
+    );
+    let prepared = inspect::prepare_recipe(fixture.options.clone(), Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        prepared.session.access_mode().unwrap(),
+        cell_project::ProjectAccessMode::ReadOnly
+    );
+    assert_eq!(prepared.input.output().samples_per_pixel, 1);
+    assert_eq!(prepared.input.output().size, [16, 16]);
+    assert_eq!(prepared.input.output().denoise, RecipeDenoise::Off);
+    let snapshot = prepared.input.source().model();
+    let definition = prepared.input.source().definition();
+    let cell_3d::render_recipe::RecipeSource::Model { model } = &definition.source else {
+        panic!("saved model recipe");
+    };
+    assert_eq!(Some(snapshot.root.revision), model.revision);
+    assert_eq!(snapshot.materials.len(), 1);
+    assert_eq!(
+        snapshot.materials.values().next().unwrap().as_ref(),
+        &material
+    );
+    if let Some(pixel) = case.texture {
+        assert_eq!(material.textures.len(), 1);
+        let binding = &material.textures[0];
+        assert_eq!(binding.usage, TextureUsage::Emissive);
+        assert_eq!(binding.color_space, ColorSpace::Srgb);
+        assert_eq!(binding.channels, TextureChannels::Rgb);
+        assert_eq!(binding.uv_set, 0);
+        assert_eq!(snapshot.textures.len(), 1);
+        assert!(
+            snapshot
+                .textures
+                .keys()
+                .any(|v| v.asset == binding.texture.asset)
+        );
+        assert!(
+            snapshot
+                .blocks
+                .values()
+                .any(|bytes| bytes.as_ref() == pixel)
+        );
+    } else {
+        assert!(material.textures.is_empty());
+    }
+    assert_eq!(
+        db::BlobId::for_bytes(&std::fs::read(fixture.dir.path().join("source.glb")).unwrap()),
+        fixture.source_hash
+    );
+    assert_eq!(fixture.writer.history_state().unwrap(), history);
+    assert_eq!(
+        fixture
+            .writer
+            .current_explorer_snapshot()
+            .unwrap()
+            .generation,
+        revision
+    );
+    let recipe_bytes = emissive_caller_author_bytes(fixture, fixture.options.recipe_asset).await;
+    assert_thin_readonly_reopen(
+        &fixture.options.project,
+        fixture.options.recipe_asset,
+        fixture.material,
+        &recipe_bytes,
+        &material_bytes,
+    )
+    .await;
+}
+#[test]
+fn formal_imported_emissive_strength_saved_recipe_source_is_exact_without_gpu() {
+    pollster::block_on(async {
+        for case in emissive_strength_cases() {
+            let fixture = saved_emissive_caller_fixture(case).await;
+            assert_emissive_caller_source(&fixture, case).await;
+            assert!(!fixture.options.out.exists());
+        }
+    });
+}
+#[test]
+#[ignore = "requires exclusive Metal; actual formal imported sources and single-sample HDR endpoints"]
+fn formal_imported_emissive_strength_cli_gpu_two_abis_exact_hdr_endpoints() {
+    use image::{ColorType, ImageDecoder, codecs::openexr::OpenExrDecoder};
+    use sha2::Digest;
+    pollster::block_on(async {
+        for case in emissive_strength_cases()
+            .into_iter()
+            .filter(|case| case.texture.is_none() || case.texture == Some([255; 4]))
+        {
+            let mut fixture = saved_emissive_caller_fixture(case).await;
+            // Preserve actual failure artifacts as well as successful outputs.
+            fixture.dir.disable_cleanup(true);
+            eprintln!(
+                "formal-emissive {} starting: fixture={}",
+                case.label,
+                fixture.dir.path().display()
+            );
+            assert_emissive_caller_source(&fixture, case).await;
+            let history = fixture.writer.history_state().unwrap();
+            let revision = fixture
+                .writer
+                .current_explorer_snapshot()
+                .unwrap()
+                .generation;
+            let recipe_bytes =
+                emissive_caller_author_bytes(&fixture, fixture.options.recipe_asset).await;
+            let material_bytes = emissive_caller_author_bytes(&fixture, fixture.material).await;
+            // Independent endpoint law: a directly visible opaque emitter in black
+            // surroundings returns factor*strength once, then narrows once to f32.
+            // This is a zero-ULP endpoint gate, not a noisy scene/Cycles comparison.
+            let emission = case
+                .factor
+                .map(|v| (v * case.strength.unwrap_or(1.)) as f32);
+            let expected = [emission[0], emission[1], emission[2], 1.];
+            let mut first_bytes = None;
+            let mut evidence = Vec::new();
+            for (abi, label) in [
+                (TraceAbi::Compact4, "compact4"),
+                (TraceAbi::Extended8, "extended8"),
+            ] {
+                fixture.options.abi = abi;
+                fixture.options.out = fixture.dir.path().join(label);
+                assert!(!fixture.options.out.exists(), "fresh output leaf required");
+                let result = render_recipe(fixture.options.clone(), Default::default())
+                    .await
+                    .unwrap();
+                let bytes = std::fs::read(fixture.options.out.join("image.exr")).unwrap();
+                let decoder = OpenExrDecoder::new(std::io::Cursor::new(&bytes)).unwrap();
+                assert_eq!(decoder.dimensions(), (16, 16));
+                assert_eq!(decoder.color_type(), ColorType::Rgba32F);
+                let mut decoded = vec![0; decoder.total_bytes() as usize];
+                decoder.read_image(&mut decoded).unwrap();
+                assert_eq!(decoded.len(), 16 * 16 * 16);
+                for (index, pixel) in decoded.chunks_exact(16).enumerate() {
+                    let rgba: [f32; 4] = std::array::from_fn(|c| {
+                        f32::from_ne_bytes(pixel[c * 4..c * 4 + 4].try_into().unwrap())
+                    });
+                    assert_eq!(
+                        rgba.map(f32::to_bits),
+                        expected.map(f32::to_bits),
+                        "{} {label} pixel {index}: no clamp or double strength",
+                        case.label
+                    );
+                }
+                if let Some(first) = &first_bytes {
+                    assert_eq!(&bytes, first, "both ABI exports must be byte-identical");
+                } else {
+                    first_bytes = Some(bytes.clone());
+                }
+                let report: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&result.report_path).unwrap()).unwrap();
+                assert_eq!(report["gpu_backend"], "Metal");
+                assert_eq!(report["actual_abi"], label);
+                assert_eq!(report["requested_abi"], label);
+                assert_eq!(report["completed_spp"], 1);
+                assert_eq!(report["min_spp"], 1);
+                assert_eq!(report["max_spp"], 1);
+                assert_eq!(report["mean_spp"], 1.);
+                assert_eq!(report["invalid_samples"], 0);
+                assert_eq!(report["gpu_validation_verified"], true);
+                assert_eq!(
+                    report["gpu_error_scopes_verified"],
+                    serde_json::json!(["validation", "out_of_memory", "internal"])
+                );
+                assert_eq!(report["gpu_pending_frames"], 0);
+                assert_eq!(report["display_transform_applied"], false);
+                assert_eq!(report["image_color_space"], "scene-linear-rec709");
+                assert_eq!(report["image_alpha_encoding"], "associated");
+                assert_eq!(
+                    report["image_sha256"],
+                    format!("{:x}", sha2::Sha256::digest(&bytes))
+                );
+                let saved = cell_3d::render_recipe::RenderRecipeAsset::decode(&recipe_bytes)
+                    .unwrap()
+                    .definition();
+                let reported: cell_3d::render_recipe::AuthorRecipeDefinition =
+                    serde_json::from_value(report["definition"].clone()).unwrap();
+                assert_eq!(reported, saved);
+                assert!(
+                    render_recipe(fixture.options.clone(), Default::default())
+                        .await
+                        .unwrap_err()
+                        .to_string()
+                        .contains("already exists")
+                );
+                evidence.push(serde_json::json!({"case":case.label,"abi":label,"expected_rgba_f32_bits":expected.map(f32::to_bits),
+                    "maximum_endpoint_ulp":0,"pixels_checked":256,"completed_spp":1,"invalid_samples":0,
+                    "gpu_validation_verified":true,"gpu_pending_frames":0,"source_sha256":fixture.source_hash.to_string(),
+                    "image_sha256":report["image_sha256"],"report_path":result.report_path}));
+            }
+            assert_eq!(fixture.writer.history_state().unwrap(), history);
+            assert_eq!(
+                fixture
+                    .writer
+                    .current_explorer_snapshot()
+                    .unwrap()
+                    .generation,
+                revision
+            );
+            assert_eq!(
+                emissive_caller_author_bytes(&fixture, fixture.options.recipe_asset).await,
+                recipe_bytes
+            );
+            assert_eq!(
+                emissive_caller_author_bytes(&fixture, fixture.material).await,
+                material_bytes
+            );
+            assert_thin_readonly_reopen(
+                &fixture.options.project,
+                fixture.options.recipe_asset,
+                fixture.material,
+                &recipe_bytes,
+                &material_bytes,
+            )
+            .await;
+            std::fs::write(
+                fixture.dir.path().join("endpoint-evidence.json"),
+                serde_json::to_vec_pretty(&evidence).unwrap(),
+            )
+            .unwrap();
+            let project = fixture.options.project.clone();
+            let recipe = fixture.options.recipe_asset;
+            let kept = fixture.dir.keep();
+            eprintln!(
+                "formal-emissive {}: fixture={} project={} recipe={} two_abis=exact_hdr spp=1 invalid=0 pending=0 endpoint_ulp=0",
+                case.label,
+                kept.display(),
+                project.display(),
+                recipe
+            );
+        }
+    });
+}

@@ -1,0 +1,435 @@
+{
+  "review_head": "cba56f97799d4ba02b9a99575c54846bca51d8a4",
+  "scope": "read-only actual source projects/reports/FLOAT EXRs; no new decoder, renderer/GPU/Cargo",
+  "passed": true,
+  "case_count": 5,
+  "actual_jobs": 10,
+  "decoded_RGBA_pixels": 2560,
+  "equation": "actual source f64 factor * (strength or default1), once, then f32; visible opaque QA emitter/black surroundings, alpha1, white255texture linearRGB1",
+  "reader": {
+    "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/glass-core-01/cycles-glass-01/read_exr.py",
+    "sha256": "bd3c64a410f1fe4a1babb264294fbc855d9fa2aecee5cd111a718b498cedc8f2"
+  },
+  "cases": [
+    {
+      "case": "default-one",
+      "fixture": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05a/caller-gpu/default-one71MK4F",
+      "source_sha256": "76772d7f001c43220c379c1711cb7c6c9bb8ef0056440cde290e22b7ae2ba406",
+      "factor_f64": [
+        0.125,
+        0.5,
+        1.0
+      ],
+      "strength_f64": 1.0,
+      "strength_default": true,
+      "derived_emission_f64": [
+        0.125,
+        0.5,
+        1.0
+      ],
+      "project_revision": 5,
+      "HEAD_sha256": "4c953177170529ec5a387d3866931201462edaffcaf5e9e444834df322f7c97e",
+      "publication_catalog_hash": "blob:ebee8a4a6d04ac6e5cd72c23778e52435d53c97088b490e15ba44c32142e2338",
+      "publication_session_hash": "blob:154ac3338a62902695cd2013dc33b7fdd63536e8e5c7046b04f7e7f1530cb23d",
+      "recipe_asset": "asset:01a12efc-f7d4-7bd3-9c70-47aa2eca3f52",
+      "recipe_pin": "revision:01a12efc-f8d2-7883-966f-21197feb0162",
+      "recipe_hash": "blob:a927babd22bf624a5040abaca3ba4582a6ec263d9ab92b7f6422f5f269435279",
+      "model_pin": "revision:24398765-ecbc-5040-b7e1-73baad416954",
+      "material_authored_slot_pin": null,
+      "material_frozen_revision": "revision:6e2e2535-8db6-5965-a57f-03025377c056",
+      "material_saved_hash": "blob:275a71ad93811dd668ce6022f1f5be0d361fd42de587fd18ded883a6f94c6689",
+      "material_exact_no_loss": true,
+      "root_source_reconstructed_exact": true,
+      "white_texture": null,
+      "two_ABI_exr_bytes_exact": true,
+      "evidence_sha256": "b6034f14141b9b6dae8249862c581c8f7307f04d1c90bb4f1d48efc4b7cf96c0",
+      "endpoints": [
+        {
+          "abi": "compact4",
+          "report_sha256": "c7332ecb0cac2e1b1bda0e3259d3f94bff11158bf45219145d88997c131e303c",
+          "exr_sha256": "b60696f14b2e0e2d0970812f6311d981dfe90b7c9dd4fdbc48eedcb2a1d331b3",
+          "exr_bytes": 4749,
+          "independent_expected_f32_bits": [
+            1040187392,
+            1056964608,
+            1065353216,
+            1065353216
+          ],
+          "all256_exact": true,
+          "maximum_ulp": 0,
+          "actual_spp": 1,
+          "scopes": [
+            "validation",
+            "out_of_memory",
+            "internal"
+          ],
+          "pending_frames": 0
+        },
+        {
+          "abi": "extended8",
+          "report_sha256": "5f9370d20300601bb0b7260dffba61954d1a8cd196fd995226e6146612787ece",
+          "exr_sha256": "b60696f14b2e0e2d0970812f6311d981dfe90b7c9dd4fdbc48eedcb2a1d331b3",
+          "exr_bytes": 4749,
+          "independent_expected_f32_bits": [
+            1040187392,
+            1056964608,
+            1065353216,
+            1065353216
+          ],
+          "all256_exact": true,
+          "maximum_ulp": 0,
+          "actual_spp": 1,
+          "scopes": [
+            "validation",
+            "out_of_memory",
+            "internal"
+          ],
+          "pending_frames": 0
+        }
+      ],
+      "only_complete_output_files": true
+    },
+    {
+      "case": "veach-color-12048",
+      "fixture": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05a/caller-gpu/veach-color-1204834acTV",
+      "source_sha256": "550903aef34fb99c65909fbed028cea0f6e83572ce0507da58c530a920280eb6",
+      "factor_f64": [
+        1.0,
+        0.7142842914294251,
+        0.5142851214289271
+      ],
+      "strength_f64": 12048.2,
+      "strength_default": false,
+      "derived_emission_f64": [
+        12048.2,
+        8605.84,
+        6196.21
+      ],
+      "project_revision": 5,
+      "HEAD_sha256": "8c9264a27562409758e70f044127213f3e40d9ca6127be143d03a0928473e501",
+      "publication_catalog_hash": "blob:7d136514665405373e0e390e020a6f106e288994d9052b7355ffa6fdecc1334c",
+      "publication_session_hash": "blob:8a510a30443145082efc9d339ff59b9f8bf6a417094089a8ef2382b8b6463eb9",
+      "recipe_asset": "asset:01a12efd-1743-7be1-8d9b-ac36248e9842",
+      "recipe_pin": "revision:01a12efd-185d-7582-bbb1-ebc391c02a27",
+      "recipe_hash": "blob:98faf8e13ae5b18332ba0f34b5605953145d222648c4387b373a7ee538e1beb7",
+      "model_pin": "revision:dc5794e0-019d-57af-b50c-28daae27cc4f",
+      "material_authored_slot_pin": null,
+      "material_frozen_revision": "revision:601d86e6-fd64-564c-9202-1582cffbe5ca",
+      "material_saved_hash": "blob:b5a9342e384f9c2b619f6f1bf5d084ece6093339605c0002f5204ae1dc956370",
+      "material_exact_no_loss": true,
+      "root_source_reconstructed_exact": true,
+      "white_texture": null,
+      "two_ABI_exr_bytes_exact": true,
+      "evidence_sha256": "724d082a17c1200a9b3b14812738ee1c30473c63b71b41a367228e29fc04d258",
+      "endpoints": [
+        {
+          "abi": "compact4",
+          "report_sha256": "8d50b754f7f4fc15d21ce097e9b9f1c8c4511fea6fedd48652432f411a0d21fc",
+          "exr_sha256": "181d2ae3fd785280c0acf2bacc62d73b5dc50c4c8700d2619d6bd0e2a3f0cb1b",
+          "exr_bytes": 4749,
+          "independent_expected_f32_bits": [
+            1178353869,
+            1174828892,
+            1170317742,
+            1065353216
+          ],
+          "all256_exact": true,
+          "maximum_ulp": 0,
+          "actual_spp": 1,
+          "scopes": [
+            "validation",
+            "out_of_memory",
+            "internal"
+          ],
+          "pending_frames": 0
+        },
+        {
+          "abi": "extended8",
+          "report_sha256": "81e9769132e81a8d1cb2abd433a3870aba9c4c924a4f05156f84824dc4cf4b98",
+          "exr_sha256": "181d2ae3fd785280c0acf2bacc62d73b5dc50c4c8700d2619d6bd0e2a3f0cb1b",
+          "exr_bytes": 4749,
+          "independent_expected_f32_bits": [
+            1178353869,
+            1174828892,
+            1170317742,
+            1065353216
+          ],
+          "all256_exact": true,
+          "maximum_ulp": 0,
+          "actual_spp": 1,
+          "scopes": [
+            "validation",
+            "out_of_memory",
+            "internal"
+          ],
+          "pending_frames": 0
+        }
+      ],
+      "only_complete_output_files": true
+    },
+    {
+      "case": "veach-white-523",
+      "fixture": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05a/caller-gpu/veach-white-5236bNB4O",
+      "source_sha256": "d0715d90cab8efb87df124b8b5e33ffeea8a3d673552da41395f96630981d2f5",
+      "factor_f64": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "strength_f64": 523.258,
+      "strength_default": false,
+      "derived_emission_f64": [
+        523.258,
+        523.258,
+        523.258
+      ],
+      "project_revision": 5,
+      "HEAD_sha256": "516350ede9e65ed15ce17abc705d79b744e743bae6ec606dba05cc481e62ae16",
+      "publication_catalog_hash": "blob:bfaeec8e966d72b03059677b37c4124462588d7e473c3d4a96003724597aa694",
+      "publication_session_hash": "blob:b4e42cbefb5717aa4c7117c89d195139975cfb5d0ef32f9cf5cec2eee651b600",
+      "recipe_asset": "asset:01a12efd-0d26-71f2-9167-8646b8633509",
+      "recipe_pin": "revision:01a12efd-0e28-7602-9cbd-e7dbcee27274",
+      "recipe_hash": "blob:551d40c56c04c840a8ffd67b795a6d7bce88b2be88ec26c5e89cbd56a199860a",
+      "model_pin": "revision:2f33a56b-a223-5f5b-b79e-826e88092bd9",
+      "material_authored_slot_pin": null,
+      "material_frozen_revision": "revision:c827c275-18d3-50cd-b3eb-6ba19a1f0eac",
+      "material_saved_hash": "blob:ffe39e7485e20babd49bcc5768c3983dee7f3cc557c40956684d46d546c46a97",
+      "material_exact_no_loss": true,
+      "root_source_reconstructed_exact": true,
+      "white_texture": null,
+      "two_ABI_exr_bytes_exact": true,
+      "evidence_sha256": "a80cd94dc858eb23c34e2baae3152bb12ca12a7f7216e23fa8eff86bb7b9dffc",
+      "endpoints": [
+        {
+          "abi": "compact4",
+          "report_sha256": "0a2640054a7bb4ebdc3ccdea3083d08d8d026b7425c9738abaee616f543891ba",
+          "exr_sha256": "cd4684e34804cf2f7c72da81bb0ccfd369888456e3282bc16067f97cd3b4aec6",
+          "exr_bytes": 4749,
+          "independent_expected_f32_bits": [
+            1141035139,
+            1141035139,
+            1141035139,
+            1065353216
+          ],
+          "all256_exact": true,
+          "maximum_ulp": 0,
+          "actual_spp": 1,
+          "scopes": [
+            "validation",
+            "out_of_memory",
+            "internal"
+          ],
+          "pending_frames": 0
+        },
+        {
+          "abi": "extended8",
+          "report_sha256": "40554202c2c4b703a34d8416e266a6101266f47d6f56f1dd5838c7b90222654c",
+          "exr_sha256": "cd4684e34804cf2f7c72da81bb0ccfd369888456e3282bc16067f97cd3b4aec6",
+          "exr_bytes": 4749,
+          "independent_expected_f32_bits": [
+            1141035139,
+            1141035139,
+            1141035139,
+            1065353216
+          ],
+          "all256_exact": true,
+          "maximum_ulp": 0,
+          "actual_spp": 1,
+          "scopes": [
+            "validation",
+            "out_of_memory",
+            "internal"
+          ],
+          "pending_frames": 0
+        }
+      ],
+      "only_complete_output_files": true
+    },
+    {
+      "case": "white-texture-523",
+      "fixture": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05a/caller-gpu/white-texture-523y3SNdq",
+      "source_sha256": "86c557418e32ffeb25fb9f736b84fbbac210ffcff1f9bc03fa15686e8d65c966",
+      "factor_f64": [
+        0.125,
+        0.5,
+        1.0
+      ],
+      "strength_f64": 523.258,
+      "strength_default": false,
+      "derived_emission_f64": [
+        65.40725,
+        261.629,
+        523.258
+      ],
+      "project_revision": 5,
+      "HEAD_sha256": "cce97cf7a1057f8ba58fc82ccabbf7316375d2131321d6cd5d034ad723c93540",
+      "publication_catalog_hash": "blob:7ac6c7b92dd5e1e091d9553e910e14f8cf07b642cab5ad1562102f89ae71fbec",
+      "publication_session_hash": "blob:09a2e5dc3c2ae93c443235056e58b851beedf24f17d6e9ea54ee0001ee4fa926",
+      "recipe_asset": "asset:01a12efd-21ea-7181-b013-09be1b91968e",
+      "recipe_pin": "revision:01a12efd-22f8-7462-879c-cc97c3ab8ade",
+      "recipe_hash": "blob:32dcc8cdde776edf55fd405c37aa20c4d894fe40b5ac4fbcc3d4b5152f38fa65",
+      "model_pin": "revision:4a0952be-f14e-5dff-a89a-bd91671cd6a7",
+      "material_authored_slot_pin": null,
+      "material_frozen_revision": "revision:cd4bde72-d4ed-5b29-a900-786228e20fa5",
+      "material_saved_hash": "blob:11d691a8528a174559a8147df953e67e777a03f6bb07dae9ebfe00bcd40acccc",
+      "material_exact_no_loss": true,
+      "root_source_reconstructed_exact": true,
+      "white_texture": {
+        "pixel_rgba8": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "linear_rgb_multiplier": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "texture_authored_pin": null,
+        "frozen_texture_revision": "revision:1816fd37-ffc4-5c69-b582-a46790c5a21f"
+      },
+      "two_ABI_exr_bytes_exact": true,
+      "evidence_sha256": "35d74200a83565575a926b79eb5e3fd0908b7d8e22d7a14c0ef0f0f5157d44a5",
+      "endpoints": [
+        {
+          "abi": "compact4",
+          "report_sha256": "cee22a3901b0c7504fd0343075f11dca71d29090049096b9262b775ae9cb65e7",
+          "exr_sha256": "31c43b39ce81d16582b3fab75f1489c15cfe6e2e6d94c24f55daaae091156c22",
+          "exr_bytes": 4749,
+          "independent_expected_f32_bits": [
+            1115869315,
+            1132646531,
+            1141035139,
+            1065353216
+          ],
+          "all256_exact": true,
+          "maximum_ulp": 0,
+          "actual_spp": 1,
+          "scopes": [
+            "validation",
+            "out_of_memory",
+            "internal"
+          ],
+          "pending_frames": 0
+        },
+        {
+          "abi": "extended8",
+          "report_sha256": "15a16fb6976c19a153635e97ed40cf560d3d2df0bee879ac8fa653ec72e353d1",
+          "exr_sha256": "31c43b39ce81d16582b3fab75f1489c15cfe6e2e6d94c24f55daaae091156c22",
+          "exr_bytes": 4749,
+          "independent_expected_f32_bits": [
+            1115869315,
+            1132646531,
+            1141035139,
+            1065353216
+          ],
+          "all256_exact": true,
+          "maximum_ulp": 0,
+          "actual_spp": 1,
+          "scopes": [
+            "validation",
+            "out_of_memory",
+            "internal"
+          ],
+          "pending_frames": 0
+        }
+      ],
+      "only_complete_output_files": true
+    },
+    {
+      "case": "zero",
+      "fixture": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05a/caller-gpu/zeroc3XU2x",
+      "source_sha256": "36c58796632483e700b6f180aa97fc19f6abb4c5f2623be88ae9bd3474b5b48a",
+      "factor_f64": [
+        0.25,
+        0.5,
+        1.0
+      ],
+      "strength_f64": 0.0,
+      "strength_default": false,
+      "derived_emission_f64": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "project_revision": 5,
+      "HEAD_sha256": "c2734275764d62fa0c888b31a0efcdf8f1edc171c66a9e24d14a4a64ae317a0e",
+      "publication_catalog_hash": "blob:93cea6e4ae360035994f8188becf86ce65430e566cb457bbfcecfffbc3ef8433",
+      "publication_session_hash": "blob:bb1f55efdfef9911369cc0b4d7bf5f28815d18870a5a03f277fbc61eda408e58",
+      "recipe_asset": "asset:01a12efd-032f-7bb3-93b9-c5fbe6965cda",
+      "recipe_pin": "revision:01a12efd-043f-7182-9954-1262d7365184",
+      "recipe_hash": "blob:47238485d9cd187e3334872555d2780d771cd3145e91655498fcfb5006f63af2",
+      "model_pin": "revision:7bcd5f8c-1903-59e9-9c83-d887a93703ad",
+      "material_authored_slot_pin": null,
+      "material_frozen_revision": "revision:23480ffc-5a4d-5cd8-8268-3db35f8a6a3f",
+      "material_saved_hash": "blob:fb88019d3f59511cedf2da9821f2faaff72b73cfa7d20dc56f345f09c5fa7124",
+      "material_exact_no_loss": true,
+      "root_source_reconstructed_exact": true,
+      "white_texture": null,
+      "two_ABI_exr_bytes_exact": true,
+      "evidence_sha256": "4bd655a6c7eea5d629895ba5cd9db200e25a6316185a3f2ca042939bd68b8743",
+      "endpoints": [
+        {
+          "abi": "compact4",
+          "report_sha256": "6a153de6b9fbd51eb254cf4cd41f6f610fe4d680aad1fd6533d5daa2c8e49324",
+          "exr_sha256": "fe51caf3f2d6051b046be57d2cdad18ac63025a41b8b27cd1e26061eaa4a3e70",
+          "exr_bytes": 4749,
+          "independent_expected_f32_bits": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "all256_exact": true,
+          "maximum_ulp": 0,
+          "actual_spp": 1,
+          "scopes": [
+            "validation",
+            "out_of_memory",
+            "internal"
+          ],
+          "pending_frames": 0
+        },
+        {
+          "abi": "extended8",
+          "report_sha256": "fecdbc18d03670b9c4dee70a91b63753f092bd1553f65b664bf01da8844d7dee",
+          "exr_sha256": "fe51caf3f2d6051b046be57d2cdad18ac63025a41b8b27cd1e26061eaa4a3e70",
+          "exr_bytes": 4749,
+          "independent_expected_f32_bits": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "all256_exact": true,
+          "maximum_ulp": 0,
+          "actual_spp": 1,
+          "scopes": [
+            "validation",
+            "out_of_memory",
+            "internal"
+          ],
+          "pending_frames": 0
+        }
+      ],
+      "only_complete_output_files": true
+    }
+  ],
+  "source_sha256": {
+    "three_d_tools/src/material_extensions.rs": "b29761e1f3d59c9fbf6a3e277a595a44b36076ed0deef87b4ac95aa6b3622782",
+    "three_d_tools/src/material.rs": "d78ca1b8c142a11237e485801906f79457957907e6395e0016c734b368473184",
+    "three_d_tools/src/source.rs": "8d77cc2f8256d465919c797d68a89b424e1a9cbad7f34dc496d2125451495e3e",
+    "app/cell_editor/src/recipe_render_job_cli_tests.rs": "d23926b56cbaccc455913146f974f4cb4b45c01fbcfecc9c997a42cd5b15ffa6"
+  },
+  "caller_log_sha256": "03d4acb05031df9dc4c1d7c22346e5fc0bb1f49459be3449e2587572d4d50495",
+  "pin_scope": "Recipe pins Model; imported Material/whiteTexture references are authored floating, resolved at samePR5 to reported revisions. ImportRecord material baseline pin exact.",
+  "cold_no_overwrite": "Successful test covers assert-new-random-leaf and second same-leaf already-exists; existing files independently confirm only completed EXR/report and same identity. No independent precreation absence receipt claimed.",
+  "saved_project": "HEAD publication catalog/session CAS hashes verified, author mirrors equal saved blob bytes, PR5 clean; test separately asserts unchangedhistory/bytes + readonlyreopen. No GUI claim.",
+  "not_granted": [
+    "64SPP mirror/radiometry or v7/v8 historicalPixel80 gates",
+    "full originalVeach geometry/transport support (formal importedQAquad carrying originalnumbers)",
+    "colored nonwhite emissive texture GPU endpoints",
+    "bias/convergence/fullphotometric engine equivalence or otherGPU/GUI"
+  ]
+}

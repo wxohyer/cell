@@ -1,0 +1,17 @@
+✔ linear color and alpha/data box, including odd edge and encoded normal mean (1.065583ms)
+✔ all qualities split mixed slots and preserve TextureInfo, factors, source and original encoding (440.407584ms)
+✔ full role/mip budget rejects instead of silent downgrade, and extension refs survive or reject (522.789334ms)
+✔ raw near-default f64 factors and transformed UV override survive every quality exactly (345.41425ms)
+✔ raw extension unknown members, invalid numbers/shapes and invalid effective UV reject before sanitize (1122.984375ms)
+✔ specular-only 16-bit PNG cannot silently become RGBA8 and original encoding survives no resize (657.28ms)
+✔ emissive strength and raw HDR factors survive near defaults, zero and required declarations (771.604708ms)
+✔ emissive strength invalid shape/field/range/product and unlit fail before SDK sanitize (767.375208ms)
+✔ emissive strength preservation does not remove transmission or volume payloads (84.923458ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4903.835458

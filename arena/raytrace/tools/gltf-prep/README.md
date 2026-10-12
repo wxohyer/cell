@@ -84,3 +84,12 @@ Node提供`JSON.rawJSON`，不支持时明确报错。重建仅修改JSON chunk�
 原始JSON回归直接在GLB chunk中写入待测值，避免先经过SDK writer而把错误藏在fixture里；
 覆盖近默认f64、未知字段／无效形状、texCoord override、signed zero和specular-only RGBA16。
 未缩图16bit的正式导入器边界回归将在关联Core切片中单独登记。
+
+## 发光强度来源保留
+
+`KHR_materials_emissive_strength` 在 NodeIO 前检查有限非负强度、原 factor 与有限乘积，
+乘积溢出或正乘积下溢为零、未知成员和 Unlit 组合拒绝。写出时恢复原 emissiveStrength／emissiveFactor 数值与
+原 required 声明，保持两者分开；正式 importer 才乘一次写入现有 HDR emissive。
+中性／近默认数值、signed zero 和零强度不因 SDK 默认省略而丢失。
+这不新增 shader 或材质 schema，也不吞掉 transmission／volume；发光强度 Exact
+不表示 Veach 整场景或其它材质扩展已经支持。

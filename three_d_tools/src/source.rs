@@ -100,7 +100,7 @@ pub(crate) fn parse_root(
         .filter(|(_, name)| {
             matches!(
                 name.as_str(),
-                "KHR_materials_ior" | "KHR_materials_specular"
+                "KHR_materials_ior" | "KHR_materials_specular" | "KHR_materials_emissive_strength"
             )
         })
         .map(|(index, name)| {
@@ -206,6 +206,7 @@ pub(crate) fn supported_extension(name: &str) -> bool {
             | "KHR_lights_punctual"
             | "KHR_materials_ior"
             | "KHR_materials_specular"
+            | "KHR_materials_emissive_strength"
     )
 }
 
@@ -259,11 +260,13 @@ fn validate_extensions(raw: &serde_json::Value) -> ImportResult<()> {
                         )?;
                         if matches!(
                             name.as_str(),
-                            "KHR_materials_ior" | "KHR_materials_specular"
+                            "KHR_materials_ior"
+                                | "KHR_materials_specular"
+                                | "KHR_materials_emissive_strength"
                         ) {
                             require(
                                 location == Location::Material,
-                                "IOR/specular extension must belong to a material",
+                                "IOR/specular/emissive strength extension must belong to a material",
                             )?;
                         }
                         // Known payloads contain textureInfo objects with their own

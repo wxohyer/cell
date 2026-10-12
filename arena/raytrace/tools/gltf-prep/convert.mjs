@@ -26,6 +26,7 @@ function readHeader(bytes) {
   return JSON.parse(bytes.toString('utf8', 20, 20 + length));
 }
 const IOR = 'KHR_materials_ior', SPECULAR = 'KHR_materials_specular', TRANSFORM = 'KHR_texture_transform';
+const EMISSIVE_STRENGTH = 'KHR_materials_emissive_strength';
 function strictObject(value, fields, extensionNames, label) {
   requireValue(value && typeof value === 'object' && !Array.isArray(value), `${label} must be an object.`);
   for (const key of Object.keys(value)) requireValue(fields.includes(key) || key === 'extras' || key === 'extensions', `Unsupported unrepresented ${label} field ${key}.`);
@@ -48,6 +49,17 @@ function validateRawPbrExtensions(json) {
     if (material.extensions === undefined) continue;
     requireValue(material.extensions && typeof material.extensions === 'object' && !Array.isArray(material.extensions), `material ${index} extensions must be an object.`);
     const extensions = material.extensions;
+    if (Object.hasOwn(extensions,EMISSIVE_STRENGTH)) {
+      requireValue(used.has(EMISSIVE_STRENGTH), `${EMISSIVE_STRENGTH} must be declared in extensionsUsed.`);
+      requireValue(!Object.hasOwn(extensions,'KHR_materials_unlit'), 'Emissive strength extension is incompatible with unlit.');
+      const value = strictObject(extensions[EMISSIVE_STRENGTH], ['emissiveStrength'], [], EMISSIVE_STRENGTH);
+      const strength = Object.hasOwn(value,'emissiveStrength') ? finite(value.emissiveStrength,'emissiveStrength') : 1;
+      requireValue(strength >= 0, 'emissiveStrength must be nonnegative.');
+      const factor = Object.hasOwn(material,'emissiveFactor') ? finiteVector(material.emissiveFactor,3,'emissiveFactor') : [0,0,0];
+      requireValue(factor.every(v=>v>=0), 'emissiveFactor must be nonnegative.');
+      requireValue(factor.every(v=>Number.isFinite(v*strength)), 'Emissive factor and strength product overflow.');
+      requireValue(factor.every(v=>v===0 || strength===0 || v*strength!==0), 'Emissive factor and strength positive product underflow.');
+    }
     if (!Object.hasOwn(extensions,IOR) && !Object.hasOwn(extensions,SPECULAR)) continue;
     requireValue(!Object.hasOwn(extensions,'KHR_materials_unlit') && !Object.hasOwn(extensions,'KHR_materials_pbrSpecularGlossiness'), 'IOR/specular are incompatible with unlit or specular-glossiness.');
     if (Object.hasOwn(extensions,IOR)) {
@@ -90,11 +102,25 @@ function restoreRawPbrNumbers(bytes, source, originalMaterials, currentMaterials
   const buffer=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength), output=readHeader(buffer);
   requireValue((output.materials?.length ?? 0)===(source.materials?.length ?? 0), 'Material indices changed; refusing an ambiguous numeric restore.');
   for (const [index, material] of (source.materials ?? []).entries()) {
-    for (const name of [IOR,SPECULAR]) {
+    for (const name of [IOR,SPECULAR,EMISSIVE_STRENGTH]) {
       const original=material.extensions?.[name]; if (original===undefined) continue;
       const derived=output.materials[index];derived.extensions ??= {};derived.extensions[name] ??= {};
       const payload=derived.extensions[name];
-      for (const field of name===IOR ? ['ior'] : ['specularFactor','specularColorFactor']) if (Object.hasOwn(original,field)) payload[field]=structuredClone(original[field]);
+      const fields = name===IOR ? ['ior'] : name===SPECULAR ? ['specularFactor','specularColorFactor'] : ['emissiveStrength'];
+      for (const field of fields) if (Object.hasOwn(original,field)) payload[field]=structuredClone(original[field]);
+      if (name===EMISSIVE_STRENGTH) {
+        // Keep the source components separate: the canonical importer folds
+        // strength exactly once into its existing HDR emissive value.
+        if (Object.hasOwn(material,'emissiveFactor')) derived.emissiveFactor=structuredClone(material.emissiveFactor);
+        // SDK writers may omit neutral extension data. Presence and required
+        // semantics must still survive; no other extension is promoted here.
+        output.extensionsUsed ??= [];
+        if (!output.extensionsUsed.includes(name)) output.extensionsUsed.push(name);
+        if (source.extensionsRequired?.includes(name)) {
+          output.extensionsRequired ??= [];
+          if (!output.extensionsRequired.includes(name)) output.extensionsRequired.push(name);
+        }
+      }
       if (name===SPECULAR) for (const slot of ['specularTexture','specularColorTexture']) if (Object.hasOwn(original,slot)) {
         const derivedIndex=payload[slot]?.index;
         requireValue(Number.isSafeInteger(derivedIndex) && derivedIndex>=0 && derivedIndex<(output.textures?.length ?? 0), `${slot} derived texture index was lost.`);

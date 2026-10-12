@@ -1,0 +1,2510 @@
+{
+  "schema": "cell.rt0-v03c-work-runtime.v1",
+  "baseline_commit": "76e70ebb62eb13181fbab4e26d4240cb93045b08",
+  "binary_sha256": {
+    "v03b": "5c4b074eb788f1c5dee0c7d5aebdb12b6c176d880cadffe918a3553ab8355aaf",
+    "v03c": "095776b2babaa9e45ac3301bc192510a7951cc9a2c4c6959a9ff059739021a52"
+  },
+  "runs": [
+    {
+      "source": "cornell",
+      "mode": "v03b",
+      "exit_code": 0,
+      "payload_sha256": {
+        "image.png": "1f24b72568ac5d226bf2b9fbff4522de31a57098ad746325ad7523244328c331",
+        "albedo-rgb.npy": "b91caf64e972ef9767c798b7af4941129a98931ee539631b46c72daad3a1b992",
+        "beauty-rgba.npy": "1e7215158dc4d55df4fc88c036b3b06eaee9a0ed26af06aa3ea4c02d1103d8eb",
+        "normal-rgb.npy": "17e1323e78c307061492523a86500fd94c7f974f5dc684a1299e5e1b91b7126e",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      },
+      "identity": {
+        "base_prepared_input_sha256": "5978066d27bf267bfe8ce5feeec8b89c9ceafceb6da25fe4208bbb67b7328993",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03b/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "ebef4fc6ceccbe6949decb9eac6c65a5454de62b7f6c4612dbb8677c3697458b",
+        "input_recipe_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v01/cornell-source/recipe.json",
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 16,
+        "mean_spp": 16.0,
+        "min_spp": 16,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/cornell-v03b/image.png",
+        "target_complete": true,
+        "target_spp": 16,
+        "width": 256
+      },
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      }
+    },
+    {
+      "source": "cornell",
+      "mode": "v03c",
+      "exit_code": 0,
+      "payload_sha256": {
+        "image.png": "1f24b72568ac5d226bf2b9fbff4522de31a57098ad746325ad7523244328c331",
+        "albedo-rgb.npy": "b91caf64e972ef9767c798b7af4941129a98931ee539631b46c72daad3a1b992",
+        "beauty-rgba.npy": "1e7215158dc4d55df4fc88c036b3b06eaee9a0ed26af06aa3ea4c02d1103d8eb",
+        "normal-rgb.npy": "17e1323e78c307061492523a86500fd94c7f974f5dc684a1299e5e1b91b7126e",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      },
+      "identity": {
+        "base_prepared_input_sha256": "5978066d27bf267bfe8ce5feeec8b89c9ceafceb6da25fe4208bbb67b7328993",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "ebef4fc6ceccbe6949decb9eac6c65a5454de62b7f6c4612dbb8677c3697458b",
+        "input_recipe_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v01/cornell-source/recipe.json",
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 16,
+        "mean_spp": 16.0,
+        "min_spp": 16,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/cornell-v03c/image.png",
+        "target_complete": true,
+        "target_spp": 16,
+        "width": 256
+      },
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      },
+      "source_stages": {
+        "complete": true,
+        "inconsistent_events": 0,
+        "managed_bytes": 1120,
+        "open_scopes": 0,
+        "phases": [
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.021040333,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "load",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "model_preparation",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "bounded_source_read",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "tool_hash_and_profile",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "cache_check",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "node_child",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "converted_read",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "cache_publish",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "canonical_import",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "source_metadata",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "projection",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "verified_primitive_decode",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "verified_texture_decode",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "trace_adaptation",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.000128416,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "builtin_scene",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.000146875,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "composition",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "environment_read",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "environment_decode",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.019095375,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "raster_preparation",
+            "ran": true,
+            "successful": 1
+          }
+        ]
+      },
+      "managed_gpu_budget": {
+        "current_physical_bytes": 6219712,
+        "independent_maxima": "Reserved/resident/resource/frame maxima may occur at different times; do not add independent peaks",
+        "limit_physical_bytes": 2147483648,
+        "opaque_backend_pipeline_bytes": null,
+        "peak_physical_bytes": 11462592,
+        "peak_physical_resources": 11,
+        "peak_reserved_bytes": 5242880,
+        "peak_resident_bytes": 11462592,
+        "peak_submitted_frames": 1,
+        "scope": "Exact lifetime high water of this generation ledger's unique admitted charges at authority mutations, including reserved/resident/pool/frame/overlap; not Host sampled maxima, driver physical VRAM, allocator overhead or full budget coverage"
+      },
+      "managed_cpu_budget": {
+        "limit_bytes": 2147483648,
+        "peak_bytes": 23774442,
+        "scope": "Host admitted owned layouts and reservations only; includes reporting phase; not process RSS or a complete loader/backend lifetime proof",
+        "used_bytes": 21681410
+      },
+      "asset_cache_directory": "default unchanged",
+      "work": {
+        "accepted_readbacks": 2,
+        "enabled": true,
+        "expected_scene_upload_bytes": 976672,
+        "first_cpu_image": {
+          "epoch": 1,
+          "first_submission_to_accepted_cpu_image_seconds": 0.106668833,
+          "height": 256,
+          "max_spp": 1,
+          "min_spp": 1,
+          "raw_bytes": 5242880,
+          "requires_verified_sweep": false,
+          "snapshot_serial": 1,
+          "submit_to_accepted_cpu_image_seconds": 0.003633125,
+          "submit_to_callback_observed_seconds": 0.002616958,
+          "submit_to_callback_seconds": 0.002615667,
+          "ticket_generation": 1,
+          "width": 256
+        },
+        "last_cpu_image": {
+          "epoch": 1,
+          "first_submission_to_accepted_cpu_image_seconds": 1.103277541,
+          "height": 256,
+          "max_spp": 16,
+          "min_spp": 16,
+          "raw_bytes": 5242880,
+          "requires_verified_sweep": false,
+          "snapshot_serial": 2,
+          "submit_to_accepted_cpu_image_seconds": 0.004867125,
+          "submit_to_callback_observed_seconds": 0.002762375,
+          "submit_to_callback_seconds": 0.002760959,
+          "ticket_generation": 2,
+          "width": 256
+        },
+        "pending_readbacks": 0,
+        "publication_copy_bytes": {
+          "completed_batches": 0,
+          "completed_units": 0,
+          "observed_batches": 0,
+          "observed_units": 0,
+          "submitted_batches": 0,
+          "submitted_units": 0
+        },
+        "readback_bytes": {
+          "completed_batches": 2,
+          "completed_units": 10485760,
+          "observed_batches": 2,
+          "observed_units": 10485760,
+          "submitted_batches": 2,
+          "submitted_units": 10485760
+        },
+        "sampling_first_submit_to_last_callback_seconds": 1.093959875,
+        "sampling_first_submit_to_last_observed_seconds": 1.093962041,
+        "sampling_pixels": {
+          "completed_batches": 16,
+          "completed_units": 1048576,
+          "observed_batches": 16,
+          "observed_units": 1048576,
+          "submitted_batches": 16,
+          "submitted_units": 1048576
+        },
+        "unclassified_work_path_batches": 0,
+        "upload_bytes": {
+          "completed_batches": 1,
+          "completed_units": 976672,
+          "observed_batches": 1,
+          "observed_units": 976672,
+          "submitted_batches": 1,
+          "submitted_units": 976672
+        },
+        "upload_first_submit_to_last_callback_observed_seconds": 0.00395925,
+        "upload_first_submit_to_last_callback_seconds": 0.003957125,
+        "upload_first_submit_to_ready_observed_seconds": 0.004171291,
+        "valid": true
+      },
+      "observed_stage_wall_seconds": {
+        "final_readback_separate": 0.004867125,
+        "first_complete_cpu_image_from_run_entry": 0.193968542,
+        "first_complete_cpu_image_from_sampling_entry": 0.107221917
+      },
+      "comparison": null
+    },
+    {
+      "source": "cornell",
+      "mode": "v03c-off",
+      "exit_code": 0,
+      "payload_sha256": {
+        "image.png": "1f24b72568ac5d226bf2b9fbff4522de31a57098ad746325ad7523244328c331",
+        "albedo-rgb.npy": "b91caf64e972ef9767c798b7af4941129a98931ee539631b46c72daad3a1b992",
+        "beauty-rgba.npy": "1e7215158dc4d55df4fc88c036b3b06eaee9a0ed26af06aa3ea4c02d1103d8eb",
+        "normal-rgb.npy": "17e1323e78c307061492523a86500fd94c7f974f5dc684a1299e5e1b91b7126e",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      }
+    },
+    {
+      "source": "cornell-extended8",
+      "mode": "v03b",
+      "exit_code": 0,
+      "payload_sha256": {
+        "image.png": "1f24b72568ac5d226bf2b9fbff4522de31a57098ad746325ad7523244328c331",
+        "albedo-rgb.npy": "b91caf64e972ef9767c798b7af4941129a98931ee539631b46c72daad3a1b992",
+        "beauty-rgba.npy": "1e7215158dc4d55df4fc88c036b3b06eaee9a0ed26af06aa3ea4c02d1103d8eb",
+        "normal-rgb.npy": "17e1323e78c307061492523a86500fd94c7f974f5dc684a1299e5e1b91b7126e",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      },
+      "identity": {
+        "base_prepared_input_sha256": "5978066d27bf267bfe8ce5feeec8b89c9ceafceb6da25fe4208bbb67b7328993",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03b/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "e318968e78382f7da7f65ad7a581de310c75eea7eb26a651327bb37dfee16500",
+        "input_recipe_path": null,
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-extended8-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "01b9da547ef29b4c601063dae9c05dfab5ee0571b8fc44bb2c52089f292e5119"
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 16,
+        "mean_spp": 16.0,
+        "min_spp": 16,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/cornell-extended8-v03b/image.png",
+        "target_complete": true,
+        "target_spp": 16,
+        "width": 256
+      },
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      }
+    },
+    {
+      "source": "cornell-extended8",
+      "mode": "v03c",
+      "exit_code": 0,
+      "payload_sha256": {
+        "image.png": "1f24b72568ac5d226bf2b9fbff4522de31a57098ad746325ad7523244328c331",
+        "albedo-rgb.npy": "b91caf64e972ef9767c798b7af4941129a98931ee539631b46c72daad3a1b992",
+        "beauty-rgba.npy": "1e7215158dc4d55df4fc88c036b3b06eaee9a0ed26af06aa3ea4c02d1103d8eb",
+        "normal-rgb.npy": "17e1323e78c307061492523a86500fd94c7f974f5dc684a1299e5e1b91b7126e",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      },
+      "identity": {
+        "base_prepared_input_sha256": "5978066d27bf267bfe8ce5feeec8b89c9ceafceb6da25fe4208bbb67b7328993",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "e318968e78382f7da7f65ad7a581de310c75eea7eb26a651327bb37dfee16500",
+        "input_recipe_path": null,
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-extended8-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "01b9da547ef29b4c601063dae9c05dfab5ee0571b8fc44bb2c52089f292e5119"
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 16,
+        "mean_spp": 16.0,
+        "min_spp": 16,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/cornell-extended8-v03c/image.png",
+        "target_complete": true,
+        "target_spp": 16,
+        "width": 256
+      },
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      },
+      "source_stages": {
+        "complete": true,
+        "inconsistent_events": 0,
+        "managed_bytes": 1120,
+        "open_scopes": 0,
+        "phases": [
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.019054041,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "load",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "model_preparation",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "bounded_source_read",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "tool_hash_and_profile",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "cache_check",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "node_child",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "converted_read",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "cache_publish",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "canonical_import",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "source_metadata",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "projection",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "verified_primitive_decode",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "verified_texture_decode",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "trace_adaptation",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 4.4083e-05,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "builtin_scene",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 2.3417e-05,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "composition",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "environment_read",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "environment_decode",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.017791666,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "raster_preparation",
+            "ran": true,
+            "successful": 1
+          }
+        ]
+      },
+      "managed_gpu_budget": {
+        "current_physical_bytes": 6219712,
+        "independent_maxima": "Reserved/resident/resource/frame maxima may occur at different times; do not add independent peaks",
+        "limit_physical_bytes": 2147483648,
+        "opaque_backend_pipeline_bytes": null,
+        "peak_physical_bytes": 11462592,
+        "peak_physical_resources": 19,
+        "peak_reserved_bytes": 5242880,
+        "peak_resident_bytes": 11462592,
+        "peak_submitted_frames": 1,
+        "scope": "Exact lifetime high water of this generation ledger's unique admitted charges at authority mutations, including reserved/resident/pool/frame/overlap; not Host sampled maxima, driver physical VRAM, allocator overhead or full budget coverage"
+      },
+      "managed_cpu_budget": {
+        "limit_bytes": 2147483648,
+        "peak_bytes": 23773099,
+        "scope": "Host admitted owned layouts and reservations only; includes reporting phase; not process RSS or a complete loader/backend lifetime proof",
+        "used_bytes": 21680067
+      },
+      "asset_cache_directory": "default unchanged",
+      "work": {
+        "accepted_readbacks": 2,
+        "enabled": true,
+        "expected_scene_upload_bytes": 976672,
+        "first_cpu_image": {
+          "epoch": 1,
+          "first_submission_to_accepted_cpu_image_seconds": 0.045076917,
+          "height": 256,
+          "max_spp": 1,
+          "min_spp": 1,
+          "raw_bytes": 5242880,
+          "requires_verified_sweep": false,
+          "snapshot_serial": 1,
+          "submit_to_accepted_cpu_image_seconds": 0.004699083,
+          "submit_to_callback_observed_seconds": 0.003853875,
+          "submit_to_callback_seconds": 0.003852875,
+          "ticket_generation": 1,
+          "width": 256
+        },
+        "last_cpu_image": {
+          "epoch": 1,
+          "first_submission_to_accepted_cpu_image_seconds": 0.612369834,
+          "height": 256,
+          "max_spp": 16,
+          "min_spp": 16,
+          "raw_bytes": 5242880,
+          "requires_verified_sweep": false,
+          "snapshot_serial": 2,
+          "submit_to_accepted_cpu_image_seconds": 0.002317042,
+          "submit_to_callback_observed_seconds": 0.001343458,
+          "submit_to_callback_seconds": 0.001342833,
+          "ticket_generation": 2,
+          "width": 256
+        },
+        "pending_readbacks": 0,
+        "publication_copy_bytes": {
+          "completed_batches": 0,
+          "completed_units": 0,
+          "observed_batches": 0,
+          "observed_units": 0,
+          "submitted_batches": 0,
+          "submitted_units": 0
+        },
+        "readback_bytes": {
+          "completed_batches": 2,
+          "completed_units": 10485760,
+          "observed_batches": 2,
+          "observed_units": 10485760,
+          "submitted_batches": 2,
+          "submitted_units": 10485760
+        },
+        "sampling_first_submit_to_last_callback_seconds": 0.60714425,
+        "sampling_first_submit_to_last_observed_seconds": 0.607145291,
+        "sampling_pixels": {
+          "completed_batches": 16,
+          "completed_units": 1048576,
+          "observed_batches": 16,
+          "observed_units": 1048576,
+          "submitted_batches": 16,
+          "submitted_units": 1048576
+        },
+        "unclassified_work_path_batches": 0,
+        "upload_bytes": {
+          "completed_batches": 1,
+          "completed_units": 976672,
+          "observed_batches": 1,
+          "observed_units": 976672,
+          "submitted_batches": 1,
+          "submitted_units": 976672
+        },
+        "upload_first_submit_to_last_callback_observed_seconds": 0.002659209,
+        "upload_first_submit_to_last_callback_seconds": 0.002658209,
+        "upload_first_submit_to_ready_observed_seconds": 0.00272825,
+        "valid": true
+      },
+      "observed_stage_wall_seconds": {
+        "final_readback_separate": 0.002317042,
+        "first_complete_cpu_image_from_run_entry": 0.118729417,
+        "first_complete_cpu_image_from_sampling_entry": 0.045647083
+      },
+      "comparison": null
+    },
+    {
+      "source": "materials",
+      "mode": "v03b",
+      "exit_code": 0,
+      "payload_sha256": {
+        "image.png": "855d0dd0798772a751f3a716808ac5d28a4f4c35a292b684aa497491291bfbd5",
+        "albedo-rgb.npy": "2ed85bf318500c9e601b6358197bc5a4b328d6689cb1ec9746348a86386b6a5f",
+        "beauty-rgba.npy": "6d45e2f34f237a4d0149ae1155dfe328d099fe53cae38e60cbf69c6e4395c331",
+        "normal-rgb.npy": "ce212595fa36a91a376e5fc6f98f3f96a5736d7776e4dc15a3b5cf5a62640afe",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      },
+      "identity": {
+        "base_prepared_input_sha256": "88d07022091699e3777d94d80bb47b6a7c9e132e7ff834d44b2d3288bfee17d0",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03b/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "b7b8073b589c985a6298d88f0c8b28122bd33b1d275184721d5d198d926ff969",
+        "input_recipe_path": null,
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 16,
+        "mean_spp": 16.0,
+        "min_spp": 16,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/materials-v03b/image.png",
+        "target_complete": true,
+        "target_spp": 16,
+        "width": 256
+      },
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      }
+    },
+    {
+      "source": "materials",
+      "mode": "v03c",
+      "exit_code": 0,
+      "payload_sha256": {
+        "image.png": "855d0dd0798772a751f3a716808ac5d28a4f4c35a292b684aa497491291bfbd5",
+        "albedo-rgb.npy": "2ed85bf318500c9e601b6358197bc5a4b328d6689cb1ec9746348a86386b6a5f",
+        "beauty-rgba.npy": "6d45e2f34f237a4d0149ae1155dfe328d099fe53cae38e60cbf69c6e4395c331",
+        "normal-rgb.npy": "ce212595fa36a91a376e5fc6f98f3f96a5736d7776e4dc15a3b5cf5a62640afe",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      },
+      "identity": {
+        "base_prepared_input_sha256": "88d07022091699e3777d94d80bb47b6a7c9e132e7ff834d44b2d3288bfee17d0",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "b7b8073b589c985a6298d88f0c8b28122bd33b1d275184721d5d198d926ff969",
+        "input_recipe_path": null,
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 16,
+        "mean_spp": 16.0,
+        "min_spp": 16,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/materials-v03c/image.png",
+        "target_complete": true,
+        "target_spp": 16,
+        "width": 256
+      },
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      },
+      "source_stages": {
+        "complete": true,
+        "inconsistent_events": 0,
+        "managed_bytes": 1120,
+        "open_scopes": 0,
+        "phases": [
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.020086625,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "load",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "model_preparation",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "bounded_source_read",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "tool_hash_and_profile",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "cache_check",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "node_child",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "converted_read",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "cache_publish",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "canonical_import",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "source_metadata",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "projection",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "verified_primitive_decode",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "verified_texture_decode",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "trace_adaptation",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.000126125,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "builtin_scene",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 2.9333e-05,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "composition",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "environment_read",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "environment_decode",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.018459958,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "raster_preparation",
+            "ran": true,
+            "successful": 1
+          }
+        ]
+      },
+      "managed_gpu_budget": {
+        "current_physical_bytes": 6347840,
+        "independent_maxima": "Reserved/resident/resource/frame maxima may occur at different times; do not add independent peaks",
+        "limit_physical_bytes": 2147483648,
+        "opaque_backend_pipeline_bytes": null,
+        "peak_physical_bytes": 11590720,
+        "peak_physical_resources": 11,
+        "peak_reserved_bytes": 5242880,
+        "peak_resident_bytes": 11590720,
+        "peak_submitted_frames": 1,
+        "scope": "Exact lifetime high water of this generation ledger's unique admitted charges at authority mutations, including reserved/resident/pool/frame/overlap; not Host sampled maxima, driver physical VRAM, allocator overhead or full budget coverage"
+      },
+      "managed_cpu_budget": {
+        "limit_bytes": 2147483648,
+        "peak_bytes": 24073672,
+        "scope": "Host admitted owned layouts and reservations only; includes reporting phase; not process RSS or a complete loader/backend lifetime proof",
+        "used_bytes": 21980640
+      },
+      "asset_cache_directory": "default unchanged",
+      "work": {
+        "accepted_readbacks": 2,
+        "enabled": true,
+        "expected_scene_upload_bytes": 1104800,
+        "first_cpu_image": {
+          "epoch": 1,
+          "first_submission_to_accepted_cpu_image_seconds": 0.022992709,
+          "height": 256,
+          "max_spp": 1,
+          "min_spp": 1,
+          "raw_bytes": 5242880,
+          "requires_verified_sweep": false,
+          "snapshot_serial": 1,
+          "submit_to_accepted_cpu_image_seconds": 0.0020885,
+          "submit_to_callback_observed_seconds": 0.001324916,
+          "submit_to_callback_seconds": 0.001324625,
+          "ticket_generation": 1,
+          "width": 256
+        },
+        "last_cpu_image": {
+          "epoch": 1,
+          "first_submission_to_accepted_cpu_image_seconds": 0.267964,
+          "height": 256,
+          "max_spp": 16,
+          "min_spp": 16,
+          "raw_bytes": 5242880,
+          "requires_verified_sweep": false,
+          "snapshot_serial": 2,
+          "submit_to_accepted_cpu_image_seconds": 0.002451666,
+          "submit_to_callback_observed_seconds": 0.001392166,
+          "submit_to_callback_seconds": 0.001391583,
+          "ticket_generation": 2,
+          "width": 256
+        },
+        "pending_readbacks": 0,
+        "publication_copy_bytes": {
+          "completed_batches": 0,
+          "completed_units": 0,
+          "observed_batches": 0,
+          "observed_units": 0,
+          "submitted_batches": 0,
+          "submitted_units": 0
+        },
+        "readback_bytes": {
+          "completed_batches": 2,
+          "completed_units": 10485760,
+          "observed_batches": 2,
+          "observed_units": 10485760,
+          "submitted_batches": 2,
+          "submitted_units": 10485760
+        },
+        "sampling_first_submit_to_last_callback_seconds": 0.262539458,
+        "sampling_first_submit_to_last_observed_seconds": 0.262540375,
+        "sampling_pixels": {
+          "completed_batches": 16,
+          "completed_units": 1048576,
+          "observed_batches": 16,
+          "observed_units": 1048576,
+          "submitted_batches": 16,
+          "submitted_units": 1048576
+        },
+        "unclassified_work_path_batches": 0,
+        "upload_bytes": {
+          "completed_batches": 1,
+          "completed_units": 1104800,
+          "observed_batches": 1,
+          "observed_units": 1104800,
+          "submitted_batches": 1,
+          "submitted_units": 1104800
+        },
+        "upload_first_submit_to_last_callback_observed_seconds": 0.00268525,
+        "upload_first_submit_to_last_callback_seconds": 0.00268375,
+        "upload_first_submit_to_ready_observed_seconds": 0.002775959,
+        "valid": true
+      },
+      "observed_stage_wall_seconds": {
+        "final_readback_separate": 0.002451666,
+        "first_complete_cpu_image_from_run_entry": 0.097704834,
+        "first_complete_cpu_image_from_sampling_entry": 0.023351792
+      },
+      "comparison": null
+    },
+    {
+      "source": "rover",
+      "mode": "v03b",
+      "exit_code": 0,
+      "payload_sha256": {
+        "image.png": "2f4b7c262a519c8d706e36a0cc27140bb3367fffec674a7c7b7916b5e80e0d4c",
+        "albedo-rgb.npy": "ee7aa8034051e674598e390a88a221a8198fdb2f151a38a1d21eacdce6522938",
+        "beauty-rgba.npy": "5e9ad8e0fdfc6a9e58d43e5b2b120e5cbf82cb6f30eadfe4f1cc4d76b2dc1224",
+        "normal-rgb.npy": "91a86ad4dcd3ce4c3141813b19229828ebf6b584d9c1471c3464b20ae01d97e8",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      },
+      "identity": {
+        "base_prepared_input_sha256": "f5852dfb4c70a37c76cda09ade6b740f3be7b04416b965ab88c566a6a9710e5f",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03b/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "e485d8cea9a4ee035bf33262aa69be018c79d809341b2f410420577c67c5e371",
+        "input_recipe_path": null,
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 16,
+        "mean_spp": 16.0,
+        "min_spp": 16,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/rover-v03b/image.png",
+        "target_complete": true,
+        "target_spp": 16,
+        "width": 256
+      },
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      }
+    },
+    {
+      "source": "rover",
+      "mode": "v03c",
+      "exit_code": 0,
+      "payload_sha256": {
+        "image.png": "2f4b7c262a519c8d706e36a0cc27140bb3367fffec674a7c7b7916b5e80e0d4c",
+        "albedo-rgb.npy": "ee7aa8034051e674598e390a88a221a8198fdb2f151a38a1d21eacdce6522938",
+        "beauty-rgba.npy": "5e9ad8e0fdfc6a9e58d43e5b2b120e5cbf82cb6f30eadfe4f1cc4d76b2dc1224",
+        "normal-rgb.npy": "91a86ad4dcd3ce4c3141813b19229828ebf6b584d9c1471c3464b20ae01d97e8",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      },
+      "identity": {
+        "base_prepared_input_sha256": "f5852dfb4c70a37c76cda09ade6b740f3be7b04416b965ab88c566a6a9710e5f",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "e485d8cea9a4ee035bf33262aa69be018c79d809341b2f410420577c67c5e371",
+        "input_recipe_path": null,
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 16,
+        "mean_spp": 16.0,
+        "min_spp": 16,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/rover-v03c/image.png",
+        "target_complete": true,
+        "target_spp": 16,
+        "width": 256
+      },
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      },
+      "source_stages": {
+        "complete": true,
+        "inconsistent_events": 0,
+        "managed_bytes": 1120,
+        "open_scopes": 0,
+        "phases": [
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.757904625,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "load",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.036016125,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "model_preparation",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.000266417,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "bounded_source_read",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.001076208,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "tool_hash_and_profile",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.019779166,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "cache_check",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "node_child",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "converted_read",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "cache_publish",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.481325791,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "canonical_import",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 2,
+            "completed_wall_seconds": 0.021650459,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "source_metadata",
+            "ran": true,
+            "successful": 2
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.000899375,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "projection",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 249,
+            "completed_wall_seconds": 0.262472587,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "verified_primitive_decode",
+            "ran": true,
+            "successful": 249
+          },
+          {
+            "begun": 23,
+            "completed_wall_seconds": 0.00986746,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "verified_texture_decode",
+            "ran": true,
+            "successful": 23
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.011091875,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "trace_adaptation",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "builtin_scene",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.006237042,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "composition",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.000930334,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "environment_read",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.005423417,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "environment_decode",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.030048583,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "raster_preparation",
+            "ran": true,
+            "successful": 1
+          }
+        ]
+      },
+      "managed_gpu_budget": {
+        "current_physical_bytes": 152018560,
+        "independent_maxima": "Reserved/resident/resource/frame maxima may occur at different times; do not add independent peaks",
+        "limit_physical_bytes": 2147483648,
+        "opaque_backend_pipeline_bytes": null,
+        "peak_physical_bytes": 157261440,
+        "peak_physical_resources": 10,
+        "peak_reserved_bytes": 83111952,
+        "peak_resident_bytes": 157261440,
+        "peak_submitted_frames": 1,
+        "scope": "Exact lifetime high water of this generation ledger's unique admitted charges at authority mutations, including reserved/resident/pool/frame/overlap; not Host sampled maxima, driver physical VRAM, allocator overhead or full budget coverage"
+      },
+      "managed_cpu_budget": {
+        "limit_bytes": 2147483648,
+        "peak_bytes": 505406424,
+        "scope": "Host admitted owned layouts and reservations only; includes reporting phase; not process RSS or a complete loader/backend lifetime proof",
+        "used_bytes": 450188641
+      },
+      "asset_cache_directory": "default unchanged",
+      "work": {
+        "accepted_readbacks": 2,
+        "enabled": true,
+        "expected_scene_upload_bytes": 146775520,
+        "first_cpu_image": {
+          "epoch": 1,
+          "first_submission_to_accepted_cpu_image_seconds": 0.136263042,
+          "height": 256,
+          "max_spp": 1,
+          "min_spp": 1,
+          "raw_bytes": 5242880,
+          "requires_verified_sweep": false,
+          "snapshot_serial": 1,
+          "submit_to_accepted_cpu_image_seconds": 0.002114083,
+          "submit_to_callback_observed_seconds": 0.001289,
+          "submit_to_callback_seconds": 0.001288541,
+          "ticket_generation": 1,
+          "width": 256
+        },
+        "last_cpu_image": {
+          "epoch": 1,
+          "first_submission_to_accepted_cpu_image_seconds": 0.415534917,
+          "height": 256,
+          "max_spp": 16,
+          "min_spp": 16,
+          "raw_bytes": 5242880,
+          "requires_verified_sweep": false,
+          "snapshot_serial": 2,
+          "submit_to_accepted_cpu_image_seconds": 0.002188292,
+          "submit_to_callback_observed_seconds": 0.001257167,
+          "submit_to_callback_seconds": 0.001256792,
+          "ticket_generation": 2,
+          "width": 256
+        },
+        "pending_readbacks": 0,
+        "publication_copy_bytes": {
+          "completed_batches": 0,
+          "completed_units": 0,
+          "observed_batches": 0,
+          "observed_units": 0,
+          "submitted_batches": 0,
+          "submitted_units": 0
+        },
+        "readback_bytes": {
+          "completed_batches": 2,
+          "completed_units": 10485760,
+          "observed_batches": 2,
+          "observed_units": 10485760,
+          "submitted_batches": 2,
+          "submitted_units": 10485760
+        },
+        "sampling_first_submit_to_last_callback_seconds": 0.327586584,
+        "sampling_first_submit_to_last_observed_seconds": 0.327589417,
+        "sampling_pixels": {
+          "completed_batches": 16,
+          "completed_units": 1048576,
+          "observed_batches": 16,
+          "observed_units": 1048576,
+          "submitted_batches": 16,
+          "submitted_units": 1048576
+        },
+        "unclassified_work_path_batches": 0,
+        "upload_bytes": {
+          "completed_batches": 35,
+          "completed_units": 146775520,
+          "observed_batches": 35,
+          "observed_units": 146775520,
+          "submitted_batches": 35,
+          "submitted_units": 146775520
+        },
+        "upload_first_submit_to_last_callback_observed_seconds": 0.08549025,
+        "upload_first_submit_to_last_callback_seconds": 0.085490084,
+        "upload_first_submit_to_ready_observed_seconds": 0.085553,
+        "valid": true
+      },
+      "observed_stage_wall_seconds": {
+        "final_readback_separate": 0.002188292,
+        "first_complete_cpu_image_from_run_entry": 1.020393333,
+        "first_complete_cpu_image_from_sampling_entry": 0.136964125
+      },
+      "comparison": null
+    },
+    {
+      "source": "rover",
+      "mode": "v03c-cold",
+      "exit_code": 0,
+      "payload_sha256": {
+        "image.png": "2f4b7c262a519c8d706e36a0cc27140bb3367fffec674a7c7b7916b5e80e0d4c",
+        "albedo-rgb.npy": "ee7aa8034051e674598e390a88a221a8198fdb2f151a38a1d21eacdce6522938",
+        "beauty-rgba.npy": "5e9ad8e0fdfc6a9e58d43e5b2b120e5cbf82cb6f30eadfe4f1cc4d76b2dc1224",
+        "normal-rgb.npy": "91a86ad4dcd3ce4c3141813b19229828ebf6b584d9c1471c3464b20ae01d97e8",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      },
+      "identity": {
+        "base_prepared_input_sha256": "f5852dfb4c70a37c76cda09ade6b740f3be7b04416b965ab88c566a6a9710e5f",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "e485d8cea9a4ee035bf33262aa69be018c79d809341b2f410420577c67c5e371",
+        "input_recipe_path": null,
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 16,
+        "mean_spp": 16.0,
+        "min_spp": 16,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/rover-v03c-cold/image.png",
+        "target_complete": true,
+        "target_spp": 16,
+        "width": 256
+      },
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      },
+      "source_stages": {
+        "complete": true,
+        "inconsistent_events": 0,
+        "managed_bytes": 1120,
+        "open_scopes": 0,
+        "phases": [
+          {
+            "begun": 1,
+            "completed_wall_seconds": 2.041206625,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "load",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 1.375326292,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "model_preparation",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.000335208,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "bounded_source_read",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.000912875,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "tool_hash_and_profile",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 6.416e-06,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "cache_check",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 1.3386420829999999,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "node_child",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.004574417,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "converted_read",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.015754917,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "cache_publish",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.438178791,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "canonical_import",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 2,
+            "completed_wall_seconds": 0.020687834,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "source_metadata",
+            "ran": true,
+            "successful": 2
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.000851084,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "projection",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 249,
+            "completed_wall_seconds": 0.234306834,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "verified_primitive_decode",
+            "ran": true,
+            "successful": 249
+          },
+          {
+            "begun": 23,
+            "completed_wall_seconds": 0.009499041,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "verified_texture_decode",
+            "ran": true,
+            "successful": 23
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.010387125,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "trace_adaptation",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "builtin_scene",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.0053225,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "composition",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.000874667,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "environment_read",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.004781292,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "environment_decode",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.02783825,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "raster_preparation",
+            "ran": true,
+            "successful": 1
+          }
+        ]
+      },
+      "managed_gpu_budget": {
+        "current_physical_bytes": 152018560,
+        "independent_maxima": "Reserved/resident/resource/frame maxima may occur at different times; do not add independent peaks",
+        "limit_physical_bytes": 2147483648,
+        "opaque_backend_pipeline_bytes": null,
+        "peak_physical_bytes": 157261440,
+        "peak_physical_resources": 10,
+        "peak_reserved_bytes": 83111952,
+        "peak_resident_bytes": 157261440,
+        "peak_submitted_frames": 1,
+        "scope": "Exact lifetime high water of this generation ledger's unique admitted charges at authority mutations, including reserved/resident/pool/frame/overlap; not Host sampled maxima, driver physical VRAM, allocator overhead or full budget coverage"
+      },
+      "managed_cpu_budget": {
+        "limit_bytes": 2147483648,
+        "peak_bytes": 505406889,
+        "scope": "Host admitted owned layouts and reservations only; includes reporting phase; not process RSS or a complete loader/backend lifetime proof",
+        "used_bytes": 450189261
+      },
+      "asset_cache_directory": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/dedicated-cold-cache",
+      "work": {
+        "accepted_readbacks": 2,
+        "enabled": true,
+        "expected_scene_upload_bytes": 146775520,
+        "first_cpu_image": {
+          "epoch": 1,
+          "first_submission_to_accepted_cpu_image_seconds": 0.12574475,
+          "height": 256,
+          "max_spp": 1,
+          "min_spp": 1,
+          "raw_bytes": 5242880,
+          "requires_verified_sweep": false,
+          "snapshot_serial": 1,
+          "submit_to_accepted_cpu_image_seconds": 0.002195708,
+          "submit_to_callback_observed_seconds": 0.001286416,
+          "submit_to_callback_seconds": 0.001286083,
+          "ticket_generation": 1,
+          "width": 256
+        },
+        "last_cpu_image": {
+          "epoch": 1,
+          "first_submission_to_accepted_cpu_image_seconds": 0.40446,
+          "height": 256,
+          "max_spp": 16,
+          "min_spp": 16,
+          "raw_bytes": 5242880,
+          "requires_verified_sweep": false,
+          "snapshot_serial": 2,
+          "submit_to_accepted_cpu_image_seconds": 0.002379708,
+          "submit_to_callback_observed_seconds": 0.00121425,
+          "submit_to_callback_seconds": 0.001213708,
+          "ticket_generation": 2,
+          "width": 256
+        },
+        "pending_readbacks": 0,
+        "publication_copy_bytes": {
+          "completed_batches": 0,
+          "completed_units": 0,
+          "observed_batches": 0,
+          "observed_units": 0,
+          "submitted_batches": 0,
+          "submitted_units": 0
+        },
+        "readback_bytes": {
+          "completed_batches": 2,
+          "completed_units": 10485760,
+          "observed_batches": 2,
+          "observed_units": 10485760,
+          "submitted_batches": 2,
+          "submitted_units": 10485760
+        },
+        "sampling_first_submit_to_last_callback_seconds": 0.327016584,
+        "sampling_first_submit_to_last_observed_seconds": 0.327019334,
+        "sampling_pixels": {
+          "completed_batches": 16,
+          "completed_units": 1048576,
+          "observed_batches": 16,
+          "observed_units": 1048576,
+          "submitted_batches": 16,
+          "submitted_units": 1048576
+        },
+        "unclassified_work_path_batches": 0,
+        "upload_bytes": {
+          "completed_batches": 35,
+          "completed_units": 146775520,
+          "observed_batches": 35,
+          "observed_units": 146775520,
+          "submitted_batches": 35,
+          "submitted_units": 146775520
+        },
+        "upload_first_submit_to_last_callback_observed_seconds": 0.074829625,
+        "upload_first_submit_to_last_callback_seconds": 0.074829417,
+        "upload_first_submit_to_ready_observed_seconds": 0.074887708,
+        "valid": true
+      },
+      "observed_stage_wall_seconds": {
+        "final_readback_separate": 0.002379708,
+        "first_complete_cpu_image_from_run_entry": 2.289355167,
+        "first_complete_cpu_image_from_sampling_entry": 0.126385833
+      },
+      "comparison": null
+    },
+    {
+      "source": "rover",
+      "mode": "v03c-warm",
+      "exit_code": 0,
+      "payload_sha256": {
+        "image.png": "2f4b7c262a519c8d706e36a0cc27140bb3367fffec674a7c7b7916b5e80e0d4c",
+        "albedo-rgb.npy": "ee7aa8034051e674598e390a88a221a8198fdb2f151a38a1d21eacdce6522938",
+        "beauty-rgba.npy": "5e9ad8e0fdfc6a9e58d43e5b2b120e5cbf82cb6f30eadfe4f1cc4d76b2dc1224",
+        "normal-rgb.npy": "91a86ad4dcd3ce4c3141813b19229828ebf6b584d9c1471c3464b20ae01d97e8",
+        "samples.npy": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+      },
+      "identity": {
+        "base_prepared_input_sha256": "f5852dfb4c70a37c76cda09ade6b740f3be7b04416b965ab88c566a6a9710e5f",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "e485d8cea9a4ee035bf33262aa69be018c79d809341b2f410420577c67c5e371",
+        "input_recipe_path": null,
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 16,
+        "mean_spp": 16.0,
+        "min_spp": 16,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/rover-v03c-warm/image.png",
+        "target_complete": true,
+        "target_spp": 16,
+        "width": 256
+      },
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      },
+      "source_stages": {
+        "complete": true,
+        "inconsistent_events": 0,
+        "managed_bytes": 1120,
+        "open_scopes": 0,
+        "phases": [
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.725888833,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "load",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.036189791,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "model_preparation",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.000468791,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "bounded_source_read",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.000946459,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "tool_hash_and_profile",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.019654375,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "cache_check",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "node_child",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "converted_read",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "cache_publish",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.451062875,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "canonical_import",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 2,
+            "completed_wall_seconds": 0.020543041,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "source_metadata",
+            "ran": true,
+            "successful": 2
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.000814542,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "projection",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 249,
+            "completed_wall_seconds": 0.244972848,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "verified_primitive_decode",
+            "ran": true,
+            "successful": 249
+          },
+          {
+            "begun": 23,
+            "completed_wall_seconds": 0.009936584,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "verified_texture_decode",
+            "ran": true,
+            "successful": 23
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.010620417,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "trace_adaptation",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "builtin_scene",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.00564825,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "composition",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.000889,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "environment_read",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.005571084,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "environment_decode",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.030204917,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "raster_preparation",
+            "ran": true,
+            "successful": 1
+          }
+        ]
+      },
+      "managed_gpu_budget": {
+        "current_physical_bytes": 152018560,
+        "independent_maxima": "Reserved/resident/resource/frame maxima may occur at different times; do not add independent peaks",
+        "limit_physical_bytes": 2147483648,
+        "opaque_backend_pipeline_bytes": null,
+        "peak_physical_bytes": 157261440,
+        "peak_physical_resources": 10,
+        "peak_reserved_bytes": 83111952,
+        "peak_resident_bytes": 157261440,
+        "peak_submitted_frames": 1,
+        "scope": "Exact lifetime high water of this generation ledger's unique admitted charges at authority mutations, including reserved/resident/pool/frame/overlap; not Host sampled maxima, driver physical VRAM, allocator overhead or full budget coverage"
+      },
+      "managed_cpu_budget": {
+        "limit_bytes": 2147483648,
+        "peak_bytes": 505406424,
+        "scope": "Host admitted owned layouts and reservations only; includes reporting phase; not process RSS or a complete loader/backend lifetime proof",
+        "used_bytes": 450188641
+      },
+      "asset_cache_directory": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/dedicated-cold-cache",
+      "work": {
+        "accepted_readbacks": 2,
+        "enabled": true,
+        "expected_scene_upload_bytes": 146775520,
+        "first_cpu_image": {
+          "epoch": 1,
+          "first_submission_to_accepted_cpu_image_seconds": 0.150683,
+          "height": 256,
+          "max_spp": 1,
+          "min_spp": 1,
+          "raw_bytes": 5242880,
+          "requires_verified_sweep": false,
+          "snapshot_serial": 1,
+          "submit_to_accepted_cpu_image_seconds": 0.002228542,
+          "submit_to_callback_observed_seconds": 0.00129475,
+          "submit_to_callback_seconds": 0.001294042,
+          "ticket_generation": 1,
+          "width": 256
+        },
+        "last_cpu_image": {
+          "epoch": 1,
+          "first_submission_to_accepted_cpu_image_seconds": 0.432179,
+          "height": 256,
+          "max_spp": 16,
+          "min_spp": 16,
+          "raw_bytes": 5242880,
+          "requires_verified_sweep": false,
+          "snapshot_serial": 2,
+          "submit_to_accepted_cpu_image_seconds": 0.00230275,
+          "submit_to_callback_observed_seconds": 0.001338666,
+          "submit_to_callback_seconds": 0.001338083,
+          "ticket_generation": 2,
+          "width": 256
+        },
+        "pending_readbacks": 0,
+        "publication_copy_bytes": {
+          "completed_batches": 0,
+          "completed_units": 0,
+          "observed_batches": 0,
+          "observed_units": 0,
+          "submitted_batches": 0,
+          "submitted_units": 0
+        },
+        "readback_bytes": {
+          "completed_batches": 2,
+          "completed_units": 10485760,
+          "observed_batches": 2,
+          "observed_units": 10485760,
+          "submitted_batches": 2,
+          "submitted_units": 10485760
+        },
+        "sampling_first_submit_to_last_callback_seconds": 0.332706333,
+        "sampling_first_submit_to_last_observed_seconds": 0.3327075,
+        "sampling_pixels": {
+          "completed_batches": 16,
+          "completed_units": 1048576,
+          "observed_batches": 16,
+          "observed_units": 1048576,
+          "submitted_batches": 16,
+          "submitted_units": 1048576
+        },
+        "unclassified_work_path_batches": 0,
+        "upload_bytes": {
+          "completed_batches": 35,
+          "completed_units": 146775520,
+          "observed_batches": 35,
+          "observed_units": 146775520,
+          "submitted_batches": 35,
+          "submitted_units": 146775520
+        },
+        "upload_first_submit_to_last_callback_observed_seconds": 0.096912583,
+        "upload_first_submit_to_last_callback_seconds": 0.096911916,
+        "upload_first_submit_to_ready_observed_seconds": 0.0969865,
+        "valid": true
+      },
+      "observed_stage_wall_seconds": {
+        "final_readback_separate": 0.00230275,
+        "first_complete_cpu_image_from_run_entry": 1.005636042,
+        "first_complete_cpu_image_from_sampling_entry": 0.151268125
+      },
+      "comparison": null
+    },
+    {
+      "source": "cornell",
+      "mode": "v03c-timed",
+      "exit_code": 0,
+      "payload_sha256": {
+        "image.png": "591e29bd8585fb58ff0a1e17f686bf6845ca2286375a187ce4569ea0ee277b21",
+        "albedo-rgb.npy": "192f1ab079ecff3230bc43a155212a9e0bd898e0f6964671995686884bb2d1ab",
+        "beauty-rgba.npy": "3584203458f36a9b157737aca4e8f6b0fd41355394948843fe8815c8374b477b",
+        "normal-rgb.npy": "4e55b488a34a1ae8af998fbd86e3a714565914ebce5b36e841c335e726702057",
+        "samples.npy": "2a22dadf4aff07c3e8c21264d7b09484f60a9eac804e454e28dc89583a114b52"
+      },
+      "identity": {
+        "base_prepared_input_sha256": "5978066d27bf267bfe8ce5feeec8b89c9ceafceb6da25fe4208bbb67b7328993",
+        "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/bin/headless",
+        "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+        "frozen_recipe_sha256": "ebef4fc6ceccbe6949decb9eac6c65a5454de62b7f6c4612dbb8677c3697458b",
+        "input_recipe_path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v01/cornell-source/recipe.json",
+        "prepared_input_profile": "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3",
+        "renderer_profile": "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "trace_shader_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      "actual_output": {
+        "height": 256,
+        "invalid_samples": 0,
+        "max_spp": 1,
+        "mean_spp": 1.0,
+        "min_spp": 1,
+        "png": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/cornell-v03c-timed/image.png",
+        "target_complete": false,
+        "target_spp": 16,
+        "width": 256
+      },
+      "adapter": {
+        "backend": "Metal",
+        "device": 0,
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "name": "Apple M4",
+        "vendor": 0
+      },
+      "source_stages": {
+        "complete": true,
+        "inconsistent_events": 0,
+        "managed_bytes": 1120,
+        "open_scopes": 0,
+        "phases": [
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.024162875,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "load",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "model_preparation",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "bounded_source_read",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "tool_hash_and_profile",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "cache_check",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "node_child",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "converted_read",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "cache_publish",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "canonical_import",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "source_metadata",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "projection",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "verified_primitive_decode",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "verified_texture_decode",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "trace_adaptation",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 3.9834e-05,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "builtin_scene",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 4.7708e-05,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "composition",
+            "ran": true,
+            "successful": 1
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "environment_read",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 0,
+            "completed_wall_seconds": null,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "environment_decode",
+            "ran": false,
+            "successful": 0
+          },
+          {
+            "begun": 1,
+            "completed_wall_seconds": 0.0227025,
+            "handled_unavailable": 0,
+            "incomplete": 0,
+            "phase": "raster_preparation",
+            "ran": true,
+            "successful": 1
+          }
+        ]
+      },
+      "managed_gpu_budget": {
+        "current_physical_bytes": 6219712,
+        "independent_maxima": "Reserved/resident/resource/frame maxima may occur at different times; do not add independent peaks",
+        "limit_physical_bytes": 2147483648,
+        "opaque_backend_pipeline_bytes": null,
+        "peak_physical_bytes": 11462592,
+        "peak_physical_resources": 11,
+        "peak_reserved_bytes": 5242880,
+        "peak_resident_bytes": 11462592,
+        "peak_submitted_frames": 1,
+        "scope": "Exact lifetime high water of this generation ledger's unique admitted charges at authority mutations, including reserved/resident/pool/frame/overlap; not Host sampled maxima, driver physical VRAM, allocator overhead or full budget coverage"
+      },
+      "managed_cpu_budget": {
+        "limit_bytes": 2147483648,
+        "peak_bytes": 23774442,
+        "scope": "Host admitted owned layouts and reservations only; includes reporting phase; not process RSS or a complete loader/backend lifetime proof",
+        "used_bytes": 21681410
+      },
+      "asset_cache_directory": "default unchanged",
+      "work": {
+        "accepted_readbacks": 1,
+        "enabled": true,
+        "expected_scene_upload_bytes": 976672,
+        "first_cpu_image": {
+          "epoch": 1,
+          "first_submission_to_accepted_cpu_image_seconds": 0.07758225,
+          "height": 256,
+          "max_spp": 1,
+          "min_spp": 1,
+          "raw_bytes": 5242880,
+          "requires_verified_sweep": false,
+          "snapshot_serial": 1,
+          "submit_to_accepted_cpu_image_seconds": 0.004539375,
+          "submit_to_callback_observed_seconds": 0.002589417,
+          "submit_to_callback_seconds": 0.002587584,
+          "ticket_generation": 1,
+          "width": 256
+        },
+        "last_cpu_image": {
+          "epoch": 1,
+          "first_submission_to_accepted_cpu_image_seconds": 0.07758225,
+          "height": 256,
+          "max_spp": 1,
+          "min_spp": 1,
+          "raw_bytes": 5242880,
+          "requires_verified_sweep": false,
+          "snapshot_serial": 1,
+          "submit_to_accepted_cpu_image_seconds": 0.004539375,
+          "submit_to_callback_observed_seconds": 0.002589417,
+          "submit_to_callback_seconds": 0.002587584,
+          "ticket_generation": 1,
+          "width": 256
+        },
+        "pending_readbacks": 0,
+        "publication_copy_bytes": {
+          "completed_batches": 0,
+          "completed_units": 0,
+          "observed_batches": 0,
+          "observed_units": 0,
+          "submitted_batches": 0,
+          "submitted_units": 0
+        },
+        "readback_bytes": {
+          "completed_batches": 1,
+          "completed_units": 5242880,
+          "observed_batches": 1,
+          "observed_units": 5242880,
+          "submitted_batches": 1,
+          "submitted_units": 5242880
+        },
+        "sampling_first_submit_to_last_callback_seconds": 0.069608,
+        "sampling_first_submit_to_last_observed_seconds": 0.069609583,
+        "sampling_pixels": {
+          "completed_batches": 1,
+          "completed_units": 65536,
+          "observed_batches": 1,
+          "observed_units": 65536,
+          "submitted_batches": 1,
+          "submitted_units": 65536
+        },
+        "unclassified_work_path_batches": 0,
+        "upload_bytes": {
+          "completed_batches": 1,
+          "completed_units": 976672,
+          "observed_batches": 1,
+          "observed_units": 976672,
+          "submitted_batches": 1,
+          "submitted_units": 976672
+        },
+        "upload_first_submit_to_last_callback_observed_seconds": 0.002877584,
+        "upload_first_submit_to_last_callback_seconds": 0.002874125,
+        "upload_first_submit_to_ready_observed_seconds": 0.003132,
+        "valid": true
+      },
+      "observed_stage_wall_seconds": {
+        "final_readback_separate": 0.004539375,
+        "first_complete_cpu_image_from_run_entry": 0.185006625,
+        "first_complete_cpu_image_from_sampling_entry": 0.078335375
+      },
+      "comparison": {
+        "budget_clock": "Host Instant begins after source/adapter/pipeline setup; includes sampling pump/upload/poll until next complete sweep, not GPU timestamps",
+        "frozen_target_unchanged": true,
+        "not_a_completed_target_when_paused": true,
+        "overshoot": "Already submitted batches are not preempted; complete sweep and readback drain can exceed the requested window",
+        "profile": "sampling-wall-window-whole-sweep-v1",
+        "requested_sampling_seconds": 0.05,
+        "sampling_and_drain_seconds": 0.078365125,
+        "stop_at_sweep_seconds": 0.073843334,
+        "stopped_snapshot_serial": 1,
+        "target_complete": false
+      }
+    }
+  ],
+  "pairs": [
+    {
+      "source": "cornell",
+      "left": "v03b",
+      "right": "v03c",
+      "all_five_payload_byte_exact": true
+    },
+    {
+      "source": "cornell",
+      "left": "v03c-off",
+      "right": "v03c",
+      "all_five_payload_byte_exact": true
+    },
+    {
+      "source": "cornell-extended8",
+      "left": "v03b",
+      "right": "v03c",
+      "all_five_payload_byte_exact": true
+    },
+    {
+      "source": "materials",
+      "left": "v03b",
+      "right": "v03c",
+      "all_five_payload_byte_exact": true
+    },
+    {
+      "source": "rover",
+      "left": "v03b",
+      "right": "v03c",
+      "all_five_payload_byte_exact": true
+    },
+    {
+      "source": "rover",
+      "left": "v03b-default-cache",
+      "right": "v03c-cold",
+      "all_five_payload_byte_exact": true,
+      "all_input_receipt_identity_fields_exact_except_executable": true
+    },
+    {
+      "source": "rover",
+      "left": "v03b-default-cache",
+      "right": "v03c-warm",
+      "all_five_payload_byte_exact": true,
+      "all_input_receipt_identity_fields_exact_except_executable": true
+    }
+  ],
+  "performance_adoption_claim": false,
+  "dedicated_cold_warm_same_receipt_and_payload": true,
+  "identity_comparison_scope": "Every identity field exact except necessarily distinct executable_path; both binary content SHA retained",
+  "all_passed": true,
+  "compact4_extended8_cornell_all_five_payload_byte_exact": true
+}

@@ -16,6 +16,8 @@ use std::{
 };
 
 mod cpu_metadata;
+#[cfg(test)]
+mod peak_tests;
 pub use cpu_metadata::{
     CpuMetadataCoverageGaps, CpuMetadataFootprint, CpuMetadataForecast,
     CpuMetadataForecastCoverage, CpuMetadataWorkloadLimits, DeviceBudgetCpuMetadata,
@@ -116,6 +118,21 @@ pub struct DeviceBudgetUsageSummary {
     pub submitted_frames: usize,
 }
 
+/// Lifetime high-water marks for this device ledger, updated at admitted mutations.
+/// Each field has an independent maximum; the maxima need not occur together.
+/// Physical bytes include reservations and all live keyed leases, counted once
+/// per physical key. These are declared managed bytes, not driver/VRAM readings;
+/// an opaque resource charged as zero has unknown backend bytes, not zero cost.
+/// Rollback, completion, owner drops and invalidation never clear this history.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DeviceBudgetPeaks {
+    pub physical_bytes: u64,
+    pub reserved_bytes: u64,
+    pub resident_bytes: u64,
+    pub physical_resources: usize,
+    pub submitted_frames: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceBudgetStats {
     pub generation: u64,
@@ -188,12 +205,23 @@ struct State {
     physical_bytes: u64,
     reserved_bytes: u64,
     resident_bytes: u64,
+    peaks: DeviceBudgetPeaks,
     reservations: usize,
     physical: BTreeMap<PhysicalKey, PhysicalRecord>,
     consumers: BTreeMap<ConsumerId, ConsumerRecord>,
     frames: BTreeMap<SubmissionId, FrameRecord>,
     cpu_retiring: RetiringFrameCpuMetadata,
     cpu_metadata_overflow: bool,
+}
+impl State {
+    /// Called under the original ledger lock only after a successful upward mutation.
+    fn record_peaks(&mut self) {
+        self.peaks.physical_bytes = self.peaks.physical_bytes.max(self.physical_bytes);
+        self.peaks.reserved_bytes = self.peaks.reserved_bytes.max(self.reserved_bytes);
+        self.peaks.resident_bytes = self.peaks.resident_bytes.max(self.resident_bytes);
+        self.peaks.physical_resources = self.peaks.physical_resources.max(self.physical.len());
+        self.peaks.submitted_frames = self.peaks.submitted_frames.max(self.frames.len());
+    }
 }
 struct PhysicalRecord {
     serial: u64,
@@ -365,6 +393,7 @@ impl DeviceBudget {
                     physical_bytes: 0,
                     reserved_bytes: 0,
                     resident_bytes: 0,
+                    peaks: DeviceBudgetPeaks::default(),
                     reservations: 0,
                     physical: BTreeMap::new(),
                     consumers: BTreeMap::new(),
@@ -525,6 +554,7 @@ impl DeviceBudget {
             );
             state.physical_bytes = physical_bytes;
             state.reserved_bytes += info.bytes;
+            state.record_peaks();
             allocation_hold = Some(allocation);
         }
         if new_member {
@@ -553,6 +583,14 @@ impl DeviceBudget {
             physical_bytes: state.physical_bytes,
             submitted_frames: state.frames.len(),
         }
+    }
+
+    /// Copy the mutation-recorded maxima under one lock, without containers,
+    /// owner retention, clocks or GPU queries. This is not an admission permit.
+    /// The platform mutex may initialize private storage on its first lock;
+    /// this method does not add a query allocation or change that runtime behavior.
+    pub fn peaks(&self) -> DeviceBudgetPeaks {
+        lock(&self.inner.state).peaks
     }
 
     pub fn stats(&self) -> DeviceBudgetStats {
@@ -756,6 +794,7 @@ impl Reservation {
             if becoming_resident {
                 state.reserved_bytes -= self.info().bytes;
                 state.resident_bytes += self.info().bytes;
+                state.record_peaks();
             }
             state.reservations -= 1;
             self.active = false;
@@ -888,6 +927,7 @@ impl FramePins {
                 physical: std::mem::take(&mut self.physical),
             },
         );
+        state.record_peaks();
         Ok(FrameSubmission {
             inner: self.inner.clone(),
             id,

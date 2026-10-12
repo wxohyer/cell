@@ -41,6 +41,9 @@ pub mod samples;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod snapshot;
 pub mod source_camera;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod source_diagnostics;
+pub mod source_observation;
 pub mod stage;
 
 // Transitional module names re-export the sole implementation owned by render.

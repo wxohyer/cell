@@ -810,6 +810,16 @@ impl RenderJobSnapshot {
         cancelled: &dyn Fn() -> bool,
         observer: Option<&dyn Fn(crate::prepare::PreparationEvent)>,
     ) -> Result<LoadedScene, String> {
+        self.load_with_observers(directory, cancelled, observer, None)
+    }
+    /// Strict source/receipt replay with borrowed preparation and source observations.
+    pub fn load_with_observers(
+        &self,
+        directory: &Path,
+        cancelled: &dyn Fn() -> bool,
+        observer: Option<&dyn Fn(crate::prepare::PreparationEvent)>,
+        source_observer: Option<&dyn Fn(crate::source_observation::SourceEvent)>,
+    ) -> Result<LoadedScene, String> {
         self.validate()?;
         let budget = crate::cpu_budget::host_cpu_budget();
         let model = match &self.model {
@@ -848,7 +858,7 @@ impl RenderJobSnapshot {
                 EnvironmentSource::File(path)
             }
         };
-        let loaded = loader::load_with_scene_choices_and_observer(
+        let loaded = loader::load_with_scene_choices_and_observers(
             LoadRequest {
                 texture_edge: match &self.model {
                     SnapshotModel::Glb { receipt, .. } => receipt.texture_edge,
@@ -868,6 +878,7 @@ impl RenderJobSnapshot {
             cancelled,
             &|_, _| {},
             observer,
+            source_observer,
         )?;
         self.verify_loaded(&loaded)?;
         Ok(loaded)

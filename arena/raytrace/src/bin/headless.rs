@@ -214,19 +214,37 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
     let preparation_observer = preparation_diagnostics
         .as_ref()
         .map(|_| &observe_preparation as &dyn Fn(raytrace::prepare::PreparationEvent));
+    let source_diagnostics = performance_path
+        .as_ref()
+        .map(|_| {
+            raytrace::source_diagnostics::SourceDiagnostics::new(
+                raytrace::cpu_budget::host_cpu_budget(),
+            )
+        })
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    let observe_source = |event| {
+        if let Some(diagnostics) = &source_diagnostics {
+            diagnostics.observe(event);
+        }
+    };
+    let source_observer = source_diagnostics
+        .as_ref()
+        .map(|_| &observe_source as &dyn Fn(raytrace::source_observation::SourceEvent));
     let load_started = Instant::now();
     let loaded = if let (Some(recipe), Some(path)) = (&recipe, &recipe_path) {
         recipe
-            .load_with_observer(
+            .load_with_observers(
                 path.parent()
                     .filter(|p| !p.as_os_str().is_empty())
                     .unwrap_or(std::path::Path::new(".")),
                 &|| false,
                 preparation_observer,
+                source_observer,
             )
             .map_err(anyhow::Error::msg)?
     } else {
-        loader::load_with_scene_choices_and_observer(
+        loader::load_with_scene_choices_and_observers(
             LoadRequest {
                 texture_edge: options
                     .get("--texture-edge")
@@ -252,6 +270,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             &|| false,
             &|_, _| {},
             preparation_observer,
+            source_observer,
         )
         .map_err(anyhow::Error::msg)?
     };
@@ -923,7 +942,41 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "CPU preparation observations incomplete or inconsistent"
             );
         }
-        let report = serde_json::json!({
+        let source_stages = source_diagnostics.as_ref().map(|v| v.snapshot());
+        anyhow::ensure!(
+            source_stages
+                .as_ref()
+                .is_some_and(|v| v.matches_successful_load(loaded.raster.is_ok())),
+            "Incomplete or inconsistent source stage observations"
+        );
+        let managed_gpu_peaks = job.domain.budget().peaks();
+        let managed_gpu_current = job.domain.budget().usage_summary();
+        anyhow::ensure!(
+            managed_gpu_peaks.physical_bytes >= managed_gpu_current.physical_bytes,
+            "Managed device high water is lower than current charge"
+        );
+        let source_stage_scope = serde_json::json!({
+            "clock": "Synchronous borrowed Host Begin/successful or explicitly handled End clocks on actual source pipeline; importer await and Node child include existing CPU/IO/poll work",
+            "nesting": "Loader and model preparation contain child stages; parent and child durations must not be summed as disjoint costs",
+            "not_run": "ran=false and completed_wall_seconds=null: a warm cache does not run Node conversion; builtin/reuse paths do not fabricate file reads or decodes",
+            "raster_available": loaded.raster.is_ok(),
+            "raster_unavailable": "Existing independent raster preparation error ends HandledUnavailable; successful trace source load does not grant raster capability",
+            "storage": "Fixed phase slots and stack, actual inline owner size admitted; no growing event log, retained callback or extra reads",
+            "memory": "No per-stage peak inferred from boundary samples; global managed CPU/GPU high water has independent authority and incomplete physical coverage",
+        });
+        let managed_gpu_budget = serde_json::json!({
+            "current_physical_bytes": managed_gpu_current.physical_bytes,
+            "peak_physical_bytes": managed_gpu_peaks.physical_bytes,
+            "peak_reserved_bytes": managed_gpu_peaks.reserved_bytes,
+            "peak_resident_bytes": managed_gpu_peaks.resident_bytes,
+            "peak_physical_resources": managed_gpu_peaks.physical_resources,
+            "peak_submitted_frames": managed_gpu_peaks.submitted_frames,
+            "limit_physical_bytes": job.domain.budget().limits().max_physical_bytes,
+            "scope": "Exact lifetime high water of this generation ledger's unique admitted charges at authority mutations, including reserved/resident/pool/frame/overlap; not Host sampled maxima, driver physical VRAM, allocator overhead or full budget coverage",
+            "independent_maxima": "Reserved/resident/resource/frame maxima may occur at different times; do not add independent peaks",
+            "opaque_backend_pipeline_bytes": null,
+        });
+        let mut report = serde_json::json!({
             "schema_id": "cell.raytrace_headless_performance",
             "schema_version": 1,
             "profile": "wall-clock-stages-v1",
@@ -1063,6 +1116,15 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "This report identifies compiled shader/profile content, not a cryptographic attestation of the executable file",
             ],
         });
+        let object = report
+            .as_object_mut()
+            .expect("fixed performance report object");
+        object.insert(
+            "source_stages".into(),
+            serde_json::to_value(&source_stages)?,
+        );
+        object.insert("source_stage_scope".into(), source_stage_scope);
+        object.insert("managed_gpu_budget".into(), managed_gpu_budget);
         write_performance_report_new(path, &report)?;
         println!("Performance report written {}", path.display());
     }

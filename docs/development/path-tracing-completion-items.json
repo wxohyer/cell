@@ -6,7 +6,7 @@
   "original_plan": "path-tracing-implementation-plan-2026-10-05.md",
   "original_plan_sha256": "9607310fcc9eac8f2000592b842e30a92f8eacee602fccf4799600b7ac658741",
   "completion_rule": "所有原计划必做条款有实现、原门测试和对应实际运行证据后才关闭；conditional按原触发条件处理。Implemented不是验收完成。条款数量不代表完成百分比。",
-  "next_version": "V03c: RT0 source conversion/decode subdivision, exact managed peak scope, historical raw recovery and original full matrix",
+  "next_version": "V04: RT0 historical raw recovery + current qualified fixture inventory and original full cold/hot/seed/SPP/time matrix; coverage contracts stay explicit",
   "items": [
     {
       "id": "RT0-01",
@@ -26,10 +26,10 @@
       "clause": "分转换/解码、BVH、上传、首完整图、采样、降噪、readback/编码耗时与峰值内存",
       "implementation_state": "partial_or_unverified",
       "acceptance_state": "open",
-      "current_facts": "V03a正式Core CPU阶段观测已实际验收：原三场景BLAS/TLAS精确次数，observer开关/历史payload逐位等价；Host固定928B owner，managed CPU账本有peak但范围有限；V03b实际上传/readback/ticket/first CPU image计量通过，三原source+C4/E8/off严格payload等价，真实多chunk/publish/原Job及NoWake回归通过",
-      "remaining": "来源转换/解码、GPU精确managed峰值与完整生命周期预算、历史raw恢复和原矩阵继续；map-ready细分/屏幕首图/动态未分类工作保持未知",
-      "next_step": "V03c借用Host source阶段观测并复用预算峰值权威；不以抽样峰值/opaque0当完整物理显存；恢复原件后跑原矩阵",
-      "evidence": "headless.rs:881-912; cpu_budget.rs:112-121; RT4a README; evidence/pathtrace-rt0-cpu-stages-2026-10-12/README.md; evidence/pathtrace-rt0-encoded-work-2026-10-12/README.md",
+      "current_facts": "V03a正式Core CPU阶段观测已实际验收：原三场景BLAS/TLAS精确次数，observer开关/历史payload逐位等价；Host固定928B owner，managed CPU账本有peak但范围有限；V03b实际上传/readback/ticket/first CPU image计量通过，三原source+C4/E8/off严格payload等价，真实多chunk/publish/原Job及NoWake回归通过；V03c19真实source阶段+设备账本mutation高水位、独立cache真实cold/warm、12进程原payload身份通过；managed范围明确",
+      "remaining": "历史raw恢复、完整原fixture/重复矩阵及完整预算覆盖继续；strict replay提前verify在既有total内，阶段内peak/map-ready/屏幕/动态未分类/Node与driver物理范围不伪已测",
+      "next_step": "V04恢复原件并封存当前fixture资格；原重复/双轨统计后量化波动，必要预算覆盖缺项按既有owner补齐",
+      "evidence": "headless.rs:881-912; cpu_budget.rs:112-121; RT4a README; evidence/pathtrace-rt0-cpu-stages-2026-10-12/README.md; evidence/pathtrace-rt0-encoded-work-2026-10-12/README.md; evidence/pathtrace-rt0-source-peaks-2026-10-12/README.md",
       "source_audit": "audit-rt0-rt2.json"
     },
     {
@@ -2357,6 +2357,12 @@
       "status": "verified_bounded",
       "scope": "actual static scene-copy/ticket/readback/first CPU-image observations with original callback; raw parity and affected GPU lifecycle gates; broader RT0 open",
       "evidence": "evidence/pathtrace-rt0-encoded-work-2026-10-12/README.md"
+    },
+    {
+      "id": "V03C-SOURCE-PEAKS",
+      "status": "verified_bounded",
+      "scope": "actual source borrowed observations + exact managed device-ledger high water; dedicated real cold/warm and original output parity; full RT0 matrix/coverage still open",
+      "evidence": "evidence/pathtrace-rt0-source-peaks-2026-10-12/README.md"
     }
   ]
 }

@@ -1,0 +1,98 @@
+[
+  {
+    "name": "arena-lib-tests-03",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "--manifest-path",
+      "arena/raytrace/Cargo.toml",
+      "--lib"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 28.333337791000304
+  },
+  {
+    "name": "headless-tests-03",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "--manifest-path",
+      "arena/raytrace/Cargo.toml",
+      "--bin",
+      "headless"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 3.159474291999686
+  },
+  {
+    "name": "render-lib-tests-01",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--lib"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 15.153411666000466
+  },
+  {
+    "name": "encoded-work-gpu-01",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--features",
+      "pathtrace",
+      "--lib",
+      "pathtrace::job::encoded_work_gpu_tests::actual_work_tracks_chunk_copies_sample_publication_and_ticket_acceptance",
+      "--",
+      "--ignored",
+      "--nocapture"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 2.0517127499997514
+  },
+  {
+    "name": "build-01",
+    "command": [
+      "cargo",
+      "build",
+      "--locked",
+      "--offline",
+      "--manifest-path",
+      "arena/raytrace/Cargo.toml",
+      "--bin",
+      "headless"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 5.931717999999819
+  },
+  {
+    "name": "wasm-01",
+    "command": [
+      "cargo",
+      "check",
+      "--locked",
+      "--offline",
+      "--manifest-path",
+      "arena/raytrace/Cargo.toml",
+      "--target",
+      "wasm32-unknown-unknown",
+      "--lib"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 5.527419666999776
+  }
+]

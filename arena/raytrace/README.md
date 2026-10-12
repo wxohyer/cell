@@ -169,6 +169,13 @@ V03b 的 `host_batches.work` 从实际 Core 编码点记录 scene上传字节、
 Queue回调不作map-ready；未分类refit／patch／denoise路径只标记进入，不冒称实际工作。
 重叠区间不相加，来源/峰值/动态与原矩阵仍开放，见[本版原门](../../docs/development/evidence/pathtrace-rt0-encoded-work-2026-10-12/README.md)。
 
+V03c `source_stages`记录19个真实来源阶段，父子跨度不能相加，warm的Node保持NotRun/null，
+Raster独立不可用保持明确outcome。`managed_gpu_budget`来自原DeviceBudget mutation高水位，
+不是Host抽样最大值或driverVRAM；CPU原managed peak也不等于完整512MiB／RSS。
+Native `RAYTRACE_ASSET_CACHE_DIR`可选绝对<=512B派生cache位置，默认原target/asset-cache，
+不进入receipt/key/profile；使用专用空QA目录实际cold转换，无需移动共享cache。
+原cold/warm身份／payload门和范围见[本版证据](../../docs/development/evidence/pathtrace-rt0-source-peaks-2026-10-12/README.md)。
+
 ## 核心能力与资源适配
 
 导入同时保留不可变规范资源、Model owner、一次生成的 ModelProjection 和已验证的

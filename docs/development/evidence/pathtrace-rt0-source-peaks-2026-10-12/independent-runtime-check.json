@@ -1,0 +1,113 @@
+{
+  "scope": "read-only artifact byte/hash/source-report/binary identity verification; no render/build/test execution",
+  "runs": [
+    {
+      "source": "cornell",
+      "mode": "v03b",
+      "all_recorded_payload_hashes_verified": true,
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/cornell-v03b",
+      "actual_report_identity_exact": true,
+      "adapter": "Metal"
+    },
+    {
+      "source": "cornell",
+      "mode": "v03c",
+      "all_recorded_payload_hashes_verified": true,
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/cornell-v03c",
+      "actual_report_identity_exact": true,
+      "adapter": "Metal",
+      "source_report_and_peaks_exact": true
+    },
+    {
+      "source": "cornell",
+      "mode": "v03c-off",
+      "all_recorded_payload_hashes_verified": true,
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/cornell-v03c-off"
+    },
+    {
+      "source": "cornell-extended8",
+      "mode": "v03b",
+      "all_recorded_payload_hashes_verified": true,
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/cornell-extended8-v03b",
+      "actual_report_identity_exact": true,
+      "adapter": "Metal"
+    },
+    {
+      "source": "cornell-extended8",
+      "mode": "v03c",
+      "all_recorded_payload_hashes_verified": true,
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/cornell-extended8-v03c",
+      "actual_report_identity_exact": true,
+      "adapter": "Metal",
+      "source_report_and_peaks_exact": true
+    },
+    {
+      "source": "materials",
+      "mode": "v03b",
+      "all_recorded_payload_hashes_verified": true,
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/materials-v03b",
+      "actual_report_identity_exact": true,
+      "adapter": "Metal"
+    },
+    {
+      "source": "materials",
+      "mode": "v03c",
+      "all_recorded_payload_hashes_verified": true,
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/materials-v03c",
+      "actual_report_identity_exact": true,
+      "adapter": "Metal",
+      "source_report_and_peaks_exact": true
+    },
+    {
+      "source": "rover",
+      "mode": "v03b",
+      "all_recorded_payload_hashes_verified": true,
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/rover-v03b",
+      "actual_report_identity_exact": true,
+      "adapter": "Metal"
+    },
+    {
+      "source": "rover",
+      "mode": "v03c",
+      "all_recorded_payload_hashes_verified": true,
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/rover-v03c",
+      "actual_report_identity_exact": true,
+      "adapter": "Metal",
+      "source_report_and_peaks_exact": true
+    },
+    {
+      "source": "rover",
+      "mode": "v03c-cold",
+      "all_recorded_payload_hashes_verified": true,
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/rover-v03c-cold",
+      "actual_report_identity_exact": true,
+      "adapter": "Metal",
+      "source_report_and_peaks_exact": true
+    },
+    {
+      "source": "rover",
+      "mode": "v03c-warm",
+      "all_recorded_payload_hashes_verified": true,
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/rover-v03c-warm",
+      "actual_report_identity_exact": true,
+      "adapter": "Metal",
+      "source_report_and_peaks_exact": true
+    },
+    {
+      "source": "cornell",
+      "mode": "v03c-timed",
+      "all_recorded_payload_hashes_verified": true,
+      "folder": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v03c/cornell-v03c-timed",
+      "actual_report_identity_exact": true,
+      "adapter": "Metal",
+      "source_report_and_peaks_exact": true
+    }
+  ],
+  "all_seven_actual_byte_pairs_equal": true,
+  "cold_warm_identity_except_executable_equal": true,
+  "both_binary_hashes_verified": true,
+  "all_three_actual_rover_snapshot_bytes_identical": true,
+  "source_and_environment_and_actual_tool_hashes_match_receipts": true,
+  "independently_computed_original_cache_key": "b7a55961ea1b7d4a5f1003b67ea9d6fa8dcbcd76ef15d8309b82956a199b3c40",
+  "actual_dedicated_cache_glb_sha_matches_prepared_receipt": true
+}

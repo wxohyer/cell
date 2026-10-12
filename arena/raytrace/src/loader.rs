@@ -1,5 +1,6 @@
 //! Native CPU source-loading worker. Only derived previews are changed; source
 //! files and the frozen base model never acquire stage/environment modifications.
+use crate::source_observation::{SourceEvent, SourceOutcome, SourcePhase, emit};
 use crate::{
     adapters, asset_prep,
     cpu_budget::{CpuOwned, host_cpu_budget},
@@ -100,6 +101,18 @@ pub fn load_with_scene_choices_and_observer(
     choices: &dyn Fn(Arc<FrozenModel>, Arc<Vec<crate::source_camera::SourceSceneChoice>>),
     observer: Option<&dyn Fn(crate::prepare::PreparationEvent)>,
 ) -> Result<LoadedScene, String> {
+    load_with_scene_choices_and_observers(request, cancelled, choices, observer, None)
+}
+/// Source observers remain borrowed on the existing synchronous loader worker.
+/// They must not panic or change source/cancellation state.
+pub fn load_with_scene_choices_and_observers(
+    request: LoadRequest,
+    cancelled: &dyn Fn() -> bool,
+    choices: &dyn Fn(Arc<FrozenModel>, Arc<Vec<crate::source_camera::SourceSceneChoice>>),
+    observer: Option<&dyn Fn(crate::prepare::PreparationEvent)>,
+    source_observer: Option<&dyn Fn(SourceEvent)>,
+) -> Result<LoadedScene, String> {
+    emit(source_observer, SourceEvent::Begin(SourcePhase::Load));
     check_cancel(cancelled)?;
     if !asset_prep::valid_texture_edge(request.texture_edge) {
         return Err("texture edge must be 512, 1024, 2048 or 0 (original)".into());
@@ -124,14 +137,14 @@ pub fn load_with_scene_choices_and_observer(
                 && request.selected_scene == Some(views.selected_scene));
     let (base, model_path, source_views, frozen_model, canonical) = match request.model {
         ModelSource::Cornell => (
-            load_builtin(false, host_cpu_budget(), cancelled)?,
+            load_builtin_with_observer(false, host_cpu_budget(), cancelled, source_observer)?,
             None,
             None,
             None,
             None,
         ),
         ModelSource::Materials => (
-            load_builtin(true, host_cpu_budget(), cancelled)?,
+            load_builtin_with_observer(true, host_cpu_budget(), cancelled, source_observer)?,
             None,
             None,
             None,
@@ -144,15 +157,20 @@ pub fn load_with_scene_choices_and_observer(
             request.frozen_model,
             request.canonical,
         ),
-        ModelSource::Frozen(model) => {
-            load_frozen_model(model, request.selected_scene, cancelled, choices)?
-        }
+        ModelSource::Frozen(model) => load_frozen_model(
+            model,
+            request.selected_scene,
+            cancelled,
+            choices,
+            source_observer,
+        )?,
         ModelSource::File(path) => load_model(
             path,
             request.selected_scene,
             request.texture_edge,
             cancelled,
             choices,
+            source_observer,
         )?,
         ModelSource::Dialog => {
             let path = rfd::FileDialog::new()
@@ -166,6 +184,7 @@ pub fn load_with_scene_choices_and_observer(
                 request.texture_edge,
                 cancelled,
                 choices,
+                source_observer,
             )?
         }
     };
@@ -200,6 +219,10 @@ pub fn load_with_scene_choices_and_observer(
             .ok_or("environment path size overflow")?,
         _ => 512,
     };
+    emit(
+        source_observer,
+        SourceEvent::Begin(SourcePhase::Composition),
+    );
     let plan = stage::CompositionPlan::new(
         &base,
         request.stage,
@@ -213,6 +236,10 @@ pub fn load_with_scene_choices_and_observer(
         .reserve(plan.estimate.managed_peak_bytes_upper)
         .map_err(|e| e.to_string())?;
     let mut scene = plan.compose(&base, cancelled)?;
+    emit(
+        source_observer,
+        SourceEvent::End(SourcePhase::Composition, SourceOutcome::Success),
+    );
     let (environment_path, environment_receipt) = match environment {
         EnvironmentSource::Original => (None, None),
         EnvironmentSource::None => {
@@ -231,7 +258,7 @@ pub fn load_with_scene_choices_and_observer(
             let environment_phase = budget
                 .reserve(224 * 1024 * 1024)
                 .map_err(|e| e.to_string())?;
-            let (path, receipt) = load_environment(&mut scene, path, cancelled)?;
+            let (path, receipt) = load_environment(&mut scene, path, cancelled, source_observer)?;
             reservation
                 .merge(environment_phase)
                 .map_err(|e| e.to_string())?;
@@ -259,6 +286,10 @@ pub fn load_with_scene_choices_and_observer(
     let prepared =
         crate::cpu_prepare::prepare_with_budget_and_observer(&scene, budget, cancelled, observer)?;
     check_cancel(cancelled)?;
+    emit(
+        source_observer,
+        SourceEvent::Begin(SourcePhase::RasterPreparation),
+    );
     let raster = crate::raster_source::prepare(
         &scene,
         base.meshes.len(),
@@ -267,6 +298,21 @@ pub fn load_with_scene_choices_and_observer(
         cancelled,
     );
     check_cancel(cancelled)?;
+    emit(
+        source_observer,
+        SourceEvent::End(
+            SourcePhase::RasterPreparation,
+            if raster.is_ok() {
+                SourceOutcome::Success
+            } else {
+                SourceOutcome::HandledUnavailable
+            },
+        ),
+    );
+    emit(
+        source_observer,
+        SourceEvent::End(SourcePhase::Load, SourceOutcome::Success),
+    );
     Ok(LoadedScene {
         base,
         scene,
@@ -288,6 +334,7 @@ fn load_model(
     texture_edge: u32,
     cancelled: &dyn Fn() -> bool,
     choices: &dyn Fn(Arc<FrozenModel>, Arc<Vec<crate::source_camera::SourceSceneChoice>>),
+    source_observer: Option<&dyn Fn(SourceEvent)>,
 ) -> Result<
     (
         Arc<TraceScene>,
@@ -301,14 +348,33 @@ fn load_model(
     let path = path
         .canonicalize()
         .map_err(|error| format!("模型 {}: {error}", path.display()))?;
-    let model = freeze_model(path, texture_edge, host_cpu_budget(), cancelled)?;
-    load_frozen_model(model, selected_scene, cancelled, choices)
+    let model = freeze_model_with_observer(
+        path,
+        texture_edge,
+        host_cpu_budget(),
+        cancelled,
+        source_observer,
+    )?;
+    load_frozen_model(model, selected_scene, cancelled, choices, source_observer)
 }
+#[cfg(test)]
 fn load_builtin(
     materials: bool,
     budget: &crate::cpu_budget::CpuBudget,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Arc<TraceScene>, String> {
+    load_builtin_with_observer(materials, budget, cancelled, None)
+}
+fn load_builtin_with_observer(
+    materials: bool,
+    budget: &crate::cpu_budget::CpuBudget,
+    cancelled: &dyn Fn() -> bool,
+    source_observer: Option<&dyn Fn(SourceEvent)>,
+) -> Result<Arc<TraceScene>, String> {
+    emit(
+        source_observer,
+        SourceEvent::Begin(SourcePhase::BuiltinScene),
+    );
     let mut phase = budget
         .reserve(crate::samples::managed_peak_upper()?)
         .map_err(|e| e.to_string())?;
@@ -324,20 +390,39 @@ fn load_builtin(
         crate::cpu_resources::ARC_HEADER,
     )?;
     phase.bind_arc(&scene, bytes).map_err(|e| e.to_string())?;
+    emit(
+        source_observer,
+        SourceEvent::End(SourcePhase::BuiltinScene, SourceOutcome::Success),
+    );
     Ok(scene)
 }
 /// Both Arcs are registered separately, so even a consumer retaining only the
 /// byte snapshot keeps that buffer charged. Vec -> Arc<Vec> moves its buffer.
+#[cfg(test)]
 fn freeze_model(
     path: PathBuf,
     texture_edge: u32,
     budget: &crate::cpu_budget::CpuBudget,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Arc<FrozenModel>, String> {
+    freeze_model_with_observer(path, texture_edge, budget, cancelled, None)
+}
+fn freeze_model_with_observer(
+    path: PathBuf,
+    texture_edge: u32,
+    budget: &crate::cpu_budget::CpuBudget,
+    cancelled: &dyn Fn() -> bool,
+    source_observer: Option<&dyn Fn(SourceEvent)>,
+) -> Result<Arc<FrozenModel>, String> {
     let mut reservation = budget
         .reserve(asset_prep::MANAGED_PHASE_BYTES)
         .map_err(|e| e.to_string())?;
-    let prepared = asset_prep::prepare_model_with_texture_limit(&path, cancelled, texture_edge)?;
+    let prepared = asset_prep::prepare_model_with_texture_limit_and_observer(
+        &path,
+        cancelled,
+        texture_edge,
+        source_observer,
+    )?;
     check_cancel(cancelled)?;
     let bytes = Arc::new(prepared.bytes);
     let frozen = Arc::new(FrozenModel {
@@ -385,6 +470,7 @@ fn load_frozen_model(
     selected_scene: Option<u32>,
     cancelled: &dyn Fn() -> bool,
     choices: &dyn Fn(Arc<FrozenModel>, Arc<Vec<crate::source_camera::SourceSceneChoice>>),
+    source_observer: Option<&dyn Fn(SourceEvent)>,
 ) -> Result<
     (
         Arc<TraceScene>,
@@ -395,6 +481,10 @@ fn load_frozen_model(
     ),
     String,
 > {
+    emit(
+        source_observer,
+        SourceEvent::Begin(SourcePhase::SourceMetadata),
+    );
     choices(
         model.clone(),
         crate::source_camera::scene_choices_with_budget(
@@ -403,13 +493,19 @@ fn load_frozen_model(
             cancelled,
         )?,
     );
-    let imported = pollster::block_on(adapters::import_preview_with_budget_and_notes(
-        &model.bytes,
-        selected_scene,
-        cancelled,
-        host_cpu_budget(),
-        &model.diagnostics,
-    ))?;
+    emit(
+        source_observer,
+        SourceEvent::End(SourcePhase::SourceMetadata, SourceOutcome::Success),
+    );
+    let imported =
+        pollster::block_on(adapters::import_preview_with_budget_and_notes_and_observer(
+            &model.bytes,
+            selected_scene,
+            cancelled,
+            host_cpu_budget(),
+            &model.diagnostics,
+            source_observer,
+        ))?;
     check_cancel(cancelled)?;
     Ok((
         imported.scene,
@@ -424,18 +520,35 @@ fn load_environment(
     scene: &mut TraceScene,
     path: PathBuf,
     cancelled: &dyn Fn() -> bool,
+    source_observer: Option<&dyn Fn(SourceEvent)>,
 ) -> Result<(PathBuf, EnvironmentReceipt), String> {
     let path = path
         .canonicalize()
         .map_err(|error| format!("环境 {}: {error}", path.display()))?;
+    emit(
+        source_observer,
+        SourceEvent::Begin(SourcePhase::EnvironmentRead),
+    );
     let bytes = read_hdr_bytes(&path, cancelled)?;
     let receipt = EnvironmentReceipt {
         source_sha256: db::BlobId::for_bytes(&bytes),
         source_bytes: bytes.len() as u64,
         decode_profile: ENVIRONMENT_DECODE_PROFILE,
     };
+    emit(
+        source_observer,
+        SourceEvent::End(SourcePhase::EnvironmentRead, SourceOutcome::Success),
+    );
+    emit(
+        source_observer,
+        SourceEvent::Begin(SourcePhase::EnvironmentDecode),
+    );
     let environment = crate::environment_decode::import_environment(&bytes)?;
     check_cancel(cancelled)?;
+    emit(
+        source_observer,
+        SourceEvent::End(SourcePhase::EnvironmentDecode, SourceOutcome::Success),
+    );
     scene.environment = environment;
     scene.diagnostics.push(format!(
         "临时环境：{}；{}×{} 线性 HDR/EXR，源文件只读。",
@@ -669,6 +782,158 @@ mod tests {
     }
     fn candidate() -> Arc<FrozenModel> {
         candidate_with_texture(false)
+    }
+    fn observed_request(model: ModelSource) -> LoadRequest {
+        LoadRequest {
+            texture_edge: 512,
+            model,
+            environment: EnvironmentSource::Original,
+            stage: StageOptions::default(),
+            selected_scene: Some(0),
+            source_views: None,
+            frozen_model: None,
+            canonical: None,
+        }
+    }
+    #[test]
+    fn source_observations_preserve_real_frozen_glb_bytes_and_decode_once() {
+        use std::cell::RefCell;
+        let frozen = candidate_with_texture(true);
+        let original_bytes = frozen.bytes.clone();
+        let plain = load(
+            observed_request(ModelSource::Frozen(frozen.clone())),
+            &|| false,
+        )
+        .unwrap();
+        let events = RefCell::new(Vec::new());
+        let observe = |event| events.borrow_mut().push(event);
+        let observed = load_with_scene_choices_and_observers(
+            observed_request(ModelSource::Frozen(frozen.clone())),
+            &|| false,
+            &|_, _| {},
+            None,
+            Some(&observe),
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(&frozen.bytes, &original_bytes));
+        assert_eq!(*frozen.bytes, *original_bytes);
+        assert_eq!(
+            plain.prepared.render_input_digest(),
+            observed.prepared.render_input_digest()
+        );
+        // The public digest hashes every canonical prepared input word. Keep
+        // GPU buffer access private; both ABI raw output gates run on Metal.
+        assert_eq!(
+            plain.prepared.retained_cpu_bytes().unwrap(),
+            observed.prepared.retained_cpu_bytes().unwrap()
+        );
+        assert_eq!(
+            plain.prepared.input_profile(),
+            observed.prepared.input_profile()
+        );
+        let events = events.borrow();
+        assert_eq!(events.first(), Some(&SourceEvent::Begin(SourcePhase::Load)));
+        assert_eq!(
+            events.last(),
+            Some(&SourceEvent::End(SourcePhase::Load, SourceOutcome::Success))
+        );
+        assert!(events.contains(&SourceEvent::Begin(SourcePhase::CanonicalImport)));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| **event == SourceEvent::Begin(SourcePhase::VerifiedPrimitiveDecode))
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| **event == SourceEvent::Begin(SourcePhase::VerifiedTextureDecode))
+                .count(),
+            1
+        );
+        assert!(!events.contains(&SourceEvent::Begin(SourcePhase::NodeChild)));
+        let mut stack = Vec::new();
+        for event in events.iter() {
+            match *event {
+                SourceEvent::Begin(phase) => stack.push(phase),
+                SourceEvent::End(phase, _) => assert_eq!(stack.pop(), Some(phase)),
+            }
+        }
+        assert!(stack.is_empty());
+    }
+    #[test]
+    fn truncated_real_glb_and_early_cancel_leave_source_scopes_incomplete() {
+        use std::cell::RefCell;
+        let frozen = candidate();
+        let truncated = Arc::new(FrozenModel {
+            path: frozen.path.clone(),
+            bytes: Arc::new(frozen.bytes[..frozen.bytes.len() - 8].to_vec()),
+            diagnostics: frozen.diagnostics.clone(),
+            receipt: frozen.receipt.clone(),
+        });
+        let events = RefCell::new(Vec::new());
+        let observe = |event| events.borrow_mut().push(event);
+        assert!(
+            load_with_scene_choices_and_observers(
+                observed_request(ModelSource::Frozen(truncated)),
+                &|| false,
+                &|_, _| {},
+                None,
+                Some(&observe),
+            )
+            .is_err()
+        );
+        assert!(
+            !events
+                .borrow()
+                .contains(&SourceEvent::End(SourcePhase::Load, SourceOutcome::Success))
+        );
+        events.borrow_mut().clear();
+        assert!(
+            load_with_scene_choices_and_observers(
+                observed_request(ModelSource::Cornell),
+                &|| true,
+                &|_, _| {},
+                None,
+                Some(&observe),
+            )
+            .is_err()
+        );
+        assert_eq!(*events.borrow(), [SourceEvent::Begin(SourcePhase::Load)]);
+    }
+    #[test]
+    fn independently_unavailable_raster_does_not_claim_success_or_fail_trace_load() {
+        use std::cell::RefCell;
+        let mut source = crate::samples::cornell_box();
+        let unused = source.meshes[0].clone();
+        // Core admits this source; the existing raster adapter refuses more than
+        // 128 temporary meshes. The observation cannot change that independent result.
+        source.meshes.resize(129, unused);
+        let events = RefCell::new(Vec::new());
+        let observe = |event| events.borrow_mut().push(event);
+        let loaded = load_with_scene_choices_and_observers(
+            observed_request(ModelSource::Existing(Arc::new(source))),
+            &|| false,
+            &|_, _| {},
+            None,
+            Some(&observe),
+        )
+        .unwrap();
+        assert!(loaded.raster.is_err());
+        assert!(loaded.prepared.triangle_count() > 0);
+        assert!(events.borrow().contains(&SourceEvent::End(
+            SourcePhase::RasterPreparation,
+            SourceOutcome::HandledUnavailable
+        )));
+        assert!(!events.borrow().contains(&SourceEvent::End(
+            SourcePhase::RasterPreparation,
+            SourceOutcome::Success
+        )));
+        assert_eq!(
+            events.borrow().last(),
+            Some(&SourceEvent::End(SourcePhase::Load, SourceOutcome::Success))
+        );
     }
     fn candidate_with_texture(textured: bool) -> Arc<FrozenModel> {
         let mut raw: serde_json::Value = serde_json::from_str(include_str!(

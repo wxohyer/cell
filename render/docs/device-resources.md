@@ -122,3 +122,13 @@ key不代表这些量都已计入。该阶段验证为纯CPU，未据此声明�
 保活物理资源，因此可以出现 `submitted_frames=0` 且 `physical_bytes>0`。摘要不覆盖
 open frames、全部 CPU owner 或历史生命周期，不能据此关闭上方的 MissingBounds。
 回归覆盖真实资源准入、提交、锁外退休、物理释放、invalidate 与重复完成。
+
+## 设备账本高水位
+
+`DeviceBudget::peaks()` 返回本generation自创建以来的固定Copy高水位：declared physical／reserved／resident bytes、
+unique resource count与submitted frame count。原authority锁内成功新physical reserve、resident commit、frame insert更新；
+共享key不重复，失败准入不提高，释放／retire／invalidate保留历史。各字段独立，不得相加。
+查询无新容器、clock、GPU调用或owner保活；现`arc_layout<Ledger>`自动计入新增40B固定State。
+这些是managed声明charge（含reservation及全部live leases）的精确max，不是driverVRAM；
+opaque0字节的backend成本仍未知。范围与原两ABI预算回归见
+[RT0来源／峰值证据](../../docs/development/evidence/pathtrace-rt0-source-peaks-2026-10-12/README.md)。

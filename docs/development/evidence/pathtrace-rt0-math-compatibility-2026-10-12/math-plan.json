@@ -1,0 +1,12 @@
+{
+  "baseline": "f07c87bf1fab9a9b171e03c851812f5c757e79a2",
+  "source_sha256": {
+    "render/tests/pathtrace_radiometry.rs": "6af3cf0c6e503f8d1d19bad18103a8def9f908d3a08abcdcf751ef20cf2714f3",
+    "render/tests/pathtrace_uniform_lambert.rs": "e51b166d8fd0ac1ea430805e05726ab5bf4267a031109a590672f5920a56f3d7",
+    "render/tests/pathtrace_mask_filter_correlations.rs": "5e8406a4de3c1caa904a8d375baca0fc036312bad8c7757f2388d72c5f58aed2",
+    "render/src/pathtrace/shaders/trace.wgsl": "6cf855def306a1b8944d99c474c714bdd76db338e6a0c4dc90ea746fcb5275c9",
+    "Cargo.lock": "eac4081bf9745cd82b8461edc9dd0e5e21d092d3df805ec9895428b754fb6a2b",
+    "rust-toolchain.toml": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb"
+  },
+  "gates": "Original test assertions unchanged; analytic checks do not close full-source bias or RT0."
+}

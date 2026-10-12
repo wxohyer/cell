@@ -1,0 +1,66 @@
+{
+  "format_generation": "cell-baseline-1",
+  "schema_id": "cell.ui",
+  "schema_version": 1,
+  "title": "UI Document",
+  "root": "uinode:dfb5da7b-7e99-5290-b61b-ec60a2d03539",
+  "nodes": [
+    {
+      "id": "uinode:01a12ebe-1868-73c2-b55d-e6c4f1d7a6b4",
+      "name": "button",
+      "visible": true,
+      "children": [],
+      "content": {
+        "kind": "builtin",
+        "tag": "Button",
+        "text": "RT0 当前验收",
+        "attributes": {}
+      }
+    },
+    {
+      "id": "uinode:dfb5da7b-7e99-5290-b61b-ec60a2d03539",
+      "name": "root",
+      "visible": true,
+      "children": [
+        {
+          "child": "uinode:01a12ebe-1868-73c2-b55d-e6c4f1d7a6b4",
+          "slot": {
+            "kind": "overlay",
+            "item": {
+              "width": {
+                "unit": "auto"
+              },
+              "height": {
+                "unit": "auto"
+              },
+              "min": [
+                0.0,
+                0.0
+              ],
+              "max": [
+                null,
+                null
+              ],
+              "margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "horizontal": "start",
+            "vertical": "start"
+          }
+        }
+      ],
+      "content": {
+        "kind": "builtin",
+        "tag": "OverlayPanel",
+        "text": "",
+        "attributes": {}
+      }
+    }
+  ],
+  "stylesheet": "",
+  "public_slots": {}
+}

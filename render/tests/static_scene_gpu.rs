@@ -1894,6 +1894,11 @@ mod material_bindings_gpu {
         near(at(&observation.rgba, 48, 32), expected[1]);
     }
 
+    // The production MaterialUniform has an independently asserted 432-byte ABI.
+    // Assert exactly one record per miss (or a proved shared hit), never a byte ceiling.
+    // The former 240-byte literal predated optical fields and seven UV coordinates.
+    const MATERIAL_UNIFORM_BYTES: u64 = 432;
+
     fn assert_material_only(observation: &Observation, material_upload: u64) {
         assert_eq!(observation.resources.geometry_upload_bytes, 0);
         assert_eq!(observation.resources.texture_upload_bytes, 0);
@@ -1926,7 +1931,7 @@ mod material_bindings_gpu {
                 None,
                 [Some(red), Some(red)],
                 [RED, RED],
-                240,
+                MATERIAL_UNIFORM_BYTES,
             ),
             (
                 "definition_override",
@@ -1934,7 +1939,7 @@ mod material_bindings_gpu {
                 None,
                 [Some(green), Some(green)],
                 [GREEN, GREEN],
-                240,
+                MATERIAL_UNIFORM_BYTES,
             ),
             (
                 "instance_override",
@@ -1942,7 +1947,7 @@ mod material_bindings_gpu {
                 Some(Some(blue)),
                 [Some(blue), Some(green)],
                 [BLUE, GREEN],
-                240,
+                MATERIAL_UNIFORM_BYTES,
             ),
             (
                 "instance_explicit_none",
@@ -1950,7 +1955,7 @@ mod material_bindings_gpu {
                 Some(None),
                 [None, Some(green)],
                 [WHITE, GREEN],
-                240,
+                MATERIAL_UNIFORM_BYTES,
             ),
             (
                 "instance_inherit",
@@ -1966,7 +1971,7 @@ mod material_bindings_gpu {
                 None,
                 [None, None],
                 [WHITE, WHITE],
-                240,
+                MATERIAL_UNIFORM_BYTES,
             ),
             (
                 "definition_inherit",
@@ -1974,7 +1979,7 @@ mod material_bindings_gpu {
                 None,
                 [Some(red), Some(red)],
                 [RED, RED],
-                240,
+                MATERIAL_UNIFORM_BYTES,
             ),
         ];
         let mut previous: Option<Observation> = None;
@@ -2094,7 +2099,10 @@ mod material_bindings_gpu {
             pinned.resources.geometry_upload_bytes,
             pinned.resources.geometry_bytes
         );
-        assert_eq!(pinned.resources.material_upload_bytes, 480);
+        assert_eq!(
+            pinned.resources.material_upload_bytes,
+            2 * MATERIAL_UNIFORM_BYTES
+        );
         assert_eq!(pinned.block_reads, 1);
 
         let yellow = fixture.advance_blue_head();
@@ -2138,7 +2146,7 @@ mod material_bindings_gpu {
             mixed.resources.materials, 2,
             "two revisions of one Material Asset coexist"
         );
-        assert_material_only(&mixed, 240);
+        assert_material_only(&mixed, MATERIAL_UNIFORM_BYTES);
         assert_eq!(
             mixed.changed[0], 0,
             "the exact pin must keep all of its pixels"
@@ -2235,7 +2243,7 @@ mod material_bindings_gpu {
             fixture.material(&defaults.projection, 1),
             Some(reference(fixture.red))
         );
-        assert_material_only(&defaults, 240);
+        assert_material_only(&defaults, MATERIAL_UNIFORM_BYTES);
         validation(scope).await;
     }
 

@@ -50,6 +50,8 @@
 
 - **V04b（2026-10-12）已验证：** 当前四qualified原来源344实际Metal作业、两ABI/8seed/3SPP/5pairedcache/same-time全部终结，完整请求/来源/metadata/count/byte门及诊断统计通过。[证据](evidence/pathtrace-rt0-current-matrix-2026-10-12/README.md)。未qualified室内、独立bias/UI/完整预算等原门继续，RT0整体开放。
 
+- **V05M（2026-10-12）有限范围已验证：** 当前解析／黑环境／Mask／194白炉与46光栅通过；修正陈旧材质记录大小断言与测试目标平台边界。Native首次SSS、Scene/UI正式编辑保存与进程重开完成。[证据](evidence/pathtrace-rt0-math-compatibility-2026-10-12/README.md)。mirror原3e−7门当前失败，RT0仍开放。
+
 ## 条款与剩余清单
 
 以下实现/证据是本次只读盘点；所有开放项逐版推进后更新。首轮盘点生成物在
@@ -61,7 +63,7 @@
 | --- | --- | --- | --- |
 | RT0-01 | 固定模型、环境摘要、相机、光照、曝光、贴图准备profile、种子和设备信息 | 待补齐／验收 | 原未qualified室内与独立参考来源继续；原producer归档未找回，恢复的是认证原hash数值再现 |
 | RT0-02 | 分转换/解码、BVH、上传、首完整图、采样、降噪、readback/编码耗时与峰值内存 | 待补齐／验收 | 当前qualified域矩阵已完成；未qualified原室内/独立参照/GUI屏幕/map-ready/driverNode物理与完整预算覆盖继续 |
-| RT0-03 | 原光栅、Scene/UI编辑、缩略图/headless对照；小型数学场景 | 待补齐／验收 | 本次未重跑整组；数学fixtures很多但没有单一RT0 currentbaseline清单收齐 |
+| RT0-03 | 原光栅、Scene/UI编辑、缩略图/headless对照；小型数学场景 | 待补齐／验收 | V05M数学/46光栅与Native Scene/UI保存重开已补；当前mirror原3e-7失败，完整独立参照、GUI统计和Web继续 |
 | RT0-04 | 成功/不支持/失败均记录，不把本机模型全标可用 | 待补齐／验收 | 完整全计划来源资格矩阵继续；室内transmission/volume来源保真按原RT5/6补齐，当前完整质量scope未通过 |
 | RT0-A | 固定配方可重复；同SPP与同耗时都有线性与元数据；阈值从波动定 | 待补齐／验收 | 原未qualified室内／匹配独立bias参照与原图降噪／GUI交互等全计划通用门继续；self1024不当无偏，drivercold未知 |
 

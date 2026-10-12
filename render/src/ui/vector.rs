@@ -1044,7 +1044,9 @@ fn texture_descriptor(
 mod tests {
     use super::*;
     use cell_graphics::svg::VectorVertex;
-    use math::{Color32, Vec2, linear_f32_from_gamma_u8};
+    #[cfg(not(target_arch = "wasm32"))]
+    use math::linear_f32_from_gamma_u8;
+    use math::{Color32, Vec2};
 
     fn triangle() -> Arc<VectorGeometry> {
         Arc::new(VectorGeometry {
@@ -1063,6 +1065,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a native GPU"]
+    #[cfg(not(target_arch = "wasm32"))]
     fn managed_vector_raster_allocations_remain_charged_through_retirement() {
         use crate::core::resource_budget::{ConsumerBudgetLimits, ConsumerKind};
         let ctx = offscreen_context();
@@ -1133,6 +1136,9 @@ mod tests {
         assert!(validate_geometry(&geometry).is_err());
     }
 
+    // These GPU tests synchronously poll/map on a native host. Keep the shared
+    // geometry validation test available to wasm without a blocking executor.
+    #[cfg(not(target_arch = "wasm32"))]
     fn offscreen_context() -> RenderContext<'static> {
         pollster::block_on(async {
             let instance = Arc::new(wgpu::Instance::new(
@@ -1154,6 +1160,7 @@ mod tests {
         })
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn backend(ctx: &RenderContext<'_>) -> VectorRenderer {
         let layout = ctx
             .device()
@@ -1184,6 +1191,7 @@ mod tests {
         VectorRenderer::new(ctx, &layout, &sampler)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn readback(ctx: &RenderContext<'_>, image: &PreparedVector) -> Vec<[u8; 4]> {
         let stride = (image.width * 4).div_ceil(256) * 256;
         let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
@@ -1252,6 +1260,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a native GPU adapter; run with --ignored"]
+    #[cfg(not(target_arch = "wasm32"))]
     fn gradient_pixels_match_raster_and_reuse_geometry() {
         use cell_graphics::svg::SvgDocument;
         let ctx = offscreen_context();
@@ -1340,6 +1349,7 @@ mod tests {
     /// Explicit GPU/readback gate; no window or browser required.
     #[test]
     #[ignore = "requires a native GPU adapter; run with --ignored"]
+    #[cfg(not(target_arch = "wasm32"))]
     fn vector_offscreen_msaa_color_cache_and_limits() {
         let ctx = offscreen_context();
         let mut renderer = backend(&ctx);

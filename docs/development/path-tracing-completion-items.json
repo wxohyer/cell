@@ -38,10 +38,10 @@
       "clause": "原光栅、Scene/UI编辑、缩略图/headless对照；小型数学场景",
       "implementation_state": "partial_or_unverified",
       "acceptance_state": "open",
-      "current_facts": "实现与回归入口均存在，不是未实现",
-      "remaining": "本次未重跑整组；数学fixtures很多但没有单一RT0 currentbaseline清单收齐",
-      "next_step": "汇总原入口/参考，不重造fixtures；必要受影响smoke跟本版改动做",
-      "evidence": "RT2c native-modes; native-startup GUI/CLI; asset_thumbnail.rs; render/tests/pathtrace_job.rs/bsdf/abi",
+      "current_facts": "V05M当前真实Metal解析/radiometry/uniform黑环境/Mask/194白炉与46光栅回归通过；Native首次SSS、缩略图、Scene/UI编辑保存、不同进程重开和UI测试画面完成；全wasm tests编译和19Native CPU测试通过",
+      "remaining": "镜面当前原3e-7门失败，两ABI5.12599945e-7；完整数学参照/GUI输入延迟/Web实际运行与全计划其它scope继续",
+      "next_step": "修复通用累计精度并同时核验原镜面门和历史Pixel80零ULP；补其它独立参照/当前Web和完整GUI统计",
+      "evidence": "RT2c native-modes; native-startup GUI/CLI; asset_thumbnail.rs; render/tests/pathtrace_job.rs/bsdf/abi; evidence/pathtrace-rt0-math-compatibility-2026-10-12/README.md",
       "source_audit": "audit-rt0-rt2.json"
     },
     {
@@ -63,7 +63,7 @@
       "implementation_state": "partial_or_unverified",
       "acceptance_state": "open",
       "current_facts": "V04b当前四qualified原来源344实际jobs完成：80pairedcache重复、192quality(8seed/16-64-256SPP)、8self1024参考、64same-time；344完整identity/ABI/meta/counts门+40pairs/96ABI/4referenceROI通过",
-      "remaining": "原未qualified室内／匹配独立bias参照与原图降噪／GUI交互等全计划通用门继续；self1024不当无偏，drivercold未知",
+      "remaining": "原未qualified室内／匹配独立bias参照与原图降噪／GUI交互等全计划通用门继续；self1024不当无偏，drivercold未知；当前mirror解析3e-7原门实测失败，需精度修复",
       "next_step": "保留当前实测波动基线；补原独立参照/小数学/原UI与必要材质source前置，按原门对照候选",
       "evidence": "RT4a rt4a.py 33jobs/5重复; headless.rs:628-630; capture.rs:108-109; evidence/pathtrace-rt0-current-matrix-2026-10-12/README.md",
       "source_audit": "audit-rt0-rt2.json"
@@ -2367,7 +2367,7 @@
     {
       "id": "V04A-HISTORY-RECOVERY",
       "status": "verified_bounded",
-      "scope": "e810 historical shader hash-identical12 reconstruction and24 entry checks; current original fixture qualification; full matrix still running",
+      "scope": "e810 historical shader hash-identical12 reconstruction and24 entry checks; current original fixture qualification; current qualified matrix subsequently completed in V04b; full original scope remains open",
       "evidence": "evidence/pathtrace-rt0-history-recovery-2026-10-12/README.md"
     },
     {
@@ -2375,6 +2375,12 @@
       "status": "verified_bounded",
       "scope": "344 current qualified original-source jobs with full metadata/source/ABI/count validation and registered variance/performance metrics; unqualified interiors/independent bias/UI/coverage open",
       "evidence": "evidence/pathtrace-rt0-current-matrix-2026-10-12/README.md"
+    },
+    {
+      "id": "V05M-MATH-COMPATIBILITY",
+      "status": "verified_bounded",
+      "scope": "Current bounded independent analytic/GPU and raster compatibility + Native author save/reopen; mirror original gate FAILED, full RT0/Web/independent bias still open",
+      "evidence": "evidence/pathtrace-rt0-math-compatibility-2026-10-12/README.md"
     }
   ]
 }

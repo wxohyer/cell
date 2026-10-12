@@ -1,0 +1,54 @@
+warning: struct `SharedGpuCreation` is never constructed
+  --> render/src/core/shared_gpu_pool.rs:69:19
+   |
+69 | pub(crate) struct SharedGpuCreation {
+   |                   ^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: enum `SharedGpuStage` is never used
+  --> render/src/core/shared_gpu_pool.rs:75:17
+   |
+75 | pub(crate) enum SharedGpuStage<T> {
+   |                 ^^^^^^^^^^^^^^
+
+warning: methods `reserve_staged` and `finish_creation` are never used
+   --> render/src/core/shared_gpu_pool.rs:235:19
+    |
+118 | impl<T> SharedGpuPool<T> {
+    | ------------------------ methods in this implementation
+...
+235 |     pub(crate) fn reserve_staged(
+    |                   ^^^^^^^^^^^^^^
+...
+300 |     pub(crate) fn finish_creation(
+    |                   ^^^^^^^^^^^^^^^
+
+warning: `render` (lib) generated 3 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/static_scene_gpu.rs (/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/static_scene_gpu-1be3e80b2b00e2d9)
+
+running 4 tests
+test sheen::cloth_direct_and_studio_draws_preserve_geometry_and_restore_disabled_pixels ... 
+thread 'sheen::cloth_direct_and_studio_draws_preserve_geometry_and_restore_disabled_pixels' (319804) panicked at render/tests/static_scene_gpu/sheen.rs:9:88:
+called `Option::unwrap()` on a `None` value
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test subsurface::subsurface_raster_material_changes_angular_diffuse_and_restores_neutral ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test transmission::glass_preview_host_sizes_fit_complete_targets_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+glass preview 192x192: center=[226, 226, 226, 255], transmission bytes=688112, depth cap=442368, HDR cap=1277936
+glass preview 512x512: center=[226, 226, 226, 255], transmission bytes=4893352, depth cap=3145728, HDR cap=9087656
+glass preview 2048x2048: center=[226, 226, 226, 255], transmission bytes=78293672, depth cap=50331648, HDR cap=145402536
+ok
+test transmission::glass_screen_snapshot_absorption_and_restore_native ... static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+
+failures:
+
+failures:
+    sheen::cloth_direct_and_studio_draws_preserve_geometry_and_restore_disabled_pixels
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 42 filtered out; finished in 2.18s
+
+error: test failed, to rerun pass `-p render --test static_scene_gpu`

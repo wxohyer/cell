@@ -1,0 +1,73 @@
+{
+  "bundle": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05/native-01/Cell Advanced Materials QA 1.app",
+  "bundle_id": "dev.cell.qa.advanced-materials-ca75-1",
+  "runtime_log": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05/native-01/runtime.log",
+  "startup": {
+    "CELL_PROJECT_PATH": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05/native-01/AdvancedMaterialsNative.cell",
+    "CELL_PROJECT_ACCESS": "writable",
+    "CELL_USER_DATA_PATH": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05/native-01/user-data"
+  },
+  "project_source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01/native-project/project-01/AdvancedMaterials.cell",
+  "native_project": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05/native-01/AdvancedMaterialsNative.cell",
+  "native_project_copy_equal": true,
+  "project_before": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05/native-01/project-before.json",
+  "source": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05/native-01/main.rs",
+  "source_sha256": "60bad8a9e8780408208b485b6dc455207631eeedc7ca48d043a4dd69cc5f2481",
+  "reference_source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/glass-core-01/native-pipeline-diagnostic-01/main.rs",
+  "reference_source_sha256": "e43a57dab4f4a8f6f57229707b5f6e99fbf6de2c1d9b2c9c86fe1c9416d2ec21",
+  "only_source_change": "runtime.log absolute path",
+  "cell_editor_run_entry_unchanged": true,
+  "rustc_args": [
+    "rustc",
+    "--edition=2024",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05/native-01/main.rs",
+    "--crate-name",
+    "cell_advanced_materials_diagnostic_host_01",
+    "-C",
+    "debuginfo=0",
+    "-L",
+    "dependency=/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps",
+    "--extern",
+    "cell_editor=/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/libcell_editor.rlib",
+    "--extern",
+    "log=/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/liblog-ea2893f0371b69b1.rlib",
+    "-o",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05/native-01/cell_editor_desktop"
+  ],
+  "exit_code": 0,
+  "binary_before_signing": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05/native-01/cell_editor_desktop",
+  "binary_before_signing_sha256": "d32690fab73d1bc6d2bcb41c02a42e4194262f51dd36720c13110ff86921d763",
+  "binary_in_bundle": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05/native-01/Cell Advanced Materials QA 1.app/Contents/MacOS/cell_editor_desktop",
+  "binary_in_bundle_sha256": "d0f9ec6459016a867b74a39051b7bf74134260df7779e8f9465c1ac128f21f56",
+  "supplied_artifacts": {
+    "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05/native-01/app-build-01.jsonl",
+    "sha256": "3789ef0c491e55be82b282f76e450948606d0a67cb0eb47b0f266ed551642629"
+  },
+  "linked_artifacts": {
+    "cell_editor": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/libcell_editor.rlib",
+      "sha256": "e05a7870a86be2b676639ddf03e3e32eda76b6d14df47793f1efd3ce4d783fd5"
+    },
+    "log": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/liblog-ea2893f0371b69b1.rlib",
+      "sha256": "efcb50704c9fc31818ad62692ff21d644c543f3d2c3074ea734d37b890fe2682"
+    }
+  },
+  "packaging_script": {
+    "path": "/Volumes/App/worktrees/ca75/Cell/scripts/package_macos_app.py",
+    "sha256": "d847217e81f1a0aa0648d57a4024ece703f8d15198196e0998443dfe4e0c01fa"
+  },
+  "build_script_sha256": "2721a277204f2d4e0f1d116014bd5cecec3637194c1537235d9eb6a481979f32",
+  "package_file_sha256": {
+    "Contents/Info.plist": "a1a52c0a9664420d2625849214bb9f9c04d7cce57094a775b6612234b46e8117",
+    "Contents/MacOS/cell_editor_desktop": "d0f9ec6459016a867b74a39051b7bf74134260df7779e8f9465c1ac128f21f56",
+    "Contents/Resources/Cell.icns": "53d3958c460773c75e9f90367f5bb07e708bf90fad3eee84b303b2d58bc9d21a",
+    "Contents/Resources/cell-dev-build.json": "77fe30b16c067a639ae3044f54e4c87f1e4e07bb44848bad34c6fdd2651c052e",
+    "Contents/_CodeSignature/CodeResources": "542efc09a0ef32f784154c66a5a483e87f1017327d267b77441e8a358b8bdb61"
+  },
+  "package_sha256": "fdfb8a433c7d616db88523d14a7189f935beafc5ade58063118e57c79ad9e91d",
+  "package_hash_scope": "sha256 of canonical sorted relative-file-name to sha256 mapping after signing",
+  "ad_hoc_codesign_verification": "publish_bundle completed codesign --verify --strict successfully",
+  "GUI_executed": false,
+  "GPU_executed": false
+}

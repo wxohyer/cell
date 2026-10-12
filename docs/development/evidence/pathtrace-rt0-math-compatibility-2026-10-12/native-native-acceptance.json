@@ -1,0 +1,37 @@
+{
+  "package_sha256": "fdfb8a433c7d616db88523d14a7189f935beafc5ade58063118e57c79ad9e91d",
+  "signed_binary_sha256": "d0f9ec6459016a867b74a39051b7bf74134260df7779e8f9465c1ac128f21f56",
+  "initial_pid": 21491,
+  "reopened_pid": 22494,
+  "both_runs_returned_normally": true,
+  "native_actions": "Actual CUA File menu Scene/UI authoring, entity X1.25 confirm/save; Button text confirm, transient text Escape, UI save; quit/reopen fixed bundle, AX verified same Scene transform and Button text, actual UI test dialog visually rendered saved text, Stop/quit",
+  "first_trace": "SSS Compact4 actual Solid specialization key8; observed 1/64,60/64,completed64/64 in Native AX; visual inspected; no latency certification",
+  "scene_transform": [
+    1.25,
+    0.0,
+    0.0
+  ],
+  "button_text": "RT0 当前验收",
+  "cancelled_text_absent_from_saved_author": true,
+  "original_content_files_unchanged": [
+    "ClothSheen.cellrenderrecipe",
+    "SubsurfaceCube.cellmodel",
+    "AnisotropicMetal.cellrenderrecipe",
+    "NeutralDirectionalEnvironment.celltexture",
+    "AnisotropicMetalCube.cellmodel",
+    "Subsurface.cellrenderrecipe",
+    "ClothSheen.cellmaterial",
+    "AnisotropicMetal.cellmaterial",
+    "ClothSheenCube.cellmodel",
+    "Subsurface.cellmaterial"
+  ],
+  "saved_files_sha256": {
+    "New Scene.scene": "7bf09ca57335270c97e72884abb897812b33c219215526631346572b5b9736ae",
+    "New UI.eui": "502336612197456c9be30a325f9201531aca46140f5a264115d68e05aab907ba"
+  },
+  "limitations": [
+    "No GUI revision/history proof from AX alone; shared Command tests separate",
+    "No Web runtime or input-to-screen p95",
+    "No full-source independent bias or original indoor support"
+  ]
+}

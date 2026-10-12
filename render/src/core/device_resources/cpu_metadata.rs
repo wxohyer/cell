@@ -276,11 +276,10 @@ impl DeviceResources {
 mod tests {
     use super::*;
     use crate::core::resource_budget::{ConsumerId, FramePins, PhysicalKey};
-    use std::sync::{
-        Barrier,
-        atomic::{AtomicUsize, Ordering},
-        mpsc,
-    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    #[cfg(not(target_arch = "wasm32"))]
+    use std::sync::{Barrier, mpsc};
+    #[cfg(not(target_arch = "wasm32"))]
     use std::time::Duration;
 
     fn scopes() -> Mutex<BTreeMap<String, WeakConsumerLease>> {
@@ -458,6 +457,8 @@ mod tests {
         assert!(snapshot.coverage_gaps.service_nested_metadata);
     }
     #[test]
+    // Native registries promise Send + Sync; Web service values stay on their JS thread.
+    #[cfg(not(target_arch = "wasm32"))]
     fn concurrent_same_type_keeps_single_factory_and_original_arc() {
         let registry = Arc::new(SharedRegistry::new());
         let barrier = Arc::new(Barrier::new(8));
@@ -481,6 +482,7 @@ mod tests {
         assert_eq!(registry.cpu_metadata().unwrap().initialized_types, 1);
     }
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn running_initializers_do_not_block_query_and_can_reenter_other_type() {
         let registry = Arc::new(SharedRegistry::new());
         let (started_tx, started_rx) = mpsc::channel();

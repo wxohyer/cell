@@ -1,0 +1,41 @@
+{
+  "baseline": "f07c87bf1fab9a9b171e03c851812f5c757e79a2",
+  "files": [
+    {
+      "path": "render/src/altas/atlas.rs",
+      "production_prefix_unchanged": true,
+      "production_prefix_sha256": "074fcce62ea8b5886d59bdcfd6d8594b9f42098928b3a4295d84e4503bb73dec",
+      "baseline_sha256": "60ab824ade4a63f4def8ac436d09479c97fe05eaca87b00409c3bb47a36646a4",
+      "current_sha256": "e1c5df874d5d86fae7579d2331438d144a9075f862433b9aefa82a5f1ccecb80",
+      "baseline_assert_macros": 6,
+      "current_assert_macros": 6
+    },
+    {
+      "path": "render/src/core/device_resources/cpu_metadata.rs",
+      "production_prefix_unchanged": true,
+      "production_prefix_sha256": "1be94207ebfb27ddc5840b1897e4f6dc9da22fad5676aa3d7123fc4b0b0b0573",
+      "baseline_sha256": "f8b6bb4285ef686ffee5761257d4cff02fb7ab03c2d334eca5e4771b08ee1c89",
+      "current_sha256": "24469c7e0f144a38b11b42a629a0974870e83b7e08ccbe44ea1a49861849fc7d",
+      "baseline_assert_macros": 94,
+      "current_assert_macros": 94
+    },
+    {
+      "path": "render/src/pathtrace/pipelines.rs",
+      "production_prefix_unchanged": true,
+      "production_prefix_sha256": "ea08ccac60470d085a39f822e9473897f367a79dcc3c19a41c2e27d2224fd069",
+      "baseline_sha256": "4b16c9d779e99db27a6db01cfe4dacd6e315f78de54082b441f849b78aba1bd0",
+      "current_sha256": "b51f85ea343a90ea49f0ea083ab94330e0f68da6412e25cd18f47068de950e70",
+      "baseline_assert_macros": 27,
+      "current_assert_macros": 27
+    },
+    {
+      "path": "render/src/ui/vector.rs",
+      "production_prefix_unchanged": true,
+      "production_prefix_sha256": "d7620486d548ad4bc1dbb8d6a26a21b8b8483fdb678b639c6835d9a46171bd64",
+      "baseline_sha256": "2f3787b98ab4737cd7bcf2aaf624cdd0b169a78c5091aaff833609fc459d8121",
+      "current_sha256": "a019964060126a17127242c7b44b871b07817e4a38cd2dcea891c39b1fbb3a85",
+      "baseline_assert_macros": 38,
+      "current_assert_macros": 38
+    }
+  ]
+}

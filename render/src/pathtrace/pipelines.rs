@@ -938,11 +938,25 @@ mod tests {
             wake: Mutex::new(None),
         });
         state.register(&interest).unwrap();
+        #[cfg(not(target_arch = "wasm32"))]
         let observed = Arc::downgrade(&state);
+        // The wake contract is Send + Sync on both hosts. Web GPU state itself is
+        // JS-thread-local, so the Web test looks it up on that thread rather than
+        // adding a Send requirement to production pipeline state.
+        #[cfg(target_arch = "wasm32")]
+        std::thread_local! {
+            static OBSERVED: std::cell::RefCell<Weak<PipelinePreparationState>> =
+                const { std::cell::RefCell::new(Weak::new()) };
+        }
+        #[cfg(target_arch = "wasm32")]
+        OBSERVED.with(|observed| *observed.borrow_mut() = Arc::downgrade(&state));
         let wakes = Arc::new(AtomicUsize::new(0));
         let count = wakes.clone();
         *interest.wake.lock().unwrap() = Some(Arc::new(move || {
+            #[cfg(not(target_arch = "wasm32"))]
             let state = observed.upgrade().unwrap();
+            #[cfg(target_arch = "wasm32")]
+            let state = OBSERVED.with(|observed| observed.borrow().upgrade().unwrap());
             assert!(state.status.try_lock().is_ok());
             assert!(state.observers.try_lock().is_ok());
             assert!(state.settled());

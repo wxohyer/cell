@@ -1,0 +1,34 @@
+{
+  "schema": "cell.rt0-precision-candidate-readonly.v1",
+  "source_sha256": {
+    "render/tests/pathtrace_abi.rs": "b33a6aa07d4753f8c86a93270fd4ebf7ba1ad5ae14ce91afd790b717808ba93c",
+    "render/src/pathtrace/shaders/types.wgsl": "dc973b23a67cd53ccbb4f8d7da028b283e8f582eb2da76f02a51accddc68c6e6",
+    "render/src/pathtrace/shaders/trace.wgsl": "6cf855def306a1b8944d99c474c714bdd76db338e6a0c4dc90ea746fcb5275c9",
+    "render/src/pathtrace/tracer.rs": "e6fd94a1165a338e849efb4ce6a0decd6273b446fe2065ce80dc562b2c0461fb",
+    "render/src/pathtrace/managed_plan.rs": "877b94ea9a07b07b552a65838c7070430638f3b78f889e5988bf367728753380"
+  },
+  "historical_pixel80_gate": {
+    "scenes": 4,
+    "ABIs": 2,
+    "size": [
+      16,
+      16
+    ],
+    "spp": 2,
+    "seed": 137,
+    "ULP": 0,
+    "reference_not_changed": true
+  },
+  "candidate_stride": 96,
+  "extra_compensation_lane_bytes": 16,
+  "storage_slots_unchanged": [
+    4,
+    8
+  ],
+  "classical_kahan_first_two_sum_property": "ordered IEEE finite analysis; GPU/compiler notverified",
+  "independent_scalar_analysis": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05/precision-independent-arithmetic.json",
+  "no_count_cutoff_readbackoracle_recipeoverride": true,
+  "highSPP_contract": "samecandidate twoABI16SPP exact required; oldhighSPP sum equality cannotbeassumed; anyexplicitold-newzeroULP failure remainsblocked",
+  "major_scope": "importantinternalGPUABI andbudget design; no persistedProjectmigration; scope/designrecord required before implementation, originaluserauthorization coversalgorithmfix ifpubliccontracts/gates notchanged",
+  "reviewer_implemented_or_ran_gpu": false
+}

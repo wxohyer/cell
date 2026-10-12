@@ -25,6 +25,7 @@ pub struct MaterialDocument {
     model_select: WidgetId,
     ground: WidgetId,
     status: WidgetId,
+    status_scroll: WidgetId,
     commands: Vec<(WidgetId, &'static str)>,
     models: Vec<(AssetId, String)>,
     selected_model: Option<AssetId>,
@@ -83,9 +84,15 @@ impl MaterialDocument {
         let mut status = eui::Label::new("正在读取材质…");
         status.style_mut().font_size = 11.;
         let status_id = status.id();
+        let mut status_scroll = eui::widgets::ScrollView::with_content(Box::new(status));
+        status_scroll.set_padding(Vec2::ZERO);
+        let status_scroll_id = status_scroll.id();
         let mut dock = eui::DockPanel::new();
         dock.set_center(tools);
-        dock.set_bottom(eui::DockItem::new(status, eui::DockSize::Pixels(32.)));
+        dock.set_bottom(eui::DockItem::new(
+            status_scroll,
+            eui::DockSize::Pixels(72.),
+        ));
         (
             Box::new(dock),
             Self {
@@ -95,6 +102,7 @@ impl MaterialDocument {
                 model_select,
                 ground: ground_id,
                 status: status_id,
+                status_scroll: status_scroll_id,
                 commands,
                 models: Vec::new(),
                 selected_model: None,
@@ -247,8 +255,22 @@ impl MaterialDocument {
                     },
                 },
             };
+            let current_material = self
+                .overlay_update
+                .as_ref()
+                .ok()
+                .and_then(|overlay| overlay.as_ref())
+                .filter(|_| source_status.eligible)
+                .map(|overlay| overlay.metadata().as_ref())
+                .or_else(|| material.map(Arc::as_ref));
+            let approximation =
+                crate::render_recipe_data::raster_approximation_text(current_material);
+            let description = match approximation {
+                Some(note) => format!("{description}\n{note}"),
+                None => description,
+            };
             format!(
-                "{description} · {} 张贴图 · 曝光 {:+.1} EV · 拖动旋转 / 右键平移 / 滚轮缩放",
+                "{description}\n{} 张贴图 · 曝光 {:+.1} EV\n拖动旋转 / 右键平移 / 滚轮缩放",
                 self.overlay_update
                     .as_ref()
                     .ok()
@@ -466,6 +488,15 @@ impl MaterialDocument {
                     .downcast_mut::<eui::Label>()
                     .unwrap()
                     .set_text(message);
+            });
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.status_scroll, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::widgets::ScrollView>()
+                    .unwrap()
+                    .invalidate_content_layout();
             });
     }
 

@@ -1,0 +1,128 @@
+{
+  "scope": "C1 non-desktop finite closeout; no new GPU/CUA/native window execution and no source edits",
+  "utc": "2026-10-12T14:48:48.545008+00:00",
+  "baseline_at_finish": "e2fb532c22b7ced42edec129deab691d16f4fbb7",
+  "status_at_finish": "",
+  "oidn_build_seal": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c1/oidn-binary-seal-01.json",
+  "test_results": [
+    {
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c1/schema-feature-off-01.log",
+      "log_sha256": "5adee834d5f01a446a87e271f034041b74272e14fa04f0515dd70fbb472873e3",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "cell_3d",
+        "--test",
+        "material_extensions"
+      ],
+      "exit_code": 0,
+      "passed": 15,
+      "failed": 0,
+      "ignored": 0,
+      "evidence_kind": "CPU tests only"
+    },
+    {
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c1/host-late-receipt-01.log",
+      "log_sha256": "13d62b76ad35d2af6a3cc45745a7c54a35ee8f7d04ba86de6b7705f001201757",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "eui_winit",
+        "--lib",
+        "late_readback_receipt_hook_drains_while_drawing_is_suspended"
+      ],
+      "exit_code": 0,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "evidence_kind": "CPU tests only"
+    },
+    {
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c1/host-resize-01.log",
+      "log_sha256": "7f20bf2b0f4e23c49b53f3a3eff74044a2d935ebd072855d9ed2cfbb543cc0a4",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "eui_winit",
+        "--lib",
+        "same_extent_resize_preserves_canvas_but_forced_surface_recovery_configures"
+      ],
+      "exit_code": 0,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "evidence_kind": "CPU tests only"
+    },
+    {
+      "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c1/host-late-error-01.log",
+      "log_sha256": "b90f88a6511da2590d17ca02ed2d21149887e81cfe221143df5460fba5a6d2ce",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "eui_winit",
+        "--lib",
+        "asynchronous_error_cannot_be_overwritten_by_late_success"
+      ],
+      "exit_code": 0,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "evidence_kind": "CPU tests only"
+    }
+  ],
+  "source_sha256": {
+    "render/Cargo.toml": "9104843c7cc85791e1743ddd04438f751d90ce5c2b45bbb4577ddea4b1b550f4",
+    "render/src/lib.rs": "6582ea7d8ace0dfaea3527f5b81eb2125af3f51f1ac7e2534e6defbbecaaf80b",
+    "render/src/core/device_resources.rs": "705bf5554a2b001efb6ae6d9eae615cfc3a9c423da236649b364285168cf74d9",
+    "render/src/core/resource_budget.rs": "481297458e3677113e1ea6aa30ec8b459ba767a910c35c264868696124cac1e9",
+    "render/src/core/shared_gpu_pool.rs": "fa915b6f74886fc476bc5058f16e6aa3bf9472b9334d1f34e52c3870401450d3",
+    "render/src/surface_error.rs": "012cbdd64a65e21f5873f511ec0784502344c5e55541f67b60150e0dc0e92bf8",
+    "render/src/pathtrace/denoise_oidn.rs": "56fe3a4fe13b136ceb67fc2bb98ec7c009dcade1bce98e3fa51ecf88fca84820",
+    "eui_winit/src/lib.rs": "cd9f698b2525c63380c1828eda5e43ff509c49247c645f1ed55dd9617e31e95a",
+    "app/cell_editor/Cargo.toml": "607df03544639988eef1437e9d899a74a580aa4a248edeb7118607c90c701730",
+    "app/cell_editor/src/ui.rs": "fb023d7418e9a17a74f9fed9363202892cf22cf92e60b7bcc23c0d89b18289f0",
+    "app/cell_editor/src/recipe_render_job_cli.rs": "68191107706ca7bd3f22e038413bc2e52a9cdca75ebc34facdc4aa7595a595a7",
+    "three_d/Cargo.toml": "862a85e48ea2daa71cf22b9129a7df6cac6c81e752e3c534f91dfafaa2b382d5",
+    "three_d/tests/material_extensions.rs": "ca945d820f9446c3e393f9074c79c0b95f19b641502affa5070c8b15f3c8a415",
+    "frontend/asset_preview/src/render_recipe_document.rs": "45a30d6ecebf42cd28aa71632ad8561ca743afbe38236816561157f4caf6aa3f",
+    "frontend/asset_preview/src/trace_recipe_preview.rs": "18c621a5e9e827c0a5ca4069966318a89a435de3b695fa7b1b97d35e3d9f91de",
+    "frontend/asset_preview/src/trace_recipe_data.rs": "b5194e450489817759b907e23c8ba8977769141e2fcc9b16d6ba9c5fb69f8cd5",
+    "frontend/asset_preview/src/trace_recipe_pipeline_tests.rs": "86a0a2a036b7789473ac38d6c1a84e520c5715b3209e9af2bc9d2484d3efd50b",
+    "app/cell_editor/src/project_controller/trace_recipe_preview_tests.rs": "e46589cab968f2758ffa0f6c80644dc25b8375b00fa0be6706a05424c245fc0a"
+  },
+  "prior_v06a21_source_differences": {
+    "project/src/lib.rs": {
+      "previous": "408c501addbe2a08cd247f52eae7cc67899f6b84988cc6aef4634187fd22a82c",
+      "current": "1897d70de8a8b7256cb8bafacb4a0bdfb053a8d7f1f50e85c6befc8a5de9a56a"
+    }
+  },
+  "difference_scope": "project/src/lib.rs only; Root documented adjacent pubuse ordering format-only",
+  "prior_compile_evidence": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/build-results-01.json",
+  "remaining_actual_runtime": [
+    "feature-off desktop default Raster and author extension save/reopen",
+    "feature-on desktop default Raster and explicit Trace/cancel/resume",
+    "real resize/minimize/unavailable-surface late receipt and close during pending work",
+    "OIDN real library raw/guided output, missing library and worker recovery by C3",
+    "device invalidation: terminal rejection documented; no automatic device-recreation claim"
+  ],
+  "blocker_findings_from_this_review": [],
+  "limitations": [
+    "CPU state-machine tests cannot demonstrate actual window or map callback timing",
+    "Code-level terminal device-lost invalidation is not a hardware loss runtime test",
+    "GUI Recipe preview explicitly supports raw sampling only; CLI OIDN remains optional Native capability",
+    "Arena always enables pathtrace/OIDN and is not feature-off App evidence",
+    "Entire managed CPU 512MiB/RSS contract remains explicitly incomplete; no expansion attempted"
+  ]
+}

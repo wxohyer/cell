@@ -1,0 +1,68 @@
+[
+  {
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--lib",
+      "recipe_author_capability_text"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 41.77465295791626,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c2/cpu-04.log",
+    "log_sha256": "a6f48fa1e833322536e5411ea91e3340e0ee7c9b4083b08ce4237a47e9030327"
+  },
+  {
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "cell_editor",
+      "--lib",
+      "--features",
+      "pathtrace",
+      "recipe_author_capability_text"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 34.051275968551636,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c2/cpu-05.log",
+    "log_sha256": "de11af6a3c8ce37ff15c037e563d198981f0ab006dc404e0fcaa2dfbb522d23b"
+  },
+  {
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--lib",
+      "device_loss_after_creation_keeps_reservation_until_gpu_candidate_is_destroyed"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 10.22855281829834,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c2/cpu-06.log",
+    "log_sha256": "f886d913127a98a62ed7bef7f9659240398b6348cca274ddeadd3da5207b79df"
+  },
+  {
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "render",
+      "--lib",
+      "device_loss_rejects_new_work_but_does_not_uncharge_surviving_pool_or_business_leases"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 0.1579139232635498,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c2/cpu-07.log",
+    "log_sha256": "92ff9f0c34c182cbf9aa1d667a60bc6a5011adee8f3cda106c5d3e48d31d9584"
+  }
+]

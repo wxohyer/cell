@@ -62,10 +62,55 @@ impl RecipeRasterCapability {
         if !self.ready() {
             format!("光栅预览不可用：{}", self.unavailable.join("；"))
         } else {
-            "光栅预览：模型、固定相机、环境、背景与曝光；采样、降噪及追踪质量仅保存，光栅不执行"
-                .into()
+            "光栅预览：模型、相机、环境、背景与曝光\n采样、降噪与追踪质量仅保存，光栅不执行".into()
         }
     }
+}
+/// Presentation only: describe active author blocks already carried by a frozen
+/// source. This neither validates materials nor changes renderer/Apply authority.
+pub(crate) fn raster_approximation_text<'a>(
+    materials: impl IntoIterator<Item = &'a MaterialAsset>,
+) -> Option<String> {
+    let mut notes = Vec::new();
+    for material in materials {
+        let MaterialModel::Pbr { extensions, .. } = &material.model else {
+            continue;
+        };
+        let glass = if extensions.transmission.factor != 0. {
+            Some(
+                if extensions.transmission.profile == PbrTransmissionProfile::Solid {
+                    "玻璃：折射、估厚与吸收近似，无透明阴影/焦散"
+                } else {
+                    "薄片：屏幕折射与粗糙过滤近似，无透明阴影/焦散"
+                },
+            )
+        } else {
+            None
+        };
+        for note in [
+            glass,
+            extensions
+                .anisotropy
+                .is_enabled()
+                .then_some("各向异性：环境高光采用实时过滤近似"),
+            extensions
+                .sheen
+                .is_enabled()
+                .then_some("布料光泽：纤维反射近似，环境采用有限采样"),
+            extensions
+                .subsurface
+                .is_enabled()
+                .then_some("次表面：包裹照明近似，无真实厚度/体内散射"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !notes.contains(&note) {
+                notes.push(note);
+            }
+        }
+    }
+    (!notes.is_empty()).then(|| format!("光栅实时近似 · {}", notes.join("\n")))
 }
 impl RecipePreviewData {
     pub fn new(
@@ -146,6 +191,19 @@ impl RecipePreviewData {
     }
     pub fn prepared_environment(&self) -> &Arc<PreparedEnvironment> {
         &self.prepared
+    }
+    /// Visible feedback from existing source facts; unavailable capability keeps
+    /// its original priority and its original admission predicates.
+    pub fn raster_capability_text(&self) -> String {
+        let capability = self.capability();
+        let text = capability.text();
+        if !capability.ready() {
+            return text;
+        }
+        match raster_approximation_text(self.model.materials.values().map(Arc::as_ref)) {
+            Some(note) => format!("{text}\n{note}"),
+            None => text,
+        }
     }
     pub fn capability(&self) -> RecipeRasterCapability {
         let d = &self.definition;

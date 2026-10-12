@@ -1,0 +1,68 @@
+{
+  "candidate": "candidate-02/raster",
+  "binary_sha256": "3fa2427334501e3130b7e4a86acae8ac08fb31d1687ac402402cfafecc74d773",
+  "interaction": "Actual CUA macOS app AX input and screenshots",
+  "feature_off": true,
+  "material": {
+    "asset": "AnisotropicMetal",
+    "initial": {
+      "strength": 0.75,
+      "rotation": 0.0
+    },
+    "draft": {
+      "strength": 0.65,
+      "rotation": 0.125
+    },
+    "cancel_restored_original": true,
+    "apply_once_clicked": true,
+    "undo_verified_saved_content_original": true,
+    "redo_verified_AX_values": true,
+    "reopened_AX_values": [
+      0.65,
+      0.125
+    ],
+    "raster_sphere_seen": true
+  },
+  "recipe": {
+    "asset": "AnisotropicMetal.cellrenderrecipe",
+    "initial_xy": [
+      3.0,
+      2.0
+    ],
+    "draft_xy": [
+      3.125,
+      2.125
+    ],
+    "cancel_restored_original": true,
+    "apply_once_clicked": true,
+    "undo_AX_xy": [
+      3.0,
+      2.0
+    ],
+    "redo_AX_xy": [
+      3.125,
+      2.125
+    ],
+    "save_executed": true,
+    "reopen_AX_xy": [
+      3.125,
+      2.125
+    ],
+    "trace_button_absent": true,
+    "feature_off_message_seen": true,
+    "saved_raster_cube_seen": true
+  },
+  "quit": "two normal Cmd+Q exits; runtime.log Editor run returned normally",
+  "source_preservation": "Content diff only two Aniso material fields and recipe camera X/Y; all other Content bytes unchanged",
+  "found_defect": "Unsaved floating material correctly rejects recipe; error text overwritten by same-frame candidate generic text. Retry does not fix; Save restores. Code fix needs candidate03 runtime retest.",
+  "evidence": [
+    "feature-off-saved-content-diff.json",
+    "draft-file-observation.json",
+    "candidate-02/raster/runtime.log"
+  ],
+  "not_claimed": [
+    "candidate03 runtime",
+    "physical hardware loss",
+    "GUI texture-reference edit"
+  ]
+}

@@ -63,9 +63,11 @@ Logic 左侧的“图目录”列出内嵌定义的全部图与节点/连线数�
 
 ## 渲染配方作者编辑
 
-正式无窗口入口 `cell_render_recipe` 通过只读 Session 冻结已保存配方并检查 CPU 准备与
-完整来源资格；`inspect` 输出有界检查报告，`render` 复用共享 Job 输出 PNG 与完成报告。
-当前支持原配方的 Denoise Off；完整 CPU 管理元数据预算门仍未关闭。
+正式 Native 无窗口入口 `cell_render_recipe` 通过只读 Session 冻结已保存配方并检查 CPU 准备与
+完整来源资格；`inspect` 输出有界检查报告，`render` 复用共享 Job 输出 PNG 或线性 HDR EXR 与完成报告。
+CLI 支持保存配方的 `off`、`oidn`、`oidn_prefiltered`；后两者需开启可选
+`pathtrace-denoise-oidn` feature 并通过 `--oidn-library` 提供 Native CPU OIDN 库。
+缺少能力或库时明确拒绝，不自动改为 Off。完整 CPU 管理元数据预算门仍未关闭。
 参数、预算、取消与不覆盖输出规则见[无窗口配方命令](docs/render-recipe-cli.md)。
 
 可选 `pathtrace` feature 提供[冻结配方的 Trace CPU 输入工厂](docs/trace-recipe-input.md)，
@@ -74,6 +76,11 @@ Controller 通过现有冻结读取接入有界 CPU 派生任务，安装前重�
 作者基线与依赖权限。文档默认光栅，光追按钮只改变临时视图状态；EditorDocuments 汇总所有
 保留配方页的 CPU 上界并排空隐藏页回执，GPU 编码与提交复用共享 Host 帧。
 这些路径不写作品，实际 Native/Web 渲染、交互和性能仍分别验收。
+
+应用默认使用光栅，`pathtrace` 默认关闭。当前正式 GUI 光追入口为 RenderRecipe 预览，
+仅执行 Denoise Off；GUI 尚未接入 OIDN 与完整文件输出。普通 Model／Material／Scene 视口的
+光追、正式 Compare、Trace 缩略图／批量和 Bake 仍属后续范围。
+逐材质支持域、光栅近似与入口限制见[当前支持表与收尾计划](../../docs/development/path-tracing-closeout-plan-2026-10-12.md)。
 
 Recipe 预览安装与取图均重新授权冻结的 Recipe／完整依赖资源集合；小参数派生复用同一
 去重 ID 数组，取图不每帧重建该列表。冻结集合不是当前权限令牌，撤回权限仍会拒绝显示。

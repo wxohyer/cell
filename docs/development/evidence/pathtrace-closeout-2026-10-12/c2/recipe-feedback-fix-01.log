@@ -1,0 +1,220 @@
+warning: unused imports: `StaticOneServiceRegistryLayout` and `static_one_service_registry_layout`
+  --> render/src/core/device_resources.rs:21:31
+   |
+21 | pub(crate) use cpu_metadata::{StaticOneServiceRegistryLayout, static_one_service_registry_layout};
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: enum `FrameSubmissionMetadataMissingBound` is never used
+   --> render/src/core/device_resources.rs:102:17
+    |
+102 | pub(crate) enum FrameSubmissionMetadataMissingBound {
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `FrameSubmissionCallbackCpuLayout` is never constructed
+   --> render/src/core/device_resources.rs:108:19
+    |
+108 | pub(crate) struct FrameSubmissionCallbackCpuLayout {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `submission_callback_layout` is never used
+   --> render/src/core/device_resources.rs:114:4
+    |
+114 | fn submission_callback_layout<F>(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: associated function `static_frame_submission_callback_layout` is never used
+   --> render/src/core/device_resources.rs:135:19
+    |
+132 | impl DeviceResources {
+    | -------------------- associated function in this implementation
+...
+135 |     pub(crate) fn static_frame_submission_callback_layout()
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `StaticOneServiceRegistryLayout` is never constructed
+  --> render/src/core/device_resources/cpu_metadata.rs:71:19
+   |
+71 | pub(crate) struct StaticOneServiceRegistryLayout {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `static_one_service_registry_layout` is never used
+  --> render/src/core/device_resources/cpu_metadata.rs:91:15
+   |
+91 | pub(crate) fn static_one_service_registry_layout<T: DeviceResourceValue>()
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `device_lost_callback_layout` is never used
+   --> render/src/core/device_resources/cpu_metadata.rs:131:4
+    |
+131 | fn device_lost_callback_layout<F>(_: fn(Arc<DeviceBudget>) -> F) -> Result<u64>
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `StatsCpuMetadataLayout` is never constructed
+  --> render/src/core/resource_budget/cpu_metadata.rs:24:19
+   |
+24 | pub(crate) struct StatsCpuMetadataLayout {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `resource_class_ordinal` is never used
+  --> render/src/core/resource_budget/cpu_metadata.rs:33:4
+   |
+33 | fn resource_class_ordinal(class: ResourceClass) -> usize {
+   |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: associated function `static_stats_cpu_metadata` is never used
+  --> render/src/core/resource_budget/cpu_metadata.rs:51:19
+   |
+48 | impl DeviceBudget {
+   | ----------------- associated function in this implementation
+...
+51 |     pub(crate) fn static_stats_cpu_metadata(
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `combined_pin_tree_upper` is never used
+   --> render/src/core/resource_budget/cpu_metadata.rs:272:4
+    |
+272 | fn combined_pin_tree_upper(limit: usize) -> Result<u64> {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: associated function `static_registered_cpu_metadata` is never used
+   --> render/src/core/resource_budget/cpu_metadata.rs:280:19
+    |
+275 | impl DeviceBudget {
+    | ----------------- associated function in this implementation
+...
+280 |     pub(crate) fn static_registered_cpu_metadata(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `SharedGpuCreation` is never constructed
+  --> render/src/core/shared_gpu_pool.rs:69:19
+   |
+69 | pub(crate) struct SharedGpuCreation {
+   |                   ^^^^^^^^^^^^^^^^^
+
+warning: struct `SharedGpuWaiting` is never constructed
+  --> render/src/core/shared_gpu_pool.rs:72:19
+   |
+72 | pub(crate) struct SharedGpuWaiting {
+   |                   ^^^^^^^^^^^^^^^^
+
+warning: enum `SharedGpuStage` is never used
+  --> render/src/core/shared_gpu_pool.rs:75:17
+   |
+75 | pub(crate) enum SharedGpuStage<T> {
+   |                 ^^^^^^^^^^^^^^
+
+warning: methods `reserve_staged`, `finish_creation`, and `finish_waiting` are never used
+   --> render/src/core/shared_gpu_pool.rs:235:19
+    |
+118 | impl<T> SharedGpuPool<T> {
+    | ------------------------ methods in this implementation
+...
+235 |     pub(crate) fn reserve_staged(
+    |                   ^^^^^^^^^^^^^^
+...
+300 |     pub(crate) fn finish_creation(
+    |                   ^^^^^^^^^^^^^^^
+...
+357 |     pub(crate) fn finish_waiting(
+    |                   ^^^^^^^^^^^^^^
+
+warning: struct `StaticRegisteredPoolCpuMetadata` is never constructed
+   --> render/src/core/shared_gpu_pool/cpu_metadata.rs:159:19
+    |
+159 | pub(crate) struct StaticRegisteredPoolCpuMetadata {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: associated function `static_registered_cpu_metadata` is never used
+   --> render/src/core/shared_gpu_pool/cpu_metadata.rs:218:19
+    |
+217 | impl<T> SharedGpuPool<T> {
+    | ------------------------ associated function in this implementation
+218 |     pub(crate) fn static_registered_cpu_metadata(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: enum `FrameMetadataMissingBound` is never used
+  --> render/src/core/frame_resources.rs:18:17
+   |
+18 | pub(crate) enum FrameMetadataMissingBound {
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `StaticFrameReadbackCpuLayout` is never constructed
+  --> render/src/core/frame_resources.rs:26:19
+   |
+26 | pub(crate) struct StaticFrameReadbackCpuLayout {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `arc_layout_bytes` is never used
+  --> render/src/core/frame_resources.rs:35:4
+   |
+35 | fn arc_layout_bytes<T>() -> Result<u64, ResourceBudgetError> {
+   |    ^^^^^^^^^^^^^^^^
+
+warning: fields `limits` and `next_frame` are never read
+  --> render/src/core/frame_resources.rs:49:5
+   |
+48 | pub(crate) struct FixedNoWakeFrameQualification {
+   |                   ----------------------------- fields in this struct
+49 |     limits: FrameResourceLimits,
+   |     ^^^^^^
+50 |     next_frame: AtomicU64,
+   |     ^^^^^^^^^^
+
+warning: associated items `new`, `limits`, `static_arc_layout_bytes`, `create_frame`, and `matches_frame` are never used
+  --> render/src/core/frame_resources.rs:53:19
+   |
+52 | impl FixedNoWakeFrameQualification {
+   | ---------------------------------- associated items in this implementation
+53 |     pub(crate) fn new(limits: FrameResourceLimits) -> Arc<Self> {
+   |                   ^^^
+...
+59 |     pub(crate) fn limits(&self) -> FrameResourceLimits {
+   |                   ^^^^^^
+...
+62 |     pub(crate) fn static_arc_layout_bytes() -> Result<u64, ResourceBudgetError> {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^
+...
+65 |     pub(crate) fn create_frame(
+   |                   ^^^^^^^^^^^^
+...
+85 |     pub(crate) fn matches_frame(self: &Arc<Self>, frame: &FrameResourceBudget) -> bool {
+   |                   ^^^^^^^^^^^^^
+
+warning: associated functions `static_arc_layout_bytes` and `new_fixed_no_wake` are never used
+   --> render/src/core/frame_resources.rs:136:19
+    |
+133 | impl GpuReadbackSignal {
+    | ---------------------- associated functions in this implementation
+...
+136 |     pub(crate) fn static_arc_layout_bytes() -> Result<u64, ResourceBudgetError> {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^
+...
+142 |     fn new_fixed_no_wake(identity: ReadbackFrameIdentity) -> Arc<Self> {
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: associated items `static_readback_cpu_layout` and `create_readback_signal` are never used
+   --> render/src/core/frame_resources.rs:401:19
+    |
+358 | impl FrameResourceBudget {
+    | ------------------------ associated items in this implementation
+...
+401 |     pub(crate) fn static_readback_cpu_layout(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+436 |     pub(crate) fn create_readback_signal(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `render` (lib) generated 26 warnings (run `cargo fix --lib -p render` to apply 1 suggestion)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/ca75/Cell/frontend/asset_preview)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.48s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/asset_preview-151e142c00195d29)
+
+running 1 test
+test render_recipe_document::tests::document_candidate_feedback_binds_identity_and_retires_on_read_error_or_hide ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 177 filtered out; finished in 6.65s
+

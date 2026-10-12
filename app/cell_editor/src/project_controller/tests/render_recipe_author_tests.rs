@@ -503,3 +503,43 @@ fn recipe_late_applied_other_session_preserves_current_author_projection() {
         assert!(matches!(receipt.2, RecipeSubmissionResult::Applied));
     });
 }
+
+#[test]
+fn recipe_author_capability_text_is_explicit_for_the_current_build_without_author_changes() {
+    let (_dir, controller, asset) = fixture("RecipeCapabilityText");
+    let frame = controller.render_recipe_author_frame(asset).unwrap();
+    let author = frame.author.unwrap().document.bytes.clone();
+    let history = controller
+        .session
+        .as_ref()
+        .unwrap()
+        .history_state()
+        .unwrap();
+    #[cfg(feature = "pathtrace")]
+    {
+        assert!(frame.capability.contains("降噪 Off"));
+        assert!(frame.capability.contains("OIDN") && frame.capability.contains("不在界面执行"));
+    }
+    #[cfg(not(feature = "pathtrace"))]
+    {
+        assert!(frame.capability.contains("本构建未提供光追（Trace）预览"));
+        assert!(frame.capability.contains("仅保存"));
+    }
+    assert_eq!(
+        controller
+            .cached_render_recipe_author(asset)
+            .unwrap()
+            .document
+            .bytes,
+        author
+    );
+    assert_eq!(
+        controller
+            .session
+            .as_ref()
+            .unwrap()
+            .history_state()
+            .unwrap(),
+        history
+    );
+}

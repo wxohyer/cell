@@ -26,7 +26,7 @@ fn recipe_trace_workbench_real_mode_buttons_install_frozen_cpu_data_without_auth
     assert!(
         app.recipe_inspector
             .capability_text()
-            .contains("光追模式执行")
+            .contains("界面光追仅执行原始采样（降噪 Off）")
     );
     // Keep a second Recipe document mounted but hidden while tracing the first.
     // Document synchronization visits both records, including hidden retirement.

@@ -4,7 +4,7 @@
 状态：**实施中，整份计划尚未完成；当前按已批准的C0–C5执行有限版本收尾**。
 
 2026-10-12整体审查及建议发布范围见[收尾计划](path-tracing-closeout-plan-2026-10-12.md)。
-最新已提交基线为`f33f4c28`，V06a2.1正按C0收束；[执行记录](path-tracing-closeout-status-2026-10-12.md)登记当前候选和实际验收。原验收状态不因重排计划而自动关闭。
+C0已在`e2fb532c`提交并收束V06a2.1；C1和C3当前范围已验，Native/Web新作者保存重开通过；C2剩余原cutout的Raster Alpha视觉阻断继续定位；[执行记录](path-tracing-closeout-status-2026-10-12.md)登记当前候选和实际验收。原验收状态不因重排计划而自动关闭。
 
 本页是当前状态入口；[原计划](path-tracing-implementation-plan-2026-10-05.md)保留范围和原门，
 [历史实施记录](path-tracing-implementation-progress-2026-10-05.md)保留各日期事实。

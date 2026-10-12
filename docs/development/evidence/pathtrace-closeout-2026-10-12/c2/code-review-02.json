@@ -1,0 +1,34 @@
+{
+  "baseline": "e2fb532c22b7ced42edec129deab691d16f4fbb7",
+  "product_sources": [
+    {
+      "path": "frontend/asset_preview/src/material_document.rs",
+      "sha256": "9787bc49a1eb6cfaf284355b8dbdb7c3042b0fc83f65f7f13286b14543510629",
+      "actual_sha256": "9787bc49a1eb6cfaf284355b8dbdb7c3042b0fc83f65f7f13286b14543510629",
+      "matches": true
+    },
+    {
+      "path": "frontend/asset_preview/src/render_recipe_data.rs",
+      "sha256": "494a911c587e51a3f22fce70123a3e2e4bd6e67c3e1023df448c0d2be47d6809",
+      "actual_sha256": "494a911c587e51a3f22fce70123a3e2e4bd6e67c3e1023df448c0d2be47d6809",
+      "matches": true
+    },
+    {
+      "path": "frontend/asset_preview/src/render_recipe_document.rs",
+      "sha256": "beb36f7e04edb34f18fca1484a1b4102878552ce9966ae6429df45536bd739a5",
+      "actual_sha256": "beb36f7e04edb34f18fca1484a1b4102878552ce9966ae6429df45536bd739a5",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/render_recipe_author.rs",
+      "sha256": "131da7e1d1bb0a202132179a052e437a6e118e054f435f322b2c1c5b63e71404",
+      "actual_sha256": "131da7e1d1bb0a202132179a052e437a6e118e054f435f322b2c1c5b63e71404",
+      "matches": true
+    }
+  ],
+  "findings": [],
+  "P2_layout": "closed_by_existing_scrollviews_with_explicit_measurement_invalidation",
+  "native_ui_executed": false,
+  "web_ui_executed": false,
+  "gpu_executed": false
+}

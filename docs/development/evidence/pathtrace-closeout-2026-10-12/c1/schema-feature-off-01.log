@@ -1,0 +1,24 @@
+   Compiling db v0.1.0 (/Volumes/App/worktrees/ca75/Cell/db)
+   Compiling cell_3d v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d)
+    Finished `test` profile [unoptimized] target(s) in 21.94s
+     Running tests/material_extensions.rs (/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/material_extensions-0c0ee6a866f2bfd6)
+
+running 15 tests
+test dormant_optics_do_not_hide_active_base_extensions_or_coat ... ok
+test base_edit_preserves_extensions_and_neutrality_uses_exact_equality ... ok
+test clearcoat_strict_object_defaults_fields_and_ranges ... ok
+test pinned_seventh_binding_copy_fails_atomically ... ok
+test sheen_wire_defaults_dormant_roundtrip_and_strict_validation ... ok
+test specular_maps_remain_incompatible_with_unlit_and_matcap ... ok
+test all_nine_extensions_coexist_roundtrip_and_keep_independent_wire_identity ... ok
+test neutral_canonical_material_and_import_draft_bytes_are_stable ... ok
+test clearcoat_neutral_wire_is_unchanged_and_disabled_values_roundtrip ... ok
+test strict_extension_wire_defaults_and_ranges ... ok
+test subsurface_strict_wire_roundtrip_dormant_and_native_import ... ok
+test seven_maps_preserve_references_copy_and_demand_without_truncation ... ok
+test dormant_solid_and_volume_preserve_author_bytes_without_rendering_requirement ... ok
+test transmission_strict_wire_neutral_bytes_and_complete_import_roundtrip ... ok
+test anisotropy_strict_wire_defaults_ranges_and_disabled_rotation_roundtrip ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

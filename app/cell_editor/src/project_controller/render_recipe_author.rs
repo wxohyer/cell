@@ -533,9 +533,9 @@ impl ProjectController {
             environments: &self.render_recipe_author.environments,
             options_generation: self.render_recipe_author.options_generation,
             capability: if cfg!(feature = "pathtrace") {
-                "光栅预览显示模型、相机与环境；光追模式执行采样与追踪参数，当前降噪仅支持 Off"
+                "光栅预览显示模型、相机与环境；界面光追仅执行原始采样（降噪 Off），保存的 OIDN 选项当前不在界面执行"
             } else {
-                "光栅预览显示模型、相机与环境；采样与追踪质量仅保存，光栅不执行"
+                "本构建未提供光追（Trace）预览；光栅显示模型、相机与环境，采样与追踪质量仅保存，光栅不执行"
             },
         })
     }

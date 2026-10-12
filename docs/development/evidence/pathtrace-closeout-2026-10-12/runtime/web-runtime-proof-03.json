@@ -1,0 +1,56 @@
+{
+  "date": "2026-10-12/13 Asia/Shanghai",
+  "actor": "Root actual CUA browser controls and screenshots",
+  "browser": "Codex In-app Browser; Chrome extension unavailable after interruption",
+  "url": "http://127.0.0.1:18141/",
+  "source": "ordinary Trunk pathtrace build, no cfg(test), no observer/init script, no delays or recipe changes for timing",
+  "cold_scope": "first use of this origin in this browser, empty project store visible; not a fresh browser process or OS/driver cache flush",
+  "candidate02_runtime": {
+    "first_original_SSS": "Preparing epoch0 0/64 -> Cancel -> actual cancelled message -> restart -> 60/64 ->64/64",
+    "aniso_original": "64/64 complete",
+    "cloth_original": "64/64 complete",
+    "resize": "1440x960 ->1024x768 ->1440x960, completed64 frame remained visible; no warning/error log entries at observations",
+    "pause": "SSS/Cloth pause observed after64; mid-sampling pause proven separately onNative at38",
+    "switch": "three separate original Recipe tabs, correct source each"
+  },
+  "candidate03_runtime": {
+    "actual_material_fields": {
+      "base_color_R": [
+        0.8,
+        0.75
+      ],
+      "roughness": [
+        0.4,
+        0.45
+      ]
+    },
+    "material_cancel_original_seen": true,
+    "material_apply_undo_redo_seen": true,
+    "recipe_camera_x": [
+      3.0,
+      3.125
+    ],
+    "recipe_cancel_original_seen": true,
+    "recipe_apply_undo_redo_seen": true,
+    "dirty_dependency_error_visible": true,
+    "save_recovers_raster": true,
+    "reload_reopen": "reload destroys page/WASM; File Open Web Project chooses same stored project, not reimport",
+    "reopen_material_values": [
+      0.75,
+      0.45
+    ],
+    "reopen_recipe_x": 3.125,
+    "formal_export_before_after_reopen": "byte-identical entire Resources.cellpack",
+    "export_assets": 10,
+    "only_document_differences": "baseColor R, roughness, cameraX; all other8 documents byte-identical to original; all resource object payload SHA checked",
+    "final_unchanged_SSS": "final03 original128x12864SPP completed64/64, epoch1, Off",
+    "console_warn_error_observations": []
+  },
+  "not_claimed": [
+    "Direct new raw SSS quality comparison",
+    "Chrome-specific current runtime",
+    "Fresh browser process/OS cold cache",
+    "GUI multi-job FIFO",
+    "New Web texture-reference edit"
+  ]
+}

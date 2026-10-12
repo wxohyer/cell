@@ -323,3 +323,66 @@ fn clean_floating_model_and_hdr_install_from_frozen_exact_roots_without_current_
     );
     assert!(installed.capability().ready());
 }
+
+#[test]
+fn raster_approximation_feedback_reads_existing_materials_without_admitting_or_editing() {
+    let baseline = model();
+    let original = baseline.materials.values().next().unwrap().as_ref().clone();
+    assert!(raster_approximation_text([&original]).is_none());
+    for (which, expected) in [(0, "玻璃"), (1, "各向异性"), (2, "布料光泽"), (3, "次表面")]
+    {
+        let mut material = original.clone();
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        match which {
+            0 => {
+                extensions.transmission.factor = 1.;
+                extensions.transmission.profile = PbrTransmissionProfile::Solid;
+            }
+            1 => extensions.anisotropy.strength = 0.5,
+            2 => {
+                extensions.sheen.weight = 0.5;
+                extensions.sheen.tint = [1.; 3];
+            }
+            _ => extensions.subsurface.weight = 0.5,
+        }
+        let before = material.clone();
+        let text = raster_approximation_text([&material]).unwrap();
+        assert!(text.contains(expected) && text.contains("近似"));
+        assert!(!text.contains("LTC"));
+        assert_eq!(material, before);
+        let mut snapshot = (*baseline).clone();
+        let key = *snapshot.materials.keys().next().unwrap();
+        snapshot.materials.insert(key, Arc::new(material));
+        let feedback = data(Arc::new(snapshot), 0.04);
+        assert!(feedback.capability().ready()); // Presentation changes no original capability predicate.
+        assert!(feedback.raster_capability_text().contains(expected));
+        assert!(feedback.raster_capability_text().contains('\n'));
+        let mut definition = feedback.definition().clone();
+        definition.settings.stage = RecipeStage::Floor;
+        let unavailable = RecipePreviewData::new(
+            feedback.key().clone(),
+            Arc::new(definition),
+            feedback.model().clone(),
+            None,
+            feedback.prepared_environment().clone(),
+        )
+        .unwrap();
+        assert!(!unavailable.capability().ready());
+        assert!(unavailable.raster_capability_text().contains("不可用"));
+        assert!(!unavailable.raster_capability_text().contains("实时近似"));
+    }
+    let mut dormant = original.clone();
+    let MaterialModel::Pbr { extensions, .. } = &mut dormant.model else {
+        panic!()
+    };
+    extensions.anisotropy.rotation = 0.5;
+    extensions.sheen.roughness = 0.2;
+    extensions.subsurface.radius = [2.; 3];
+    assert!(raster_approximation_text([&dormant]).is_none());
+    assert_eq!(
+        baseline.materials.values().next().unwrap().as_ref(),
+        &original
+    );
+}

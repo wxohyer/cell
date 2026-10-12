@@ -1,0 +1,113 @@
+{
+  "scope": "Independent read-only existing artifact verification; no GPU/Cargo/UI execution",
+  "head": "e2fb532c22b7ced42edec129deab691d16f4fbb7",
+  "binary_sha256": "668110f3eaa711dc0b18a192c242770a686cf80d82c5cc7c739073939a4307f6",
+  "sealed_source_matches": {
+    "Cargo.lock": true,
+    "rust-toolchain.toml": true,
+    "render/Cargo.toml": true,
+    "render/src/pathtrace/denoise_oidn.rs": true,
+    "app/cell_editor/Cargo.toml": true,
+    "app/cell_editor/src/recipe_render_cli.rs": true,
+    "app/cell_editor/src/recipe_render_job_cli.rs": true,
+    "project/src/lib.rs": true,
+    "eui_winit/src/lib.rs": true,
+    "three_d/tests/material_extensions.rs": true
+  },
+  "project_files": 284,
+  "project_before_after_live_equal": true,
+  "actual_success_reports": {
+    "raw-off": {
+      "report_sha256": "943f4c0b27bd27c1808ce637145eaf2cee9b4a07561780361f771d8bf39f253a",
+      "image_sha256": "ee72da3b6859b9e5905ddfc0024279f3d4e79803ebcc4a31ce96709fddaf3aa5",
+      "SPP": 260,
+      "invalid": 0,
+      "pending": 0,
+      "validation": true,
+      "managed_cpu_peak_bytes": 117644710
+    },
+    "oidn": {
+      "report_sha256": "271185d4f23e853441c3cb5b321f41d695e242fb3a9ffff4a11a012e382071a2",
+      "image_sha256": "5f00fbcac28f47add24641d633effdaded68ba9d266336ca33d007483eded1fd",
+      "SPP": 260,
+      "invalid": 0,
+      "pending": 0,
+      "validation": true,
+      "managed_cpu_peak_bytes": 130261043
+    },
+    "raw-png": {
+      "report_sha256": "8e3e4bf9ae26905bd240eda8d027360981f152501da2d83b000579770bc99c75",
+      "image_sha256": "ad03bdddb7f54f07358affefb9d8dd33ca14538ff2ba485b214c33899f600369",
+      "SPP": 260,
+      "invalid": 0,
+      "pending": 0,
+      "validation": true,
+      "managed_cpu_peak_bytes": 117644710
+    }
+  },
+  "exr": {
+    "pixels_per_image": 262144,
+    "dimensions": [
+      512,
+      512
+    ],
+    "float_channels": [
+      "R",
+      "G",
+      "B",
+      "A"
+    ],
+    "all_finite": true,
+    "raw_rgb_max": 1.0035330057144165,
+    "oidn_rgb_max": 1.1909220218658447,
+    "alpha_min": 0.0,
+    "alpha_max": 1.0,
+    "partial_alpha_pixels": 1280,
+    "alpha_float32_all_byte_equal": true,
+    "zero_alpha_rgb_zero_both": true,
+    "rgb_changed_pixels": 50697
+  },
+  "png": {
+    "method": "independent EXR f32 Narkowicz, transparent unassociation, libc powf sRGB and straight alpha; original EV0",
+    "max_channel_byte_difference": 0,
+    "differing_channels": 0
+  },
+  "oidn": {
+    "requested_mode": "oidn",
+    "applied_mode": "oidn",
+    "backend": "oidn-cpu",
+    "canonical_library_path": "/Volumes/App/codex/Cell-raytrace-target/oidn/oidn-2.5.1.arm64.macos/lib/libOpenImageDenoise.2.5.1.dylib",
+    "observed_library_file_sha256": "c735579f570f32659f2626cb7165bb0d81a3d1284f93e1eb6d4037971d05789e",
+    "setup_seconds": 0.075092666,
+    "auxiliary_passes": 0,
+    "auxiliary_seconds": 0.0,
+    "beauty_seconds": 0.114528958,
+    "total_seconds": 0.262958374,
+    "worker_rust_forecast_bytes": 12583104,
+    "worker_rust_retained_bytes": 12583104,
+    "returned_image_bytes": 11534504,
+    "raw_epoch": 1,
+    "raw_snapshot_serial": 6,
+    "sdk_memory_coverage": "unknown_sdk_filters_weights_threads_not_in_rust_layout"
+  },
+  "failures": [
+    {
+      "case": "oidn-no-selector",
+      "output_absent": true,
+      "log_sha256": "32b774d9f9c931864445a8bf59f623479fb65fc9b080faf50d5fdcecaa603394",
+      "message": "saved OIDN output requires --oidn-library; author settings were not replaced"
+    },
+    {
+      "case": "oidn-bad-selector",
+      "output_absent": true,
+      "log_sha256": "8cb2d60e01ec5a0790e7b85dd775450550a66175385fb124213f9db7e5e73d1a",
+      "message": "OIDN library path: No such file or directory (os error 2)"
+    }
+  ],
+  "limitations": [
+    "No raw albedo/normal/sample-array/epoch files output: direct guide equality and per-pixel sample/epoch not observed. Report aggregate counts and production clone/preserve path only.",
+    "No new OIDN quality/noise gate: output execution/color/alpha contract only.",
+    "Entire CPU512Mi/RSS/SDK memory remains incomplete; no Missing cleared.",
+    "No prefiltered/Web OIDN/hardware-loss/fullmatrix claim."
+  ]
+}

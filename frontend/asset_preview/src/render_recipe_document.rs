@@ -16,6 +16,7 @@ pub struct RenderRecipeDocument {
     pub toolbar: WidgetId,
     image: ExternalImageId,
     status: WidgetId,
+    status_scroll: WidgetId,
     #[cfg(feature = "pathtrace")]
     trace: RecipeTraceView,
     retry: WidgetId,
@@ -74,9 +75,15 @@ impl RenderRecipeDocument {
         let mut status = eui::Label::new("请选择渲染配方；在右侧修改参数");
         status.style_mut().font_size = 11.;
         let status_id = status.id();
+        let mut status_scroll = eui::widgets::ScrollView::with_content(Box::new(status));
+        status_scroll.set_padding(Vec2::ZERO);
+        let status_scroll_id = status_scroll.id();
         let mut dock = eui::DockPanel::new();
         dock.set_center(tools);
-        dock.set_bottom(eui::DockItem::new(status, eui::DockSize::Pixels(56.)));
+        dock.set_bottom(eui::DockItem::new(
+            status_scroll,
+            eui::DockSize::Pixels(112.),
+        ));
         (
             Box::new(dock),
             Self {
@@ -84,6 +91,7 @@ impl RenderRecipeDocument {
                 toolbar: toolbar_id,
                 image,
                 status: status_id,
+                status_scroll: status_scroll_id,
                 #[cfg(feature = "pathtrace")]
                 trace,
                 retry: retry_id,
@@ -255,7 +263,7 @@ impl RenderRecipeDocument {
                 self.message = format!("配方预览不可用：{error}");
             } else if let Some(data) = port.render_recipe_preview_data(asset) {
                 if self.preview_matches(&data) {
-                    self.capability = data.capability().text();
+                    self.capability = data.raster_capability_text();
                     self.preview.set_data(Some(data));
                 } else {
                     self.preview.invalidate("配方预览版本或候选已过期");
@@ -318,6 +326,17 @@ impl RenderRecipeDocument {
         } else {
             &self.capability
         });
+        // Host candidate feedback follows source synchronization in the same frame.
+        // Keep its current Raster failure/preparation reason visible; author identity
+        // alone does not mean the referenced saved dependency closure is renderable.
+        #[cfg(feature = "pathtrace")]
+        let raster = !self.trace.enabled;
+        #[cfg(not(feature = "pathtrace"))]
+        let raster = true;
+        if raster && let Some(error) = self.preview.error() {
+            self.message.push_str("\n光栅预览状态：");
+            self.message.push_str(error);
+        }
         self.refresh(ui);
         true
     }
@@ -592,14 +611,29 @@ impl RenderRecipeDocument {
                         .expect("validated fixed Recipe dimensions");
                 });
         }
-        ui.runtime_mut()
+        let changed = ui
+            .runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(self.status, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<eui::Label>()
-                    .unwrap()
-                    .set_text(self.message.clone())
-            });
+                let label = w.as_any_mut().downcast_mut::<eui::Label>().unwrap();
+                if label.text() == self.message {
+                    return false;
+                }
+                label.set_text(self.message.clone());
+                true
+            })
+            .unwrap_or(false);
+        if changed {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(self.status_scroll, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::widgets::ScrollView>()
+                        .unwrap()
+                        .invalidate_content_layout();
+                });
+        }
     }
 }
 #[cfg(test)]
@@ -895,6 +929,19 @@ mod tests {
         assert!(view.status_text().contains("未确认草稿"));
         assert!(view.status_text().contains("未绑定"));
         assert_eq!(port.requests, 1);
+        // A consumed read may reject dirty floating dependencies while the Recipe
+        // author itself remains valid. Same-frame candidate feedback must not hide it.
+        let dependency_error =
+            "浮动模型/材质/纹理依赖有未保存作者修改；本预览仅消费保存版，作者状态保持";
+        view.preview.invalidate(dependency_error);
+        assert!(view.set_candidate(&mut ui, &candidate));
+        assert!(view.status_text().contains(dependency_error));
+        assert!(view.status_text().contains("未确认草稿"));
+        assert!(view.preview.key().is_none());
+        // A later qualified source can clear the old failure without a sticky banner.
+        view.preview.set_data(None);
+        assert!(view.set_candidate(&mut ui, &candidate));
+        assert!(!view.status_text().contains(dependency_error));
         let wrong = RecipePreviewCandidate {
             lease: RecipeViewLease {
                 view_generation: 3,

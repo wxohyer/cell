@@ -1,0 +1,46 @@
+{
+  "date": "2026-10-12/13 Asia/Shanghai",
+  "actor": "Root actual CUA macOS AX and screenshot observations",
+  "candidate": "native/candidate-03",
+  "raster_binary_sha256": "51f669061e05c724505115a43e7faed0c4ca3c27789878f169714b456104a305",
+  "trace_binary_sha256": "e7c2930eedd4816d3444530e578d59c010e202d6b393fa2f6036abadfecb0a39",
+  "feature_off_author_chain": "Candidate02: two material fields and two Recipe camera fields Draft/Cancel/Apply/Undo/Redo/Save/normalQuit/reopen observed; candidate03 added actual dirty dependency error then Save recovery. Same author/renderer components; only Recipe error text changed between02/03.",
+  "feature_on_default": "Subsurface opens Raster, Trace only after user button",
+  "sss_original": {
+    "size": [
+      128,
+      128
+    ],
+    "spp": 64,
+    "seed": 0,
+    "observed_running_spp": 7,
+    "paused_spp": 38,
+    "resume_then_minimize_spp": 46,
+    "while_minimized_read_AX_completed_spp": 64,
+    "raised_and_window_zoomed_image_retained": true,
+    "cancel_observed": true,
+    "restart_observed_spp": 1,
+    "quit_after_running_observation": "Cmd+Q; normal return in runtime.log; exact physical in-flight count not observed"
+  },
+  "normal_reopen_after_trace_quit": true,
+  "texture_author": {
+    "formal_ingest": "File Import GLB of copied existing cutout.glb; no file author edits",
+    "fixture_sha256": "7f37d11258f1ca63d28d4e7b8dc23c38560932b1bf88aa7acadb8d2b465d3e23",
+    "initial_binding": "floating Image1; offset U0",
+    "candidate": "exact saved revision:8db4d0f8-8356-51a0-aaf3-2b6f2c5dc415; offset U0.125",
+    "cancel_restored": true,
+    "apply_undo_redo_save": true,
+    "save_is_separate_history_item": true,
+    "undo_author_observed": "floating and U0 after separately undoing Save and author edit",
+    "redo_author_observed": "exact pin and U0.125",
+    "normal_quit_reopen_confirmed": true,
+    "persistent_binding_id_unchanged": "01a130ce-911a-7620-9100-d214aeee48fa",
+    "visual_status": "OPEN: original Mask.6 shows only ground on sphere and imported geometry; rotation did not restore. Temporary cutoff0 Draft shows green geometry, cutoff.5 hides; diagnostic Draft cancelled, stored cutoff remains.6. Not a visual pass."
+  },
+  "not_claimed": [
+    "Physical hardware device loss",
+    "Complete CPU/RSS budget",
+    "Mask texture visual acceptance",
+    "Live GUI policy revocation"
+  ]
+}

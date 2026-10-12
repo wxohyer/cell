@@ -1,5 +1,9 @@
 # Raytrace · 独立路径追踪实验
 
+独立workspace与主workspace使用同一锁定wgpu版本和`../../vendor/wgpu`窄补丁，
+保证Native/wasm共享API一致。构建使用`--locked`；来源边界见
+[当前RT0–RT9总清单](../../docs/development/path-tracing-current-status.md)。
+
 Rust + wgpu Compute / WGSL，界面使用 EUI / eui_components。本目录为独立 Cargo workspace，
 通过 `render/pathtrace` 使用正式可选核心；来源读取、样例、界面与作业 Host 留在实验中。
 所有控制项仍是临时预览状态，源资产只读。

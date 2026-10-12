@@ -59,3 +59,8 @@ opt-level = 1
 
 [profile.dev.package.raytrace]
 opt-level = 2
+
+# Keep the standalone Host on Cell's same-version WebGPU async API patch.
+# Patch scope and upstream identity are documented in ../../vendor/wgpu/CELL-PATCH.md.
+[patch.crates-io]
+wgpu = { path = "../../vendor/wgpu" }

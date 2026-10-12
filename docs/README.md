@@ -64,6 +64,7 @@
 
 ## 开发
 
+- [RT0–RT9 当前总进度与剩余任务](development/path-tracing-current-status.md)
 - [光追升级实施记录](development/path-tracing-implementation-progress-2026-10-05.md)
 - [光追升级编码实施计划（实施中，2026-10-05）](development/path-tracing-implementation-plan-2026-10-05.md)
 - [场景参数化 Mesh 与 Curve 实施计划（待评审）](development/scene-parametric-modeling-implementation-plan-2026-10-03.md)

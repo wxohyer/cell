@@ -1,0 +1,52 @@
+{
+  "baseline": "e798fefc4b866b4710f1c7c0f03eef82f1f5e8d0",
+  "scope": "V01 standalone locked entry restore, current-source original Cornell settings and strict replay; not RT0 old-reference recovery or time-budget closure",
+  "native": "Apple M4 / Metal",
+  "size": [
+    256,
+    256
+  ],
+  "seed": 7,
+  "spp": 16,
+  "denoise": false,
+  "bounces": 6,
+  "source_and_strict_replay": [
+    {
+      "artifact": "image.png",
+      "exact": true,
+      "bytes": 185265,
+      "sha256": "1f24b72568ac5d226bf2b9fbff4522de31a57098ad746325ad7523244328c331"
+    },
+    {
+      "artifact": "raw/beauty-rgba.npy",
+      "exact": true,
+      "bytes": 1048704,
+      "sha256": "1e7215158dc4d55df4fc88c036b3b06eaee9a0ed26af06aa3ea4c02d1103d8eb"
+    },
+    {
+      "artifact": "raw/albedo-rgb.npy",
+      "exact": true,
+      "bytes": 786560,
+      "sha256": "b91caf64e972ef9767c798b7af4941129a98931ee539631b46c72daad3a1b992"
+    },
+    {
+      "artifact": "raw/normal-rgb.npy",
+      "exact": true,
+      "bytes": 786560,
+      "sha256": "17e1323e78c307061492523a86500fd94c7f974f5dc684a1299e5e1b91b7126e"
+    },
+    {
+      "artifact": "raw/samples.npy",
+      "exact": true,
+      "bytes": 262272,
+      "sha256": "a9a2f830ca6a9781bd3bd04d8b688d28833f49b787f73abeaad4873b2cb2b3b1"
+    }
+  ],
+  "existing_headless_tests": {
+    "passed": 5,
+    "failed": 0
+  },
+  "native_build_passed": true,
+  "standalone_wasm_check_passed": true,
+  "binary_sha256": "36ca8ca4045fc83536bb43fdd487529942b4c76df6e4c520f6d98befaeace51b"
+}

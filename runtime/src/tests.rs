@@ -2667,7 +2667,15 @@ fn runtime_directory_lists_exact_owners_and_only_explicit_public_properties() {
 fn service_allocation_reservation_precedes_effect_and_pending_reply_later_drains() {
     let (mut session, mut host, _, caller, _, key) = owned_service_fixture(Default::default());
     session.limits.live_bytes = session.live_bytes() + 128;
+    let error = session.start(caller, key, Default::default()).unwrap_err();
+    assert_eq!(error.kind, RuntimeErrorKind::Budget);
+    assert_eq!(session.observe().tasks, 0);
+    assert_eq!(session.scheduler.ready_count(), 0);
+    assert!(host.tasks.tickets.is_empty());
+    session.limits.live_bytes = RunLimits::default().live_bytes;
     session.start(caller, key, Default::default()).unwrap();
+    // The original 128-byte effect headroom starts after the private VM is charged.
+    session.limits.live_bytes = session.live_bytes() + 128;
     session.tick(Duration::ZERO, &mut host).unwrap();
     assert!(host.tasks.tickets.is_empty());
     assert_eq!(session.observe().service_waits, 0);
@@ -4488,3 +4496,6 @@ fn debug_source_multi_key_failure_preserves_all_previous_policies_and_queued_vms
 
 #[path = "tests/debug_calls_p5.rs"]
 mod debug_calls_p5;
+
+#[path = "tests/debug_execution_p6.rs"]
+mod debug_execution_p6;

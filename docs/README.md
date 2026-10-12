@@ -30,6 +30,8 @@
 - [依赖规则](architecture/dependencies.md)
 - [运行时控制系统](architecture/runtime-control.md)
 - [资源内嵌蓝图与应用运行会话设计（已批准）](architecture/embedded-blueprint-runtime-design-2026-09-29.md)
+- [蓝图执行准备、共享索引与应用调试投影](architecture/blueprint-execution-kernel.md)
+- [蓝图调试 P6 固定版本验收](development/blueprint-debugging-p6-acceptance-2026-10-12.md)
 - [统一 ID 系统](architecture/id-system.md)
 - [统一权限系统](architecture/permission-system.md)
 - [跨平台存储系统](architecture/storage-system.md)

@@ -324,7 +324,7 @@ impl ProgramInvocation {
                 .port
                 .is_none_or(|id| frame.entry.inputs.iter().any(|port| port.id == id))
             {
-                frame.context.inputs.get(name)
+                frame.context.input(name)
             } else {
                 return (None, DebugPinState::Unavailable);
             }
@@ -429,17 +429,8 @@ impl ProgramInvocation {
             return Err("debug pin has a foreign program or frame context".into());
         }
         let (key, input, ty) = self
-            .program
-            .sources
-            .pins
-            .iter()
-            .filter(|(_, source)| *source == pin)
-            .filter_map(|(key, source)| {
-                self.program
-                    .debug_pin_mapping(key, source)
-                    .map(|(input, ty)| (key, input, ty))
-            })
-            .min_by(|a, b| (&a.0.1, &a.0.2).cmp(&(&b.0.1, &b.0.2)))
+            .prepared
+            .pin_site(pin)
             .ok_or("debug pin is not an actual author pin in this program")?;
         let mut budget = SnapshotBudget::new(limits, 0)?;
         self.pin_snapshot(frame, key, pin, input, ty, &mut budget)
@@ -575,7 +566,7 @@ impl ProgramInvocation {
             {
                 // Node key order is stable and already stored in the evaluator;
                 // do not allocate an unbounded sort buffer just for inspection.
-                for name in &eval.keys {
+                for name in eval.keys.iter() {
                     if let Some(value) = eval.inputs.get(name) {
                         match budget.value(name, None, eval.node.input_type(name), Some(value)) {
                             Some(row) => {
@@ -717,24 +708,10 @@ impl ProgramInvocation {
                 continue;
             }
             let source = self.frame_source(frame);
-            for (key, pin_source) in &self.program.sources.pins {
-                if key.0 != frame.graph_id
-                    || source.as_ref().is_none_or(|s| s.node != pin_source.node)
-                {
-                    continue;
-                }
-                let Some((input, ty)) = self.program.debug_pin_mapping(key, pin_source) else {
-                    continue;
-                };
-                // Same canonical choice as the public catalog/watch API, without
-                // allocating a catalog of every pin in a large program.
-                if self.program.sources.pins.iter().any(|(other, same)| {
-                    same == pin_source
-                        && (&other.1, &other.2) < (&key.1, &key.2)
-                        && self.program.debug_pin_mapping(other, same).is_some()
-                }) {
-                    continue;
-                }
+            for (key, pin_source, input, ty) in self.prepared.pins_for_node(
+                frame.graph_id,
+                source.as_ref().and_then(|source| source.node),
+            ) {
                 if let Some(row) = self.pin_snapshot(frame, key, pin_source, input, ty, &mut budget)
                 {
                     pins.push(row);

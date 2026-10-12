@@ -181,6 +181,12 @@ impl ProjectSessionAdapterPort for ReadPort {
 }
 
 impl ProjectSessionCommandPort for ReadPort {
+    // The wrapper injects query delivery failures only. Recovery still belongs
+    // to the real Session, including when its background flush becomes due.
+    fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
+        self.inner.flush_session_recovery()
+    }
+
     fn execute_command<'a>(
         &'a self,
         command: ProjectCommand,
@@ -575,6 +581,20 @@ fn busy_has_three_automatic_retries_and_cursor_change_reopens_the_source() {
     let mut f = Fixture::new();
     let baseline = f.snapshot();
     let completed_reads = f.fail_read_until_budget_stops(ProjectSessionErrorCode::Busy);
+    // Exercise the previously missing delegate deterministically, without
+    // waiting for the recovery timer or spending another read retry.
+    let cursor = f.cursor();
+    let history = f.session.history_state().unwrap();
+    let synced = pollster::block_on(f.session.flush_session_recovery()).unwrap();
+    assert_eq!(synced, cursor.seq);
+    assert_eq!(f.cursor(), cursor);
+    assert_eq!(f.session.history_state().unwrap(), history);
+    assert_eq!(
+        f.controller.blueprint_key().unwrap().2,
+        baseline.project_revision.value()
+    );
+    assert!(Arc::ptr_eq(&f.snapshot(), &baseline));
+    assert_eq!(completed_reads.load(Ordering::SeqCst), 4);
     f.port.fail_images(None);
     let accepted = f.edit_through_port("Cursor reopened source");
     assert_eq!(

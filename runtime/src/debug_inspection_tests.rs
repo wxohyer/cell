@@ -299,14 +299,41 @@ fn capture_vm_budget_preflight_is_atomic_even_when_later_vm_cannot_fit() {
     fixture.start();
     fixture.start();
     let last = *fixture.session.scheduler.tasks.keys().last().unwrap();
-    let program = fixture.session.instances[&fixture.instance.instance]
-        .program
+    let prepared = fixture.session.instances[&fixture.instance.instance]
+        .prepared
         .clone();
     let task = fixture.session.scheduler.tasks.get_mut(&last).unwrap();
     let mut limits = ExecutionLimits::default();
     limits.retained_bytes = 1024;
-    task.vm = ProgramInvocation::new(program, fixture.key, task.scope, Default::default(), limits)
-        .unwrap();
+    let error = ProgramInvocation::new_prepared(
+        prepared.clone(),
+        fixture.key,
+        task.scope,
+        Default::default(),
+        limits,
+    )
+    .err()
+    .expect("the original absolute capacity is below private control minimum");
+    assert_eq!(error, "invocation private control budget exhausted");
+    let private_base = ProgramInvocation::new_prepared(
+        prepared.clone(),
+        fixture.key,
+        task.scope,
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap()
+    .retained_bytes();
+    // Preserve the original 1024-byte capture headroom, not an enlarged trace limit.
+    limits.retained_bytes = private_base.checked_add(1024).unwrap();
+    task.vm = ProgramInvocation::new_prepared(
+        prepared,
+        fixture.key,
+        task.scope,
+        Default::default(),
+        limits,
+    )
+    .unwrap();
     let before = fixture
         .session
         .scheduler

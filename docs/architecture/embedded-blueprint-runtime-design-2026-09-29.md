@@ -22,7 +22,7 @@
 | --- | --- |
 | 蓝图仍要求唯一启用的 BeginPlay；公开编辑模板为 17 类 | [model.rs](../../editor/blueprint/src/model.rs) 的 `compile_runtime_graph`、`NodeTemplate`。相关蓝图目录与原方案基线之间无差异；多事件入口仍需实现 |
 | `event_inbox` 按名称覆盖；`Object` 是字符串；只读取首数据输出 | [execution.rs](../../blueprint/src/execution.rs)、[value.rs](../../blueprint/src/value.rs)。不能作为有序事件、实例引用和完整多返回值能力使用 |
-| 当前蓝图试跑随活动目标/作者版本变化而取消 | [blueprint_runtime.rs](../../frontend/blueprint/src/blueprint_runtime.rs)、[ui/blueprint.rs](../../app/cell_editor/src/ui/blueprint.rs)。保留为当前图试跑，应用会话另行持有生命周期 |
+| 当时的蓝图试跑随活动目标/作者版本变化而取消 | 历史 `blueprint_runtime.rs` 已在 P6 收敛时删除；现行入口见 [ui/blueprint.rs](../../app/cell_editor/src/ui/blueprint.rs) 与[执行内核说明](blueprint-execution-kernel.md)。本行保留 2026-09-29 设计基线，不描述当前运行器 |
 | Scene 已有独立 Preparing/Running/Paused/Stopped、RunId、冻结来源及取消 | [scene_execution.rs](../../frontend/scene/src/scene_execution.rs)。复用已有实现，逐步拆出状态与宿主操作；不能宣称场景运行从零开始 |
 | Scene 运行仍拒绝 Custom 组件、Animator controller；采样缺少每 Animator 独立播放相位 | 同上及 [scene_effects.rs](../../frontend/scene_view/src/scene_effects.rs)。新增资源行为不借用未实现的 controller 或任意 Custom 数据 |
 | UI 有 CommandMap、binding adapter 和局部 Widget 映射，没有现成 Blueprint 业务桥 | [builder.rs](../../eui/src/declarative/builder.rs)、[runtime.rs](../../eui/src/declarative/runtime.rs)、[author_view.rs](../../frontend/ui/src/author_view.rs)。`collect_platform` 未转发业务 actions；旧设计稿中的桥名称不能当现有实现 |

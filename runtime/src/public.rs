@@ -697,25 +697,25 @@ impl RunSession {
                 PublicWork::Event(mapped)
             }
             CompiledPublicImplementation::Entry { entry } => {
-                let program = self.instance(lease.target)?.program.clone();
+                let prepared = self.instance(lease.target)?.prepared.clone();
                 let mut vm = if export.signature.kind == InterfaceKind::Task {
-                    ProgramInvocation::new(
-                        program,
+                    ProgramInvocation::new_prepared(
+                        prepared,
                         entry,
                         target_scope,
                         values,
                         self.execution_limits,
                     )
                 } else {
-                    ProgramInvocation::new_public_synchronous(
-                        program,
+                    ProgramInvocation::new_public_synchronous_prepared(
+                        prepared,
                         entry,
                         target_scope,
                         values,
                         self.execution_limits,
                     )
                 }
-                .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
+                .map_err(crate::instance::invocation_constructor_error)?;
                 self.configure_task_debug(lease.target, &mut vm)?;
                 if self
                     .live_bytes()
@@ -856,6 +856,7 @@ impl RunSession {
             .map(|(task, _)| *task)
             .collect::<Vec<_>>();
         for task in tasks {
+            self.retain_debug_task_cancellation(task);
             self.public.requests.remove(&task);
             self.cancel_runtime_task(task, host);
         }

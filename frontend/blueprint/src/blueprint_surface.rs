@@ -1734,7 +1734,7 @@ impl BlueprintViews {
                 let mut gpu = view.pan_gpu.borrow_mut();
                 let result = (|| {
                     if view.cache_presented.get() {
-                        gpu.prepare(
+                        let outcome = gpu.prepare(
                             frame,
                             &font,
                             &images,
@@ -1742,6 +1742,23 @@ impl BlueprintViews {
                             geometry.bounds.size(),
                             geometry.origin - geometry.bounds.min,
                         )?;
+                        frame.resources.report_renderer_preparation(outcome);
+                        if matches!(
+                            outcome,
+                            render::core::frame_resources::RendererPreparationOutcome::Deferred(_)
+                        ) {
+                            gpu.invalidate();
+                            view.gpu_presented.set(false);
+                            let mut state = self.state.borrow_mut();
+                            frame.images.unregister(state.grid.image);
+                            state.epoch = state.epoch.wrapping_add(1);
+                            return Ok(());
+                        }
+                        if view.gpu_presented.get() {
+                            gpu.renderer()
+                                .pin_frame(frame.pins)
+                                .map_err(|error| error.to_string())?;
+                        }
                     }
                     self.state.borrow_mut().grid.encode_with_mesh(
                         frame,
@@ -4368,7 +4385,11 @@ impl Widget for View {
                         )
                     {
                         self.cache_presented.set(true);
-                        if self.pan_gpu.borrow().ready() {
+                        if self
+                            .pan_gpu
+                            .borrow()
+                            .ready_for(self.pan_cache.borrow().mesh())
+                        {
                             // The host paints this immutable mesh into the existing grid
                             // target before composing the Workbench. No moving vertices.
                             self.gpu_presented.set(true);

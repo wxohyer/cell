@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use web_time::SystemTime;
 
@@ -10,11 +9,7 @@ use crate::value::{Value, ValueType};
 
 static NEXT_RUN_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Shared author/runtime duration validation; finite values can still overflow Duration.
-pub fn checked_duration(seconds: f64) -> Result<Duration, String> {
-    Duration::try_from_secs_f64(seconds)
-        .map_err(|_| "duration must be non-negative, finite and representable".to_owned())
-}
+pub use crate::run_support::checked_duration;
 
 /// 记录一次节点执行，用于时间旅行调试。
 #[derive(Clone, Debug)]
@@ -26,97 +21,15 @@ pub struct ExecutionRecord {
     pub output: Value,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ScreenMessage {
-    pub text: String,
-    pub color: [f32; 4],
-    pub duration: Duration,
-    pub key: Option<String>,
-}
+pub use crate::run_support::ScreenMessage;
 
 /// 运行时值推送接口，供编辑器显示 Live Values。
 pub trait LiveValueListener: Send + Sync {
     fn on_value(&self, run_id: u64, node_id: &NodeId, pin: &str, value: &Value);
 }
 
-pub(crate) const MAX_RUN_STEPS: usize = 100_000;
-pub(crate) const MAX_RETAINED_BYTES: usize = 16 * 1024 * 1024;
-pub(crate) const MAX_VALUE_BYTES: usize = 1024 * 1024;
-const MAX_RECORDS: usize = 4096;
-
-/// Clones and nested graphs share cancellation and resource accounting.
-#[derive(Clone, Debug)]
-pub struct RunBudget {
-    steps: Arc<AtomicUsize>,
-    bytes: Arc<AtomicUsize>,
-    cancelled: Arc<AtomicBool>,
-    depth: usize,
-}
-impl Default for RunBudget {
-    fn default() -> Self {
-        Self {
-            steps: Arc::new(AtomicUsize::new(MAX_RUN_STEPS)),
-            bytes: Arc::new(AtomicUsize::new(MAX_RETAINED_BYTES)),
-            cancelled: Arc::new(AtomicBool::new(false)),
-            depth: 0,
-        }
-    }
-}
-impl RunBudget {
-    pub fn with_limits(limits: crate::ExecutionLimits) -> Self {
-        Self {
-            steps: Arc::new(AtomicUsize::new(
-                limits.steps.min(usize::MAX as u64) as usize
-            )),
-            bytes: Arc::new(AtomicUsize::new(limits.retained_bytes)),
-            cancelled: Arc::new(AtomicBool::new(false)),
-            depth: 0,
-        }
-    }
-    pub fn remaining_steps(&self) -> usize {
-        self.steps.load(Ordering::Relaxed)
-    }
-    pub fn remaining_bytes(&self) -> usize {
-        self.bytes.load(Ordering::Relaxed)
-    }
-
-    pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-    }
-    pub(crate) fn step(&self) -> Result<(), String> {
-        if self.cancelled.load(Ordering::Relaxed) {
-            return Err("execution cancelled".into());
-        }
-        self.steps
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-            .map(|_| ())
-            .map_err(|_| "execution step budget exhausted".into())
-    }
-    pub(crate) fn retain(&self, bytes: usize) -> Result<(), String> {
-        self.bytes
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                n.checked_sub(bytes)
-            })
-            .map(|_| ())
-            .map_err(|_| "execution retained data budget exhausted".into())
-    }
-}
-pub(crate) fn value_bytes(value: &Value) -> usize {
-    match value {
-        Value::Str(s) | Value::Text(s) | Value::Name(s) | Value::Object(s) => s.len(),
-        Value::Array(value) => value.cost().bytes,
-        Value::Struct(value) => value.cost().bytes,
-        Value::Enum(value) => value.cost().bytes,
-        _ => std::mem::size_of::<Value>(),
-    }
-}
-fn check_value_size(bytes: usize) -> Result<(), String> {
-    if bytes > MAX_VALUE_BYTES {
-        Err("execution value size budget exhausted".into())
-    } else {
-        Ok(())
-    }
-}
+pub use crate::run_support::RunBudget;
+pub(crate) use crate::run_support::{MAX_RECORDS, check_value_size, value_bytes};
 
 fn cacheable_nodes(graph: &Graph) -> HashSet<NodeId> {
     let mut pending: HashMap<NodeId, usize> = graph
@@ -224,21 +137,6 @@ impl ExecutionContext {
 
     pub fn push_async_result(&mut self, key: impl Into<String>, value: Value) {
         self.async_inbox.insert(key.into(), value);
-    }
-
-    fn push_screen_message(&mut self, message: ScreenMessage) {
-        if let Some(key) = message.key.as_deref()
-            && let Some(existing) = self
-                .screen_messages
-                .iter_mut()
-                .find(|existing| existing.key.as_deref() == Some(key))
-        {
-            *existing = message;
-            return;
-        }
-        if self.screen_messages.len() < MAX_RECORDS {
-            self.screen_messages.push(message);
-        }
     }
 }
 
@@ -540,26 +438,6 @@ impl<'a> Executor<'a> {
         result
     }
 
-    /// Shared node semantics for the resumable interpreter after iterative input resolution.
-    pub(crate) fn compute_resolved(
-        graph: &'a Graph,
-        node: &Node,
-        ctx: &mut ExecutionContext,
-        inputs: HashMap<String, Value>,
-    ) -> Result<Value, String> {
-        ctx.resolved_inputs = Some((node.id.clone(), inputs));
-        let mut executor = Self {
-            graph,
-            debugger: None,
-            listeners: Vec::new(),
-            step_action: None,
-            want_quit: false,
-            cacheable: HashSet::new(),
-        };
-        let result = executor.eval_node_inner(node, ctx, &mut HashMap::new());
-        ctx.resolved_inputs = None;
-        result
-    }
     #[inline(never)]
     pub(crate) fn eval_node_inner(
         &mut self,
@@ -567,213 +445,7 @@ impl<'a> Executor<'a> {
         ctx: &mut ExecutionContext,
         inspected_inputs: &mut HashMap<String, Value>,
     ) -> Result<Value, String> {
-        if matches!(
-            node.kind,
-            NodeKind::Add
-                | NodeKind::Mul
-                | NodeKind::Compare { .. }
-                | NodeKind::Subtract
-                | NodeKind::Divide
-                | NodeKind::Equal
-                | NodeKind::Less
-        ) {
-            self.eval_numeric_inner(node, ctx, inspected_inputs)
-        } else {
-            self.eval_node_other_inner(node, ctx, inspected_inputs)
-        }
-    }
-    #[inline(never)]
-    fn eval_numeric_inner(
-        &mut self,
-        node: &Node,
-        ctx: &mut ExecutionContext,
-        inspected_inputs: &mut HashMap<String, Value>,
-    ) -> Result<Value, String> {
         match &node.kind {
-            NodeKind::Add => {
-                let lhs = self.read_input(node, "lhs", ctx, inspected_inputs)?;
-                let rhs = self.read_input(node, "rhs", ctx, inspected_inputs)?;
-                if let (Some(a), Some(b)) = (lhs.as_i64(), rhs.as_i64()) {
-                    a.checked_add(b)
-                        .map(Value::Int)
-                        .ok_or_else(|| "integer addition overflow".into())
-                } else if let (Some(a), Some(b)) = (lhs.as_f64(), rhs.as_f64()) {
-                    Ok(Value::Float(a + b))
-                } else {
-                    Err("Add expects numeric inputs".into())
-                }
-            }
-            NodeKind::Mul => {
-                let lhs = self.read_input(node, "lhs", ctx, inspected_inputs)?;
-                let rhs = self.read_input(node, "rhs", ctx, inspected_inputs)?;
-                if let (Some(a), Some(b)) = (lhs.as_i64(), rhs.as_i64()) {
-                    a.checked_mul(b)
-                        .map(Value::Int)
-                        .ok_or_else(|| "integer multiplication overflow".into())
-                } else if let (Some(a), Some(b)) = (lhs.as_f64(), rhs.as_f64()) {
-                    Ok(Value::Float(a * b))
-                } else {
-                    Err("Mul expects numeric inputs".into())
-                }
-            }
-            NodeKind::Compare { mode } => {
-                let lhs = self.read_input(node, "lhs", ctx, inspected_inputs)?;
-                let rhs = self.read_input(node, "rhs", ctx, inspected_inputs)?;
-                let order = match (&lhs, &rhs) {
-                    (Value::Int(a), Value::Int(b)) => Some(a.cmp(b)),
-                    _ => match (lhs.as_f64(), rhs.as_f64()) {
-                        (Some(a), Some(b)) if a.is_finite() && b.is_finite() => a.partial_cmp(&b),
-                        _ => None,
-                    },
-                };
-                use blueprint_definition::CompareMode::*;
-                let equality =
-                    order.map_or_else(|| lhs == rhs, |order| order == std::cmp::Ordering::Equal);
-                let result = match mode {
-                    Equal => equality,
-                    NotEqual => !equality,
-                    Less => {
-                        order.ok_or("Compare order expects finite compatible numbers")?
-                            == std::cmp::Ordering::Less
-                    }
-                    LessEqual => {
-                        order.ok_or("Compare order expects finite compatible numbers")?
-                            != std::cmp::Ordering::Greater
-                    }
-                    Greater => {
-                        order.ok_or("Compare order expects finite compatible numbers")?
-                            == std::cmp::Ordering::Greater
-                    }
-                    GreaterEqual => {
-                        order.ok_or("Compare order expects finite compatible numbers")?
-                            != std::cmp::Ordering::Less
-                    }
-                };
-                Ok(Value::Bool(result))
-            }
-            NodeKind::Subtract | NodeKind::Divide | NodeKind::Equal | NodeKind::Less => {
-                let lhs = self.read_input(node, "lhs", ctx, inspected_inputs)?;
-                let rhs = self.read_input(node, "rhs", ctx, inspected_inputs)?;
-                match node.kind {
-                    NodeKind::Equal => Ok(Value::Bool(lhs == rhs)),
-                    NodeKind::Less => Ok(Value::Bool(
-                        lhs.as_f64().ok_or("Less expects numeric lhs")?
-                            < rhs.as_f64().ok_or("Less expects numeric rhs")?,
-                    )),
-                    NodeKind::Subtract => {
-                        if let (Some(a), Some(b)) = (lhs.as_i64(), rhs.as_i64()) {
-                            a.checked_sub(b)
-                                .map(Value::Int)
-                                .ok_or("integer subtraction overflow".into())
-                        } else {
-                            let value = lhs.as_f64().ok_or("Subtract expects numeric lhs")?
-                                - rhs.as_f64().ok_or("Subtract expects numeric rhs")?;
-                            if !value.is_finite() {
-                                return Err("nonfinite subtraction".into());
-                            }
-                            Ok(Value::Float(value))
-                        }
-                    }
-                    _ => {
-                        let denominator = rhs.as_f64().ok_or("Divide expects numeric rhs")?;
-                        if denominator == 0.0 {
-                            return Err("division by zero".into());
-                        }
-                        let value = lhs.as_f64().ok_or("Divide expects numeric lhs")? / denominator;
-                        if !value.is_finite() {
-                            return Err("nonfinite division".into());
-                        }
-                        Ok(Value::Float(value))
-                    }
-                }
-            }
-            _ => Err("node is not a numeric operation".into()),
-        }
-    }
-    #[inline(never)]
-    fn eval_node_other_inner(
-        &mut self,
-        node: &Node,
-        ctx: &mut ExecutionContext,
-        inspected_inputs: &mut HashMap<String, Value>,
-    ) -> Result<Value, String> {
-        match &node.kind {
-            NodeKind::GetLocal { .. } | NodeKind::SetLocal { .. } => {
-                Err("lexical locals require ProgramInvocation frames".into())
-            }
-            NodeKind::ArrayMake { .. }
-            | NodeKind::ArrayGet { .. }
-            | NodeKind::ArraySet { .. }
-            | NodeKind::StructMake { .. }
-            | NodeKind::StructGet { .. }
-            | NodeKind::StructSet { .. }
-            | NodeKind::EnumConst { .. }
-            | NodeKind::EnumIs { .. }
-            | NodeKind::ForEach { .. } => {
-                Err("controlled collection operations require ProgramInvocation/type table".into())
-            }
-
-            NodeKind::BeginPlay | NodeKind::Branch | NodeKind::Delay => Err(format!(
-                "node {} requires execution-pin evaluation",
-                node.id
-            )),
-            NodeKind::Input { name, .. } => ctx
-                .inputs
-                .get(name)
-                .cloned()
-                .ok_or_else(|| format!("missing input {}", name)),
-            NodeKind::Const { value } => Ok(value.clone()),
-            NodeKind::Add
-            | NodeKind::Mul
-            | NodeKind::Compare { .. }
-            | NodeKind::Subtract
-            | NodeKind::Divide
-            | NodeKind::Equal
-            | NodeKind::Less => Err("numeric dispatch requires narrow helper".into()),
-            NodeKind::Not => {
-                let value = self.read_input(node, "in", ctx, inspected_inputs)?;
-                let Some(Value::Bool(value)) = value.cast_to(ValueType::Bool) else {
-                    return Err("Not expects boolean".into());
-                };
-                Ok(Value::Bool(!value))
-            }
-            NodeKind::Cast { ty } => {
-                let value = self.read_input(node, "in", ctx, inspected_inputs)?;
-                value
-                    .cast_to(*ty)
-                    .ok_or_else(|| "conversion is incompatible".into())
-            }
-            NodeKind::GetVariable { .. }
-            | NodeKind::SetVariable { .. }
-            | NodeKind::SelfValue
-            | NodeKind::OwnerValue
-            | NodeKind::GetBinding { .. }
-            | NodeKind::HostQuery { .. }
-            | NodeKind::HostCommand { .. }
-            | NodeKind::HostTask { .. }
-            | NodeKind::EmitEvent { .. }
-            | NodeKind::WaitEvent { .. }
-            | NodeKind::Yield
-            | NodeKind::CallFunction { .. }
-            | NodeKind::CallTask { .. }
-            | NodeKind::PublicCall { .. }
-            | NodeKind::GetPublicProperty { .. }
-            | NodeKind::SubscribePublicSignal { .. }
-            | NodeKind::Return { .. } => {
-                Err("typed program node requires ProgramInvocation and Host".into())
-            }
-            NodeKind::Conditional => {
-                let cond = self.read_input(node, "condition", ctx, inspected_inputs)?;
-                let cond_bool = cond.cast_to(ValueType::Bool).ok_or_else(|| {
-                    format!("Conditional expects bool, got {:?}", cond.value_type())
-                })?;
-                let branch_pin = match cond_bool {
-                    Value::Bool(true) => "true",
-                    Value::Bool(false) => "false",
-                    _ => unreachable!(),
-                };
-                self.read_input(node, branch_pin, ctx, inspected_inputs)
-            }
             NodeKind::Loop => {
                 let count_value = self.read_input(node, "count", ctx, inspected_inputs)?;
                 let iterations = count_value
@@ -788,14 +460,7 @@ impl<'a> Executor<'a> {
                 }
                 Ok(last)
             }
-            NodeKind::Event { name, .. } => ctx
-                .event_inbox
-                .remove(name)
-                .ok_or_else(|| format!("event {} not available", name)),
-            NodeKind::AsyncWait { key, .. } => ctx
-                .async_inbox
-                .remove(key)
-                .ok_or_else(|| format!("async result {} not ready", key)),
+
             NodeKind::SubGraph {
                 graph,
                 entry,
@@ -832,119 +497,15 @@ impl<'a> Executor<'a> {
                 );
                 Ok(value)
             }
-            NodeKind::Output { name, .. } => {
-                let value = self.read_input(node, "in", ctx, inspected_inputs)?;
-                check_value_size(value_bytes(&value))?;
-                ctx.budget
-                    .retain(value_bytes(&value).saturating_add(name.len()))?;
-                ctx.outputs.insert(name.clone(), value.clone());
-                Ok(value)
-            }
-            NodeKind::ConsoleLog { prefix } => {
-                let value = self.read_input(node, "in", ctx, inspected_inputs)?;
-                check_value_size(
-                    value_bytes(&value).saturating_add(prefix.as_ref().map_or(0, String::len)),
-                )?;
-                let msg = match prefix {
-                    Some(prefix) => format!("{}{}", prefix, value.to_string_lossy()),
-                    None => value.to_string_lossy(),
-                };
-                ctx.budget.retain(msg.len())?;
-                if !ctx.route_runtime_messages {
-                    let mut stdout = io::stdout();
-                    writeln!(stdout, "{}", msg).ok();
-                    stdout.flush().ok();
-                }
-                if ctx.console_messages.len() < MAX_RECORDS {
-                    ctx.console_messages.push(msg);
-                }
-                Ok(value)
-            }
-            NodeKind::PrintString => {
-                let value = self.read_input(node, "in", ctx, inspected_inputs)?;
-                check_value_size(value_bytes(&value))?;
-                let message = value.to_string_lossy();
-                let print_to_screen = self
-                    .read_input(node, "print_to_screen", ctx, inspected_inputs)?
-                    .cast_to(ValueType::Bool);
-                let print_to_log = self
-                    .read_input(node, "print_to_log", ctx, inspected_inputs)?
-                    .cast_to(ValueType::Bool);
-                let text_color = self.read_input(node, "text_color", ctx, inspected_inputs)?;
-                let duration = self
-                    .read_input(node, "duration", ctx, inspected_inputs)?
-                    .as_f64()
-                    .ok_or_else(|| {
-                        format!("Print String expects number on {}.duration", node.id)
-                    })?;
-                let key = self.read_input(node, "key", ctx, inspected_inputs)?;
-                let print_to_screen = matches!(print_to_screen, Some(Value::Bool(true)));
-                let print_to_log = matches!(print_to_log, Some(Value::Bool(true)));
-                let Value::Color(text_color) = text_color else {
-                    return Err(format!(
-                        "Print String expects color on {}.text_color",
-                        node.id
-                    ));
-                };
-                let key = match key {
-                    Value::Name(key) | Value::Str(key) if !key.is_empty() => Some(key),
-                    Value::Name(_) | Value::Str(_) => None,
-                    _ => return Err(format!("Print String expects name on {}.key", node.id)),
-                };
-                let duration = checked_duration(duration)?;
-                ctx.budget.retain(message.len().saturating_mul(2))?;
-                if print_to_log {
-                    if !ctx.route_runtime_messages {
-                        let mut stdout = io::stdout();
-                        writeln!(stdout, "{}", message).ok();
-                        stdout.flush().ok();
-                    }
-                    if ctx.console_messages.len() < MAX_RECORDS {
-                        ctx.console_messages.push(message.clone());
-                    }
-                }
-                if print_to_screen {
-                    ctx.push_screen_message(ScreenMessage {
-                        text: message,
-                        color: text_color,
-                        duration,
-                        key,
-                    });
-                }
-                Ok(value)
-            }
-            NodeKind::FormatText { arguments } => {
-                let mut text = self
-                    .read_input(node, "format", ctx, inspected_inputs)?
-                    .to_string_lossy();
-                check_value_size(text.len())?;
-                for index in 0..*arguments {
-                    ctx.budget.step()?;
-                    let value = self
-                        .read_input(node, &format!("arg{index}"), ctx, inspected_inputs)?
-                        .to_string_lossy();
-                    let placeholder = format!("{{{index}}}");
-                    check_value_size(
-                        text.len().saturating_add(
-                            text.matches(&placeholder)
-                                .count()
-                                .saturating_mul(value.len()),
-                        ),
-                    )?;
-                    text = text.replace(&placeholder, &value);
-                }
-                Ok(Value::Str(text))
-            }
-            NodeKind::Append => {
-                let a = self
-                    .read_input(node, "a", ctx, inspected_inputs)?
-                    .to_string_lossy();
-                let b = self
-                    .read_input(node, "b", ctx, inspected_inputs)?
-                    .to_string_lossy();
-                check_value_size(a.len().saturating_add(b.len()))?;
-                Ok(Value::Str(format!("{a}{b}")))
-            }
+
+            _ => crate::value_compute::compute(
+                node,
+                &mut LegacyValues {
+                    executor: self,
+                    ctx,
+                    inspected: inspected_inputs,
+                },
+            ),
         }
     }
 
@@ -1000,6 +561,46 @@ impl<'a> Executor<'a> {
         } else {
             None
         }
+    }
+}
+
+struct LegacyValues<'a, 'graph> {
+    executor: &'a mut Executor<'graph>,
+    ctx: &'a mut ExecutionContext,
+    inspected: &'a mut HashMap<String, Value>,
+}
+impl crate::value_compute::ValueMachine for LegacyValues<'_, '_> {
+    fn budget(&self) -> &RunBudget {
+        &self.ctx.budget
+    }
+    fn read_input(&mut self, node: &Node, pin: &str) -> Result<Value, String> {
+        self.executor
+            .read_input(node, pin, self.ctx, self.inspected)
+    }
+    fn input(&self, name: &str) -> Option<&Value> {
+        self.ctx.inputs.get(name)
+    }
+    fn take_event(&mut self, name: &str) -> Option<Value> {
+        self.ctx.event_inbox.remove(name)
+    }
+    fn take_async(&mut self, name: &str) -> Option<Value> {
+        self.ctx.async_inbox.remove(name)
+    }
+    fn set_output(&mut self, name: String, value: Value) {
+        self.ctx.outputs.insert(name, value);
+    }
+    fn console(&mut self, text: String) {
+        if !self.ctx.route_runtime_messages {
+            let mut stdout = io::stdout();
+            writeln!(stdout, "{}", text).ok();
+            stdout.flush().ok();
+        }
+        if self.ctx.console_messages.len() < MAX_RECORDS {
+            self.ctx.console_messages.push(text);
+        }
+    }
+    fn screen(&mut self, message: ScreenMessage) {
+        crate::value_compute::push_screen_message(&mut self.ctx.screen_messages, message);
     }
 }
 

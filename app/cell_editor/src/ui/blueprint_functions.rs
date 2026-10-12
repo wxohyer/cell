@@ -11,12 +11,26 @@ pub(super) enum MemberPage {
     Functions,
     Variables,
 }
+#[derive(Clone, Copy, PartialEq)]
+enum MemberTerminal {
+    Accepted,
+    Rejected,
+}
 pub(super) struct MemberSubmission {
+    request: cell_semantics::SemanticRequestId,
     page: MemberPage,
     source: cell_project::ProjectSessionHandle,
     generation: u64,
     before: DeclarationContext,
     cursor: Option<cell_project::ProjectEditCursor>,
+    terminal: Option<MemberTerminal>,
+    receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
+    accepted: Option<(
+        crate::blueprint_actions::BlueprintEditContext,
+        Option<cell_project::ProjectEditCursor>,
+    )>,
+    #[cfg(test)]
+    projection_gate: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl CellEditor {
@@ -38,11 +52,17 @@ impl CellEditor {
                 .and_then(|(source, _, generation)| {
                     let cursor = source.author_cursor().map_err(|error| error.to_string())?;
                     Ok(MemberSubmission {
+                        request: cell_id::SystemIdGenerator.generate(),
                         page,
                         source,
                         generation,
                         before: context,
                         cursor,
+                        terminal: None,
+                        receipt: None,
+                        accepted: None,
+                        #[cfg(test)]
+                        projection_gate: None,
                     })
                 });
         let submission = match origin {
@@ -57,9 +77,10 @@ impl CellEditor {
             MemberPage::Variables => self.blueprint_variables.as_mut().unwrap(),
         };
         form.mark_submitted(&intent);
+        let request_id = submission.request;
         self.blueprint_member_submission = Some(submission);
         let request = cell_semantics::SemanticActionRequest {
-            request_id: cell_id::SystemIdGenerator.generate(),
+            request_id,
             target: intent.target,
             operation: intent.operation,
             arguments: intent.arguments,
@@ -79,36 +100,71 @@ impl CellEditor {
     }
 
     pub(super) fn consume_blueprint_member_outcome(&mut self, outcome: &ProjectControllerOutcome) {
+        let Some(pending) = self.blueprint_member_submission.as_mut() else {
+            return;
+        };
+        // This is a receipt for an already-issued author command, not a new Run
+        // installation. A fresh revision query can be Busy and would discard
+        // the one terminal notification. Check the bound source without I/O.
+        if !self
+            .project_controller
+            .application_source_is_current(&pending.source, pending.generation)
+            || pending.source.manifest().project_id != pending.before.project
+        {
+            return;
+        }
+        // Only the original command can acknowledge this Draft. Presentation
+        // failure, unrelated warnings and unknown write results are not rejection.
+        if let Some(receipt) = outcome
+            .blueprint_submission
+            .filter(|receipt| receipt.request == pending.request)
+        {
+            match receipt.result {
+                crate::project_controller::BlueprintSubmissionResult::Accepted {
+                    before,
+                    cursor,
+                } => {
+                    pending.terminal = Some(MemberTerminal::Accepted);
+                    pending.accepted = Some((before, cursor));
+                    pending.receipt = pending
+                        .receipt
+                        .or_else(|| self.project_controller.blueprint_applied_receipt());
+                }
+                crate::project_controller::BlueprintSubmissionResult::Rejected
+                    if pending.terminal != Some(MemberTerminal::Accepted) =>
+                {
+                    pending.terminal = Some(MemberTerminal::Rejected);
+                }
+                _ => {}
+            }
+        }
+        self.finish_blueprint_member_submission();
+    }
+
+    fn finish_blueprint_member_submission(&mut self) {
         let Some(pending) = self.blueprint_member_submission.as_ref() else {
             return;
         };
-        let Ok((source, _, generation)) = self.project_controller.application_run_source() else {
-            return;
-        };
-        if generation != pending.generation
-            || !cell_project::ProjectSessionHandle::ptr_eq(&source, &pending.source)
-            || source.manifest().project_id != pending.before.project
+        if !self
+            .project_controller
+            .application_source_is_current(&pending.source, pending.generation)
+            || pending.source.manifest().project_id != pending.before.project
             || self.project_controller.has_pending_author_operation()
         {
             return;
         }
-        // Terminal rejection preserves the Draft. Uncertain results keep the
-        // original source rooted and do not reopen the Confirm/retry path.
-        let rejected = matches!(
-            outcome.error_code,
-            Some(
-                crate::project_controller::ProjectControllerErrorCode::Session(
-                    cell_project::ProjectSessionErrorCode::InvalidRequest
-                        | cell_project::ProjectSessionErrorCode::InvalidTarget
-                        | cell_project::ProjectSessionErrorCode::RevisionConflict
-                        | cell_project::ProjectSessionErrorCode::PermissionDenied
-                        | cell_project::ProjectSessionErrorCode::ReadOnly
-                        | cell_project::ProjectSessionErrorCode::Unsupported
-                        | cell_project::ProjectSessionErrorCode::BudgetExceeded
-                )
-            )
-        );
-        if outcome.discard_submitted_edit && rejected {
+        #[cfg(test)]
+        if pending
+            .projection_gate
+            .as_ref()
+            .is_some_and(|gate| !gate.load(std::sync::atomic::Ordering::SeqCst))
+        {
+            return;
+        }
+        let Some(terminal) = pending.terminal else {
+            return;
+        };
+        if terminal == MemberTerminal::Rejected {
             let page = pending.page;
             self.blueprint_member_submission = None;
             let form = match page {
@@ -120,24 +176,25 @@ impl CellEditor {
             }
             return;
         }
-        if outcome.error_code.is_some() || outcome.discard_submitted_edit {
-            return;
-        }
-        let label = match pending.page {
-            MemberPage::Functions => "修改蓝图函数",
-            MemberPage::Variables => "修改蓝图变量",
-        };
-        if !outcome.status.starts_with(label) {
-            return;
-        }
-        let Some(receipt) = self.project_controller.blueprint_applied_receipt() else {
-            return;
-        };
         let Some(snapshot) = self.project_controller.blueprint_snapshot() else {
             return;
         };
         let Some(definition) = snapshot.author_definition.as_ref() else {
             return;
+        };
+        let Some((accepted_before, accepted_cursor)) = pending.accepted else {
+            return;
+        };
+        #[cfg(feature = "memory-authoring-test")]
+        if accepted_cursor.is_some() && snapshot.edit_cursor != accepted_cursor {
+            return;
+        }
+        let Some(after_context) = self.project_controller.blueprint_edit_context() else {
+            return;
+        };
+        let receipt = crate::blueprint_actions::BlueprintAppliedReceipt {
+            before: accepted_before,
+            after: after_context,
         };
         let before = DeclarationContext::from_graph(receipt.before, definition.id);
         let after = DeclarationContext::from_graph(receipt.after, definition.id);
@@ -146,6 +203,19 @@ impl CellEditor {
             || before.definition != pending.before.definition
             || before.graph != pending.before.graph
             || before.document_revision != pending.before.document_revision
+        {
+            return;
+        }
+        if after.project != before.project
+            || after.asset != before.asset
+            || after.definition != before.definition
+            || after.graph != before.graph
+            || after.document_revision != before.document_revision.saturating_add(1)
+            || snapshot.project != receipt.after.project
+            || snapshot.asset != receipt.after.asset
+            || snapshot.graph != receipt.after.graph
+            || snapshot.document_revision != receipt.after.document_revision
+            || snapshot.project_revision != receipt.after.project_revision
         {
             return;
         }
@@ -173,6 +243,18 @@ impl CellEditor {
             self.blueprint_member_submission = None;
         }
     }
+
+    #[cfg(test)]
+    pub(super) fn pause_blueprint_member_projection_for_test(
+        &mut self,
+    ) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        let gate = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.blueprint_member_submission
+            .as_mut()
+            .expect("real submitted declaration")
+            .projection_gate = Some(gate.clone());
+        gate
+    }
     pub(super) fn is_blueprint_member_tab_source(&self, source: WidgetId) -> bool {
         source == self.ids.secondary_side_bar
             || self
@@ -194,6 +276,9 @@ impl CellEditor {
     }
 
     pub(super) fn refresh_blueprint_functions(&mut self, force: bool) -> Result<(), String> {
+        // Metadata validation/read completion need not carry the original label.
+        // Only a retained terminal plus matching authoritative projection can finish.
+        self.finish_blueprint_member_submission();
         if !force && self.blueprint_functions.is_none() {
             return Ok(());
         }

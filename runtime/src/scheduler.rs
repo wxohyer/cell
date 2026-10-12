@@ -112,14 +112,14 @@ impl RunSession {
             invocation: SystemIdGenerator.generate(),
             task,
         };
-        let mut vm = ProgramInvocation::new(
-            record.program.clone(),
+        let mut vm = ProgramInvocation::new_prepared(
+            record.prepared.clone(),
             entry,
             scope,
             arguments,
             self.execution_limits,
         )
-        .map_err(|e| RuntimeError::new(RuntimeErrorKind::Protocol, e))?;
+        .map_err(crate::instance::invocation_constructor_error)?;
         self.configure_task_debug(instance, &mut vm)?;
         if self
             .live_bytes()
@@ -248,14 +248,14 @@ impl RunSession {
                 invocation: SystemIdGenerator.generate(),
                 task,
             };
-            let mut vm = ProgramInvocation::new(
-                record.program.clone(),
+            let mut vm = ProgramInvocation::new_prepared(
+                record.prepared.clone(),
                 handler.entry,
                 scope,
                 event.values.as_ref().clone(),
                 self.execution_limits,
             )
-            .map_err(|e| RuntimeError::new(RuntimeErrorKind::Protocol, e))?;
+            .map_err(crate::instance::invocation_constructor_error)?;
             self.configure_task_debug(event.target, &mut vm)?;
             prepared.push((task, RuntimeTask { vm, scope }));
         }
@@ -804,6 +804,7 @@ impl RunSession {
                     }
                 }
                 InvocationState::Cancelled => {
+                    self.retain_debug_terminal(&task, DebugTargetState::Cancelled, None);
                     self.scheduler.active.remove(&owner);
                     self.finish_public_vm(task_id, Err("public callee cancelled".into()));
                 }
@@ -838,6 +839,7 @@ impl RunSession {
                 break;
             }
         }
+        self.prune_prepared_programs();
         self.update_completion();
         Ok(report)
     }
@@ -1002,6 +1004,7 @@ impl RunSession {
         }
     }
     pub(crate) fn cancel_runtime_task(&mut self, id: TaskId, host: &mut dyn HostDispatcher) {
+        self.retain_debug_task_cancellation(id);
         self.debug.cross_steps.remove(&id);
         self.debug
             .cross_steps
@@ -1125,6 +1128,7 @@ impl RunSession {
         self.cancel_owner_work(&ids, host);
         self.instances
             .retain(|_, i| !ids.contains(&i.handle.owner.owner));
+        self.prune_prepared_programs();
         self.objects
             .retain(|_, o| !ids.contains(&o.handle.owner.owner));
         self.events.retain(|e| !ids.contains(&e.target.owner.owner));
@@ -1150,6 +1154,7 @@ impl RunSession {
         self.events.bytes = 0;
         self.clear_debug_selection();
         self.clear_debug_history();
+        self.prune_prepared_programs();
         self.state = RunState::Stopped;
     }
 }

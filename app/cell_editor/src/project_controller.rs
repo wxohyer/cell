@@ -279,6 +279,23 @@ pub struct ProjectControllerOutcome {
     pub error_code: Option<ProjectControllerErrorCode>,
     /// Terminal author-edit rejection/no-op; unrelated status warnings leave previews alone.
     pub discard_submitted_edit: bool,
+    /// Command acknowledgement, independent of presentation/read success.
+    pub blueprint_submission: Option<BlueprintSubmissionReceipt>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlueprintSubmissionReceipt {
+    pub request: cell_semantics::SemanticRequestId,
+    pub result: BlueprintSubmissionResult,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BlueprintSubmissionResult {
+    Accepted {
+        before: crate::blueprint_actions::BlueprintEditContext,
+        cursor: Option<cell_project::ProjectEditCursor>,
+    },
+    Rejected,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

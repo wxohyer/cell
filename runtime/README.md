@@ -29,6 +29,55 @@ UI/Scene 实际宿主由应用组合根实现；此包只拥有 prepare/mount/re
 协议后序清理子树，Ready 子实例发送 `blueprint.closed`，未启动候选静默退役。
 Blueprint Owner 不算外部输入来源，纯计算完成后不会因保留子实例而永久运行。
 
+## P6 共享执行索引
+
+每个 RunSession 按精确 `Arc<CompiledProgram>` 的指针身份复用不可变
+`PreparedProgram`。缓存强持有 prepared，prepared 强持有原程序；不按 Asset／Definition
+ID 合并不同冻结版本，也不在可变程序公开字段上附加无失效缓存。实例登记先准备候选，
+完整校验 Host、绑定、变量、来源与断点，预检全部实例存储后才原子发布缓存和实例。
+登记失败不留下缓存项或实例；两种登记入口均计入候选绑定值的完整费用。
+准备阶段将 Run 剩余容量扣除缓存记录预留后传入 Core 索引预算，在分配索引目录前
+逐项检查；Core 的 16 MiB 上限仍生效，预算拒绝保留 Runtime Budget 错误分类。
+Core 验证 scratch 默认另有 32 MiB 瞬时 reservation，在任何 validator 前预检；
+它不是保留在 Plan 内的索引费用，也不按调用重复计入共享缓存。
+
+Run live-bytes 对每份共享索引及缓存记录保守计费一次；Invocation 的 `retained_bytes`
+继续只计私有累计数据。普通入口、事件扇出、公开 Task／同步 Function 和生命周期同步
+关闭均复用 prepared 构造，不随新调用或新帧重复构建索引，也不逐 handler 累计共享费用。
+调试来源策略与作者节点目录读取同一 prepared 索引，不推进 VM 或重建作者权威。
+
+`live_bytes`／`retained_bytes` 是保守的逻辑数据与显式结构 reservation，不是精确物理
+堆内存或进程 RSS 计量。Scheduler 的固定任务／队列／等待记录另受 RunLimits 的数量上限
+约束，不能用固定任务记录费用替代 Core 内所有私有子帧和动态 Legacy 入口目录的累积预留。
+共享 Plan 与冻结代码不逐帧重复计费；私有结构预留也不能随等待、子调用或返回而重置。
+Core 已统一预留 VM 控制结构、三个 RunBudget Arc、根帧／Vec、子帧容量增长和 Legacy
+动态入口目录／端口克隆；Runtime 直接使用这些私有费用，不额外收取根控制结构费用。
+已明确的控制、数据、单值及 prepared 索引／scratch 预算错误按精确 Core 错误文本转换为
+Budget，其他协议错误保留原文；公共调用的 scope 校验仍保持原协议分类。
+
+Owner 退休取消旧调用后释放实例引用，回收只剩缓存引用的 prepared；执行步结束再次
+清理 Host dispatch 期间暂时保留的最后引用。Stop 回收未使用索引，新 Run 不继承缓存。
+专项回归位于 `src/tests/debug_execution_p6.rs`，用缓存项数、费用、精确 Arc 与 Weak
+生命周期证明共享、版本隔离、失败原子性、预算边界和回收，不使用计时阈值或全局计数器。
+Runtime 回归与 wasm 编译不替代完整应用或浏览器验收。
+
+真实取消在公共调用关系和 VM 帧清理前，从已存在的确切任务捕获 Cancelled 终态；
+调试取消、通用取消及公共票据取消共用既有历史字节／条数 reservation 与首次记录规则。
+捕获不执行 VM、不合成调用或恢复退休帧，禁用捕获不保留记录，Owner 关闭和 Stop 仍清理历史。
+Faulted 的首次记录不被后续取消覆盖，Host 取消次数和公开回执清理顺序不因捕获而改变。
+
+2026-10-12 Core late fix 后定向验证：
+`cargo test --locked --offline -p cell_runtime --lib` 144 项通过，其中新增 P6 回归 20 项；
+`cargo check --locked --offline -p cell_runtime --target wasm32-unknown-unknown` 通过。
+既有 FIFO、公平时间片、同步关闭、公开调用、P5 StopWorld 与 Host 边界回归保持通过。
+两处旧容量 fixture 保留原绝对容量拒绝，并将原 1024／128 字节增量放在已计费基础结构之后，
+原捕获原子性与 Host 效果前预留断言不放宽。
+
+App 的 `ui::debug_execution_p6_tests` 行为矩阵 9 项通过（排除全部 `p6_keep_`），包含真实
+child invocation 的 Cancelled 历史、Completed／Faulted 即时只读状态、嵌套 Function／Task、
+共享代码冻结来源及作者权威保持。此前 136 项仅为 Core late fix 前的历史证据；
+完整 App／workspace 门禁及重新构建后的 Native／Web 实际验收由应用整合阶段另行记录。
+
 ## Host 输入与关闭
 
 宿主把复制出的设备无关意图交给 `host_event_routes`／`emit_host_event`，传入当前

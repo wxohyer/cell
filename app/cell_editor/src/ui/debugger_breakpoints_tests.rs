@@ -124,9 +124,14 @@ fn first_offline_debugger_tab_selection_mounts_personal_breakpoints_without_run(
     app.project_controller.set_breakpoint(0, record).unwrap();
     assert!(app.debugger_ui.view.is_none());
     assert!(!app.poll_runtime_debugger());
-    app.show_runtime_debugger_panel();
-    assert!(app.poll_runtime_debugger());
-    assert!(app.debugger_ui.view.is_some());
+    let (_, host, container) = app.tool_view_owner("debugger").unwrap();
+    assert_eq!(host, app.ids.secondary_side_bar);
+    let action = select_tool_tab(&mut app, host, &container);
+    assert_ne!(action.source, app.ids.panel);
+    assert_ne!(action.source, host);
+    let before = app.project_controller.history_state_for_test();
+    process_first_tab_selection(&mut app, action);
+    assert_eq!(app.project_controller.history_state_for_test(), before);
     assert!(app.breakpoint_list_model().available);
     assert_eq!(
         app.debugger_ui.breakpoint_page.as_ref().unwrap().records,
@@ -134,6 +139,159 @@ fn first_offline_debugger_tab_selection_mounts_personal_breakpoints_without_run(
     );
     assert!(app.application_run_ui.shared.borrow().is_none());
     assert!(app.application_run_ui.preparing.is_none());
+}
+
+/// TabView updates its selection before emitting this device-independent action.
+/// Do not call CellEditor::update/poll after it: that would conceal the first-frame bug.
+fn select_tool_tab(app: &mut CellEditor, host: WidgetId, container: &str) -> eui::UiAction {
+    let (source, index) = app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(host, |widget| {
+            let host = widget
+                .as_any_mut()
+                .downcast_mut::<eui_components::SideBarHost>()
+                .unwrap();
+            assert!(host.set_active_key(container));
+            let index = host
+                .pages()
+                .iter()
+                .position(|page| page.key == container)
+                .unwrap();
+            (host.tab_id(), index)
+        })
+        .unwrap();
+    eui::UiAction::new(source, eui::UiActionKind::SelectionChanged).with_value(
+        eui::UiActionValue::Selection {
+            index,
+            key: Some(eui::UiSelectionKey::Text(container.into())),
+        },
+    )
+}
+
+fn process_first_tab_selection(app: &mut CellEditor, action: eui::UiAction) {
+    assert!(app.debugger_ui.view.is_none());
+    let mut frame = eui::UiFrame::default();
+    frame.actions.push(action);
+    app.process_frame(frame, Vec2::new(1440., 1000.));
+    assert!(
+        app.debugger_ui.view.is_some(),
+        "first selection must mount before a second input/update"
+    );
+    let start = app
+        .debugger_ui
+        .template_output_mut()
+        .unwrap()
+        .id("debug-start-project")
+        .unwrap();
+    assert_eq!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(start, |widget| widget.semantics().label),
+        Some(Some("调试项目".into())),
+        "the first processed frame must expose the actual debugger controls"
+    );
+    assert!(app.breakpoint_list_model().available);
+    assert!(app.debugger_ui.proof.is_none());
+    assert!(app.debugger_ui.lease.is_none());
+    assert!(app.application_run_ui.shared.borrow().is_none());
+    assert!(app.application_run_ui.preparing.is_none());
+    assert!(!app.application_run_ui.tasks.is_pending());
+}
+
+#[test]
+fn first_debugger_selection_follows_moved_host_and_nonliteral_container_without_author_writes() {
+    use super::super::blueprint_tests::{create_asset, open};
+    let (_directory, mut app, _) = fixture();
+    let asset = create_asset(
+        &mut app,
+        crate::project_controller::ProjectAssetTemplate::Blueprint,
+    );
+    open(&mut app, asset);
+    let before = app.project_controller.blueprint_snapshot().unwrap().clone();
+    let before_bytes = serde_json::to_vec(before.author_definition.as_deref().unwrap()).unwrap();
+    let history = app.project_controller.history_state_for_test();
+    assert!(app.debugger_ui.view.is_none());
+    let (_, original_host, original_container) = app.tool_view_owner("debugger").unwrap();
+    let mut page = app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(original_host, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui_components::SideBarHost>()
+                .unwrap()
+                .take_page(&original_container)
+                .unwrap()
+        })
+        .unwrap();
+    page.key = "p6-moved-debugger-container".into();
+    let destination = app.ids.primary_side_bar;
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(destination, |widget| {
+            assert!(
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui_components::SideBarHost>()
+                    .unwrap()
+                    .insert_page(0, page)
+            );
+        });
+    let (_, host, container) = app.tool_view_owner("debugger").unwrap();
+    assert_eq!(host, destination);
+    assert_ne!(container, "debugger");
+    let action = select_tool_tab(&mut app, host, &container);
+    process_first_tab_selection(&mut app, action);
+    assert_eq!(
+        app.debugger_ui.start_graph,
+        app.project_controller.blueprint_edit_context()
+    );
+    assert_eq!(app.project_controller.history_state_for_test(), history);
+    let after = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(
+        serde_json::to_vec(after.author_definition.as_deref().unwrap()).unwrap(),
+        before_bytes
+    );
+    assert_eq!(after.project_revision, before.project_revision);
+    assert_eq!(after.document_revision, before.document_revision);
+    assert_eq!(after.dirty, before.dirty);
+}
+
+#[test]
+fn debugger_tab_intent_rejects_wrong_source_key_and_not_yet_selected_container() {
+    let (_directory, mut app, _) = fixture();
+    let (_, host, container) = app.tool_view_owner("debugger").unwrap();
+    let source = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(host, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui_components::SideBarHost>()
+                .unwrap()
+                .tab_id()
+        })
+        .unwrap();
+    let intent = |source, key: &str| {
+        eui::UiAction::new(source, eui::UiActionKind::SelectionChanged).with_value(
+            eui::UiActionValue::Selection {
+                index: 0,
+                key: Some(eui::UiSelectionKey::Text(key.into())),
+            },
+        )
+    };
+    assert!(!app.handle_runtime_debugger_tab_action(&intent(source, &container)));
+    let actual = select_tool_tab(&mut app, host, &container);
+    assert!(!app.handle_runtime_debugger_tab_action(&intent(app.ids.panel, &container)));
+    assert!(!app.handle_runtime_debugger_tab_action(&intent(source, "properties")));
+    assert!(app.debugger_ui.view.is_none());
+    process_first_tab_selection(&mut app, actual);
 }
 
 #[test]

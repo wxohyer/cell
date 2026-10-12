@@ -270,7 +270,16 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
                         .starts_with("project session read author document failed"))
                 && (app.project_controller.has_pending_author_operation()
                     || app.project_controller.has_pending_operation());
-            assert!(outcome.error_code.is_none() || retrying_read, "{outcome:?}");
+            assert!(
+                outcome.error_code.is_none() || retrying_read,
+                "{outcome:?}; author_pending={}; background_reads={}; selected={:?}; snapshot={:?}",
+                app.project_controller.has_pending_author_operation(),
+                app.project_controller.background_read_in_flight_for_test(),
+                app.project_controller.scene_selected_entity(),
+                app.project_controller
+                    .scene_snapshot()
+                    .map(|s| (s.author_revision, &s.readiness))
+            );
             app.apply_project_outcome(outcome);
         }
         #[cfg(feature = "memory-first-authoring")]
@@ -2580,6 +2589,10 @@ fn released_pose_survives_viewport_resize_but_cannot_leak_to_another_selection()
         .app
         .editor_documents
         .prepare_gizmo_for_test(&f.app.declarative);
+    let before = revision(&f.app);
+    // This case examines the submitted, not-yet-handed-off pose. Keep the real
+    // writer receipt pending instead of racing a fast native author completion.
+    let release_writer = f.app.project_controller.pause_writer_for_test();
     gizmo_frame(
         &mut f.app,
         G::Begin {
@@ -2594,7 +2607,12 @@ fn released_pose_survives_viewport_resize_but_cannot_leak_to_another_selection()
             position: point + Vec2::new(30., 0.),
         },
     );
-    let displayed = f.app.editor_documents.scene_visual_transform().unwrap();
+    let displayed = f.app.editor_documents.scene_visual_transform().unwrap_or_else(|| {
+        panic!("released pose missing before resize: selected={:?}; revision={}; author_pending={}; background_reads={}; translation={:?}",
+            f.app.project_controller.scene_selected_entity(), revision(&f.app),
+            f.app.project_controller.has_pending_author_operation(),
+            f.app.project_controller.background_read_in_flight_for_test(), translation(&f.app, f.first))
+    });
     f.app
         .declarative
         .runtime_mut()
@@ -2618,7 +2636,19 @@ fn released_pose_survives_viewport_resize_but_cannot_leak_to_another_selection()
         true,
     );
     assert!(f.app.editor_documents.scene_visual_transform().is_none());
+    assert_eq!(revision(&f.app), before);
+    release_writer.send(()).unwrap();
     settle(&mut f.app, None);
+    assert_eq!(revision(&f.app), before + 1);
+    for (actual, expected) in translation(&f.app, f.first)
+        .into_iter()
+        .zip(displayed.translation)
+    {
+        assert!(
+            (actual - expected).abs() < 1e-12,
+            "author handoff pose: {actual} != {expected}"
+        );
+    }
     let selected = f.app.project_controller.select_scene_entity(f.second);
     settle(&mut f.app, Some(selected));
     assert_eq!(translation(&f.app, f.second), [100., 0., 0.]);

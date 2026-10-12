@@ -85,9 +85,7 @@ impl RunSession {
         host: &dyn HostDispatcher,
     ) -> RuntimeResult<InstanceHandle> {
         self.ensure_open()?;
-        program
-            .validate()
-            .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
+        let prepared = self.prepare_program_candidate(program.clone())?;
         let owner_kind = self.owners.get(self.run, owner)?.kind;
         if self.owners.get(self.run, owner)?.state != OwnerState::Preparing {
             return Err(RuntimeError::new(
@@ -265,7 +263,7 @@ impl RunSession {
         };
         let mut record = BehaviorInstance::new_with_variable_bindings(
             handle,
-            program,
+            prepared,
             plan.initial_values.clone(),
             values,
             &plan.variable_bindings,
@@ -339,20 +337,8 @@ impl RunSession {
                 .fold(0usize, usize::saturating_add);
         record.source_resource = Some(plan.endpoint_source);
         record.binding_plan = Some(plan);
-        self.preflight_inherited_debug_policy(&record.program)?;
-        if self
-            .live_bytes()
-            .saturating_add(record.variable_bytes)
-            .saturating_add(record.plan_bytes)
-            > self.limits.live_bytes
-        {
-            return Err(RuntimeError::new(
-                RuntimeErrorKind::Budget,
-                "instance variable state exceeds session capacity",
-            ));
-        }
-        self.instances.insert(handle.instance, record);
-        Ok(handle)
+        self.preflight_inherited_debug_policy(&record.prepared)?;
+        self.publish_prepared_instance(record)
     }
 }
 

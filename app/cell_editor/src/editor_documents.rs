@@ -841,38 +841,6 @@ impl EditorDocuments {
         }
     }
 
-    pub fn sync_blueprint_toolbar(
-        &self,
-        ui: &mut DeclarativeUi,
-        controller: &ProjectController,
-        run: &crate::blueprint_runtime::BlueprintRunState,
-    ) {
-        for record in self.records.values() {
-            let Surface::Blueprint(document) = &record.surface else {
-                continue;
-            };
-            let active = controller
-                .active_document()
-                .is_some_and(|(id, _)| id == record.asset);
-            let ready = active
-                && controller.blueprint_snapshot().is_some()
-                && !controller.has_pending_operation();
-            document.sync_toolbar(
-                ui,
-                blueprint_editor_frontend::document::BlueprintToolbarState {
-                    active,
-                    ready,
-                    running: run.is_running(),
-                    writable: controller.can_modify_project(),
-                    dirty: controller.blueprint_snapshot().is_some_and(|s| s.dirty),
-                    can_undo: controller.can_undo(),
-                    can_redo: controller.can_redo(),
-                    run_status: run.status(),
-                },
-            );
-        }
-    }
-
     pub(crate) fn active_titlebar_document(
         &self,
         ui: &DeclarativeUi,

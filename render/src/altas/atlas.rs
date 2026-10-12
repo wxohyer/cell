@@ -584,9 +584,12 @@ fn align_to(value: u32, alignment: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
     use image::GenericImageView;
+    #[cfg(not(target_arch = "wasm32"))]
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn init_test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
         pollster::block_on(async {
             let instance =
@@ -627,6 +630,7 @@ mod tests {
         assert!(alloc.allocate(100, 40).is_none());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn atlas_insert_and_save_png() {
         let Some((device, queue)) = init_test_device() else {

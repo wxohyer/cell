@@ -1,9 +1,11 @@
 //! Resumable frames and heap evaluation stack over the existing node semantics.
 mod collections;
 mod inspection;
-use crate::execution::{RunBudget, value_bytes};
+use crate::prepared_program::{EntryDirectory, GraphLayout};
 use crate::program::*;
-use crate::{ExecutionContext, Executor, Graph, Node, NodeId, NodeKind, Value, ValueType};
+use crate::run_support::{RunBudget, value_bytes};
+use crate::value_compute::FrameValues;
+use crate::{Graph, Node, NodeId, NodeKind, PreparedProgram, Value, ValueType};
 use blueprint_definition::{FunctionPurity, GraphId, PortId};
 use cell_id::IdGeneratorExt;
 use std::{
@@ -15,7 +17,7 @@ use std::{
 struct Evaluation {
     node: Node,
     pin: String,
-    keys: Vec<String>,
+    keys: Arc<[String]>,
     index: usize,
     inputs: HashMap<String, Value>,
     waiting: Option<String>,
@@ -26,15 +28,7 @@ struct Evaluation {
     trace_phases: u8,
 }
 impl Evaluation {
-    fn new(node: Node, pin: String, flow: bool, ordinal: u64) -> Self {
-        let mut keys: Vec<_> = node.input_types.keys().cloned().collect();
-        keys.sort();
-        if matches!(node.kind, NodeKind::Conditional) {
-            keys = vec!["condition".into()];
-        }
-        if matches!(node.kind, NodeKind::Loop) {
-            keys = vec!["count".into()];
-        }
+    fn new(node: Node, pin: String, flow: bool, ordinal: u64, keys: Arc<[String]>) -> Self {
         Self {
             node,
             pin,
@@ -64,7 +58,7 @@ struct Frame {
     id: FrameId,
     graph_id: GraphId,
     graph: Arc<Graph>,
-    entry: CompiledEntry,
+    entry: Arc<CompiledEntry>,
     entry_key: Option<EntryKey>,
     function: bool,
     next: Option<NodeId>,
@@ -73,7 +67,9 @@ struct Frame {
     result: Option<Value>,
     effects: HashMap<NodeId, EffectResult>,
     cache: HashMap<(NodeId, String), Value>,
-    context: ExecutionContext,
+    context: FrameValues,
+    layout: Arc<GraphLayout>,
+    parameters: Arc<EntryDirectory>,
     ordinal: u64,
     return_evaluation: Option<Evaluation>,
     last_value: Value,
@@ -85,11 +81,15 @@ struct Frame {
     trace_visit: Option<(u64, u8)>,
 }
 impl Frame {
+    fn control_bytes() -> usize {
+        4 * (std::mem::size_of::<Self>() + 64)
+    }
+
     fn new(
         entry_key: Option<EntryKey>,
         graph_id: GraphId,
         graph: Arc<Graph>,
-        entry: CompiledEntry,
+        entry: Arc<CompiledEntry>,
         function: bool,
         args: NamedValues,
         budget: RunBudget,
@@ -97,38 +97,59 @@ impl Frame {
         local_declarations: Option<
             &BTreeMap<blueprint_definition::LocalVariableId, crate::CompiledLocalVariable>,
         >,
+        prepared: &PreparedProgram,
     ) -> Result<Self, String> {
-        let mut context = ExecutionContext::new();
-        context.route_runtime_messages = true;
-        context.budget = budget;
-        if args
-            .keys()
-            .any(|id| !entry.inputs.iter().any(|p| &p.id == id))
-        {
+        // Covers this frame and Vec growth slack before any private allocation.
+        budget.retain(
+            Self::control_bytes()
+                .checked_add(entry.node.len())
+                .ok_or("execution retained data budget exhausted")?,
+        )?;
+        let mut context = FrameValues::default();
+        let layout = prepared.graph_layout(&graph)?;
+        let parameters = match entry_key {
+            Some(key) => prepared.entry_directory(key)?,
+            None => PreparedProgram::legacy_entry(entry.clone(), &budget)?,
+        };
+        if args.keys().any(|id| !parameters.input_ids.contains(id)) {
             return Err("invocation received an undeclared input port".into());
         }
-        for port in &entry.inputs {
+        for (port, key) in entry.inputs.iter().zip(&parameters.input_keys) {
             let value = args
                 .get(&port.id)
                 .ok_or_else(|| format!("missing invocation port {}", port.id))?;
-            let value = cast(value.clone(), port.ty)?;
-            context.budget.retain(
-                value_bytes(&value)
-                    .saturating_mul(3)
-                    .saturating_add(port.name.len())
-                    .saturating_add(64),
+            let data = value_bytes(value)
+                .checked_mul(3)
+                .and_then(|bytes| bytes.checked_add(512))
+                .ok_or("execution retained data budget exhausted")?;
+            let text = port
+                .name
+                .len()
+                .checked_mul(2)
+                .and_then(|bytes| bytes.checked_add(key.len()))
+                .ok_or("execution retained data budget exhausted")?;
+            let rows = crate::run_support::private_rows_bytes::<(String, Value)>(3, text)?;
+            budget.retain(
+                data.checked_add(rows)
+                    .ok_or("execution retained data budget exhausted")?,
             )?;
-            context.inputs.insert(port.id.to_string(), value.clone());
-            context.inputs.insert(port.name.clone(), value.clone());
+            let value = cast(value.clone(), port.ty)?;
+            context.inputs.insert(key.clone(), value.clone());
+            context
+                .named_inputs
+                .insert(port.name.clone(), value.clone());
             context.event_inbox.insert(port.name.clone(), value);
         }
         let mut locals = BTreeMap::new();
         if let Some(declarations) = local_declarations {
             for (id, local) in declarations {
-                context.budget.retain(
-                    value_bytes(&local.default)
-                        .saturating_add(local.name.len())
-                        .saturating_add(32),
+                let rows = crate::run_support::private_rows_bytes::<(
+                    blueprint_definition::LocalVariableId,
+                    Value,
+                )>(1, local.name.len())?;
+                budget.retain(
+                    rows.checked_add(value_bytes(&local.default))
+                        .ok_or("execution retained data budget exhausted")?,
                 )?;
                 locals.insert(*id, local.default.clone());
             }
@@ -153,6 +174,8 @@ impl Frame {
             effects: HashMap::new(),
             cache: HashMap::new(),
             context,
+            layout,
+            parameters,
             ordinal: 0,
             return_evaluation: None,
             last_value: Value::None,
@@ -195,6 +218,7 @@ fn validate_value(value: &Value, limit: usize) -> Result<(), String> {
 
 pub struct ProgramInvocation {
     program: Arc<CompiledProgram>,
+    prepared: Arc<PreparedProgram>,
     scope: InvocationScope,
     limits: ExecutionLimits,
     budget: RunBudget,
@@ -212,6 +236,15 @@ pub struct ProgramInvocation {
     capture: inspection::DebugCapture,
 }
 impl ProgramInvocation {
+    fn body_control_bytes() -> usize {
+        std::mem::size_of::<Self>() + 64 + RunBudget::control_allocation_bytes()
+    }
+    /// Minimum before private Budget Arc allocation; actual frames/args/locals
+    /// are also precharged and remain cumulative after return or cancellation.
+    pub fn base_control_bytes() -> usize {
+        Self::body_control_bytes() + Frame::control_bytes()
+    }
+
     pub fn new(
         program: Arc<CompiledProgram>,
         entry: EntryKey,
@@ -219,8 +252,25 @@ impl ProgramInvocation {
         args: NamedValues,
         limits: ExecutionLimits,
     ) -> Result<Self, String> {
+        Self::new_prepared(
+            PreparedProgram::prepare(program)?,
+            entry,
+            scope,
+            args,
+            limits,
+        )
+    }
+    /// Start a private invocation over a shared immutable execution plan. Plan
+    /// reservations belong to Runtime; this VM's budget accounts private state only.
+    pub fn new_prepared(
+        prepared: Arc<PreparedProgram>,
+        entry: EntryKey,
+        scope: InvocationScope,
+        args: NamedValues,
+        limits: ExecutionLimits,
+    ) -> Result<Self, String> {
+        let program = prepared.program().clone();
         scope.validate()?;
-        program.validate()?;
         if limits.steps == 0
             || limits.steps > 100_000
             || limits.depth == 0
@@ -230,23 +280,21 @@ impl ProgramInvocation {
         {
             return Err("execution limits exceed the supported invocation bounds".into());
         }
-        for graph in program.graphs.values() {
-            graph.validate()?;
-        }
-        for spec in &program.required_specs {
-            spec.validate()?;
-        }
-        let compiled = program
-            .entries
-            .get(&entry)
-            .ok_or_else(|| "program entry is undeclared".to_owned())?
-            .clone();
+        let compiled = prepared.entry_directory(entry)?.entry.clone();
         let graph = program
             .graphs
             .get(&compiled.graph)
             .ok_or_else(|| "entry graph is missing".to_owned())?
             .clone();
+        let minimum = Self::base_control_bytes()
+            .checked_add(compiled.node.len())
+            .ok_or("invocation private control budget exhausted")?;
+        if limits.retained_bytes < minimum {
+            return Err("invocation private control budget exhausted".into());
+        }
+        // Compare BEFORE RunBudget::with_limits allocates its three Arc cells.
         let budget = RunBudget::with_limits(limits);
+        budget.retain(Self::body_control_bytes())?;
         for value in args.values() {
             validate_value(value, limits.value_bytes)?;
             if matches!(value.value_type(), ValueType::Typed(_)) {
@@ -273,9 +321,11 @@ impl ProgramInvocation {
             budget.clone(),
             None,
             local_declarations,
+            &prepared,
         )?;
         Ok(Self {
             program,
+            prepared,
             scope,
             limits,
             budget,
@@ -302,9 +352,13 @@ impl ProgramInvocation {
         args: NamedValues,
         limits: ExecutionLimits,
     ) -> Result<Self, String> {
-        let mut invocation = Self::new(program, entry, scope, args, limits)?;
-        invocation.synchronous = true;
-        Ok(invocation)
+        Self::new_synchronous_prepared(
+            PreparedProgram::prepare(program)?,
+            entry,
+            scope,
+            args,
+            limits,
+        )
     }
 
     /// Public Function/Command segments retain the real VM's debug and CPU-slice
@@ -317,9 +371,39 @@ impl ProgramInvocation {
         args: NamedValues,
         limits: ExecutionLimits,
     ) -> Result<Self, String> {
-        let mut invocation = Self::new(program, entry, scope, args, limits)?;
+        Self::new_public_synchronous_prepared(
+            PreparedProgram::prepare(program)?,
+            entry,
+            scope,
+            args,
+            limits,
+        )
+    }
+
+    pub fn new_synchronous_prepared(
+        prepared: Arc<PreparedProgram>,
+        entry: EntryKey,
+        scope: InvocationScope,
+        args: NamedValues,
+        limits: ExecutionLimits,
+    ) -> Result<Self, String> {
+        let mut invocation = Self::new_prepared(prepared, entry, scope, args, limits)?;
+        invocation.synchronous = true;
+        Ok(invocation)
+    }
+    pub fn new_public_synchronous_prepared(
+        prepared: Arc<PreparedProgram>,
+        entry: EntryKey,
+        scope: InvocationScope,
+        args: NamedValues,
+        limits: ExecutionLimits,
+    ) -> Result<Self, String> {
+        let mut invocation = Self::new_prepared(prepared, entry, scope, args, limits)?;
         invocation.public_synchronous = true;
         Ok(invocation)
+    }
+    pub fn prepared_program(&self) -> &Arc<PreparedProgram> {
+        &self.prepared
     }
 
     pub fn validate_debug_policy(&self, policy: &crate::DebugPolicy) -> Result<(), String> {
@@ -329,7 +413,7 @@ impl ProgramInvocation {
         if self.synchronous {
             return Err("synchronous lifecycle/function cannot acquire debug pause".into());
         }
-        self.program.validate_debug_policy(policy)?;
+        self.prepared.validate_debug_policy(policy)?;
         // Account for the declaration and hash table conservatively. Retain a
         // high-water charge so toggling the same capacity does not spend it again.
         let size = std::mem::size_of::<crate::debug::InvocationDebug>().saturating_add(
@@ -347,7 +431,7 @@ impl ProgramInvocation {
     }
     pub fn set_debug_policy(&mut self, policy: crate::DebugPolicy) -> Result<(), String> {
         let growth = self.debug_policy_growth(&policy)?;
-        let bound = self.program.bind_debug_policy(&policy)?;
+        let bound = self.prepared.bind_debug_policy(&policy)?;
         self.budget.retain(growth)?;
         if let Some(debug) = &mut self.debug {
             debug.policy = policy;
@@ -582,10 +666,8 @@ impl ProgramInvocation {
         phase: crate::DebugPhase,
     ) -> crate::DebugCursor {
         let source = self
-            .program
-            .sources
-            .nodes
-            .get(&(graph, node.to_owned()))
+            .prepared
+            .source_location(graph, node)
             .cloned()
             .unwrap_or(SourceLocation {
                 owner: self.program.owner,
@@ -1008,8 +1090,9 @@ impl ProgramInvocation {
                     frame.eval.clear();
                     frame.result = None;
                     let trace_phases = root.trace_phases;
+                    let keys = frame.layout.nodes[&root.node.id].keys.clone();
                     let mut evaluation =
-                        Evaluation::new(root.node, root.pin, root.flow, root.ordinal);
+                        Evaluation::new(root.node, root.pin, root.flow, root.ordinal, keys);
                     evaluation.trace_phases = trace_phases;
                     frame.eval.push(evaluation);
                 }
@@ -1086,7 +1169,13 @@ impl ProgramInvocation {
                 ) {
                     return Err(message.into());
                 }
-                self.budget.retain(node_bytes(source))?;
+                let layout = frame
+                    .layout
+                    .nodes
+                    .get(&id)
+                    .ok_or("prepared node layout is missing")?;
+                self.budget.retain(layout.retained_bytes)?;
+                let keys = layout.keys.clone();
                 let node = source.clone();
                 frame.ordinal = frame
                     .ordinal
@@ -1097,7 +1186,7 @@ impl ProgramInvocation {
                     .first()
                     .cloned()
                     .unwrap_or_else(|| "out".into());
-                let mut evaluation = Evaluation::new(node, pin, true, frame.ordinal);
+                let mut evaluation = Evaluation::new(node, pin, true, frame.ordinal, keys);
                 if let Some((ordinal, phases)) = &frame.trace_visit {
                     if *ordinal == evaluation.ordinal {
                         evaluation.trace_phases = *phases;
@@ -1136,14 +1225,16 @@ impl ProgramInvocation {
         }
         if matches!(top.node.kind, NodeKind::Conditional) && top.index == 1 && top.keys.len() == 1 {
             let condition = cast(top.inputs["condition"].clone(), ValueType::Bool)?;
-            top.keys.push(
+            top.keys = vec![
+                "condition".into(),
                 if condition == Value::Bool(true) {
                     "true"
                 } else {
                     "false"
                 }
                 .into(),
-            );
+            ]
+            .into();
         }
         if matches!(top.node.kind, NodeKind::Loop) && top.index == 1 && top.loop_remaining.is_none()
         {
@@ -1152,7 +1243,7 @@ impl ProgramInvocation {
                 .ok_or("invalid loop count")?;
             top.loop_remaining = Some(count.max(0));
             if count > 0 {
-                top.keys.push("body".into());
+                top.keys = vec!["count".into(), "body".into()].into();
             }
         }
         if top.index < top.keys.len() {
@@ -1205,7 +1296,13 @@ impl ProgramInvocation {
                 .nodes
                 .get(&source)
                 .ok_or("input source is missing")?;
-            self.budget.retain(node_bytes(definition))?;
+            let layout = frame
+                .layout
+                .nodes
+                .get(&source)
+                .ok_or("prepared input node layout is missing")?;
+            self.budget.retain(layout.retained_bytes)?;
+            let keys = layout.keys.clone();
             let upstream = definition.clone();
             if upstream.kind.is_effect() {
                 return Err(format!(
@@ -1221,9 +1318,13 @@ impl ProgramInvocation {
                 .ordinal
                 .checked_add(1)
                 .ok_or("execution ordinal overflow")?;
-            frame
-                .eval
-                .push(Evaluation::new(upstream, output, false, frame.ordinal));
+            frame.eval.push(Evaluation::new(
+                upstream,
+                output,
+                false,
+                frame.ordinal,
+                keys,
+            ));
             return Ok(());
         }
         if let Some(remaining) = top.loop_remaining {
@@ -1462,8 +1563,11 @@ impl ProgramInvocation {
                     if name != "target" {
                         validate_public_value(value)?;
                         args.insert(
-                            name.parse()
-                                .map_err(|_| "public port must have a stable PortId")?,
+                            self.frames[index].layout.nodes[&node.id]
+                                .public_arguments
+                                .get(name)
+                                .copied()
+                                .ok_or("public port must have a stable PortId")?,
                             value.clone(),
                         );
                     }
@@ -1499,19 +1603,13 @@ impl ProgramInvocation {
                 return Ok(());
             }
             NodeKind::HostQuery {
-                operation,
-                inputs,
-                outputs,
+                operation, outputs, ..
             }
             | NodeKind::HostCommand {
-                operation,
-                inputs,
-                outputs,
+                operation, outputs, ..
             }
             | NodeKind::HostTask {
-                operation,
-                inputs,
-                outputs,
+                operation, outputs, ..
             } => {
                 let expected = if matches!(node.kind, NodeKind::HostQuery { .. }) {
                     HostOperationKind::Query
@@ -1523,23 +1621,15 @@ impl ProgramInvocation {
                 let spec = host
                     .operation_spec(*operation)
                     .ok_or("host operation is not registered")?;
-                spec.validate()?;
-                if spec.kind != expected || !self.program.required_specs.contains(&spec) {
+                if spec.kind != expected || !self.prepared.accepts_host_spec(&spec) {
                     return Err(
                         "host operation is not declared with the frozen version and call mode"
                             .into(),
                     );
                 }
-                if spec.inputs.len() != inputs.len()
-                    || spec.outputs.len() != outputs.len()
-                    || spec
-                        .inputs
-                        .iter()
-                        .any(|p| inputs.get(&p.name) != Some(&p.ty))
-                    || spec
-                        .outputs
-                        .iter()
-                        .any(|p| outputs.get(&p.name) != Some(&p.ty))
+                if !self
+                    .prepared
+                    .accepts_node_host_spec(&self.frames[index].graph, &node.id, &spec)
                 {
                     return Err("compiled host node signature differs from the catalog".into());
                 }
@@ -1631,26 +1721,31 @@ impl ProgramInvocation {
                     }
                     EntryKey::Task(*export)
                 };
-                let compiled = self
-                    .program
-                    .entries
-                    .get(&entry)
-                    .ok_or("called entry is undeclared")?
-                    .clone();
+                let directory = self.prepared.entry_directory(entry)?;
+                let compiled = directory.entry.clone();
+                let argument_text = compiled.inputs.iter().try_fold(0usize, |total, port| {
+                    total
+                        .checked_add(port.name.len())
+                        .ok_or("execution retained data budget exhausted")
+                })?;
+                self.budget
+                    .retain(crate::run_support::private_rows_bytes::<(PortId, Value)>(
+                        compiled.inputs.len(),
+                        argument_text,
+                    )?)?;
                 let mut args = NamedValues::new();
-                for port in &compiled.inputs {
-                    args.insert(
-                        port.id,
-                        cast(
-                            evaluation
-                                .inputs
-                                .get(&port.id.to_string())
-                                .or_else(|| evaluation.inputs.get(&port.name))
-                                .ok_or("called argument is missing")?
-                                .clone(),
-                            port.ty,
-                        )?,
-                    );
+                for (port, key) in compiled.inputs.iter().zip(&directory.input_keys) {
+                    let value = evaluation
+                        .inputs
+                        .get(key)
+                        .or_else(|| evaluation.inputs.get(&port.name))
+                        .ok_or("called argument is missing")?;
+                    self.budget.retain(
+                        value_bytes(value)
+                            .checked_add(512)
+                            .ok_or("execution retained data budget exhausted")?,
+                    )?;
+                    args.insert(port.id, cast(value.clone(), port.ty)?);
                 }
                 let graph = self
                     .program
@@ -1672,6 +1767,7 @@ impl ProgramInvocation {
                     self.budget.clone(),
                     Some(node.id.clone()),
                     local_declarations,
+                    &self.prepared,
                 )?;
                 let trace = self.trace_enabled().then(|| {
                     self.make_debug_cursor(
@@ -1699,19 +1795,41 @@ impl ProgramInvocation {
                 if self.frames.len() >= self.limits.depth {
                     return Err("execution call depth exhausted".into());
                 }
-                graph.validate()?;
+                if input_map.len() > 256 {
+                    return Err("legacy entry port budget exhausted".into());
+                }
+                let text = input_map.values().try_fold(
+                    entry
+                        .len()
+                        .checked_add(output_pin.len())
+                        .ok_or("execution retained data budget exhausted")?,
+                    |total, name| {
+                        total
+                            .checked_add(name.len())
+                            .ok_or("execution retained data budget exhausted")
+                    },
+                )?;
+                let rows = crate::run_support::private_rows_bytes::<(EntryPort, PortId, Value)>(
+                    input_map
+                        .len()
+                        .checked_add(1)
+                        .ok_or("execution retained data budget exhausted")?,
+                    text,
+                )?;
+                self.budget.retain(
+                    rows.checked_add(std::mem::size_of::<CompiledEntry>() + 64)
+                        .ok_or("execution retained data budget exhausted")?,
+                )?;
                 let mut args = NamedValues::new();
                 let mut ports = Vec::new();
                 for (local, remote) in input_map {
                     let id: PortId = cell_id::SystemIdGenerator.generate();
-                    args.insert(
-                        id,
-                        evaluation
-                            .inputs
-                            .get(local)
-                            .ok_or("subgraph argument is missing")?
-                            .clone(),
-                    );
+                    let value = evaluation
+                        .inputs
+                        .get(local)
+                        .ok_or("subgraph argument is missing")?;
+                    self.budget.retain(value_bytes(value))?;
+                    args.insert(id, value.clone());
                     ports.push(EntryPort {
                         id,
                         name: remote.clone(),
@@ -1733,12 +1851,13 @@ impl ProgramInvocation {
                     None,
                     compiled.graph,
                     graph.clone(),
-                    compiled,
+                    Arc::new(compiled),
                     self.frames[index].function,
                     args,
                     self.budget.clone(),
                     Some(node.id.clone()),
                     local_declarations,
+                    &self.prepared,
                 )?;
                 let trace = self.trace_enabled().then(|| {
                     self.make_debug_cursor(
@@ -1785,11 +1904,11 @@ impl ProgramInvocation {
                         .map(|(key, value)| key.len().saturating_add(value_bytes(value)))
                         .sum(),
                 )?;
-                let value = Executor::compute_resolved(
-                    &frame.graph,
+                let value = crate::value_compute::compute_resolved(
                     node,
                     &mut frame.context,
-                    evaluation.inputs.clone(),
+                    &self.budget,
+                    &evaluation.inputs,
                 )?;
                 let screens = std::mem::take(&mut frame.context.screen_messages);
                 let consoles = std::mem::take(&mut frame.context.console_messages);
@@ -1956,13 +2075,18 @@ impl ProgramInvocation {
         let frame = self.frames.last().ok_or("completed frame is missing")?;
         let mut output = NamedValues::new();
         let mut values = HostValues::new();
-        for port in &frame.entry.outputs {
+        for (port, key) in frame
+            .entry
+            .outputs
+            .iter()
+            .zip(&frame.parameters.output_keys)
+        {
             let value = frame
                 .context
                 .outputs
-                .get(&port.id.to_string())
+                .get(key)
                 .or_else(|| frame.context.outputs.get(&port.name))
-                .or_else(|| frame.latest_outputs.get(&port.id.to_string()))
+                .or_else(|| frame.latest_outputs.get(key))
                 .or_else(|| frame.latest_outputs.get(&port.name))
                 .cloned()
                 .or_else(|| (frame.entry.outputs.len() == 1).then(|| frame.last_value.clone()))
@@ -1970,8 +2094,10 @@ impl ProgramInvocation {
             let value = cast(value, port.ty)?;
             validate_value(&value, self.limits.value_bytes)?;
             output.insert(port.id, value.clone());
-            values.insert(port.id.to_string(), value.clone());
-            values.insert(port.name.clone(), value);
+            values.insert(key.clone(), value.clone());
+            // A canonical output always wins over an equal display-name alias,
+            // regardless of declaration order.
+            values.entry(port.name.clone()).or_insert(value);
         }
         let frame = self.frames.pop().unwrap();
         if let Some(debug) = &mut self.debug {
@@ -2057,6 +2183,8 @@ impl ProgramInvocation {
         }
         Ok(())
     }
+    /// Invocation-private cumulative reservation only; shared prepared indexes
+    /// are separately charged once by Runtime and never reset this budget.
     pub fn retained_bytes(&self) -> usize {
         self.limits
             .retained_bytes
@@ -2091,7 +2219,7 @@ impl ProgramInvocation {
             .saturating_sub(self.budget.remaining_steps() as u64)
     }
 }
-fn node_bytes(node: &Node) -> usize {
+pub(crate) fn node_bytes(node: &Node) -> usize {
     node.id
         .len()
         .saturating_add(node.label.as_ref().map_or(0, String::len))
@@ -2224,3 +2352,7 @@ pub fn validate_public_value(value: &Value) -> Result<(), String> {
     })?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "invocation/prepared_tests.rs"]
+mod prepared_tests;

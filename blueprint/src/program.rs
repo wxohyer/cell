@@ -588,10 +588,10 @@ impl CompiledProgram {
                     bytes = bytes.saturating_add(key.len());
                 }
                 if let crate::NodeKind::Const { value } = &node.kind {
-                    if crate::execution::value_bytes(value) > 1024 * 1024 {
+                    if crate::run_support::value_bytes(value) > 1024 * 1024 {
                         return Err("compiled constant exceeds single-value budget".into());
                     }
-                    bytes = bytes.saturating_add(crate::execution::value_bytes(value));
+                    bytes = bytes.saturating_add(crate::run_support::value_bytes(value));
                 }
             }
         }
@@ -631,7 +631,7 @@ impl CompiledProgram {
                 }
                 bytes = bytes
                     .saturating_add(local.name.len())
-                    .saturating_add(crate::execution::value_bytes(&local.default));
+                    .saturating_add(crate::run_support::value_bytes(&local.default));
             }
         }
         for (graph, nodes) in &self.graphs {
@@ -681,7 +681,7 @@ impl CompiledProgram {
                             })
                     })
                     .is_some_and(|binding| ty.can_cast_from(binding));
-            if crate::execution::value_bytes(value) > 1024 * 1024
+            if crate::run_support::value_bytes(value) > 1024 * 1024
                 || !pending_binding && !ty.can_cast_from(value.value_type())
             {
                 return Err("compiled variable default has invalid type or size".into());

@@ -412,6 +412,7 @@ impl RunSession {
             ));
         }
         if command == DebugCommand::Cancel {
+            self.retain_debug_task_cancellation(lease.scope.task);
             self.finish_public_vm(
                 lease.scope.task,
                 Err("debug-selected callee cancelled".into()),
@@ -714,6 +715,7 @@ impl RunSession {
                 });
             }
             InvocationState::Cancelled => {
+                self.retain_debug_terminal(&task, DebugTargetState::Cancelled, None);
                 self.scheduler.active.remove(&owner);
                 self.finish_public_vm(id, Err("selected task cancelled".into()));
                 self.clear_debug_selection();

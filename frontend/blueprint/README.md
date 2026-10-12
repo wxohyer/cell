@@ -1,11 +1,11 @@
 # Blueprint frontend
 
 Owns the Blueprint editor's registration, author intents, canvas, palette, node and Pin
-painting, interaction Draft, GPU pan projection, runtime status and messages.
+painting, interaction Draft, GPU pan projection, read-only runtime presentation and messages.
 Author graph and Project Adapter remain in `editor/blueprint`;
 ProjectSession, accepted commands and GPU submission remain in the shell/host. The
 public modules are `blueprint_actions`, `blueprint_surface`, `blueprint_palette`,
-`blueprint_runtime`, `blueprint_messages` and `inspector_rows`; internal paint/cache modules are public
+`blueprint_messages` and `inspector_rows`; internal paint/cache modules are public
 only where the host's existing integration tests require geometry inspection. Validate
 with `cargo test --locked -p blueprint_editor_frontend` and Cell Editor host tests.
 `document` mounts [`ui/document.eui.xml`](ui/document.eui.xml) into the existing
@@ -15,6 +15,13 @@ the Shell's TitleBar. The retained canvas organization strip provides graph-spec
 organization and extraction actions; it does not duplicate document save, history or runtime controls.
 The Shell passes read-only capability/status values and keeps the sole
 ProjectSession and author command path.
+
+Graph trials use the Host's sole `ApplicationRun` / `RunSession` execution path.
+The frontend does not compile or execute an author graph, own a Delay continuation,
+or cancel a frozen run when the current author Tab or revision changes. The Shell
+TitleBar reads actual application status and matches the trial's project, asset and
+graph identity; runtime messages retain their authorized Run/Owner source through
+the shared Host output dispatcher. `blueprint_messages` is presentation only.
 `BlueprintViews::zoom_factor` reports the last presented logical-pixel scale
 (1 means 100%, a 1:1 view). `set_zoom_factor` and `zoom_by` queue view navigation
 for the canvas's next input/frame, centered on the current canvas and limited to

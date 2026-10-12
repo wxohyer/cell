@@ -8,7 +8,8 @@
 //! rejection then exercises the production retry helper and restores the latest mesh.
 
 use super::{
-    completion_control_flow, resource_completion_epoch_progress, resource_completion_redraw,
+    completion_control_flow, host_submission_admission, host_submission_backpressure,
+    resource_completion_epoch_progress, resource_completion_redraw,
     ui_preparation_retry::UiPreparationRetry,
 };
 use eui::{FontAtlas, Renderer, UiTextureAtlas};
@@ -25,6 +26,121 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 const WIDTH: u32 = 64;
 const HEIGHT: u32 = 32;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+#[test]
+fn only_backed_transient_submission_errors_request_a_retry() {
+    for error in [
+        ResourceBudgetError::Busy,
+        ResourceBudgetError::LimitExceeded("submitted frame count exceeded"),
+    ] {
+        assert!(host_submission_backpressure(error, true));
+        assert!(!host_submission_backpressure(error, false));
+    }
+    for error in [
+        ResourceBudgetError::DeviceLost,
+        ResourceBudgetError::WrongDomain,
+        ResourceBudgetError::DeviceBudgetExceeded,
+        ResourceBudgetError::ConsumerBudgetExceeded,
+        ResourceBudgetError::LimitExceeded("frame resource pin count exceeded"),
+    ] {
+        assert!(!host_submission_backpressure(error, true));
+    }
+}
+
+#[test]
+#[ignore = "requires a real GPU: full queue admission and completion-backed frame recovery"]
+fn full_queue_constructor_and_host_retry_recover_initialized_pixels() {
+    pollster::block_on(async {
+        let ctx = context().await;
+        let domain = ctx.device_resources();
+        let (send, receive) = std::sync::mpsc::channel();
+        let limit = domain.budget().limits().max_inflight_frames;
+        for _ in 0..limit {
+            let receipt = domain.new_frame().unwrap().submit().unwrap();
+            let encoder = ctx.device().create_command_encoder(&Default::default());
+            ctx.queue().submit([encoder.finish()]);
+            let send = send.clone();
+            ctx.queue().on_submitted_work_done(move || {
+                let _ = send.send(receipt);
+            });
+        }
+        let error = host_submission_admission(domain).unwrap();
+        assert_eq!(
+            error,
+            ResourceBudgetError::LimitExceeded("submitted frame count exceeded")
+        );
+        assert!(host_submission_backpressure(
+            error,
+            domain.has_pending_frames()
+        ));
+        let mut retry = UiPreparationRetry::default();
+        retry.rejected(error, domain.has_pending_frames());
+        let wake = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let completed = wake.clone();
+        ctx.queue().on_submitted_work_done(move || {
+            completed.fetch_add(1, std::sync::atomic::Ordering::Release);
+        });
+        let mut renderer = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+        assert_eq!(domain.budget().stats().submitted_frames, limit);
+        assert!(!retry.take_ready(
+            true,
+            domain.budget().is_valid(),
+            domain.has_pending_frames()
+        ));
+        retire_gpu(&ctx);
+        assert_eq!(wake.load(std::sync::atomic::Ordering::Acquire), 1);
+        // Receipts are consumed only after their real queue callback delivers them.
+        for _ in 0..limit {
+            assert!(
+                receive
+                    .recv_timeout(Duration::from_secs(1))
+                    .unwrap()
+                    .complete()
+            );
+        }
+        assert_eq!(host_submission_admission(domain), None);
+        assert!(retry.take_ready(
+            true,
+            domain.budget().is_valid(),
+            domain.has_pending_frames()
+        ));
+        assert!(!retry.take_ready(
+            true,
+            domain.budget().is_valid(),
+            domain.has_pending_frames()
+        ));
+        let font = FontAtlas::default_shared();
+        let images = Rc::new(RefCell::new(UiTextureAtlas::new(1, 1)));
+        let mesh = {
+            let mut font = font.borrow_mut();
+            let mut paint = Renderer::new(&mut font, None);
+            paint.draw_rect(
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(1.)),
+                Some(Color32::from_rgb(255, 0, 0)),
+                None,
+            );
+            paint.into_mesh()
+        };
+        renderer
+            .prepare_frame(&ctx, &font, &images, Some(&mesh))
+            .unwrap();
+        retry.prepared();
+        retire_gpu(&ctx);
+        // No viewport update: actual pixels exercise mapped constructor uniforms.
+        let initialized = pixels(&ctx, &renderer, || {});
+        assert_eq!(center(&initialized), [255, 0, 0, 255]);
+        assert!(!domain.has_pending_frames());
+        assert!(!retry.pending());
+        domain.budget().invalidate();
+        assert_eq!(
+            host_submission_admission(domain),
+            Some(ResourceBudgetError::DeviceLost)
+        );
+        eprintln!(
+            "real full queue -> completion wake once -> admission restored -> initialized red pixels -> no pending retry"
+        );
+    });
+}
 
 async fn context() -> RenderContext<'static> {
     let instance = Arc::new(wgpu::Instance::new(

@@ -419,7 +419,12 @@ fn finish_operation(app: &mut CellEditor, id: &str) -> serde_json::Value {
             },
         );
         if receipt["receipt"]["state"] != "pending" {
-            assert_eq!(receipt["receipt"]["state"], "completed", "{receipt}");
+            assert_eq!(
+                receipt["receipt"]["state"],
+                "completed",
+                "{receipt}; {}",
+                app.project_controller.source_busy_observation_for_test()
+            );
             return receipt["receipt"]["result"].clone();
         }
         assert!(Instant::now() < deadline, "operation remained pending");
@@ -459,6 +464,7 @@ fn socket_prepare_apply_refreshes_running_host() {
             expected_revision,
         },
     );
+    eprintln!("socket prepare: {started}");
     let reviewed = finish_operation(&mut app, started["operation"].as_str().unwrap());
     let prepared = reviewed["prepared"].as_str().unwrap().to_owned();
     assert_eq!(
@@ -467,6 +473,7 @@ fn socket_prepare_apply_refreshes_running_host() {
         "prepare must not modify project history"
     );
     let (started, _) = transport_request(&mut app, Request::Apply { prepared });
+    eprintln!("socket apply: {started}");
     let result = finish_operation(&mut app, started["operation"].as_str().unwrap());
     #[cfg(not(feature = "memory-authoring-test"))]
     let command_result: cell_project::ProjectCommandResult =

@@ -92,9 +92,32 @@ fn completion(app: &mut CellEditor) -> mpsc::Receiver<()> {
     receiver
 }
 fn await_prepared(app: &mut CellEditor, ready: mpsc::Receiver<()>) {
+    let sequence = app.application_run_ui.next_sequence;
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     ready
         .recv_timeout(Duration::from_secs(30))
         .expect("run preparation must complete");
+    // A task wake is not the final preparation receipt. Consume the exact
+    // sequence before checking output, without advancing a VM or its clock.
+    loop {
+        // The owning Host also consumes breakpoint-configuration receipts,
+        // which may gate installation even when compilation has completed.
+        eui_winit::EuiApplication::service_host_work(app);
+        if app
+            .application_run_ui
+            .automation_start_outcome
+            .as_ref()
+            .is_some_and(|(completed, _)| *completed == sequence)
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "run preparation {sequence} did not finish: {}",
+            app.application_run_ui.status
+        );
+        let _ = ready.recv_timeout(Duration::from_millis(1));
+    }
     frame(app);
     frame(app);
 }
@@ -615,9 +638,9 @@ fn parameterized_event_once_reports_error_without_creating_a_runtime_or_author_e
 #[test]
 fn current_ui_compile_failure_is_retained_and_never_installs_partial_runtime() {
     let (_temporary, mut app, ui) = empty_ui();
-    let controls = controls(&mut app, ui);
+    controls(&mut app, ui);
     // A typed author node without its declaration is a valid editable intermediate
-    // state; compilation must reject it with a persistent, visible diagnostic.
+    // state; full UI compilation must reject it with a retained diagnostic.
     create_node(&mut app, NodeTemplate::HostQuery);
     let before = author(&app, ui);
     let history = session(&app).history_state().unwrap();
@@ -649,11 +672,9 @@ fn current_ui_compile_failure_is_retained_and_never_installs_partial_runtime() {
         .filter(|entry| entry.kind == RunOutputKind::Error)
         .count();
     let ready = completion(&mut app);
-    app.trigger_event_once(crate::blueprint_surface::EventOnceRequest {
-        context: app.project_controller.blueprint_edit_context().unwrap(),
-        node: controls.click,
-    })
-    .unwrap();
+    // Repeat the same full-UI request. An isolated event trial intentionally
+    // excludes unrelated orphan nodes and is not another full-UI compile failure.
+    app.test_current_ui().unwrap();
     await_prepared(&mut app, ready);
     assert!(app.application_run_ui.shared.borrow().is_none());
     assert!(app.application_run_ui.ui_test_window.is_none());
@@ -663,7 +684,13 @@ fn current_ui_compile_failure_is_retained_and_never_installs_partial_runtime() {
         .iter()
         .filter(|entry| entry.kind == RunOutputKind::Error)
         .collect::<Vec<_>>();
-    assert_eq!(after_errors.len(), error_count + 1);
+    assert_eq!(
+        after_errors.len(),
+        error_count + 1,
+        "second preparation outcome: {:?}; retained output: {:?}",
+        app.application_run_ui.automation_start_outcome,
+        app.run_output.entries()
+    );
     assert_eq!(
         after_errors.last().unwrap().origin.origin,
         crate::output_service::OutputOrigin::Ui

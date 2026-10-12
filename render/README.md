@@ -24,6 +24,12 @@ Scene 的地面网格采用三档尺度交接、解析像素覆盖抗锯齿、�
 
 ## UI 使用契约
 
+Renderer 构造只做受预算约束的分配；初始 viewport/wireframe uniforms 通过 buffer 创建映射
+写入，不额外提交上传，允许在既有 tracked 帧已满时创建离屏 UI 消费者。后续 viewport、
+atlas 与 mesh 更新仍按原帧槽准入，拒绝不会退休 busy 资源。确定性 GPU 回归入口为
+`ui::mesh_renderer::admission_tests::construction_at_full_queue_keeps_busy_resources_until_real_completion`；
+须显式运行 ignored GPU 测试，不能将默认忽略视作通过。
+
 `UiGridState::with_style(UiGridStyle { .. })` 配置背景、主次网格颜色与透明度、
 主网格间隔和坐标轴强度；不覆盖样式时保持默认主题。
 `UiMeshRenderer::current_frame_stats` 在一次成功提交后返回当前 Debug 模式真正执行的

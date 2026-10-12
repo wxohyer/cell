@@ -422,6 +422,9 @@ fn outstanding_worker_and_queued_receipt_are_consumed_before_core_proof_and_drop
         })));
     assert!(f.host.tick_after_for_test(300).is_none());
     f.port.gate.wait_entered();
+    assert!(f.host.source_operation_in_flight(&f.source));
+    let other = Fixture::new(1);
+    assert!(!f.host.source_operation_in_flight(&other.source));
     f.host.retire(&f.source);
     assert_eq!(f.port.proof_count(), 0);
     assert_eq!(f.host.projects[0].pending_through, Some(1));
@@ -430,10 +433,12 @@ fn outstanding_worker_and_queued_receipt_are_consumed_before_core_proof_and_drop
     completion.recv_timeout(Duration::from_secs(5)).unwrap();
     // The worker is done, but its original receipt has not been consumed.
     assert!(f.host.projects[0].tasks.is_pending());
+    assert!(f.host.source_operation_in_flight(&f.source));
     f.host.retire(&f.source);
     assert_eq!(f.port.proof_count(), 0);
     assert!(f.host.tick(None).is_none());
     assert!(f.host.projects.is_empty());
+    assert!(!f.host.source_operation_in_flight(&f.source));
     assert_eq!(f.port.proof_count(), 1);
     assert_eq!(f.port.flushes.load(Ordering::SeqCst), 1);
 }

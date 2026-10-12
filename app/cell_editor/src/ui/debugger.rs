@@ -418,6 +418,47 @@ impl CellEditor {
         Ok(())
     }
 
+    /// Resolve the current tool container and its actual TabView source. Mount in
+    /// this action frame, rather than waiting for another input to poll selection.
+    pub(super) fn handle_runtime_debugger_tab_action(&mut self, action: &eui::UiAction) -> bool {
+        let UiActionValue::Selection {
+            key: Some(UiSelectionKey::Text(selected)),
+            ..
+        } = &action.value
+        else {
+            return false;
+        };
+        if action.kind != UiActionKind::SelectionChanged {
+            return false;
+        }
+        let current = self
+            .tool_view_owner("debugger")
+            .is_some_and(|(_, id, container)| {
+                selected == &container
+                    && self
+                        .declarative
+                        .runtime()
+                        .scene()
+                        .with_widget(id, |widget| {
+                            widget
+                                .as_any()
+                                .downcast_ref::<eui_components::SideBarHost>()
+                                .is_some_and(|host| {
+                                    host.tab_id() == action.source
+                                        && host.active_key() == Some(container.as_str())
+                                })
+                        })
+                        .unwrap_or(false)
+            });
+        if !current {
+            return false;
+        }
+        if let Err(error) = self.open_runtime_debugger() {
+            self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+        }
+        true
+    }
+
     pub(super) fn open_runtime_debugger(&mut self) -> Result<(), String> {
         if self.application_run_ui.shared.borrow().is_none() {
             self.debugger_ui.status =
@@ -431,6 +472,16 @@ impl CellEditor {
     }
     fn refresh_runtime_debugger(&mut self, force: bool) -> Result<(), String> {
         let proof = self.authorize_debug_access(DebugAccess::Inspect)?;
+        // List positions are presentation only. A retired call must not silently
+        // select a different task that moves into the same position.
+        let selected_call = (self.debugger_ui.proof == Some(proof))
+            .then(|| {
+                self.debugger_ui
+                    .selected
+                    .and_then(|index| self.debugger_ui.targets.get(index))
+                    .map(|target| (target.task, target.scope))
+            })
+            .flatten();
         let (targets, lease) = {
             let shared = self.application_run_ui.shared.borrow();
             let live = shared.as_ref().ok_or("运行已退休")?;
@@ -448,44 +499,43 @@ impl CellEditor {
                 .debugger_ui
                 .targets
                 .iter()
-                .map(|t| (t.task, std::mem::discriminant(&t.state)))
-                .collect::<Vec<_>>()
-                != targets
+                .map(|t| (t.task, t.scope, std::mem::discriminant(&t.state)))
+                .ne(targets
                     .iter()
-                    .map(|t| (t.task, std::mem::discriminant(&t.state)))
-                    .collect::<Vec<_>>();
-        if self.debugger_ui.proof != Some(proof) {
-            self.debugger_ui.selected = None;
-        }
+                    .map(|t| (t.task, t.scope, std::mem::discriminant(&t.state))));
         self.debugger_ui.proof = Some(proof);
         self.debugger_ui.lease = lease;
         self.debugger_ui.targets = targets;
-        if self
-            .debugger_ui
-            .selected
-            .is_some_and(|i| i >= self.debugger_ui.targets.len())
-        {
-            self.debugger_ui.selected = None;
-        }
+        self.debugger_ui.selected = selected_call.and_then(|(task, scope)| {
+            self.debugger_ui
+                .targets
+                .iter()
+                .position(|target| target.task == task && target.scope == scope)
+        });
         if let Some(lease) = &self.debugger_ui.lease {
             self.debugger_ui.selected = self
                 .debugger_ui
                 .targets
                 .iter()
-                .position(|t| t.task == lease.task);
+                .position(|target| target.task == lease.task && target.scope == lease.scope);
         }
         if force || changed {
             self.debugger_ui.status = self
                 .debugger_ui
-                .selected
-                .and_then(|index| self.debugger_ui.targets.get(index))
-                .map(|target| {
-                    if matches!(target.state, cell_runtime::DebugTargetState::Waiting) {
-                        self.debug_waiting_status(target.scope)
-                            .unwrap_or("当前调用正在等待回执；运行仍暂停。")
-                    } else {
-                        selected_debug_status(&target.state)
-                    }
+                .inspection
+                .terminal_status()
+                .or_else(|| {
+                    self.debugger_ui
+                        .selected
+                        .and_then(|index| self.debugger_ui.targets.get(index))
+                        .map(|target| {
+                            if matches!(target.state, cell_runtime::DebugTargetState::Waiting) {
+                                self.debug_waiting_status(target.scope)
+                                    .unwrap_or("当前调用正在等待回执；运行仍暂停。")
+                            } else {
+                                selected_debug_status(&target.state)
+                            }
+                        })
                 })
                 .unwrap_or_else(|| {
                     if self.debugger_ui.targets.is_empty() {
@@ -611,7 +661,14 @@ impl CellEditor {
     fn execute_debugger_intent(&mut self, intent: DebuggerIntent) -> Result<(), String> {
         if let Some(result) = self.execute_debug_inspection_intent(intent) {
             result?;
-            self.sync_runtime_debugger();
+            if matches!(
+                intent,
+                DebuggerIntent::SelectHistory(_) | DebuggerIntent::InspectLive
+            ) {
+                self.refresh_runtime_debugger(true)?;
+            } else {
+                self.sync_runtime_debugger();
+            }
             return Ok(());
         }
         if matches!(
@@ -804,10 +861,11 @@ impl CellEditor {
         }
         // A policy rebind/query can retire a lease without creating a new VM
         // pause. Refresh controls, but do not navigate or reopen a closed modal.
-        if self.debugger_ui.view.is_some()
-            && selection != self.debugger_ui.lease
-            && self.application_run_ui.shared.borrow().is_some()
-        {
+        // Ordinary scheduling can replace a task or change its state without
+        // changing the task count or selection. Compare the bounded official
+        // directory in refresh_runtime_debugger; unchanged rows keep their
+        // widgets. This observation does not advance the VM, clock or Host.
+        if self.debugger_ui.view.is_some() && self.application_run_ui.shared.borrow().is_some() {
             if let Err(error) = self.refresh_runtime_debugger(false) {
                 self.report_breakpoint_error(error);
             }

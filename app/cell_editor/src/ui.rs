@@ -222,7 +222,6 @@ pub struct CellEditor {
     hierarchy_views: crate::hierarchy_views::HierarchyViews,
     hierarchy_sources: [Option<(db::ProjectId, db::AssetId)>; 3],
     blueprint_palette: crate::blueprint_palette::BlueprintPalette,
-    blueprint_run: crate::blueprint_runtime::BlueprintRunState,
     run_output: crate::run_output::RunOutputPanel,
     blueprint_view_key: Option<(db::ProjectId, db::AssetId)>,
     blueprint_maximize_project: Option<(db::ProjectId, db::AssetId)>,
@@ -556,7 +555,6 @@ impl CellEditor {
             hierarchy_views,
             hierarchy_sources: [None; 3],
             blueprint_palette,
-            blueprint_run: crate::blueprint_runtime::BlueprintRunState::default(),
             blueprint_view_key: None,
             blueprint_maximize_project: None,
             blueprint_navigation: Default::default(),
@@ -3224,7 +3222,6 @@ impl EuiApplication for CellEditor {
             || self.recovery_prompt_needs_frame()
             || self.run_output.needs_frame()
             || self.ui_resource_author.needs_frame()
-            || self.blueprint_run.is_running()
             || self.editor_documents.scene_animation_playing()
             || self.basic_edits.needs_frame()
             || self.author_views.pan_inertia_active()
@@ -3853,13 +3850,7 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
-            if action.source == self.ids.panel
-                && action.kind == UiActionKind::SelectionChanged
-                && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "debugger")
-            {
-                if let Err(error) = self.open_runtime_debugger() {
-                    self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
-                }
+            if self.handle_runtime_debugger_tab_action(action) {
                 changed = true;
             }
             if matches!(action.source, source if source == self.ids.activity_bar || source == self.ids.primary_side_bar)
@@ -4526,6 +4517,14 @@ mod document_tabs_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/scene_drop_tests.rs"]
 mod scene_drop_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/blueprint_execution_convergence_p6_tests.rs"]
+mod blueprint_execution_convergence_p6_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/debug_execution_p6_tests.rs"]
+mod debug_execution_p6_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/tests.rs"]

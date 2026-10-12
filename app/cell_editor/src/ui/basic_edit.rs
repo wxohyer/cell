@@ -12,6 +12,10 @@ const CLIPBOARD_PREFIX: &str = "cell-baseline-1.editor-fragment.v1\n";
 const FRAGMENT_SCHEMA_ID: &str = "cell.editor_fragment";
 const MAX_CLIPBOARD_BYTES: usize = 16 * 1024 * 1024;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "blueprint_property_projection_p6_tests.rs"]
+mod property_projection_p6_tests;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AuthorTarget {
     kind: HierarchyKind,

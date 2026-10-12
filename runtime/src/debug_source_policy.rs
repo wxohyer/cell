@@ -45,14 +45,14 @@ fn same_policy(a: Option<&DebugPolicy>, b: Option<&DebugPolicy>) -> bool {
     }
 }
 
-fn validate(program: &CompiledProgram, policy: &DebugPolicy) -> RuntimeResult<()> {
+fn validate(prepared: &PreparedProgram, policy: &DebugPolicy) -> RuntimeResult<()> {
     if policy.breakpoints.len() > 1024 {
         return Err(RuntimeError::new(
             RuntimeErrorKind::Budget,
             "debug policy exceeds per-instance breakpoint capacity",
         ));
     }
-    program
+    prepared
         .validate_debug_policy(policy)
         .map_err(|message| RuntimeError::new(RuntimeErrorKind::InvalidHandle, message))
 }
@@ -131,7 +131,7 @@ impl RunSession {
 
     /// Executable author sites of the instance's immutable code, never its host asset.
     pub fn debug_sites(&self, instance: InstanceHandle) -> RuntimeResult<Vec<DebugSite>> {
-        Ok(self.instance(instance)?.program.debug_sites())
+        Ok(self.instance(instance)?.prepared.debug_sites().to_vec())
     }
 
     /// Unique code sources of the currently registered instances. No task is required.
@@ -159,15 +159,16 @@ impl RunSession {
 
     pub(crate) fn preflight_inherited_debug_policy(
         &self,
-        program: &CompiledProgram,
+        prepared: &PreparedProgram,
     ) -> RuntimeResult<()> {
-        let Some(policy) = program
+        let Some(policy) = prepared
+            .program()
             .definition_source
             .and_then(|source| self.debug.source_policies.get(&source))
         else {
             return Ok(());
         };
-        validate(program, policy)?;
+        validate(prepared, policy)?;
         let count = self
             .instances
             .values()
@@ -210,12 +211,12 @@ impl RunSession {
                 .definition_source
                 .and_then(|key| sources.get(&key))
             {
-                validate(&record.program, policy)?;
+                validate(&record.prepared, policy)?;
             }
             let old = self.effective_debug_policy(record.handle, &record.program);
             let new = effective(record.handle, &record.program, &sources, &overrides);
             if let Some(policy) = new {
-                validate(&record.program, policy)?;
+                validate(&record.prepared, policy)?;
                 count = count.saturating_add(policy.breakpoints.len());
             }
             if !same_policy(old, new) {

@@ -323,6 +323,17 @@ pub(super) struct InspectionUi {
     source_view: Option<SourceView>,
 }
 impl InspectionUi {
+    pub(super) fn terminal_status(&self) -> Option<&'static str> {
+        let selected = self.selected_history.as_ref()?;
+        let entry = self.history.iter().find(|entry| &entry.lease == selected)?;
+        match &entry.state {
+            cell_runtime::DebugTargetState::Completed => Some("保留现场：调用已完成，只读。"),
+            cell_runtime::DebugTargetState::Cancelled => Some("保留现场：调用已取消，只读。"),
+            cell_runtime::DebugTargetState::Faulted => Some("保留现场：调用已发生故障，只读。"),
+            _ => None,
+        }
+    }
+
     pub(super) fn needs_frame(&self) -> bool {
         self.source_view
             .as_ref()

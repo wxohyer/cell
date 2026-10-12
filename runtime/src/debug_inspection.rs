@@ -522,6 +522,19 @@ impl RunSession {
             self.scheduler.tasks.insert(id, task);
         }
     }
+    /// Capture only an existing invocation after cancellation has been accepted,
+    /// before its public ancestry and VM frames are retired. This neither runs
+    /// the VM nor synthesizes an invocation; the reserved history budget and
+    /// first-terminal-record rule remain shared with completion and failure.
+    pub(crate) fn retain_debug_task_cancellation(&mut self, id: TaskId) {
+        if !capture_enabled(&self.debug.inspection.policy) {
+            return;
+        }
+        if let Some(task) = self.scheduler.tasks.remove(&id) {
+            self.retain_debug_terminal(&task, DebugTargetState::Cancelled, None);
+            self.scheduler.tasks.insert(id, task);
+        }
+    }
     /// Called before VM cleanup; uses only the history capacity reserved at policy installation.
     pub(crate) fn retain_debug_terminal(
         &mut self,

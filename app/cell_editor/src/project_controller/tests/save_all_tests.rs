@@ -45,9 +45,10 @@ fn save_project_publishes_ui_after_its_document_is_closed_and_reopens_clean() {
         !controller.ui_snapshot().unwrap().dirty,
         "project save must publish dirty UI working copies"
     );
+    let source = controller.session.as_ref().unwrap().clone();
     let closed = controller.close_project();
     complete(&mut controller, closed);
-    drop(controller);
+    retire_controller_for_reopen(controller, source);
 
     let mut reopened = ProjectController::new();
     let opened = reopened.open_project(ProjectSelection::NativePath(

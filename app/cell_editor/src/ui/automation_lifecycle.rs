@@ -36,8 +36,7 @@ impl CellEditor {
                 "finish or cancel the current author draft before switching projects",
             ));
         }
-        if self.blueprint_run.is_running()
-            || self.application_run_ui.preparing.is_some()
+        if self.application_run_ui.preparing.is_some()
             || self
                 .application_run_ui
                 .shared

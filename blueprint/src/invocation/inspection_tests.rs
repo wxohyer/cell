@@ -261,13 +261,28 @@ fn default_capture_is_disabled_and_does_not_change_legacy_budget_or_execution() 
 #[test]
 fn capture_preflight_is_atomic_and_separate_high_waters_are_not_recharged() {
     let (program, entry) = program(graph_with_output(Value::Int(5)), "output");
+    assert!(
+        ProgramInvocation::new(
+            Arc::new(program.clone()),
+            entry,
+            invocation_scope(),
+            Default::default(),
+            ExecutionLimits {
+                retained_bytes: 1,
+                ..Default::default()
+            },
+        )
+        .is_err()
+    );
+    // Preserve the original one-byte diagnostic increment after explicit base fees.
+    let control = ProgramInvocation::base_control_bytes() + program.entries[&entry].node.len();
     let mut limited = ProgramInvocation::new(
         Arc::new(program.clone()),
         entry,
         invocation_scope(),
         Default::default(),
         ExecutionLimits {
-            retained_bytes: 1,
+            retained_bytes: control + 1,
             ..Default::default()
         },
     )

@@ -873,17 +873,33 @@ fn debug_policy_capacity_is_budgeted_without_recharging_toggles() {
         vm.set_debug_policy(policy.clone()).unwrap();
         assert_eq!(vm.retained_bytes(), charged);
     }
+    let private_base = before;
+    assert!(
+        ProgramInvocation::new(
+            Arc::new(p.clone()),
+            key,
+            scope(),
+            Default::default(),
+            ExecutionLimits {
+                retained_bytes: 1,
+                ..Default::default()
+            },
+        )
+        .is_err()
+    );
+    // Keep the original one-byte debug increment after explicit control fees.
     let mut limited = ProgramInvocation::new(
         Arc::new(p),
         key,
         scope(),
         Default::default(),
         ExecutionLimits {
-            retained_bytes: 1,
+            retained_bytes: private_base + 1,
             ..Default::default()
         },
     )
     .unwrap();
+    assert_eq!(limited.retained_bytes(), private_base);
     let before = limited.retained_bytes();
     assert!(limited.set_debug_policy(policy).is_err());
     assert_eq!(limited.retained_bytes(), before);

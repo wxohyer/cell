@@ -13,7 +13,14 @@ pub(crate) fn session_matches(
     crate::session_refs::matches(bytes, state, revision)
 }
 pub(crate) async fn preflight<S: AsyncStorage>(storage: &S) -> Result<(), ProjectCommitError> {
-    let publisher = ProjectPublisher::new(BorrowedStorage(storage));
+    preflight_with_read_admission(storage, None).await
+}
+pub(crate) async fn preflight_with_read_admission<S: AsyncStorage>(
+    storage: &S,
+    admission: Option<&crate::ProjectReadAdmissionHandle>,
+) -> Result<(), ProjectCommitError> {
+    let publisher =
+        ProjectPublisher::with_head_read_admission(BorrowedStorage(storage), admission.cloned());
     publisher.preflight().await?;
     crate::session_recovery::preflight(storage)
         .await

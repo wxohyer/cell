@@ -4,6 +4,12 @@
 Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /
 Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote Gateway。
 
+可选的 [Project 读取布局准入端口](src/read_admission.rs) 只转发调用方已有的
+数值预算；opaque handle 按真实 Arc 所有权比较，既不授 Project 权限，也不自建账本。
+Native 严格原始文件读取在 Vec 分配前准入 FD 长度与已知控制布局，并拒绝增长、截断
+和非普通文件；Manifest 不新增 64 KiB 上限，Head 沿调用方原有限额。默认 None 保持
+原读取入口。JSON／catalog／session 及平台私有堆仍没有由此获得完整预算资格。
+
 ## 边界
 
 - 依赖 `cell_id`、`cell_permission`、`cell_storage`、`cell_semantics` 和 `db`；

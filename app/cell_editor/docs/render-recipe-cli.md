@@ -221,6 +221,34 @@ upload16MiB、device物理512MiB和renderer完整11项Missing保持；不授整�
 RSS或driver内存验收。完整Project/db/Loader事前合同留后续V06a.2，不能以本版数值snapshot
 或CPU编译替代原实际GPU/Native/Web门。
 
+## V06a2.1：Project 首次打开的同keeper已知布局
+
+CLI entry现在立即构造严格ResourceCache/keeper，并将原H/report/control entry真实receipt
+原子合并后才进入provider或I/O。source freeze复用该cache与已消费entry，不第二次计费。
+唯一512MiB域保持；随后原P仍取已有scope保守金额与阶段峰的max，不P+C0或预先退款。
+
+Project窄数值port的privateApp adapter只持samekeeper，不拥有Project身份、权限或writer。
+adapter actualArc/header Layout在Arcnew之前追加；Handle只是包住同一个已存在Arc，没有
+per-read receipt Box或第二ledger。`ManagedCacheScope::atomic_add_known`在一个receipt
+mutex内读当前金额、checked add并cover，失败原amount/peak/owner不改；不能先snapshot
+再相加造成竞争丢费用。consumed witness在keeper锁外drop。
+
+每次严格打开用新的原DesktopProvider/registry，Some(handle)只能沿正式Readonly路径；
+Provider和Future已知布局在构造/Box前由同handle追加。同步配额拒绝返回Result error，
+不能再分配一个未准入的boxed errorFuture。已有None或不同handle的Session不被回溯标记
+为同预算资格，原普通None入口共享旧实现。
+
+Native选定的manifest与publisherHEAD原始读取按fd metadata得到实际N，以已知Vec/helper
+布局在分配前逐次追加；保留原HEAD64KiB规则，不给manifest新增64KiB限额。具体fd长度/
+增长/截短、原权限/格式/recovery验证由Project/db唯一现入口完成，App不另建作品规则。
+openFuture、ProjectSession、Inspection/Trace/failedOwner保持同keeper；错误与显式drain
+继续保留已预留金额直到受控owner退出，不能把读取函数返回或取消当退款。
+
+这一步仅覆盖声明的Rust控制与选定rawVec。**JSON输入长度不是serde owned树预算**；
+catalog/session/journal/recovery/descriptor图、DB其他读取、canonicalPath/privateRuntime、
+WebJS/异步尾部及公开bareArc/报告Vec仍未完整。原11Missing、8MiB/64MiB/256KiB、512MiB、
+作者格式、sampling/shader及质量门不变，不据port存在授全部source-loader或RSS验收。
+
 ## 独立进程出图记录（2026-10-09）
 
 HEAD `3fe84a68` 的当前工作树构建正式 `cell_render_recipe` 二进制后，以两个独立进程

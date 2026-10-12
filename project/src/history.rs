@@ -2107,6 +2107,13 @@ fn operation_error(error: impl std::fmt::Display) -> ProjectCommandError {
 
 fn persistence_error(error: ProjectResourceSessionError) -> ProjectCommandError {
     let code = match &error {
+        ProjectResourceSessionError::Commit(crate::ProjectCommitError::ReadAdmission(
+            crate::ProjectReadAdmissionError::BudgetExceeded
+            | crate::ProjectReadAdmissionError::Overflow,
+        )) => ProjectErrorCode::BudgetExceeded,
+        ProjectResourceSessionError::Commit(crate::ProjectCommitError::ReadAdmission(
+            crate::ProjectReadAdmissionError::Unavailable,
+        )) => ProjectErrorCode::Unsupported,
         ProjectResourceSessionError::Commit(crate::ProjectCommitError::PreconditionConflict {
             ..
         }) => ProjectErrorCode::RevisionConflict,
@@ -2117,6 +2124,35 @@ fn persistence_error(error: ProjectResourceSessionError) -> ProjectCommandError 
         _ => ProjectErrorCode::OperationFailed,
     };
     ProjectCommandError::new(code, error.to_string())
+}
+
+#[cfg(test)]
+mod read_admission_error_tests {
+    use super::*;
+
+    #[test]
+    fn read_quota_failure_is_not_a_publication_recovery_fault() {
+        for (error, expected) in [
+            (
+                crate::ProjectReadAdmissionError::BudgetExceeded,
+                ProjectErrorCode::BudgetExceeded,
+            ),
+            (
+                crate::ProjectReadAdmissionError::Overflow,
+                ProjectErrorCode::BudgetExceeded,
+            ),
+            (
+                crate::ProjectReadAdmissionError::Unavailable,
+                ProjectErrorCode::Unsupported,
+            ),
+        ] {
+            let mapped = persistence_error(ProjectResourceSessionError::Commit(
+                crate::ProjectCommitError::ReadAdmission(error),
+            ));
+            assert_eq!(mapped.code, expected);
+            assert_ne!(mapped.code, ProjectErrorCode::RecoveryRequired);
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

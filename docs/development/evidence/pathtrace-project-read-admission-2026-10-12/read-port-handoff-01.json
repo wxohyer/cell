@@ -1,0 +1,101 @@
+{
+  "schema": "cell.v06a21.project-read-port-handoff.v1",
+  "baseline": "f33f4c28d2a8f1585bfebedb2e0f493684998861",
+  "sources": [
+    {
+      "path": "project/src/read_admission.rs",
+      "sha256": "d2c19b068753f3d0be44b70fee57124cc238cfbbc9992e2d974caa33dd6b416b",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/read-port-source-01/read_admission.rs"
+    },
+    {
+      "path": "project/src/lib.rs",
+      "sha256": "408c501addbe2a08cd247f52eae7cc67899f6b84988cc6aef4634187fd22a82c",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/read-port-source-01/lib.rs"
+    },
+    {
+      "path": "project/README.md",
+      "sha256": "680ce1e4750eb305357e3f679fd4b67bf23f158d3874be76eeabbd46805f2036",
+      "snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/read-port-source-01/README.md"
+    }
+  ],
+  "api": {
+    "phase": "ProjectReadAdmissionPhase::{ProviderControl,WorkspaceManifestBytes,HeadBytes}",
+    "trait": "ProjectReadAdmission: Send + Sync + static; reserve_known_layout(&self,phase,u64)->Result<(),ProjectReadAdmissionError>",
+    "typed_error": [
+      "Overflow",
+      "BudgetExceeded",
+      "Unavailable"
+    ],
+    "handle": "ProjectReadAdmissionHandle::new(Arc<dyn ProjectReadAdmission>), Clone, same_handle(actualArcptr), reserve_known_layout forwards; no constructor/per-read new allocation",
+    "native_private": "read_admission::finite_fd_read(path,phase,Option<&Handle>,optional_original_input_cap)->Result<Vec<u8>,FiniteFdReadError>"
+  },
+  "cpu_tests_final": {
+    "passed": 9,
+    "failed": 0,
+    "ignored": 0,
+    "filtered": 171,
+    "exit_code": 0,
+    "command": "TMPDIR=Q/v06a21/tmp CARGO_TARGET_DIR=/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target cargo test --locked --offline -p cell_project --lib read_admission:: -- --nocapture",
+    "log": "read-port-tests-03.log"
+  },
+  "wasm_lib": {
+    "exit_code": 0,
+    "target": "wasm32-unknown-unknown",
+    "command": "cargo check --locked --offline -p cell_project --target wasm32-unknown-unknown --lib",
+    "log": "read-port-wasm-01.log"
+  },
+  "checks": {
+    "rustfmt": 0,
+    "diff_check": 0,
+    "docs": 0
+  },
+  "logs": [
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/read-port-tests-01.log",
+      "sha256": "30eedb1326b6f6c7b1ee865f9f173329e26b53ec9c17f1e0ddcfc784d123dd5e"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/read-port-tests-02.log",
+      "sha256": "9db66f3c971f269c8226e3e7148e647db723973fc603a348c5611c8ce51c0430"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/read-port-tests-03.log",
+      "sha256": "90e8e4ac74198139ea7ae37619caa010860edf4b64f52b0a0a55c76b72f78b97"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/read-port-wasm-01.log",
+      "sha256": "f55d4dc813197f811dc5817a6037a91fd79482547e63a73ca220af0cbff1fd26"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/read-port-fmt-01.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/read-port-diff-01.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v06a21/read-port-docs-01.log",
+      "sha256": "3887b184031f5a79d996dd612eb852a29ebc696b32e0ff66a62d38a6bf0851a2"
+    }
+  ],
+  "earlier": {
+    "01": "compile blocked by newStoreErrorCode BudgetExceeded exhaustiveness; Root fixed remote_http.rs, not changed by thisagent",
+    "02": "old8focusedpassed; integration0tests notacceptance",
+    "03": "final9focusedpassed inclsame-lengthmtimeandno-portcall proxy"
+  },
+  "regular_files": "Some prepathmetadata +UnixO_NONBLOCK +actualFDmetadata reject nonregular beforeport/probe; regularFD n/readexact/stackbytegrowthprobe/finalmetadata; Nonefsread oldentry unchanged",
+  "head_cap": "Only caller original policy;64Ki Head exact/+1 tests; no newManifest64Ki cap",
+  "known_layout": "N+sizeofVec+File+2Metadata+onebyte knownvaluecontrols; actualVec capacity mustequaldeclared; allocator/OS/JSON/futureprivateheap notincluded",
+  "gpu_executed": false,
+  "commit_performed": false,
+  "domain_or_project_permission_owned": false,
+  "missing_closed": false,
+  "unverified": [
+    "Root integration Provider/Registry/Session/Publisher/DB/App/fresh same-handle lifecycle",
+    "Platform-native nonUnix path mutation race is not hardrealtime maliciousOS-proof",
+    "Metadata changes do not prove same-length+same-mtime contentidentity; originalProject version/hash authority remainsnecessary",
+    "JSON/catalog/session/journal/descriptor/externalActor/SDK/allocator/RSS remainMissing",
+    "Wasm iscompileonly; no actualWebIO/GPU run"
+  ]
+}

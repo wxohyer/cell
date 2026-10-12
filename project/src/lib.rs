@@ -29,9 +29,14 @@ mod managed;
 mod open;
 mod prepared;
 mod project_import;
+mod read_admission;
 pub use project_import::{
     PROJECT_IMPORT_MAX_BYTES, PROJECT_IMPORT_MAX_FILE_BYTES, PROJECT_IMPORT_MAX_FILES,
     ProjectImportFileEntry, ProjectImportRequest, project_import_includes_path,
+};
+pub use read_admission::{
+    ProjectReadAdmission, ProjectReadAdmissionError, ProjectReadAdmissionHandle,
+    ProjectReadAdmissionPhase,
 };
 mod package_source_read;
 pub mod publication;

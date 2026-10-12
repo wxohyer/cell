@@ -552,6 +552,8 @@ impl<S: AsyncStorage + ?Sized> AsyncStorage for BorrowedStorage<'_, S> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectCommitError {
+    #[error(transparent)]
+    ReadAdmission(#[from] crate::ProjectReadAdmissionError),
     #[error("content precondition changed at {path}")]
     PreconditionConflict { path: String },
     #[error(transparent)]

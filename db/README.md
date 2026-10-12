@@ -13,6 +13,9 @@ Manifest `format_version`、Catalog `schema_version` 与受管 Head 均为 1。
 ## 公共入口
 
 - `ProjectWorkspace` / `ProjectLayout` / `ProjectManifest`：创建、只读解析和校验 `.cell` 目录。
+- `ProjectWorkspace::open_with_manifest_reader`：同一拓扑、格式与 Manifest 校验可接受调用方
+  的原始字节 reader；不另建项目正文或权限规则，不沿用 settings 读取路径的大小门。
+  reader 的原始缓冲准入不代表 Serde、extensions 或校验临时图的完整内存预算。
 - `ResourceRepository` / `ResourceCatalog` / `validate_catalog`：元数据目录、退休身份、不可变版本与检查点。
 - `ProjectId` / `AssetId` / `AssetRevisionId` / `BlobId`：持久身份及 SHA-256 内容寻址。
 - `AuthorizedResourceRepository` / `ResourceCapability`：统一读取权限与审计。

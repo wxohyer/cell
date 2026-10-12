@@ -80,10 +80,23 @@ pub struct PreparedPublication(pub ProjectCommitId);
 
 pub struct ProjectPublisher<S> {
     storage: S,
+    head_read_admission: Option<crate::ProjectReadAdmissionHandle>,
 }
 impl<S: AsyncStorage> ProjectPublisher<S> {
     pub fn new(storage: S) -> Self {
-        Self { storage }
+        Self {
+            storage,
+            head_read_admission: None,
+        }
+    }
+    pub(crate) fn with_head_read_admission(
+        storage: S,
+        admission: Option<crate::ProjectReadAdmissionHandle>,
+    ) -> Self {
+        Self {
+            storage,
+            head_read_admission: admission,
+        }
     }
     pub fn storage(&self) -> &S {
         &self.storage
@@ -97,8 +110,35 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
 
     async fn head_with_image(&self) -> Result<Option<(ProjectHead, Vec<u8>)>, ProjectCommitError> {
-        let Some(bytes) = self.optional(&path(PROJECT_HEAD_PATH)?).await? else {
-            return Ok(None);
+        let head_path = path(PROJECT_HEAD_PATH)?;
+        let bytes = if let Some(admission) = &self.head_read_admission {
+            let metadata = match self.storage.metadata_async(&head_path).await {
+                Ok(meta) => meta,
+                Err(StorageError::NotFound(_)) => return Ok(None),
+                Err(e) => return Err(e.into()),
+            };
+            if metadata.is_directory || metadata.len > 64 * 1024 {
+                return Err(conflict("Head byte budget exceeded"));
+            }
+            let upper = metadata
+                .len
+                .checked_add(std::mem::size_of::<Vec<u8>>() as u64)
+                .ok_or(crate::ProjectReadAdmissionError::Overflow)?;
+            admission.reserve_known_layout(crate::ProjectReadAdmissionPhase::HeadBytes, upper)?;
+            // Preserve the original Storage path/symlink/cancellation authority.
+            // The fd length can never allocate more than the admitted metadata
+            // length; async/backend/JSON heaps remain explicitly outside this.
+            self.storage
+                .read_async(
+                    &head_path,
+                    &OperationContext::default().with_budget(metadata.len),
+                )
+                .await?
+        } else {
+            let Some(bytes) = self.optional(&head_path).await? else {
+                return Ok(None);
+            };
+            bytes
         };
         if bytes.len() > 64 * 1024 {
             return Err(conflict("Head byte budget exceeded"));

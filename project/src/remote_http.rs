@@ -991,6 +991,7 @@ fn store_to_session_error(error: ProjectStoreError) -> ProjectSessionPortError {
             ProjectSessionErrorCode::InvalidRequest
         }
         ProjectStoreErrorCode::NotFound => ProjectSessionErrorCode::NotFound,
+        ProjectStoreErrorCode::BudgetExceeded => ProjectSessionErrorCode::BudgetExceeded,
         ProjectStoreErrorCode::LeaseBusy => ProjectSessionErrorCode::LeaseBusy,
         ProjectStoreErrorCode::PermissionDenied => ProjectSessionErrorCode::PermissionDenied,
         ProjectStoreErrorCode::StorageUnavailable => ProjectSessionErrorCode::StorageUnavailable,
@@ -1400,6 +1401,18 @@ mod tests {
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
     use super::*;
+
+    #[test]
+    fn caller_read_budget_keeps_its_session_error_category() {
+        let error = store_to_session_error(ProjectStoreError::ReadAdmission(
+            crate::ProjectReadAdmissionError::BudgetExceeded,
+        ));
+        assert_eq!(error.code(), ProjectSessionErrorCode::BudgetExceeded);
+        let error = store_to_session_error(ProjectStoreError::ReadAdmission(
+            crate::ProjectReadAdmissionError::Unavailable,
+        ));
+        assert_eq!(error.code(), ProjectSessionErrorCode::Unsupported);
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     struct MockTransport {

@@ -900,6 +900,13 @@ fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSes
             | ProjectResourceSessionError::Commit(crate::ProjectCommitError::Storage(error)) => {
                 return crate::session_port::storage_port_error(operation, error);
             }
+            ProjectResourceSessionError::Commit(crate::ProjectCommitError::ReadAdmission(
+                crate::ProjectReadAdmissionError::BudgetExceeded
+                | crate::ProjectReadAdmissionError::Overflow,
+            )) => ProjectSessionErrorCode::BudgetExceeded,
+            ProjectResourceSessionError::Commit(crate::ProjectCommitError::ReadAdmission(
+                crate::ProjectReadAdmissionError::Unavailable,
+            )) => ProjectSessionErrorCode::Unsupported,
             ProjectResourceSessionError::DirtyExternalReload => {
                 ProjectSessionErrorCode::ExternalConflict
             }

@@ -10,7 +10,9 @@ use cell_3d::{
 use cell_project::*;
 use cell_storage::{CancellationToken, OperationContext};
 use db::{AssetId, BlobId};
-use editor_resources::managed_source_admission::{ManagedSourceAdmission, ManagedSourceReceipt};
+use editor_resources::managed_source_admission::{
+    ManagedSourceAdmission, ManagedSourceAdmissionError, ManagedSourceReceipt,
+};
 use scene_editor::resource_cache::{ManagedCacheScope, ResourceCacheLimits};
 use serde::{Serialize, ser::SerializeSeq};
 use std::{
@@ -152,12 +154,43 @@ impl Options {
         })
     }
 }
+/// Numerical readonly Project port; owns no Project identity or permission.
+struct ManagedProjectReadAdapter {
+    scope: ManagedCacheScope,
+}
+impl ProjectReadAdmission for ManagedProjectReadAdapter {
+    fn reserve_known_layout(
+        &self,
+        _phase: ProjectReadAdmissionPhase,
+        known_upper_bytes: u64,
+    ) -> Result<(), ProjectReadAdmissionError> {
+        self.scope
+            .atomic_add_known(known_upper_bytes)
+            .map_err(|e| match e {
+                ManagedSourceAdmissionError::Overflow => ProjectReadAdmissionError::Overflow,
+                ManagedSourceAdmissionError::LimitExceeded { .. } => {
+                    ProjectReadAdmissionError::BudgetExceeded
+                }
+                _ => ProjectReadAdmissionError::Unavailable,
+            })
+    }
+}
+fn project_read_adapter_layout_bytes() -> Result<u64, String> {
+    let (layout, _) = std::alloc::Layout::new::<[std::sync::atomic::AtomicUsize; 2]>()
+        .extend(std::alloc::Layout::new::<ManagedProjectReadAdapter>())
+        .map_err(|_| "Project read adapter Arc layout overflow")?;
+    u64::try_from(layout.pad_to_align().size())
+        .map_err(|_| "Project read adapter Arc layout conversion overflow".into())
+}
 /// Private CLI owner, created before its first new control allocation or IO.
-/// Known-only admission: Provider/catalog/descriptor and public payload escape
-/// remain outside this V06a.1 contract and do not clear renderer Missing.
+/// Known-only admission: Provider private/catalog/descriptor and public payload
+/// escape remain incomplete. V06a2.1 adds selected raw reads, not full qualification.
 pub(super) struct ManagedCliAdmission {
     pub(super) domain: ManagedSourceAdmission,
     pub(super) entry: ManagedSourceReceipt,
+    pub(super) cache: Arc<scene_editor::resource_cache::ResourceCache>,
+    pub(super) read_admission: ProjectReadAdmissionHandle,
+    // Last: all controlled cache/adapter owners above retire before this alias.
     pub(super) scope: Option<ManagedCacheScope>,
     pub(super) original_renderer_reserve: u64,
     pub(super) control_bytes: u64,
@@ -191,17 +224,41 @@ impl ManagedCliAdmission {
             .snapshot()
             .map_err(|e| e.to_string())?
             .control_reserve_bytes;
-        let entry = domain
+        let mut entry = domain
             .reserve(
                 total
                     .checked_sub(fixed)
                     .ok_or("CLI domain control mismatch")?,
             )
             .map_err(|e| e.to_string())?;
+        let cache = Arc::new(
+            scene_editor::resource_cache::ResourceCache::new_with_managed_admission(
+                ResourceCacheLimits::default(),
+                domain.clone(),
+            )
+            .map_err(|e| e.to_string())?,
+        );
+        let scope = cache
+            .managed_scope()
+            .ok_or("strict CLI cache missing its early keeper")?;
+        // Transfer the real entry and cache owners before any provider/IO. The
+        // cache already admitted its actual Arc/control layout before Arc::new.
+        let entry_floor = entry.reserved_bytes();
+        let scope = cache
+            .cover_managed_with(&mut entry, entry_floor)
+            .map_err(|e| e.to_string())?;
+        scope
+            .atomic_add_known(project_read_adapter_layout_bytes()?)
+            .map_err(|e| e.to_string())?;
+        let read_admission = ProjectReadAdmissionHandle::new(Arc::new(ManagedProjectReadAdapter {
+            scope: scope.clone(),
+        }));
         Ok(Self {
             domain,
             entry,
-            scope: None,
+            cache,
+            read_admission,
+            scope: Some(scope),
             original_renderer_reserve: renderer_reserve,
             control_bytes,
         })
@@ -443,12 +500,16 @@ pub(super) async fn prepare_recipe_with_admission(
     checkpoint(&cancel, deadline)?;
     let _deadline = DeadlineGuard::new(options.timeout, cancel.clone())?;
     let out = checked_out(&options.project, &options.out)?;
-    let provider = DesktopProjectStoreProvider::new(); // open performs no user-state cache writes.
+    let provider =
+        DesktopProjectStoreProvider::new_with_read_admission(managed.read_admission.clone())
+            .map_err(|e| e.to_string())?; // Fresh original readonly registry; no cache writes.
     let session = provider
-        .open_project(
+        .open_project_with_read_admission(
             ProjectLocator::DesktopPath(options.project.clone()),
             ProjectAccessMode::ReadOnly,
+            Some(managed.read_admission.clone()),
         )
+        .map_err(|e| e.to_string())?
         .await
         .map_err(|e| e.to_string())?;
     checkpoint(&cancel, deadline)?;
@@ -498,14 +559,7 @@ pub(super) async fn prepare_recipe_with_admission(
         .map_err(|e| e.to_string())?
         .definition();
     let cursor = session.author_cursor().map_err(|e| e.to_string())?;
-    let cache = Arc::new(
-        scene_editor::resource_cache::ResourceCache::new_with_managed_admission(
-            ResourceCacheLimits::default(),
-            managed.domain.clone(),
-        )
-        .map_err(|e| e.to_string())?,
-    );
-    managed.scope = cache.managed_scope();
+    let cache = managed.cache.clone(); // Already admitted, same keeper, entry consumed.
     let phase_reserved = managed.source_phase_reserved()?;
     let source = Arc::new(
         freeze_recipe_input_with_managed_source(

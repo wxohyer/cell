@@ -96,6 +96,30 @@ impl ManagedCacheScope {
         drop(retired); // Consumed receipt and its domain Arc, outside keeper lock.
         Ok(())
     }
+    /// Reserve a caller-declared additional known layout in this same envelope.
+    /// The current receipt amount is read and checked under its one mutex; no
+    /// snapshot/add race can lose concurrent read/future reservations. This does
+    /// not infer a JSON/output heap forecast or remove any incomplete bound.
+    pub fn atomic_add_known(&self, additional: u64) -> Result<(), ManagedSourceAdmissionError> {
+        let retired = {
+            let mut receipt = self
+                .inner
+                .receipt
+                .lock()
+                .map_err(|_| ManagedSourceAdmissionError::Poisoned)?;
+            let total = receipt
+                .reserved_bytes()
+                .checked_add(additional)
+                .ok_or(ManagedSourceAdmissionError::Overflow)?;
+            let replacement = self
+                .inner
+                .admission
+                .cover_owned(std::slice::from_mut(&mut *receipt), total)?;
+            std::mem::replace(&mut *receipt, replacement)
+        };
+        drop(retired); // Consumed receipt/domain handle, after the keeper mutex.
+        Ok(())
+    }
     fn cover_with(
         &self,
         entry: &mut ManagedSourceReceipt,
@@ -1569,6 +1593,56 @@ mod tests {
             domain,
         )
     }
+    #[test]
+    fn managed_atomic_add_known_exact_quota_and_overflow_preserve_receipt() {
+        let (cache, domain) = managed_cache(17);
+        let scope = cache.managed_scope().unwrap();
+        let initial = scope.snapshot().unwrap();
+        scope.atomic_add_known(17).unwrap();
+        let full = scope.snapshot().unwrap();
+        assert_eq!(full.live_reserved_bytes, initial.live_reserved_bytes + 17);
+        assert_eq!(full.active_receipts, initial.active_receipts);
+        let amount = scope.reserved_bytes().unwrap();
+        assert!(matches!(
+            scope.atomic_add_known(1),
+            Err(ManagedSourceAdmissionError::LimitExceeded { .. })
+        ));
+        assert_eq!(scope.snapshot().unwrap(), full);
+        assert_eq!(scope.reserved_bytes().unwrap(), amount);
+        assert_eq!(
+            scope.atomic_add_known(u64::MAX),
+            Err(ManagedSourceAdmissionError::Overflow)
+        );
+        assert_eq!(scope.snapshot().unwrap(), full);
+        assert!(scope.same_domain(&domain));
+    }
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn managed_atomic_add_known_real_concurrent_calls_never_lose_amounts() {
+        let (cache, domain) = managed_cache(16);
+        let scope = cache.managed_scope().unwrap();
+        let initial = scope.snapshot().unwrap();
+        let start = Arc::new(std::sync::Barrier::new(17));
+        let workers: Vec<_> = (0..16)
+            .map(|_| {
+                let (scope, start) = (scope.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    scope.atomic_add_known(1)
+                })
+            })
+            .collect();
+        start.wait();
+        for worker in workers {
+            worker.join().unwrap().unwrap();
+        }
+        let full = domain.snapshot().unwrap();
+        assert_eq!(full.live_reserved_bytes, initial.live_reserved_bytes + 16);
+        assert_eq!(full.active_receipts, initial.active_receipts);
+        assert!(scope.atomic_add_known(1).is_err());
+        assert_eq!(scope.snapshot().unwrap(), full);
+    }
+
     #[test]
     fn managed_constructor_controls_precede_allocation_and_none_keeps_local_behavior() {
         let limits = managed_limits();

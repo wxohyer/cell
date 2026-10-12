@@ -332,6 +332,19 @@ impl ProjectWorkspace {
     }
 
     fn open_current(root: impl Into<PathBuf>) -> Result<Self, ProjectLayoutError> {
+        Self::open_with_manifest_reader(root, |path| {
+            fs::read(path).map_err(ProjectLayoutError::from)
+        })
+    }
+
+    /// Reuse the same topology, format and Manifest validation with a caller's
+    /// raw byte reader. The callback does not replace project authority and does
+    /// not certify the allocations made by Serde or Manifest validation.
+    /// No limit is inferred from project-settings readers on a different path.
+    pub fn open_with_manifest_reader(
+        root: impl Into<PathBuf>,
+        mut reader: impl FnMut(&Path) -> Result<Vec<u8>, ProjectLayoutError>,
+    ) -> Result<Self, ProjectLayoutError> {
         let layout = ProjectLayout::new(root)?;
         if !layout.root().is_dir() {
             return Err(ProjectLayoutError::MissingRequiredPath(
@@ -350,7 +363,7 @@ impl ProjectWorkspace {
         }
 
         let manifest =
-            serde_json::from_slice::<ProjectManifest>(&fs::read(layout.manifest_path())?)?;
+            serde_json::from_slice::<ProjectManifest>(&reader(&layout.manifest_path())?)?;
         manifest.validate()?;
         Ok(Self { layout, manifest })
     }
@@ -575,6 +588,72 @@ mod tests {
         let opened = ProjectWorkspace::open(&root).unwrap();
         assert_eq!(opened.manifest(), &expected);
         assert_eq!(opened.layout().resource_storage_root(), root.join(".cell"));
+    }
+
+    #[test]
+    fn optional_manifest_reader_reuses_validation_and_refuses_without_writes() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("ReaderBoundary.cell");
+        let expected = manifest();
+        let created = ProjectWorkspace::create(&root, expected.clone()).unwrap();
+        let path = created.layout().manifest_path();
+        let before = fs::read(&path).unwrap();
+        let mut calls = 0;
+        let opened = ProjectWorkspace::open_with_manifest_reader(&root, |requested| {
+            assert_eq!(requested, path);
+            calls += 1;
+            Ok(before.clone())
+        })
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(opened.manifest(), &expected);
+        let refused = ProjectWorkspace::open_with_manifest_reader(&root, |_| {
+            Err(std::io::Error::other("caller raw-read quota refused").into())
+        });
+        assert!(matches!(refused, Err(ProjectLayoutError::Io(ref e))
+            if e.to_string() == "caller raw-read quota refused"));
+        assert_eq!(fs::read(path).unwrap(), before);
+
+        let mut missing_calls = 0;
+        assert!(
+            ProjectWorkspace::open_with_manifest_reader(
+                temporary.path().join("Missing.cell"),
+                |_| {
+                    missing_calls += 1;
+                    Ok(Vec::new())
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(missing_calls, 0, "topology validation precedes the reader");
+    }
+
+    #[test]
+    fn manifest_reader_keeps_format_rules_and_does_not_add_settings_size_cap() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("ReaderExtensions.cell");
+        let mut expected = manifest();
+        expected.extensions.insert(
+            "vendor.large".into(),
+            serde_json::Value::String("x".repeat(70 * 1024)),
+        );
+        let created = ProjectWorkspace::create(&root, expected.clone()).unwrap();
+        let bytes = fs::read(created.layout().manifest_path()).unwrap();
+        assert!(bytes.len() > 64 * 1024);
+        let opened =
+            ProjectWorkspace::open_with_manifest_reader(&root, |_| Ok(bytes.clone())).unwrap();
+        assert_eq!(
+            opened.manifest(),
+            ProjectWorkspace::open(&root).unwrap().manifest()
+        );
+        let mut bad = serde_json::to_value(&expected).unwrap();
+        bad["format_generation"] = serde_json::Value::String("unsupported".into());
+        assert!(matches!(
+            ProjectWorkspace::open_with_manifest_reader(&root, |_| {
+                Ok(serde_json::to_vec(&bad).unwrap())
+            }),
+            Err(ProjectLayoutError::InvalidManifest(_))
+        ));
     }
 
     #[test]

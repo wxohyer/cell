@@ -990,3 +990,117 @@ fn managed_cli_real_source_shares_one_domain_and_survives_inspection_drop() {
         assert_eq!(retired.peak_reserved_bytes, current.peak_reserved_bytes);
     });
 }
+
+#[test]
+fn managed_project_adapter_adds_to_existing_keeper_and_failure_is_atomic() {
+    let owner = ManagedCliAdmission::new(1024).unwrap();
+    let scope = owner.scope.as_ref().unwrap();
+    assert!(!owner.entry.is_active()); // Already transferred before provider/IO.
+    assert!(
+        owner
+            .cache
+            .managed_scope()
+            .unwrap()
+            .same_domain(&owner.domain)
+    );
+    assert!(
+        owner
+            .read_admission
+            .same_handle(&owner.read_admission.clone())
+    );
+    let before = scope.snapshot().unwrap();
+    owner
+        .read_admission
+        .reserve_known_layout(ProjectReadAdmissionPhase::WorkspaceManifestBytes, 23)
+        .unwrap();
+    owner
+        .read_admission
+        .reserve_known_layout(ProjectReadAdmissionPhase::HeadBytes, 31)
+        .unwrap();
+    let after = scope.snapshot().unwrap();
+    assert_eq!(after.live_reserved_bytes, before.live_reserved_bytes + 54);
+    assert_eq!(after.active_receipts, 1);
+    assert_eq!(
+        owner
+            .read_admission
+            .reserve_known_layout(ProjectReadAdmissionPhase::ProviderControl, u64::MAX),
+        Err(ProjectReadAdmissionError::Overflow)
+    );
+    assert_eq!(scope.snapshot().unwrap(), after);
+    assert_eq!(
+        owner
+            .read_admission
+            .reserve_known_layout(ProjectReadAdmissionPhase::HeadBytes, after.limit_bytes),
+        Err(ProjectReadAdmissionError::BudgetExceeded)
+    );
+    assert_eq!(scope.snapshot().unwrap(), after);
+}
+
+#[test]
+fn managed_project_quota_refuses_provider_constructor_without_refund_or_io() {
+    let owner = ManagedCliAdmission::new(0).unwrap();
+    let scope = owner.scope.as_ref().unwrap();
+    let initial = scope.snapshot().unwrap();
+    scope
+        .atomic_add_known(initial.limit_bytes - initial.live_reserved_bytes)
+        .unwrap();
+    let full = scope.snapshot().unwrap();
+    assert!(
+        DesktopProjectStoreProvider::new_with_read_admission(owner.read_admission.clone()).is_err()
+    );
+    assert_eq!(scope.snapshot().unwrap(), full);
+    assert_eq!(full.live_reserved_bytes, 512 * 1024 * 1024);
+    assert_eq!(full.active_receipts, 1);
+}
+
+#[test]
+fn managed_project_saved_readonly_session_keeps_same_scope_after_inspection_and_source_drop() {
+    pollster::block_on(async {
+        let f = saved_fixture().await;
+        let root = f._dir.path().join("Input.cell");
+        let before = project_image(&root);
+        let mut owner = ManagedCliAdmission::new(1024).unwrap();
+        let domain = owner.domain.clone();
+        let initial = domain.snapshot().unwrap();
+        let inspection = prepare_recipe_with_admission(
+            options(&f, "ProjectSameKeeper"),
+            Default::default(),
+            &mut owner,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            inspection.session.access_mode().unwrap(),
+            ProjectAccessMode::ReadOnly
+        );
+        assert!(
+            inspection
+                .managed_scope
+                .as_ref()
+                .unwrap()
+                .same_domain(&domain)
+        );
+        assert!(
+            inspection
+                .input
+                .source()
+                .managed_scope()
+                .unwrap()
+                .same_domain(&domain)
+        );
+        let open = domain.snapshot().unwrap();
+        assert!(open.live_reserved_bytes > initial.live_reserved_bytes);
+        let session = inspection.session.clone();
+        drop(inspection);
+        drop(owner);
+        assert_eq!(
+            domain.snapshot().unwrap().live_reserved_bytes,
+            open.live_reserved_bytes
+        );
+        assert_eq!(project_image(&root), before);
+        drop(session);
+        let retired = domain.snapshot().unwrap();
+        assert_eq!(retired.live_reserved_bytes, retired.control_reserve_bytes);
+        assert_eq!(retired.active_receipts, 0);
+    });
+}

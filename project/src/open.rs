@@ -28,6 +28,8 @@ pub struct DesktopProjectSession {
     command_ids: Mutex<SystemIdGenerator>,
     external: Mutex<DesktopProjectWatcher>,
     _lease: Option<ProjectWriteLease>,
+    // Last: all native Session owners retire before this same read-scope handle.
+    read_admission: Option<crate::ProjectReadAdmissionHandle>,
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
@@ -938,6 +940,13 @@ fn desktop_port_error(
                 | ProjectResourceSessionError::Commit(crate::ProjectCommitError::Storage(error)) => {
                     return crate::session_port::storage_port_error(operation, error);
                 }
+                ProjectResourceSessionError::Commit(crate::ProjectCommitError::ReadAdmission(
+                    crate::ProjectReadAdmissionError::BudgetExceeded
+                    | crate::ProjectReadAdmissionError::Overflow,
+                )) => ProjectSessionErrorCode::BudgetExceeded,
+                ProjectResourceSessionError::Commit(crate::ProjectCommitError::ReadAdmission(
+                    crate::ProjectReadAdmissionError::Unavailable,
+                )) => ProjectSessionErrorCode::Unsupported,
                 ProjectResourceSessionError::DirtyExternalReload => {
                     ProjectSessionErrorCode::ExternalConflict
                 }
@@ -1043,19 +1052,37 @@ impl DesktopProjectSession {
         root: impl AsRef<Path>,
         access_mode: ProjectAccessMode,
     ) -> Result<Self, DesktopProjectOpenError> {
-        let mut workspace = ProjectWorkspace::open(root.as_ref())?;
-        let before_manifest = std::fs::read(workspace.layout().manifest_path())?;
+        Self::open_with_read_admission(root, access_mode, None).await
+    }
+    pub async fn open_with_read_admission(
+        root: impl AsRef<Path>,
+        access_mode: ProjectAccessMode,
+        read_admission: Option<crate::ProjectReadAdmissionHandle>,
+    ) -> Result<Self, DesktopProjectOpenError> {
+        if read_admission.is_some() && access_mode != ProjectAccessMode::ReadOnly {
+            return Err(crate::ProjectReadAdmissionError::Unavailable.into());
+        }
+        let mut workspace = open_workspace_read(root.as_ref(), read_admission.as_ref())?;
+        let before_manifest = read_open_image(
+            &workspace.layout().manifest_path(),
+            crate::ProjectReadAdmissionPhase::WorkspaceManifestBytes,
+            read_admission.as_ref(),
+            None,
+        )?;
         let preflight_storage = DesktopFsStorage::builder()
             .mount_read_only(StorageScheme::Project, workspace.layout().root())
             .build()?;
-        crate::managed::preflight(&preflight_storage)
+        crate::managed::preflight_with_read_admission(&preflight_storage, read_admission.as_ref())
             .await
             .map_err(ProjectResourceSessionError::from)?;
-        let before_head = std::fs::read(
-            workspace
+        let before_head = read_open_image(
+            &workspace
                 .layout()
                 .root()
                 .join(crate::publication::PROJECT_HEAD_PATH),
+            crate::ProjectReadAdmissionPhase::HeadBytes,
+            read_admission.as_ref(),
+            Some(64 * 1024),
         )?;
         let lease = match access_mode {
             ProjectAccessMode::ReadOnly => None,
@@ -1073,16 +1100,24 @@ impl DesktopProjectSession {
                 .build()?,
         };
         // Revalidate after lease acquisition; replacement cannot become a recovery write.
-        workspace = ProjectWorkspace::open(root.as_ref())?;
-        crate::managed::preflight(&root_storage)
+        workspace = open_workspace_read(root.as_ref(), read_admission.as_ref())?;
+        crate::managed::preflight_with_read_admission(&root_storage, read_admission.as_ref())
             .await
             .map_err(ProjectResourceSessionError::from)?;
-        if std::fs::read(workspace.layout().manifest_path())? != before_manifest
-            || std::fs::read(
-                workspace
+        if read_open_image(
+            &workspace.layout().manifest_path(),
+            crate::ProjectReadAdmissionPhase::WorkspaceManifestBytes,
+            read_admission.as_ref(),
+            None,
+        )? != before_manifest
+            || read_open_image(
+                &workspace
                     .layout()
                     .root()
                     .join(crate::publication::PROJECT_HEAD_PATH),
+                crate::ProjectReadAdmissionPhase::HeadBytes,
+                read_admission.as_ref(),
+                Some(64 * 1024),
             )? != before_head
         {
             return Err(
@@ -1097,7 +1132,7 @@ impl DesktopProjectSession {
             crate::managed::recover(&root_storage)
                 .await
                 .map_err(ProjectResourceSessionError::from)?;
-            workspace = ProjectWorkspace::open(root.as_ref())?;
+            workspace = open_workspace_read(root.as_ref(), read_admission.as_ref())?;
         }
         let storage = DesktopFsStorage::builder()
             .mount_read_only(
@@ -1139,9 +1174,13 @@ impl DesktopProjectSession {
             command_ids: Mutex::new(SystemIdGenerator),
             external: Mutex::new(external),
             _lease: lease,
+            read_admission,
         })
     }
 
+    pub(crate) fn read_admission_handle(&self) -> Option<&crate::ProjectReadAdmissionHandle> {
+        self.read_admission.as_ref()
+    }
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -1523,6 +1562,8 @@ pub enum DesktopProjectCommandError {
 #[derive(Debug, thiserror::Error)]
 pub enum DesktopProjectOpenError {
     #[error(transparent)]
+    ReadAdmission(#[from] crate::ProjectReadAdmissionError),
+    #[error(transparent)]
     Layout(#[from] db::ProjectLayoutError),
     #[error(transparent)]
     Storage(#[from] cell_storage::StorageError),
@@ -1547,6 +1588,68 @@ pub enum DesktopProjectOpenError {
     Canonicalize(#[from] std::io::Error),
     #[error("project already has a read-only session and cannot be silently upgraded")]
     ExistingSessionReadOnly,
+}
+
+fn read_open_image(
+    path: &Path,
+    phase: crate::ProjectReadAdmissionPhase,
+    admission: Option<&crate::ProjectReadAdmissionHandle>,
+    cap: Option<u64>,
+) -> Result<Vec<u8>, DesktopProjectOpenError> {
+    crate::read_admission::finite_fd_read(path, phase, admission, cap).map_err(
+        |error| match error {
+            crate::read_admission::FiniteFdReadError::Admission(e) => {
+                DesktopProjectOpenError::ReadAdmission(e)
+            }
+            crate::read_admission::FiniteFdReadError::Io(e) => {
+                DesktopProjectOpenError::Canonicalize(e)
+            }
+            crate::read_admission::FiniteFdReadError::InputCap { .. }
+                if phase == crate::ProjectReadAdmissionPhase::HeadBytes =>
+            {
+                DesktopProjectOpenError::ResourceSession(ProjectResourceSessionError::Commit(
+                    crate::ProjectCommitError::RecoveryRequired {
+                        path: crate::publication::PROJECT_HEAD_PATH.into(),
+                        message: "Head byte budget exceeded".into(),
+                    },
+                ))
+            }
+            crate::read_admission::FiniteFdReadError::InputCap { .. }
+            | crate::read_admission::FiniteFdReadError::AddressSpace { .. }
+            | crate::read_admission::FiniteFdReadError::Allocation { .. }
+            | crate::read_admission::FiniteFdReadError::Capacity { .. } => {
+                DesktopProjectOpenError::ReadAdmission(
+                    crate::ProjectReadAdmissionError::BudgetExceeded,
+                )
+            }
+            e => DesktopProjectOpenError::Canonicalize(std::io::Error::other(e)),
+        },
+    )
+}
+fn open_workspace_read(
+    root: &Path,
+    admission: Option<&crate::ProjectReadAdmissionHandle>,
+) -> Result<ProjectWorkspace, DesktopProjectOpenError> {
+    let Some(admission) = admission else {
+        return ProjectWorkspace::open(root).map_err(Into::into);
+    };
+    let mut refusal = None;
+    let result = ProjectWorkspace::open_with_manifest_reader(root, |path| {
+        read_open_image(
+            path,
+            crate::ProjectReadAdmissionPhase::WorkspaceManifestBytes,
+            Some(admission),
+            None,
+        )
+        .map_err(|e| {
+            refusal = Some(e);
+            db::ProjectLayoutError::Io(std::io::Error::other("admitted manifest read refused"))
+        })
+    });
+    match result {
+        Ok(value) => Ok(value),
+        Err(e) => Err(refusal.unwrap_or_else(|| e.into())),
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

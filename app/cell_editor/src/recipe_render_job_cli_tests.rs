@@ -1831,19 +1831,11 @@ fn managed_cli_ledger_same_keeper_refusal_is_atomic_and_no_double_h() {
 
 #[test]
 fn managed_cli_error_owner_retains_admission_through_explicit_empty_drain() {
-    use scene_editor::resource_cache::{ResourceCache, ResourceCacheLimits};
-    let mut owner = inspect::ManagedCliAdmission::new(1024).unwrap();
+    let owner = inspect::ManagedCliAdmission::new(1024).unwrap();
     let domain = owner.domain.clone();
-    let cache =
-        ResourceCache::new_with_managed_admission(ResourceCacheLimits::default(), domain.clone())
-            .unwrap();
-    owner.scope = cache.managed_scope();
-    let total = domain.snapshot().unwrap().live_reserved_bytes;
+    assert!(!owner.entry.is_active());
+    assert!(owner.cache.managed_scope().unwrap().same_domain(&domain));
     let fixed = domain.snapshot().unwrap().control_reserve_bytes;
-    cache
-        .cover_managed_with(&mut owner.entry, total - fixed)
-        .unwrap();
-    drop(cache);
     let before = domain.snapshot().unwrap();
     let mut failure = RenderFailure {
         message: "controlled CPU failure before GPU".into(),

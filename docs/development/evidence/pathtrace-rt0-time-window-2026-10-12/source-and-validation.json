@@ -1,0 +1,20 @@
+{
+  "baseline": "f9756be449d9265d4d1003681cddf3bbb07ed285",
+  "source_sha256": {
+    "arena/raytrace/src/bin/headless.rs": "e154bd1ebc3ef816d7163849dd9933acd13c6a4e64d16a166bccce94e64a58d1",
+    "arena/raytrace/src/job.rs": "ba4881a4f438b11fc45f27133f9a666798d2bcd1815aab7df76909f7e34f7277",
+    "arena/raytrace/src/lib.rs": "54a6ebc06ab88621e413160d10f8fd149c5a9546a9120be63beb73bfdbe42345",
+    "arena/raytrace/src/comparison.rs": "b7eaed9af74d510eff37d73e86948cdd4eed1696b2f663e9c17dee1b6e423d63"
+  },
+  "frozen_binary_sha256": "5449d9ec1701e28ecd5873bb72e0b3b09559e8b4ab15ccd64a7066d2bc9bde1a",
+  "tests": {
+    "arena_lib_passed": 162,
+    "arena_lib_ignored": 15,
+    "headless_passed": 6,
+    "comparison_policy_passed_in_lib": 5
+  },
+  "native_build_passed": true,
+  "wasm_check_passed": true,
+  "production_render_changed": false,
+  "scope": "RT0 host sampling-window capture mechanism, not full performance or complete CPU lifetime budget"
+}

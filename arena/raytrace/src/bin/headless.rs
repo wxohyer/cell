@@ -62,8 +62,9 @@ async fn run() -> anyhow::Result<()> {
   --instance-pose FILE  Sparse source-order absolute f64-bit instance pose; no source writes
   --recipe FILE  Replay a strict content-qualified render job snapshot
   --write-recipe NEW_FILE  Export this resolved request without overwriting a file
+  --comparison-seconds N  Raw diagnostic sampling window; pauses at a whole sweep, drains, keeps original target SPP; requires capture/report and denoise off
   --performance-report NEW_JSON  Optional wall-clock stage report; refuses overwrite; not GPU timestamps
-With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --write-recipe and --performance-report may also be supplied."
+With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --write-recipe, --performance-report and --comparison-seconds may also be supplied."
         );
         return Ok(());
     }
@@ -102,6 +103,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "--instance-pose",
                 "--write-recipe",
                 "--performance-report",
+                "--comparison-seconds",
                 "--grounded",
                 "--shadow-catcher",
             ]
@@ -123,6 +125,16 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
     if let Some(path) = &performance_path {
         ensure_new_performance_report(path)?;
     }
+    let comparison_limit = options
+        .get("--comparison-seconds")
+        .map(|text| raytrace::comparison::parse_comparison_seconds(text))
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    validate_comparison_request(
+        comparison_limit.is_some(),
+        performance_path.is_some(),
+        options.contains_key("--capture-npy"),
+    )?;
     let recipe_path = options.get("--recipe").map(PathBuf::from);
     let recipe = recipe_path
         .as_ref()
@@ -390,6 +402,11 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         .as_ref()
         .map(|r| r.parameters.output.denoise)
         .unwrap_or(denoise_mode);
+    if comparison_limit.is_some() && denoise_mode != RecipeDenoise::Off {
+        bail!(
+            "Timed comparison preserves a raw sampling signal and requires the frozen denoise mode Off"
+        );
+    }
     if options.contains_key("--capture-filtered-npy") && denoise_mode == RecipeDenoise::Off {
         bail!("--capture-filtered-npy requires denoise");
     }
@@ -624,12 +641,38 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
     );
     let mut last_spp = 0;
     let sampling_started = Instant::now();
+    let mut comparison = comparison_limit
+        .map(|limit| raytrace::comparison::ComparisonBudget::new(limit, sampling_started))
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    let mut comparison_snapshot = None;
+    let mut comparison_stop_wall_seconds = None;
     while !job.is_complete() {
         if started.elapsed() > Duration::from_secs(timeout) {
             job.cancel();
             bail!("Render timed out after {timeout} seconds");
         }
-        job.advance().map_err(anyhow::Error::msg)?;
+        if let Some(window) = comparison.as_mut() {
+            let stop = window
+                .stop_requested(Instant::now())
+                .map_err(anyhow::Error::msg)?;
+            let (_, serial) = job
+                .advance_for_comparison(stop)
+                .map_err(anyhow::Error::msg)?;
+            if let Some(serial) = serial {
+                window
+                    .record_stop_snapshot(serial)
+                    .map_err(anyhow::Error::msg)?;
+                comparison_snapshot = Some(serial);
+                comparison_stop_wall_seconds = Some(sampling_started.elapsed().as_secs_f64());
+            }
+        } else {
+            job.advance().map_err(anyhow::Error::msg)?;
+        }
+        if comparison_snapshot.is_some_and(|serial| job.snapshot_serial >= serial && !job.pending())
+        {
+            break;
+        }
         if let Some(image) = &job.image {
             if image.min_spp() != last_spp {
                 last_spp = image.min_spp();
@@ -660,7 +703,17 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             diagnostics.completed,
             diagnostics.observed,
         );
-        let expected_pixels = job.width as u64 * job.height as u64 * spp as u64;
+        let expected_pixels = if comparison_snapshot.is_some() {
+            job.image
+                .as_ref()
+                .context("timed comparison has no drained image")?
+                .samples
+                .iter()
+                .map(|count| u64::from(*count))
+                .sum()
+        } else {
+            job.width as u64 * job.height as u64 * spp as u64
+        };
         anyhow::ensure!(
             diagnostics.sample_pixels == expected_pixels,
             "Host sampling tile work {} differs from expected {} pixels",
@@ -686,7 +739,22 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             "Completed image does not belong to the frozen instance pose"
         );
     }
-    let image = job.image.as_ref().context("missing completed output")?;
+    let target_complete = job.is_complete();
+    anyhow::ensure!(
+        target_complete || comparison_snapshot.is_some(),
+        "Normal output requires the completed frozen target"
+    );
+    let image = job.image.as_ref().context("missing drained output")?;
+    if comparison_snapshot.is_some() {
+        anyhow::ensure!(
+            job.paused
+                && !job.cancelled
+                && !job.pending()
+                && image.min_spp() > 0
+                && image.samples.iter().all(|count| *count == image.min_spp()),
+            "Timed comparison must be a valid paused whole-sweep image, not a cancelled/partial tile output"
+        );
+    }
     let mut raw_capture_wall_seconds = None;
     if let Some(directory) = options.get("--capture-npy") {
         let capture_started = Instant::now();
@@ -816,6 +884,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             "schema_version": 1,
             "profile": "wall-clock-stages-v1",
             "complete": true,
+            "complete_scope": "Performance report and diagnostic artifacts successfully published; frozen target completion is actual_output.target_complete",
             "report_limits": {
                 "argv_count": MAX_REPORT_ARGS, "argv_utf8_bytes": MAX_REPORT_ARG_BYTES,
                 "output_bytes": MAX_REPORT_BYTES, "cpu_phase_bytes": REPORT_CPU_PHASE_BYTES,
@@ -874,10 +943,22 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             "geometry": performance_geometry,
             "actual_output": {
                 "width": image.width, "height": image.height,
-                "target_spp": spp, "min_spp": image.min_spp(), "mean_spp": image.mean_spp(),
+                "target_spp": spp, "target_complete": target_complete, "min_spp": image.min_spp(), "mean_spp": image.mean_spp(),
                 "max_spp": image.samples.iter().copied().max().unwrap_or(0),
                 "invalid_samples": image.invalid_samples, "png": out,
             },
+            "comparison": comparison_limit.map(|limit| serde_json::json!({
+                "profile":"sampling-wall-window-whole-sweep-v1", "requested_sampling_seconds":limit.as_secs_f64(),
+                "stopped_snapshot_serial":comparison_snapshot,"stop_at_sweep_seconds":comparison_stop_wall_seconds,
+                "sampling_and_drain_seconds":sampling_and_final_readback_wall_seconds,"target_complete":target_complete,
+                "budget_clock":"Host Instant begins after source/adapter/pipeline setup; includes sampling pump/upload/poll until next complete sweep, not GPU timestamps",
+                "overshoot":"Already submitted batches are not preempted; complete sweep and readback drain can exceed the requested window",
+                "frozen_target_unchanged":true,"not_a_completed_target_when_paused":true
+            })),
+            "managed_cpu_budget": { "used_bytes": raytrace::cpu_budget::host_cpu_budget().stats().map_err(anyhow::Error::msg)?.used,
+                "peak_bytes":raytrace::cpu_budget::host_cpu_budget().stats().map_err(anyhow::Error::msg)?.peak,
+                "limit_bytes":raytrace::cpu_budget::host_cpu_budget().stats().map_err(anyhow::Error::msg)?.limit,
+                "scope":"Host admitted owned layouts and reservations only; includes reporting phase; not process RSS or a complete loader/backend lifetime proof" },
             "wall_seconds": {
                 "source_load_and_prepare": load_wall_seconds,
                 "instance_pose_cpu_prepare": pose_prepare_wall_seconds,
@@ -885,7 +966,8 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "adapter_device_setup": device_setup_wall_seconds,
                 "render_job_new_host_call": job_new_wall_seconds,
                 "pipeline_validation_wait": pipeline_validation_wall_seconds,
-                "sampling_to_target_and_final_readback": sampling_and_final_readback_wall_seconds,
+                "sampling_to_target_and_final_readback": if comparison_snapshot.is_none() { Some(sampling_and_final_readback_wall_seconds) } else { None },
+                "sampling_to_comparison_and_final_readback": if comparison_snapshot.is_some() { Some(sampling_and_final_readback_wall_seconds) } else { None },
                 "completion_validation_wait": completion_validation_wall_seconds,
                 "raw_npy_capture": raw_capture_wall_seconds,
                 "oidn": oidn_wall_seconds,
@@ -899,7 +981,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             "stage_scope": {
                 "source_load_and_prepare": "Whole loader::load or strict recipe.load: source IO/import/conversion, composition, CPU BVH/texture/light preparation and replay validation; not pure BVH build time",
                 "render_job_new_host_call": "Whole RenderJob::new_with_priority_and_abi call: GPU allocation and device pipeline cache acquire/creation; initial scene copy encoding/submission occurs later in advance, not here",
-                "sampling_to_target_and_final_readback": "Existing advance/is_complete pump: CPU encode/poll/admission, queued uploads, GPU execution, progressive and required final readback, progress logging and 1ms pending sleeps; no separate readback clock",
+                "sampling_to_target_and_final_readback": "Normal advance/is_complete pump only: CPU encode/poll/admission, queued uploads, GPU execution, progressive and required final readback, progress logging and 1ms pending sleeps; null for a paused comparison",
                 "oidn": "Whole denoise_with_options call including library/backend setup, auxiliary preparation/filtering and returned image work; diagnostics may bypass filtering; null when disabled",
                 "png_encode_and_publish": "PNG encoder plus write_artifact_new staging, file sync and no-overwrite publication; excludes separately timed display/RGBA conversion",
             },
@@ -907,7 +989,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "All values are host Instant wall durations, not CPU utilization, GPU timestamps, pure traversal time or pure BVH time",
                 "Run total begins at async run entry and ends after PNG publication; excludes process startup and performance report serialization/publication",
                 "Reporting freezes a strict snapshot when one was not otherwise requested; that overhead is recorded separately",
-                "No algorithm, sampling seed, batch policy, readback schedule or NPY payload is changed by this output option",
+                "Normal report-only runs preserve algorithm, seed, batch policy, readback schedule and NPY payload; explicit timed comparisons pause and request one additional whole-sweep snapshot, preserving the frozen target",
                 "Optional batch diagnostics add fixed CPU collectors and Host clock/lock observations; submit-to-callback includes CPU submission, prior queue work and callback dispatch/poll delay, not pure GPU execution or GUI input p95",
                 "Driver/pipeline/cache warmness and other system work are not controlled; compare repeated qualified runs",
                 "This report identifies compiled shader/profile content, not a cryptographic attestation of the executable file",
@@ -916,6 +998,15 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         write_performance_report_new(path, &report)?;
         println!("Performance report written {}", path.display());
     }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn validate_comparison_request(enabled: bool, report: bool, capture: bool) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !enabled || (report && capture),
+        "--comparison-seconds requires --performance-report and --capture-npy; it is a diagnostic capture, not completed-target output"
+    );
     Ok(())
 }
 
@@ -930,6 +1021,7 @@ fn recipe_cli_option_allowed(key: &str) -> bool {
             | "--capture-npy"
             | "--capture-filtered-npy"
             | "--performance-report"
+            | "--comparison-seconds"
     )
 }
 
@@ -1059,6 +1151,15 @@ mod performance_report_tests {
     }
 
     #[test]
+    fn timed_comparison_requires_explicit_report_and_raw_capture() {
+        assert!(validate_comparison_request(false, false, false).is_ok());
+        assert!(validate_comparison_request(true, true, true).is_ok());
+        for (report, capture) in [(false, false), (false, true), (true, false)] {
+            assert!(validate_comparison_request(true, report, capture).is_err());
+        }
+    }
+
+    #[test]
     fn strict_recipe_cli_allowlist_rejects_buffer_abi_overrides() {
         for key in [
             "--recipe",
@@ -1068,6 +1169,7 @@ mod performance_report_tests {
             "--capture-npy",
             "--capture-filtered-npy",
             "--performance-report",
+            "--comparison-seconds",
         ] {
             assert!(recipe_cli_option_allowed(key), "{key}");
         }

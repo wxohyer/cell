@@ -10,6 +10,8 @@ pub mod batch_diagnostics;
 pub mod capture;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod catalog;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod comparison;
 pub mod cpu_budget;
 pub mod cpu_image;
 mod cpu_json;

@@ -110,6 +110,23 @@ impl RenderJob {
     }
     /// The same pump is called from service_host_work and CLI; no surface acquisition is needed.
     pub fn advance(&mut self) -> Result<bool, String> {
+        self.advance_inner(false).map(|(changed, _)| changed)
+    }
+    /// Native diagnostic stopping at the next confirmed full sweep. The original
+    /// target and configuration remain intact; the caller drains the returned
+    /// snapshot serial with subsequent pumps rather than treating pause as completion.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn advance_for_comparison(
+        &mut self,
+        stop_requested: bool,
+    ) -> Result<(bool, Option<u64>), String> {
+        self.advance_inner(stop_requested)
+    }
+    fn advance_inner(&mut self, stop_requested: bool) -> Result<(bool, Option<u64>), String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let comparison_before = stop_requested.then(|| self.core.completed_spp());
+        #[cfg(target_arch = "wasm32")]
+        let _ = stop_requested;
         self.core
             .domain
             .device()
@@ -131,15 +148,34 @@ impl RenderJob {
             },
             |image, mut phase| crate::cpu_image::freeze(image, &mut phase),
         )?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let stop_snapshot = comparison_before.and_then(|before| {
+            if !self.core.paused
+                && !self.core.cancelled
+                && crate::comparison::should_stop_after_sweep(
+                    before,
+                    self.core.completed_spp(),
+                    self.core.target_spp,
+                )
+            {
+                self.core.paused = true;
+                Some(self.core.snapshot())
+            } else {
+                None
+            }
+        });
+        #[cfg(target_arch = "wasm32")]
+        let stop_snapshot = None;
+        let changed = changed || stop_snapshot.is_some();
         if !self.core.needs_encode() {
             self.admission.withdraw();
-            return Ok(changed);
+            return Ok((changed, stop_snapshot));
         }
         if !self.core.domain.has_submission_capacity() {
-            return Ok(changed);
+            return Ok((changed, stop_snapshot));
         }
         let Some(permit) = self.admission.try_acquire() else {
-            return Ok(changed);
+            return Ok((changed, stop_snapshot));
         };
         let requested_tile = self.core.tile_pixels;
         self.core.tile_pixels = requested_tile.min(self.admission.priority().pixel_quantum());
@@ -168,7 +204,7 @@ impl RenderJob {
         );
         self.core.tile_pixels = requested_tile;
         let Some(batch) = encoded? else {
-            return Ok(changed);
+            return Ok((changed, stop_snapshot));
         };
         #[cfg(not(target_arch = "wasm32"))]
         let sampling_tile = batch.sampling_tile();
@@ -216,6 +252,6 @@ impl RenderJob {
             complete();
             drop(permit);
         });
-        Ok(changed)
+        Ok((changed, stop_snapshot))
     }
 }

@@ -12,7 +12,7 @@
 
 | 阶段 | 已有能力 | 最早剩余边界 |
 | --- | --- | --- |
-| RT0 | 严格配方、线性/guide/sample捕获、阶段报告、历史重复基线 | 原RT0 raw归档断链；同耗时图；转换/BVH/上传/读回分段及峰值测量 |
+| RT0 | 严格配方、线性/guide/sample捕获、阶段报告、历史重复基线 | 原RT0 raw归档断链；窗口捕获机制已补，完整比较矩阵及转换/BVH/上传/读回分段/峰值继续 |
 | RT1 | 正式核心、feature、4/8槽、Host pump、最小化、Web async共享/FIFO/取消恢复 | 独立Arena同版锁定入口已恢复；真实device loss与关闭/平台覆盖；不把RT9 bake前置为已完成 |
 | RT2 | 8灯/8展示、相机/HDR/EXR/catcher、三模式、严格GUI–CLI回放 | 全原复杂室内/材质案例与完整矩阵 |
 | RT3 | 实际guide/OIDN、primary mip、BSDF/PMF、Sobol、显示/线性、SSS质量 | secondary/shadow/emitter footprint、贴图运动细节、同尺寸/同耗时收敛矩阵 |
@@ -37,6 +37,8 @@
 ## 已交付小版本
 
 - **V01（2026-10-12）已验证：** 恢复Arena同版本锁定入口，原headless5项测试、Native构建、Wasm检查、实际Cornell与严格回放五类字节对照通过。[证据](evidence/pathtrace-rt0-entry-2026-10-12/README.md)。RT0其它条款保持开放。
+
+- **V02（2026-10-12）已验证：** 诊断采样窗口保持原target并在whole sweep暂停/排空，默认5payload等价、target先完成端点、五重复和原三场景机制通过。[证据](evidence/pathtrace-rt0-time-window-2026-10-12/README.md)。完整RT0分段/峰值/归档/矩阵继续。
 
 ## 条款与剩余清单
 

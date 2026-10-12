@@ -6,7 +6,7 @@
   "original_plan": "path-tracing-implementation-plan-2026-10-05.md",
   "original_plan_sha256": "9607310fcc9eac8f2000592b842e30a92f8eacee602fccf4799600b7ac658741",
   "completion_rule": "所有原计划必做条款有实现、原门测试和对应实际运行证据后才关闭；conditional按原触发条件处理。Implemented不是验收完成。条款数量不代表完成百分比。",
-  "next_version": "V02: RT0-02/RT0-A same-time capture + stage and peak measurement + historical raw recovery",
+  "next_version": "V03: RT0-02 stage observations + peak scope + historical raw recovery + original full matrix",
   "items": [
     {
       "id": "RT0-01",
@@ -2339,6 +2339,12 @@
       "status": "verified",
       "scope": "same-version standalone locked entry restore",
       "evidence": "evidence/pathtrace-rt0-entry-2026-10-12/README.md"
+    },
+    {
+      "id": "V02-COMPARISON-WINDOW",
+      "status": "verified_bounded",
+      "scope": "sampling-wall-window mechanism; normal output parity; full measurement matrix remains open",
+      "evidence": "evidence/pathtrace-rt0-time-window-2026-10-12/README.md"
     }
   ]
 }

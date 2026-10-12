@@ -801,6 +801,15 @@ impl RenderJobSnapshot {
         directory: &Path,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<LoadedScene, String> {
+        self.load_with_observer(directory, cancelled, None)
+    }
+    /// Same strict replay and receipt checks, with borrowed CPU stage observations.
+    pub fn load_with_observer(
+        &self,
+        directory: &Path,
+        cancelled: &dyn Fn() -> bool,
+        observer: Option<&dyn Fn(crate::prepare::PreparationEvent)>,
+    ) -> Result<LoadedScene, String> {
         self.validate()?;
         let budget = crate::cpu_budget::host_cpu_budget();
         let model = match &self.model {
@@ -839,7 +848,7 @@ impl RenderJobSnapshot {
                 EnvironmentSource::File(path)
             }
         };
-        let loaded = loader::load(
+        let loaded = loader::load_with_scene_choices_and_observer(
             LoadRequest {
                 texture_edge: match &self.model {
                     SnapshotModel::Glb { receipt, .. } => receipt.texture_edge,
@@ -857,6 +866,8 @@ impl RenderJobSnapshot {
                 canonical: None,
             },
             cancelled,
+            &|_, _| {},
+            observer,
         )?;
         self.verify_loaded(&loaded)?;
         Ok(loaded)

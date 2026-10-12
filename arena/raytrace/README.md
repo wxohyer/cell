@@ -146,7 +146,13 @@ CLI默认不降噪；`--denoise true`显式请求OIDN。
 
 `--performance-report /Volumes/App/codex/Cell-raytrace/report.json` 可选输出有界 Host 墙钟分段，
 记录实际配方、shader摘要、设备与结果，拒绝覆盖已有文件。它可随严格配方回放使用；
-加载段包含导入／准备，采样段包含 Host pump 与最终读回，不能当纯 BVH／GPU timestamp。
+加载总段包含导入／准备，采样段包含 Host pump 与最终读回。
+`cpu_preparation` 另记录正式 Core 的成功阶段：材质／纹理、逐源 mesh BLAS、TLAS、灯光提案、
+能量表与最终打包。`Preparation` 包含全部阶段，`GeometryPacking` 包含 BLAS／TLAS，父子不可重复相加。
+事件仅同步短借用，默认无计量；固定 owner 按实际 inline 大小准入，排除现有账本／allocator bookkeeping。
+成功报告要求完整阶段各一次、每个源 mesh 恰好一次 BLAS 且序号连续；失败／取消不补成功 End。
+这只能作为 CPU builder Host 墙钟观测，不能当 GPU timestamp、屏幕首图或完整内存证明。
+本版[开关与历史输出对照](../../docs/development/evidence/pathtrace-rt0-cpu-stages-2026-10-12/README.md)。
 新报告不改变 Raw／PNG／配方结果；口径、33 次真实重复及限制见
 [RT4a 基线](../../docs/development/evidence/pathtrace-rt4a-2026-10-07/README.md)。
 

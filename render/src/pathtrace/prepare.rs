@@ -50,6 +50,9 @@ pub use bvh::BvhBuildStatistics;
 use bvh::build_bvh_with_stats;
 mod input_digest;
 mod memory;
+mod observation;
+use observation::emit;
+pub use observation::{PreparationEvent, PreparationPhase};
 mod refit;
 pub use refit::{
     InstanceRefitCandidate, InstanceRefitCandidateEstimate, InstanceRefitEstimate,
@@ -465,13 +468,39 @@ pub fn prepare_with_cancel(
     scene: &TraceScene,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<PreparedScene> {
-    prepare_with_qualification(scene, cancelled, None)
+    prepare_with_cancel_and_observer(scene, cancelled, None)
 }
+
+/// Observe synchronous CPU preparation without retaining the observer or changing
+/// the prepared payload. Events contain no clocks; the Host owns their timing.
+/// The observer must not panic or mutate preparation inputs or cancellation.
+/// An error or cancellation leaves begun phases without a matching `End`.
+pub fn prepare_with_cancel_and_observer(
+    scene: &TraceScene,
+    cancelled: &dyn Fn() -> bool,
+    observer: Option<&dyn Fn(PreparationEvent)>,
+) -> TraceResult<PreparedScene> {
+    prepare_inner(scene, cancelled, None, observer)
+}
+
 pub(in crate::pathtrace) fn prepare_with_qualification(
     scene: &TraceScene,
     cancelled: &dyn Fn() -> bool,
     qualification: Option<&super::controlled_rough::R1SourceQualification<'_>>,
 ) -> TraceResult<PreparedScene> {
+    prepare_inner(scene, cancelled, qualification, None)
+}
+
+fn prepare_inner(
+    scene: &TraceScene,
+    cancelled: &dyn Fn() -> bool,
+    qualification: Option<&super::controlled_rough::R1SourceQualification<'_>>,
+    observer: Option<&dyn Fn(PreparationEvent)>,
+) -> TraceResult<PreparedScene> {
+    emit(
+        observer,
+        PreparationEvent::Begin(PreparationPhase::Preparation),
+    );
     if qualification.is_some_and(|owner| !owner.matches_scene(scene)) {
         return Err("Controlled rough preparation belongs to another source".into());
     }
@@ -554,6 +583,10 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
             values
         },
     };
+    emit(
+        observer,
+        PreparationEvent::Begin(PreparationPhase::MaterialsTextures),
+    );
     let mut texture_offsets = BTreeMap::<textures::TextureKey, textures::TextureLayout>::new();
     let wrap = |w| match w {
         WrapMode::Repeat => 0,
@@ -729,9 +762,17 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
         }
         out.materials.push(gpu);
     }
+    emit(
+        observer,
+        PreparationEvent::End(PreparationPhase::MaterialsTextures),
+    );
+    emit(
+        observer,
+        PreparationEvent::Begin(PreparationPhase::GeometryPacking),
+    );
     let mut mesh_ranges = memory::reserved(scene.meshes.len())?;
     let mut degenerate_triangles = 0usize;
-    for mesh in &scene.meshes {
+    for (mesh_ordinal, mesh) in scene.meshes.iter().enumerate() {
         check()?;
         let g = &mesh.geometry;
         let n = g.positions.len();
@@ -825,6 +866,10 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
             ));
         }
         degenerate_triangles += skipped_degenerate;
+        emit(
+            observer,
+            PreparationEvent::Begin(PreparationPhase::Blas { mesh_ordinal }),
+        );
         let root = build_bvh_with_stats(
             &mut out.nodes,
             &mut items,
@@ -833,6 +878,10 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
             &check,
             &mut out.bvh_statistics,
         )?;
+        emit(
+            observer,
+            PreparationEvent::End(PreparationPhase::Blas { mesh_ordinal }),
+        );
         let bounds = items.iter().fold(Bounds::empty(), |b, (v, _)| b.union(*v));
         for (ordered, (_, raw_ordinal)) in items.into_iter().enumerate() {
             if ordered % 1024 == 0 {
@@ -943,6 +992,7 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
         }
         instances.push((bounds, gpu));
     }
+    emit(observer, PreparationEvent::Begin(PreparationPhase::Tlas));
     out.tlas_root = build_bvh_with_stats(
         &mut out.nodes,
         &mut instances,
@@ -951,6 +1001,7 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
         &check,
         &mut out.bvh_statistics,
     )?;
+    emit(observer, PreparationEvent::End(PreparationPhase::Tlas));
     // Keep the declared 160-byte element allocation, rather than collect reusing
     // the 184-byte TLAS scratch allocation and hiding its original layout.
     out.instances.extend(instances.into_iter().map(|(_, v)| v));
@@ -1001,6 +1052,14 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
         );
     }
     solid_planes::tag_solid_coplanar_planes(scene, &mesh_ranges, &mut out.triangles, &check)?;
+    emit(
+        observer,
+        PreparationEvent::End(PreparationPhase::GeometryPacking),
+    );
+    emit(
+        observer,
+        PreparationEvent::Begin(PreparationPhase::LightProposal),
+    );
     for light in &scene.lights {
         check()?;
         out.lights.push(pack_light(light, out.origin)?);
@@ -1050,6 +1109,14 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
     out.environment_integral = env_power;
     lights::assign(&mut out, env_power, &check)?;
     check()?;
+    emit(
+        observer,
+        PreparationEvent::End(PreparationPhase::LightProposal),
+    );
+    emit(
+        observer,
+        PreparationEvent::Begin(PreparationPhase::EnergyTables),
+    );
     // Dynamic anisotropic moments belong to the existing texel owner in both
     // ABIs. Keep the historical fixed tables last so their old offset contract
     // and neutral bytes remain unchanged. Identical axes share one local table.
@@ -1091,6 +1158,14 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
         out.texels
             .extend_from_slice(&super::bsdf_layer_diffuse_energy_data::ENERGY_TABLE);
     }
+    emit(
+        observer,
+        PreparationEvent::End(PreparationPhase::EnergyTables),
+    );
+    emit(
+        observer,
+        PreparationEvent::Begin(PreparationPhase::WirePacking),
+    );
     // The SAH forecast reserves a worst-case forest. Do not retain that spare
     // capacity in both wire copies. Packed records are still unallocated here:
     // old typed capacity + compact typed length <= two forecast node copies.
@@ -1172,6 +1247,14 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
             return Err("Controlled rough prepared payload mismatches source qualification".into());
         }
     }
+    emit(
+        observer,
+        PreparationEvent::End(PreparationPhase::WirePacking),
+    );
+    emit(
+        observer,
+        PreparationEvent::End(PreparationPhase::Preparation),
+    );
     Ok(out)
 }
 

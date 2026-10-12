@@ -27,6 +27,20 @@ continuation且当前未进入RR。下一次miss同步取消该顶点已省略�
 实际GPU正例与末反弹/黑环境/非均匀环境/RR回归见
 [pathtrace_uniform_lambert](../tests/pathtrace_uniform_lambert.rs)；该测试需显式运行ignored。
 
+## 可选 CPU 准备观测
+
+`prepare::prepare_with_cancel_and_observer` 接受短借用的 `Option<&dyn Fn(PreparationEvent)>`；
+原 `prepare_with_cancel` 和资格入口仍进入同一内部实现，默认 `None`。
+事件仅携带阶段及原 mesh 序号；Core 不加时钟、诊断分配、异步持有或 `PreparedScene` 字段。
+Host observer 不得 panic、修改输入或取消状态，时间口径由 Host 负责。
+
+`Preparation` 覆盖完整 Core 准备，`GeometryPacking` 包含实际逐 mesh BLAS 与 TLAS builder。
+另有材质／纹理、灯光提案、能量表、最终 wire packing 阶段。父子耗时不得作为互斥成本相加。
+只有成功结束的阶段发 `End`；取消或错误保留未闭合阶段，不能由 Host 补造成功事件。
+Arena 的可选报告使用固定容量计量 owner，并核对完整阶段次数及原 mesh 顺序；
+[本轮证据](../../docs/development/evidence/pathtrace-rt0-cpu-stages-2026-10-12/README.md)给出实际运行边界。
+这不是来源转换／解码、GPU 上传／执行、屏幕首图或完整生命周期内存证明。
+
 ## 受控光滑薄片
 
 作者参数保留在正式 Material；映射先校验材质能力，再读取已授权纹理。首档要求

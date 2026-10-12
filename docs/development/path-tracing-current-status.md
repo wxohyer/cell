@@ -12,7 +12,7 @@
 
 | 阶段 | 已有能力 | 最早剩余边界 |
 | --- | --- | --- |
-| RT0 | 严格配方、线性/guide/sample捕获、阶段报告、历史重复基线 | 原RT0 raw归档断链；窗口捕获机制已补，完整比较矩阵及转换/BVH/上传/读回分段/峰值继续 |
+| RT0 | 严格配方、线性/guide/sample捕获、阶段报告、历史重复基线 | 原RT0 raw归档断链；窗口捕获机制已补，CPU准备/BLAS/TLAS观测已补，完整比较矩阵及转换/上传/读回分段/峰值继续 |
 | RT1 | 正式核心、feature、4/8槽、Host pump、最小化、Web async共享/FIFO/取消恢复 | 独立Arena同版锁定入口已恢复；真实device loss与关闭/平台覆盖；不把RT9 bake前置为已完成 |
 | RT2 | 8灯/8展示、相机/HDR/EXR/catcher、三模式、严格GUI–CLI回放 | 全原复杂室内/材质案例与完整矩阵 |
 | RT3 | 实际guide/OIDN、primary mip、BSDF/PMF、Sobol、显示/线性、SSS质量 | secondary/shadow/emitter footprint、贴图运动细节、同尺寸/同耗时收敛矩阵 |
@@ -40,6 +40,8 @@
 
 - **V02（2026-10-12）已验证：** 诊断采样窗口保持原target并在whole sweep暂停/排空，默认5payload等价、target先完成端点、五重复和原三场景机制通过。[证据](evidence/pathtrace-rt0-time-window-2026-10-12/README.md)。完整RT0分段/峰值/归档/矩阵继续。
 
+- **V03a（2026-10-12）已验证：** 正式Core八类CPU阶段与精确BLAS/TLAS次数，固定Host计量及完整事件门；原三配方Metal与V02五payload逐字节一致，Cornell开关等价。[证据](evidence/pathtrace-rt0-cpu-stages-2026-10-12/README.md)。下一版补真实上传/读回/首完整图；RT0整体开放。
+
 ## 条款与剩余清单
 
 以下实现/证据是本次只读盘点；所有开放项逐版推进后更新。首轮盘点生成物在
@@ -50,10 +52,10 @@
 | 编号 | 条款 | 当前状态 | 剩余工作／闭合依据 |
 | --- | --- | --- | --- |
 | RT0-01 | 固定模型、环境摘要、相机、光照、曝光、贴图准备profile、种子和设备信息 | 待补齐／验收 | 原RT0 raw symlink断链，旧portable hashes仍在；新shader不能直接replay旧profile |
-| RT0-02 | 分转换/解码、BVH、上传、首完整图、采样、降噪、readback/编码耗时与峰值内存 | 待补齐／验收 | 转换/BVH合source_load；上传非独立完成；采样与finalreadback合并；first完整图/真实managed峰值/RSS未报告 |
+| RT0-02 | 分转换/解码、BVH、上传、首完整图、采样、降噪、readback/编码耗时与峰值内存 | 待补齐／验收 | 来源转换/解码、真实上传/首完整图/采样与finalreadback分离、GPU精确managed峰值与完整生命周期预算、原矩阵继续；本版CPU阶段不可冒充GPU时间或RSS |
 | RT0-03 | 原光栅、Scene/UI编辑、缩略图/headless对照；小型数学场景 | 待补齐／验收 | 本次未重跑整组；数学fixtures很多但没有单一RT0 currentbaseline清单收齐 |
 | RT0-04 | 成功/不支持/失败均记录，不把本机模型全标可用 | 待补齐／验收 | 缺当前全部来源清单的集中结果，复杂室内资格不能从目录出现推定 |
-| RT0-A | 固定配方可重复；同SPP与同耗时都有线性与元数据；阈值从波动定 | 待补齐／验收 | timeout cancel+bail无输出；历史5source+5replay不等于5cold/5warm；初版RT0仅一次warm |
+| RT0-A | 固定配方可重复；同SPP与同耗时都有线性与元数据；阈值从波动定 | 待补齐／验收 | 完整原矩阵/>=5冷热重复及波动量化未完成；机制重复不代替性能/质量门 |
 
 ## RT1
 
@@ -62,7 +64,7 @@
 | RT1-01 | 提升核心不同时改BSDF/BVH，Arena去重复实现 | 待补齐／验收 | 旧lifting输出raw断链仅SHA；当前故意RT3/RT6变化不能继承旧逐位结论 |
 | RT1-02 | pathtrace默认关闭，App/frontend转发；OIDN/bake按需feature | 待补齐／验收 | bake feature需要随RT9真实能力接入；不能用空feature宣称完成 |
 | RT1-03 | 冻结Job状态机、profile/reasons；4/8ABI选择，初始保留4槽 | 待补齐／验收 | 本次未运行GPU；旧8槽结果不代替当前源码 |
-| RT1-04 | 启动required/preferred固定profile；不预留8则回退4或重启提示；模式不新设备 | 待补齐／验收 | Arena独立lock落后于Render且未接同版本vendor，已本次最小修复；构建待Root |
+| RT1-04 | 启动required/preferred固定profile；不预留8则回退4或重启提示；模式不新设备 | 待补齐／验收 | Arena锁定入口已恢复；required/preferred profile、设备不足8槽拒绝/回退、模式共享设备的完整原平台资格继续 |
 | RT1-05 | 无surface继续pump；DeviceResources/inflight复用 | 待补齐／验收 | 本次未重跑当前Arena最小化；Web后台/隐藏不由Native证明 |
 | RT1-06 | Core拆poll/submit/额度；Host统一有限准入，缩略图不等整设备空闲 | 待补齐／验收 | 不授CPU/GPU耗时上限或已提交抢占；不同Host仍需各自运行 |
 | RT1-A | feature关/开；提升等价；最小化/cancel/resize/loss/late/close；无窗口同配方 | 待补齐／验收 | 物理device-loss恢复/清理不能由budget.invalidate或偶发driver崩溃替代；当前feature/源码全组未本次重跑 |

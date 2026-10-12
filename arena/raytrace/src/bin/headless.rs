@@ -197,18 +197,36 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         light_key
     })
     .context("Invalid lighting")?;
+    let preparation_diagnostics = performance_path
+        .as_ref()
+        .map(|_| {
+            raytrace::preparation_diagnostics::PreparationDiagnostics::new(
+                raytrace::cpu_budget::host_cpu_budget(),
+            )
+        })
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    let observe_preparation = |event| {
+        if let Some(diagnostics) = &preparation_diagnostics {
+            diagnostics.observe(event);
+        }
+    };
+    let preparation_observer = preparation_diagnostics
+        .as_ref()
+        .map(|_| &observe_preparation as &dyn Fn(raytrace::prepare::PreparationEvent));
     let load_started = Instant::now();
     let loaded = if let (Some(recipe), Some(path)) = (&recipe, &recipe_path) {
         recipe
-            .load(
+            .load_with_observer(
                 path.parent()
                     .filter(|p| !p.as_os_str().is_empty())
                     .unwrap_or(std::path::Path::new(".")),
                 &|| false,
+                preparation_observer,
             )
             .map_err(anyhow::Error::msg)?
     } else {
-        loader::load(
+        loader::load_with_scene_choices_and_observer(
             LoadRequest {
                 texture_edge: options
                     .get("--texture-edge")
@@ -232,6 +250,8 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 },
             },
             &|| false,
+            &|_, _| {},
+            preparation_observer,
         )
         .map_err(anyhow::Error::msg)?
     };
@@ -879,6 +899,14 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             + filtered_capture_wall_seconds.unwrap_or(0.)
             + display_transform_wall_seconds
             + png_wall_seconds;
+        if let Some(diagnostics) = &preparation_diagnostics {
+            anyhow::ensure!(
+                diagnostics
+                    .snapshot()
+                    .matches_single_preparation(scene.meshes.len()),
+                "CPU preparation observations incomplete or inconsistent"
+            );
+        }
         let report = serde_json::json!({
             "schema_id": "cell.raytrace_headless_performance",
             "schema_version": 1,
@@ -927,6 +955,17 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "priority_pixel_quantum": render::core::gpu_work::GpuWorkPriority::Background.pixel_quantum(),
                 "effective_tile_pixel_limit": tile.clamp(1, 1_048_576).min(render::core::gpu_work::GpuWorkPriority::Background.pixel_quantum()),
                 "tail_tiles": "Also limited to the remaining pixels of the current complete-image sweep",
+            },
+            "cpu_preparation": preparation_diagnostics.as_ref().map(|v| v.snapshot()),
+            "cpu_preparation_scope": {
+                "clock": "Host Instant at synchronous Core preparation Begin/End; successful builder CPU wall durations, not GPU timestamps",
+                "nesting": "Preparation includes every phase; GeometryPacking includes BLAS/TLAS. Do not add parent and child durations as disjoint costs",
+                "blas": "Aggregate of exact builder calls, retaining count and first/last source mesh ordinal in fixed storage",
+                "exclusions": "Excludes loader IO/converter/import/compose/raster, Host estimate/admission outside Core and later pose refit; no fabricated split of those scopes",
+                "incomplete": "Begun scopes without successful End remain incomplete; incomplete or inconsistent observations refuse a successful report",
+                "storage": "Eight fixed phase slots plus eight-slot nesting stack; actual sizeof includes CpuOwned lease token, excludes ledger/allocator bookkeeping under existing budget convention; no growing event list or retained callback",
+                "managed_bytes": raytrace::preparation_diagnostics::PreparationDiagnostics::managed_bytes(),
+                "expected_source_meshes": scene.meshes.len(),
             },
             "host_batches": host_batch_diagnostics,
             "host_batch_scope": {

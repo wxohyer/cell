@@ -59,6 +59,16 @@ pub fn prepare_with_budget(
     budget: &CpuBudget,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<Arc<PreparedScene>> {
+    prepare_with_budget_and_observer(scene, budget, cancelled, None)
+}
+
+/// Borrowed synchronous observer; the owner never escapes into the prepared Arc.
+pub fn prepare_with_budget_and_observer(
+    scene: &TraceScene,
+    budget: &CpuBudget,
+    cancelled: &dyn Fn() -> bool,
+    observer: Option<&dyn Fn(prepare::PreparationEvent)>,
+) -> TraceResult<Arc<PreparedScene>> {
     // The same two temporary arrays as the formal counting pass; no scan
     // allocation happens before this reservation. The core validates its limits.
     let counting_bytes = scene
@@ -82,7 +92,9 @@ pub fn prepare_with_budget(
         .checked_add(arc_header)
         .ok_or("CPU preparation layout overflow")?;
     let mut reservation = budget.reserve(peak).map_err(|e| e.to_string())?;
-    let prepared = Arc::new(prepare::prepare_with_cancel(scene, cancelled)?);
+    let prepared = Arc::new(prepare::prepare_with_cancel_and_observer(
+        scene, cancelled, observer,
+    )?);
     if cancelled() {
         return Err("preparation cancelled".into());
     }

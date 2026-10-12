@@ -6,7 +6,7 @@
   "original_plan": "path-tracing-implementation-plan-2026-10-05.md",
   "original_plan_sha256": "9607310fcc9eac8f2000592b842e30a92f8eacee602fccf4799600b7ac658741",
   "completion_rule": "所有原计划必做条款有实现、原门测试和对应实际运行证据后才关闭；conditional按原触发条件处理。Implemented不是验收完成。条款数量不代表完成百分比。",
-  "next_version": "V03: RT0-02 stage observations + peak scope + historical raw recovery + original full matrix",
+  "next_version": "V03b: RT0-02 actual upload/readback/first complete CPU-image observations; later loader subdivisions, peak scope, historical raw recovery and full matrix",
   "items": [
     {
       "id": "RT0-01",
@@ -26,10 +26,10 @@
       "clause": "分转换/解码、BVH、上传、首完整图、采样、降噪、readback/编码耗时与峰值内存",
       "implementation_state": "partial_or_unverified",
       "acceptance_state": "open",
-      "current_facts": "部分实现：wall-clock-stages-v1+M43批次；CpuBudget有peak；目前报告仅retained layout",
-      "remaining": "转换/BVH合source_load；上传非独立完成；采样与finalreadback合并；first完整图/真实managed峰值/RSS未报告",
-      "next_step": "下一小版Host分段与peak观测，真实阶段边界注明；不改算法/预算，不冒充GPU timestamp/RSS",
-      "evidence": "headless.rs:881-912; cpu_budget.rs:112-121; RT4a README",
+      "current_facts": "V03a正式Core CPU阶段观测已实际验收：原三场景BLAS/TLAS精确次数，observer开关/历史payload逐位等价；Host固定928B owner，managed CPU账本有peak但范围有限",
+      "remaining": "来源转换/解码、真实上传/首完整图/采样与finalreadback分离、GPU精确managed峰值与完整生命周期预算、原矩阵继续；本版CPU阶段不可冒充GPU时间或RSS",
+      "next_step": "V03b实际Core编码work类别+原callback/retire观测，避免None猜upload、额外readback或改变批次顺序",
+      "evidence": "headless.rs:881-912; cpu_budget.rs:112-121; RT4a README; evidence/pathtrace-rt0-cpu-stages-2026-10-12/README.md",
       "source_audit": "audit-rt0-rt2.json"
     },
     {
@@ -62,9 +62,9 @@
       "clause": "固定配方可重复；同SPP与同耗时都有线性与元数据；阈值从波动定",
       "implementation_state": "partial_or_unverified",
       "acceptance_state": "open",
-      "current_facts": "同SPP严格重复已有；同耗时正常capture没有CLI入口",
-      "remaining": "timeout cancel+bail无输出；历史5source+5replay不等于5cold/5warm；初版RT0仅一次warm",
-      "next_step": "本版锁入口+原Cornell严门；下一版time-budget full-sweep停止/drain+现有capture；重复后确定波动",
+      "current_facts": "V02同耗时whole-sweep窗口诊断已实现并通过五重复/原三配方机制；普通同SPP payload及target先完成端点严格等价",
+      "remaining": "完整原矩阵/>=5冷热重复及波动量化未完成；机制重复不代替性能/质量门",
+      "next_step": "补齐分段/峰值与固定归档后执行原同SPP/同耗时双轨矩阵，不以timeout失败或暂停capture宣称完整target",
       "evidence": "RT4a rt4a.py 33jobs/5重复; headless.rs:628-630; capture.rs:108-109",
       "source_audit": "audit-rt0-rt2.json"
     },
@@ -110,9 +110,9 @@
       "clause": "启动required/preferred固定profile；不预留8则回退4或重启提示；模式不新设备",
       "implementation_state": "partial_or_unverified",
       "acceptance_state": "open",
-      "current_facts": "已实现resolve/request；CellEditor按feature登记gpu_requirements",
-      "remaining": "Arena独立lock落后于Render且未接同版本vendor，已本次最小修复；构建待Root",
-      "next_step": "metadata locked/offline已通过；Root统一locked Native/Wasm；版本不升级",
+      "current_facts": "已实现resolve/request；CellEditor按feature登记gpu_requirements；V01同版本Arena lock入口恢复，Native构建和独立wasm check通过",
+      "remaining": "Arena锁定入口已恢复；required/preferred profile、设备不足8槽拒绝/回退、模式共享设备的完整原平台资格继续",
+      "next_step": "RT0闭合后补当前各Host实际设备能力和模式运行，不把wasm编译当浏览器验收",
       "evidence": "render/src/core/device_profile.rs; app/cell_editor/src/ui.rs:3082; eui_winit",
       "source_audit": "audit-rt0-rt2.json"
     },
@@ -2345,6 +2345,12 @@
       "status": "verified_bounded",
       "scope": "sampling-wall-window mechanism; normal output parity; full measurement matrix remains open",
       "evidence": "evidence/pathtrace-rt0-time-window-2026-10-12/README.md"
+    },
+    {
+      "id": "V03A-CPU-STAGES",
+      "status": "verified_bounded",
+      "scope": "exact synchronous Core preparation observations, fixed Host collector; three-fixture/default-off payload parity, broader RT0 measurement remains open",
+      "evidence": "evidence/pathtrace-rt0-cpu-stages-2026-10-12/README.md"
     }
   ]
 }

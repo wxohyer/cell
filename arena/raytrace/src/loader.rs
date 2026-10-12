@@ -90,6 +90,16 @@ pub fn load_with_scene_choices(
     cancelled: &dyn Fn() -> bool,
     choices: &dyn Fn(Arc<FrozenModel>, Arc<Vec<crate::source_camera::SourceSceneChoice>>),
 ) -> Result<LoadedScene, String> {
+    load_with_scene_choices_and_observer(request, cancelled, choices, None)
+}
+
+/// Optional short-lived CPU preparation observations; source and replay rules are unchanged.
+pub fn load_with_scene_choices_and_observer(
+    request: LoadRequest,
+    cancelled: &dyn Fn() -> bool,
+    choices: &dyn Fn(Arc<FrozenModel>, Arc<Vec<crate::source_camera::SourceSceneChoice>>),
+    observer: Option<&dyn Fn(crate::prepare::PreparationEvent)>,
+) -> Result<LoadedScene, String> {
     check_cancel(cancelled)?;
     if !asset_prep::valid_texture_edge(request.texture_edge) {
         return Err("texture edge must be 512, 1024, 2048 or 0 (original)".into());
@@ -246,7 +256,8 @@ pub fn load_with_scene_choices(
         .map_err(|e| e.to_string())?;
     // Release the transient slots before starting the next preparation phase.
     drop(reservation);
-    let prepared = crate::cpu_prepare::prepare_with_budget(&scene, budget, cancelled)?;
+    let prepared =
+        crate::cpu_prepare::prepare_with_budget_and_observer(&scene, budget, cancelled, observer)?;
     check_cancel(cancelled)?;
     let raster = crate::raster_source::prepare(
         &scene,

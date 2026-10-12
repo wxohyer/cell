@@ -1,0 +1,598 @@
+{
+  "abi": "Compact4",
+  "active_max": 1,
+  "case": "three-queued-ascending",
+  "fixture_files": [
+    171,
+    110,
+    53
+  ],
+  "full_recipe_unchanged": true,
+  "gpu_scopes": {
+    "internal": null,
+    "oom": null,
+    "validation": null
+  },
+  "native_promise_events": [
+    {
+      "constants": {
+        "CELL_ADVANCED_SURFACE": 1,
+        "CELL_COAT_TRANSPORT": 0,
+        "CELL_THIN_TRANSPORT": 0
+      },
+      "device": 1,
+      "entry": "trace_main",
+      "id": 1,
+      "label": "raytrace trace",
+      "result": "Ok",
+      "returnsOriginalPromise": true,
+      "settle": 2,
+      "start": 1
+    },
+    {
+      "constants": {
+        "CELL_ADVANCED_SURFACE": 0,
+        "CELL_COAT_TRANSPORT": 0,
+        "CELL_THIN_TRANSPORT": 1
+      },
+      "device": 1,
+      "entry": "trace_main",
+      "id": 2,
+      "label": "raytrace trace",
+      "result": "Ok",
+      "returnsOriginalPromise": true,
+      "settle": 4,
+      "start": 3
+    },
+    {
+      "constants": {
+        "CELL_ADVANCED_SURFACE": 0,
+        "CELL_COAT_TRANSPORT": 1,
+        "CELL_THIN_TRANSPORT": 0
+      },
+      "device": 1,
+      "entry": "trace_main",
+      "id": 3,
+      "label": "raytrace trace",
+      "result": "Ok",
+      "returnsOriginalPromise": true,
+      "settle": 6,
+      "start": 5
+    },
+    {
+      "constants": {
+        "CELL_ADVANCED_SURFACE": 0,
+        "CELL_COAT_TRANSPORT": 0,
+        "CELL_SOLID_TRANSPORT": 1,
+        "CELL_THIN_TRANSPORT": 0
+      },
+      "device": 1,
+      "entry": "trace_main",
+      "id": 4,
+      "label": "raytrace trace",
+      "result": "Ok",
+      "returnsOriginalPromise": true,
+      "settle": 8,
+      "start": 7
+    }
+  ],
+  "passed": true,
+  "project_revisions": [
+    27,
+    19,
+    7
+  ],
+  "queue_depth": 3,
+  "raw": [
+    {
+      "checked_references": "[]",
+      "cpu_input_bound": 297548377,
+      "height": 128,
+      "material_sources": "[None, Some(ResourceVersion { asset: AssetId(\"asset:f1b857ec-f2df-51b8-8904-38e77d404bbe\"), revision: AssetRevisionId(\"revision:01a12a55-df6f-7c21-83d9-59eaead95c0a\") })]",
+      "model": "ResourceVersion { asset: AssetId(\"asset:248eed09-9bf4-58ee-9d98-9c0922c5339b\"), revision: AssetRevisionId(\"revision:6647aedd-1ec6-5a10-8d62-ba3539177e1c\") }",
+      "quality": {
+        "all_components_finite": true,
+        "formal_diagnostics_valid": true,
+        "invalid_samples": 0,
+        "original_sealed_quality_checker": "Root runs unchanged checker/byte comparison on this original raw readback; no new numeric acceptance threshold added"
+      },
+      "raw_encoding": "rgba32f-little-endian",
+      "raw_sha256": "1e673b5c603da417fed984817a7faf5a47ecf4e455c095cb6f25d0128cb15f30",
+      "readback_peak_bytes": 720992,
+      "recipe": "AnisotropicMetal",
+      "recipe_asset": "asset:01a12a3c-cddd-74b0-a92a-ba53bca6ea6c",
+      "recipe_pr": 27,
+      "seed": 0,
+      "spp": 64,
+      "width": 128
+    },
+    {
+      "checked_references": "[]",
+      "cpu_input_bound": 297548377,
+      "height": 128,
+      "material_sources": "[None, Some(ResourceVersion { asset: AssetId(\"asset:98646a84-6e33-5c48-9cf4-40a19749df05\"), revision: AssetRevisionId(\"revision:01a12a55-df6f-7c21-83d9-59c7965d8f56\") })]",
+      "model": "ResourceVersion { asset: AssetId(\"asset:ec58749e-9b23-5b75-a4ec-b75b572ba1e7\"), revision: AssetRevisionId(\"revision:b0518aea-6fa0-5043-a86c-691cf16009ad\") }",
+      "quality": {
+        "all_components_finite": true,
+        "formal_diagnostics_valid": true,
+        "invalid_samples": 0,
+        "original_sealed_quality_checker": "Root runs unchanged checker/byte comparison on this original raw readback; no new numeric acceptance threshold added"
+      },
+      "raw_encoding": "rgba32f-little-endian",
+      "raw_sha256": "c095edbf8a323c50980fda69c972bbc4bb098ba0acbd82291ebadc1c2ed9af00",
+      "readback_peak_bytes": 720992,
+      "recipe": "ClothSheen",
+      "recipe_asset": "asset:01a12a3c-cebd-78c0-bcff-956f686b0612",
+      "recipe_pr": 27,
+      "seed": 0,
+      "spp": 64,
+      "width": 128
+    },
+    {
+      "checked_references": "[]",
+      "cpu_input_bound": 297548377,
+      "height": 128,
+      "material_sources": "[None, Some(ResourceVersion { asset: AssetId(\"asset:7fb63383-87c7-5d2d-b5d6-c6034a675360\"), revision: AssetRevisionId(\"revision:01a12a55-df6f-7c21-83d9-59ac8545d0f8\") })]",
+      "model": "ResourceVersion { asset: AssetId(\"asset:0bfc226a-bb3a-5bbf-b807-590d68aadeba\"), revision: AssetRevisionId(\"revision:097f8997-02c5-5c63-bd07-189bdc6d079a\") }",
+      "quality": {
+        "all_components_finite": true,
+        "formal_diagnostics_valid": true,
+        "invalid_samples": 0,
+        "original_sealed_quality_checker": "Root runs unchanged checker/byte comparison on this original raw readback; no new numeric acceptance threshold added"
+      },
+      "raw_encoding": "rgba32f-little-endian",
+      "raw_sha256": "d90713c9b4177906fabf7194fafc3d3526ae5c6e1cb977eeb22a90c44e1356d5",
+      "readback_peak_bytes": 720992,
+      "recipe": "Subsurface",
+      "recipe_asset": "asset:01a12a3c-cf9d-7203-8406-081b8d1a302c",
+      "recipe_pr": 27,
+      "seed": 0,
+      "spp": 64,
+      "width": 128
+    },
+    {
+      "checked_references": "[]",
+      "cpu_input_bound": 297548377,
+      "height": 256,
+      "material_sources": "[None, Some(ResourceVersion { asset: AssetId(\"asset:d33da904-6739-557c-b07a-6e4d1c9fcb86\"), revision: AssetRevisionId(\"revision:01a11e98-c4d1-71e2-8ccd-622a73fc73d5\") })]",
+      "model": "ResourceVersion { asset: AssetId(\"asset:bfa72a8c-e14a-51f0-90a3-79c7377e3618\"), revision: AssetRevisionId(\"revision:de572bca-79e1-585b-8c13-82a74c4672d9\") }",
+      "quality": {
+        "all_components_finite": true,
+        "formal_diagnostics_valid": true,
+        "invalid_samples": 0,
+        "original_sealed_quality_checker": "Root runs unchanged checker/byte comparison on this original raw readback; no new numeric acceptance threshold added"
+      },
+      "raw_encoding": "rgba32f-little-endian",
+      "raw_sha256": "27b9a5cb29fd6bf92c7020d41a61767aafe781c5c7e6584bf6c44b5f1d9f680a",
+      "readback_peak_bytes": 2883680,
+      "recipe": "ThinTransmission",
+      "recipe_asset": "asset:01a11e8d-82d1-7673-9b4d-d5a000021c53",
+      "recipe_pr": 19,
+      "seed": 0,
+      "spp": 16,
+      "width": 256
+    },
+    {
+      "checked_references": "[]",
+      "cpu_input_bound": 297548377,
+      "height": 256,
+      "material_sources": "[None, Some(ResourceVersion { asset: AssetId(\"asset:452b3383-33c8-5820-aae1-1589a5de81cb\"), revision: AssetRevisionId(\"revision:8e177715-18bf-5e9a-a68e-afc4907e2792\") })]",
+      "model": "ResourceVersion { asset: AssetId(\"asset:9f87d9df-02a3-591e-a558-fab959544770\"), revision: AssetRevisionId(\"revision:f15428db-9eac-5005-be6f-7db1f19d0ff1\") }",
+      "quality": {
+        "all_components_finite": true,
+        "formal_diagnostics_valid": true,
+        "invalid_samples": 0,
+        "original_sealed_quality_checker": "Root runs unchanged checker/byte comparison on this original raw readback; no new numeric acceptance threshold added"
+      },
+      "raw_encoding": "rgba32f-little-endian",
+      "raw_sha256": "0952e49219540cf02a11294a848cc159e3dbe171959d7e2cd45eba32411400fb",
+      "readback_peak_bytes": 2883680,
+      "recipe": "Clearcoat",
+      "recipe_asset": "asset:01a126f6-a4a9-77b0-ba95-504d3447911c",
+      "recipe_pr": 7,
+      "seed": 0,
+      "spp": 64,
+      "width": 256
+    }
+  ],
+  "render_events": [
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "Stage",
+      "index": 10,
+      "interest": 21907040,
+      "stage": "Creation",
+      "state": 21222880
+    },
+    {
+      "active_before": 0,
+      "cache": 22477216,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 10,
+      "len_after": 0,
+      "len_before": 0,
+      "result": "Start",
+      "state": 21222880
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "NativeCallBegin",
+      "index": 10,
+      "state": 21222880
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "Stage",
+      "index": 1,
+      "interest": 22480304,
+      "stage": "Creation",
+      "state": 21897880
+    },
+    {
+      "active_before": 1,
+      "cache": 22477216,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 1,
+      "len_after": 1,
+      "len_before": 0,
+      "result": "Queued",
+      "state": 21897880
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "Stage",
+      "index": 2,
+      "interest": 21221040,
+      "stage": "Creation",
+      "state": 21225720
+    },
+    {
+      "active_before": 1,
+      "cache": 22477216,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 2,
+      "len_after": 2,
+      "len_before": 1,
+      "result": "Queued",
+      "state": 21225720
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "Stage",
+      "index": 8,
+      "interest": 21223864,
+      "stage": "Creation",
+      "state": 21192176
+    },
+    {
+      "active_before": 1,
+      "cache": 22477216,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 8,
+      "len_after": 3,
+      "len_before": 2,
+      "result": "Queued",
+      "state": 21192176
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "Stage",
+      "index": 10,
+      "interest": 22464144,
+      "stage": "WaitingJoin",
+      "state": 21222880
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "Stage",
+      "index": 8,
+      "interest": 21192968,
+      "stage": "WaitingJoin",
+      "state": 21192176
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "NativeCallReturn",
+      "index": 10,
+      "result": "Ok",
+      "state": 21222880
+    },
+    {
+      "active_after": 1,
+      "cache": 22477216,
+      "event": "QueueFinish",
+      "head_after": 1,
+      "head_before": 0,
+      "len_after": 2,
+      "len_before": 3,
+      "next_index": 1,
+      "next_state": 21897880,
+      "previous_index": 10,
+      "previous_state": 21222880,
+      "result": "Take"
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "NativeCallBegin",
+      "index": 1,
+      "state": 21897880
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "ReadyLease",
+      "index": 10,
+      "interest": 21907040,
+      "resource": 24093080,
+      "state": 21222880
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "ReadyLease",
+      "index": 10,
+      "interest": 22464144,
+      "resource": 24093080,
+      "state": 21222880
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "NativeCallReturn",
+      "index": 1,
+      "result": "Ok",
+      "state": 21897880
+    },
+    {
+      "active_after": 1,
+      "cache": 22477216,
+      "event": "QueueFinish",
+      "head_after": 2,
+      "head_before": 1,
+      "len_after": 1,
+      "len_before": 2,
+      "next_index": 2,
+      "next_state": 21225720,
+      "previous_index": 1,
+      "previous_state": 21897880,
+      "result": "Take"
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "NativeCallBegin",
+      "index": 2,
+      "state": 21225720
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "ReadyLease",
+      "index": 1,
+      "interest": 22480304,
+      "resource": 24099296,
+      "state": 21897880
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "NativeCallReturn",
+      "index": 2,
+      "result": "Ok",
+      "state": 21225720
+    },
+    {
+      "active_after": 1,
+      "cache": 22477216,
+      "event": "QueueFinish",
+      "head_after": 3,
+      "head_before": 2,
+      "len_after": 0,
+      "len_before": 1,
+      "next_index": 8,
+      "next_state": 21192176,
+      "previous_index": 2,
+      "previous_state": 21225720,
+      "result": "Take"
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "NativeCallBegin",
+      "index": 8,
+      "state": 21192176
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "ReadyLease",
+      "index": 2,
+      "interest": 21221040,
+      "resource": 24103112,
+      "state": 21225720
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "NativeCallReturn",
+      "index": 8,
+      "result": "Ok",
+      "state": 21192176
+    },
+    {
+      "active_after": 0,
+      "cache": 22477216,
+      "event": "QueueFinish",
+      "head_after": 3,
+      "head_before": 3,
+      "len_after": 0,
+      "len_before": 0,
+      "next_index": -1,
+      "next_state": 0,
+      "previous_index": 8,
+      "previous_state": 21192176,
+      "result": "Idle"
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "ReadyLease",
+      "index": 8,
+      "interest": 21223864,
+      "resource": 24106928,
+      "state": 21192176
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "ReadyLease",
+      "index": 8,
+      "interest": 21192968,
+      "resource": 24106928,
+      "state": 21192176
+    }
+  ],
+  "requested_indices": [
+    10,
+    1,
+    2,
+    8
+  ],
+  "requests": [
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "Stage",
+      "index": 10,
+      "interest": 21907040,
+      "stage": "Creation",
+      "state": 21222880
+    },
+    {
+      "active_before": 0,
+      "cache": 22477216,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 10,
+      "len_after": 0,
+      "len_before": 0,
+      "result": "Start",
+      "state": 21222880
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "NativeCallBegin",
+      "index": 10,
+      "state": 21222880
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "Stage",
+      "index": 1,
+      "interest": 22480304,
+      "stage": "Creation",
+      "state": 21897880
+    },
+    {
+      "active_before": 1,
+      "cache": 22477216,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 1,
+      "len_after": 1,
+      "len_before": 0,
+      "result": "Queued",
+      "state": 21897880
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "Stage",
+      "index": 2,
+      "interest": 21221040,
+      "stage": "Creation",
+      "state": 21225720
+    },
+    {
+      "active_before": 1,
+      "cache": 22477216,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 2,
+      "len_after": 2,
+      "len_before": 1,
+      "result": "Queued",
+      "state": 21225720
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "Stage",
+      "index": 8,
+      "interest": 21223864,
+      "stage": "Creation",
+      "state": 21192176
+    },
+    {
+      "active_before": 1,
+      "cache": 22477216,
+      "domain": 1,
+      "event": "QueuePush",
+      "head_after": 0,
+      "head_before": 0,
+      "index": 8,
+      "len_after": 3,
+      "len_before": 2,
+      "result": "Queued",
+      "state": 21192176
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "Stage",
+      "index": 10,
+      "interest": 22464144,
+      "stage": "WaitingJoin",
+      "state": 21222880
+    },
+    {
+      "cache": 22477216,
+      "domain": 1,
+      "event": "Stage",
+      "index": 8,
+      "interest": 21192968,
+      "stage": "WaitingJoin",
+      "state": 21192176
+    }
+  ],
+  "source_unchanged": true
+}

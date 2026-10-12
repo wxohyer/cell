@@ -294,8 +294,15 @@ struct FixtureFile {
     url: String,
 }
 async fn load_project() -> Result<(Rc<ProjectReader>, Vec<(VirtualPath, String)>), String> {
-    let url = fixture_url();
-    let text = fixture_text(&url)
+    load_project_at(&fixture_url(), "AdvancedMaterialsEnabled.cell", 171, 27).await
+}
+async fn load_project_at(
+    url: &str,
+    name: &str,
+    count: usize,
+    revision: u64,
+) -> Result<(Rc<ProjectReader>, Vec<(VirtualPath, String)>), String> {
+    let text = fixture_text(url)
         .await
         .map_err(js_error)?
         .as_string()
@@ -305,11 +312,11 @@ async fn load_project() -> Result<(Rc<ProjectReader>, Vec<(VirtualPath, String)>
     }
     let fixture: Fixture =
         serde_json::from_str(&text).map_err(|e| format!("original fixture parser error: {e}"))?;
-    if fixture.project != "AdvancedMaterialsEnabled.cell" || fixture.files.len() != 171 {
-        return Err("fixture must be exact enabled171 schema".into());
+    if fixture.project != name || fixture.files.len() != count {
+        return Err("fixture name/count differs from original saved project".into());
     }
     let storage = MemoryStorage::default().with_read_only_scheme(StorageScheme::Project);
-    let mut checks = Vec::with_capacity(171);
+    let mut checks = Vec::with_capacity(count);
     let mut total = 0usize;
     let mut manifest = None;
     for f in fixture.files {
@@ -317,7 +324,7 @@ async fn load_project() -> Result<(Rc<ProjectReader>, Vec<(VirtualPath, String)>
         if checks.iter().any(|(p, _)| p == &path) {
             return Err("duplicate fixture path".into());
         }
-        let raw = fixture_file(&f.url, &url).await.map_err(js_error)?;
+        let raw = fixture_file(&f.url, url).await.map_err(js_error)?;
         let bytes = js_sys::Uint8Array::new(&raw).to_vec();
         total = total
             .checked_add(bytes.len())
@@ -346,8 +353,8 @@ async fn load_project() -> Result<(Rc<ProjectReader>, Vec<(VirtualPath, String)>
         ProjectResourceSession::open_with_system_ids(storage, ProjectAccessMode::ReadOnly)
             .await
             .map_err(|e| format!("original Project Core open error: {e}"))?;
-    if core.revision().value() != 27 {
-        return Err("fixture Head must remain PR27".into());
+    if core.revision().value() != revision {
+        return Err("fixture Head differs from original saved revision".into());
     }
     core.register_domain_adapter(Arc::new(scene_editor::ThreeDResourceAdapter::new()))
         .map_err(|e| e.to_string())?;
@@ -368,7 +375,16 @@ fn verify_original(
     catalog: &ResourceCatalog,
     history: &ProjectHistoryState,
 ) -> Result<(), String> {
-    if reader.core.revision().value() != 27
+    verify_original_at(reader, checks, catalog, history, 27)
+}
+fn verify_original_at(
+    reader: &ProjectReader,
+    checks: &[(VirtualPath, String)],
+    catalog: &ResourceCatalog,
+    history: &ProjectHistoryState,
+    revision: u64,
+) -> Result<(), String> {
+    if reader.core.revision().value() != revision
         || &reader.core.state().catalog != catalog
         || &reader.core.history_state() != history
         || reader.core.has_uncommitted_changes()
@@ -393,18 +409,36 @@ struct Inputs {
     dto: Arc<asset_preview::trace_recipe_data::TraceRecipePreviewData>,
 }
 async fn prepare_inputs(reader: &Rc<ProjectReader>) -> Result<Vec<Inputs>, String> {
+    prepare_named_inputs(
+        reader,
+        &[
+            ("AnisotropicMetal", "AnisotropicMetal"),
+            ("ClothSheen", "ClothSheen"),
+            ("Subsurface", "Subsurface"),
+        ],
+        true,
+        0,
+    )
+    .await
+}
+async fn prepare_named_inputs(
+    reader: &Rc<ProjectReader>,
+    names: &[(&'static str, &str)],
+    advanced: bool,
+    additional_retained: u64,
+) -> Result<Vec<Inputs>, String> {
     let port: ProjectSessionHandle = reader.clone();
     let catalog = reader.core.state().catalog.clone();
     let project = reader.manifest.project_id;
     let revision = reader.core.revision();
     let cache = Arc::new(scene_editor::resource_cache::ResourceCache::default());
     let mut all = Vec::new();
-    let mut retained = 0u64;
-    for name in ["AnisotropicMetal", "ClothSheen", "Subsurface"] {
+    let mut retained = additional_retained;
+    for &(name, path) in names {
         let asset = catalog
             .assets
             .values()
-            .find(|a| a.path.as_str() == format!("{name}.cellrenderrecipe"))
+            .find(|a| a.path.as_str() == format!("{path}.cellrenderrecipe"))
             .ok_or("recipe asset missing")?
             .id;
         let author = port
@@ -426,16 +460,17 @@ async fn prepare_inputs(reader: &Rc<ProjectReader>) -> Result<Vec<Inputs>, Strin
             .map_err(|e| format!("original Recipe parser error: {e}"))?
             .definition();
         let p = definition.settings.parameters();
-        if p.output.size != [128, 128]
-            || p.output.samples_per_pixel != 64
-            || p.output.batch_pixels != 4096
-            || p.trace.seed != 0
-            || p.trace.max_bounces != 32
-            || p.trace.diffuse_bounces != 32
-            || p.trace.glossy_bounces != 32
-            || p.trace.roulette_start != 32
-            || p.trace.sampling != cell_3d::render_recipe::RecipeSampling::Sobol4
-            || p.output.denoise != cell_3d::render_recipe::RecipeDenoise::Off
+        if advanced
+            && (p.output.size != [128, 128]
+                || p.output.samples_per_pixel != 64
+                || p.output.batch_pixels != 4096
+                || p.trace.seed != 0
+                || p.trace.max_bounces != 32
+                || p.trace.diffuse_bounces != 32
+                || p.trace.glossy_bounces != 32
+                || p.trace.roulette_start != 32
+                || p.trace.sampling != cell_3d::render_recipe::RecipeSampling::Sobol4
+                || p.output.denoise != cell_3d::render_recipe::RecipeDenoise::Off)
         {
             return Err(format!("original recipe settings differ: {name}"));
         }
@@ -512,7 +547,7 @@ async fn prepare_inputs(reader: &Rc<ProjectReader>) -> Result<Vec<Inputs>, Strin
             .checked_add(input.statistics().managed_peak_bytes)
             .ok_or("CPU retention sum overflow")?;
         if retained > CPU_LIMIT {
-            return Err("three original inputs exceed 512MiB bound".into());
+            return Err("original input owners exceed 512MiB bound".into());
         }
         all.push(Inputs { name, input, dto });
     }
@@ -721,7 +756,9 @@ async fn dispatch_original(
         .render_plan()
         .create_job(domain.clone(), TraceAbi::Compact4, None)
         .map_err(|e| format!("original RenderJob create error: {e}"))?;
-    if job.width != 128 || job.height != 128 || job.target_spp != 64 {
+    let expected_size = source.input.output().size;
+    let expected_spp = source.input.output().samples_per_pixel;
+    if [job.width, job.height] != expected_size || job.target_spp != expected_spp {
         return Err("original RenderJob size/SPP changed".into());
     }
     job.tile_pixels = source.input.output().batch_pixels;
@@ -790,10 +827,10 @@ async fn dispatch_original(
     image
         .validate_diagnostics()
         .map_err(|e| format!("original diagnostic validation error: {e}"))?;
-    if image.width != 128 || image.height != 128 || image.samples.iter().any(|n| *n != 64) {
-        return Err(
-            "actual raw readback does not contain the original 64 samples per pixel".into(),
-        );
+    if [image.width, image.height] != expected_size
+        || image.samples.iter().any(|n| *n != expected_spp)
+    {
+        return Err("actual raw readback does not contain original samples per pixel".into());
     }
     let raw: Vec<u8> = image
         .pixels
@@ -802,7 +839,7 @@ async fn dispatch_original(
         .flat_map(|v| v.to_le_bytes())
         .collect();
     Ok(
-        json!({"recipe":source.name,"width":image.width,"height":image.height,"spp":64,"seed":source.input.settings().seed,
+        json!({"recipe":source.name,"width":image.width,"height":image.height,"spp":expected_spp,"seed":source.input.settings().seed,
         "recipe_asset":source.dto.key().version.asset.to_string(),"recipe_pr":source.dto.key().version.project_revision.value(),
         "model":format!("{:?}",source.input.configured().model()),"material_sources":format!("{:?}",source.input.configured().material_sources()),
         "checked_references":format!("{:?}",source.input.configured().checked_references()),
@@ -919,12 +956,15 @@ async fn case_body(queued: bool) -> Result<Value, String> {
         "gpu_scopes":{"validation":null,"oom":null,"internal":null},"raw":raw}),
     )
 }
-async fn run_case(queued: bool) {
+fn initialize_logger() {
     static INITIALIZED: std::sync::Once = std::sync::Once::new();
     INITIALIZED.call_once(|| {
         log::set_logger(&LOGGER).expect("exclusive acceptance test logger");
         log::set_max_level(log::LevelFilter::Debug);
     });
+}
+async fn run_case(queued: bool) {
+    initialize_logger();
     let id = if queued { "queued" } else { "shared" };
     match case_body(queued).await {
         Ok(report) => emit_report(id, &serde_json::to_string(&report).unwrap()),
@@ -942,4 +982,425 @@ async fn original_pr27_two_sources_share_the_same_actual_native_promise() {
 #[wasm_bindgen_test(async)]
 async fn original_pr27_distinct_sss_ticket_waits_for_original_native_promise() {
     run_case(true).await;
+}
+
+/// All contenders come from existing saved projects. This adds neither author
+/// parameters nor ABI variants to obtain extra queue identities.
+async fn multi_fifo_body(mode: u8) -> Result<Value, String> {
+    let (advanced, advanced_checks) = load_project().await?;
+    let base = fixture_url();
+    let sibling = |name: &str| {
+        base.rsplit_once('/')
+            .map(|(prefix, _)| format!("{prefix}/{name}"))
+            .ok_or("fixture URL has no parent")
+    };
+    let (thin, thin_checks) = load_project_at(
+        &sibling("thin-manifest-01.json")?,
+        "ThinNativeQA.cell",
+        110,
+        19,
+    )
+    .await?;
+    let (coat, coat_checks) =
+        load_project_at(&sibling("coat-manifest-01.json")?, "PbrCoat.cell", 53, 7).await?;
+    let readers = [&advanced, &thin, &coat];
+    let before: Vec<_> = readers
+        .iter()
+        .map(|r| (r.core.state().catalog.clone(), r.core.history_state()))
+        .collect();
+    let mut inputs = prepare_inputs(&advanced).await?;
+    let retained_bytes = |inputs: &[Inputs]| {
+        inputs.iter().try_fold(0u64, |n, s| {
+            n.checked_add(s.input.statistics().managed_peak_bytes)
+                .ok_or("cross-project retained input overflow")
+        })
+    };
+    let prior = retained_bytes(&inputs)?;
+    inputs
+        .extend(prepare_named_inputs(&thin, &[("ThinTransmission", "View")], false, prior).await?);
+    let prior = retained_bytes(&inputs)?;
+    inputs.extend(
+        prepare_named_inputs(&coat, &[("Clearcoat", "ControlledRaw")], false, prior).await?,
+    );
+    let indices = [10u64, 10, 8, 1, 2];
+    for (source, expected) in inputs.iter().zip(indices) {
+        let specialization = render::pathtrace::tracer::TraceTransportSpecialization::for_prepared(
+            source.input.prepared(),
+        );
+        let actual = if specialization.is_solid() {
+            8
+        } else if specialization.is_coated() {
+            2
+        } else if specialization.is_thin() {
+            1
+        } else {
+            0
+        } + if specialization.has_advanced_surface() {
+            10
+        } else {
+            0
+        };
+        if actual != expected {
+            return Err(format!(
+                "original source key mismatch {}: {specialization:?}",
+                source.name
+            ));
+        }
+        let p = source.input.output();
+        let settings = source.input.settings();
+        if source.name == "ThinTransmission"
+            && (p.size != [256, 256]
+                || p.samples_per_pixel != 16
+                || p.batch_pixels != 2048
+                || settings.max_bounces != 2
+                || settings.seed != 0)
+        {
+            return Err("original Thin recipe settings changed".into());
+        }
+        if source.name == "Clearcoat"
+            && (p.size != [256, 256]
+                || p.samples_per_pixel != 64
+                || p.batch_pixels != 4096
+                || settings.max_bounces != 4
+                || settings.seed != 0)
+        {
+            return Err("original Coat recipe settings changed".into());
+        }
+    }
+    let held = inputs.iter().try_fold(0u64, |n, s| {
+        n.checked_add(s.input.statistics().managed_peak_bytes)
+            .ok_or("held input overflow")
+    })?;
+    if held > CPU_LIMIT {
+        return Err("five original CPU inputs exceed 512MiB".into());
+    }
+    let domain = device_domain().await?;
+    spy_install().map_err(js_error)?;
+    let _spy = SpyGuard;
+    EVENTS.lock().unwrap().clear();
+    *LOG_ERROR.lock().unwrap() = None;
+    let order: [usize; 4] = if mode == 1 {
+        [0, 3, 4, 2]
+    } else {
+        [0, 2, 4, 3]
+    };
+    let mut owners = Vec::new();
+    for (position, &source) in order.iter().enumerate() {
+        owners.push(PathTracer::prepare_pipeline(
+            domain.clone(),
+            inputs[source].input.prepared(),
+            TraceAbi::Compact4,
+        )?);
+        if mode == 0 {
+            wait_ready(&mut owners).await?;
+        } else if position == 0 {
+            // One ordinary microtask starts the worker. The original native
+            // Promise must still be pending; there is no delay or retry fallback.
+            JsFuture::from(js_sys::Promise::resolve(&JsValue::UNDEFINED))
+                .await
+                .map_err(js_error)?;
+            let calls = native_calls()?;
+            if calls.len() != 1 || !calls[0]["settle"].is_null() {
+                return Err("natural original pending window not hit".into());
+            }
+        }
+    }
+    if mode != 0 {
+        let calls = native_calls()?;
+        if calls.len() != 1 || !calls[0]["settle"].is_null() {
+            return Err("native Promise settled during synchronous three-ticket admission".into());
+        }
+        // Real same-key interests must not become extra FIFO producer entries.
+        owners.push(PathTracer::prepare_pipeline(
+            domain.clone(),
+            inputs[1].input.prepared(),
+            TraceAbi::Compact4,
+        )?);
+        owners.push(PathTracer::prepare_pipeline(
+            domain.clone(),
+            inputs[2].input.prepared(),
+            TraceAbi::Compact4,
+        )?);
+    }
+    let requested = event_snapshot()?;
+    let creation: Vec<_> = requested
+        .iter()
+        .filter(|e| e["event"] == "Stage" && e["stage"] == "Creation")
+        .collect();
+    if creation.len() != 4 {
+        return Err("must create exactly four original distinct pipeline tickets".into());
+    }
+    for (position, (ticket, source)) in creation.iter().zip(order).enumerate() {
+        if ticket["index"] != indices[source]
+            || ticket["cache"] != creation[0]["cache"]
+            || ticket["domain"] != creation[0]["domain"]
+            || creation[..position]
+                .iter()
+                .any(|old| old["state"] == ticket["state"])
+        {
+            return Err("actual distinct ticket/key/domain identity changed".into());
+        }
+    }
+    if mode != 0 {
+        let pushes: Vec<_> = requested
+            .iter()
+            .filter(|e| e["event"] == "QueuePush")
+            .collect();
+        if pushes.len() != 4 {
+            return Err("same-key interests inserted extra queue producers".into());
+        }
+        if pushes[0]["state"] != creation[0]["state"]
+            || pushes[0]["index"] != creation[0]["index"]
+            || pushes[0]["cache"] != creation[0]["cache"]
+            || pushes[0]["domain"] != creation[0]["domain"]
+            || pushes[0]["head_before"] != 0
+            || pushes[0]["head_after"] != 0
+            || pushes[0]["result"] != "Start"
+            || pushes[0]["active_before"] != 0
+            || pushes[0]["len_before"] != 0
+            || pushes[0]["len_after"] != 0
+        {
+            return Err("first actual producer did not start from idle".into());
+        }
+        for position in 1..4 {
+            let push = pushes[position];
+            if push["result"] != "Queued"
+                || push["state"] != creation[position]["state"]
+                || push["index"] != creation[position]["index"]
+                || push["active_before"] != 1
+                || push["head_before"] != 0
+                || push["head_after"] != 0
+                || push["len_before"] != position - 1
+                || push["len_after"] != position
+            {
+                return Err(format!("actual depth3 FIFO admission mismatch: {push}"));
+            }
+        }
+        let joins: Vec<_> = requested
+            .iter()
+            .filter(|e| e["event"] == "Stage" && e["stage"] == "WaitingJoin")
+            .collect();
+        if joins.len() != 2 {
+            return Err("expected real active and queued same-key joins".into());
+        }
+        for (join, index) in joins.iter().zip([10u64, 8]) {
+            let ticket = creation
+                .iter()
+                .find(|e| e["index"] == index)
+                .ok_or("join producer missing")?;
+            for field in ["cache", "domain", "state", "index"] {
+                if join[field] != ticket[field] {
+                    return Err("join lost original producer identity".into());
+                }
+            }
+            if join["interest"] == ticket["interest"] {
+                return Err("join interest aliases creator".into());
+            }
+        }
+    }
+    wait_ready(&mut owners).await?;
+    let events = event_snapshot()?;
+    let begin: Vec<_> = events
+        .iter()
+        .filter(|e| e["event"] == "NativeCallBegin")
+        .collect();
+    let returns: Vec<_> = events
+        .iter()
+        .filter(|e| e["event"] == "NativeCallReturn")
+        .collect();
+    let finish: Vec<_> = events
+        .iter()
+        .filter(|e| e["event"] == "QueueFinish")
+        .collect();
+    let native = native_calls()?;
+    if begin.len() != 4 || returns.len() != 4 || finish.len() != 4 || native.len() != 4 {
+        return Err("actual native/finish counts must each be four".into());
+    }
+    for position in 0..4 {
+        let ticket = creation[position];
+        for e in [begin[position], returns[position]] {
+            for field in ["cache", "domain", "state", "index"] {
+                if e[field] != ticket[field] {
+                    return Err(
+                        "native execution order differs from original insertion order".into(),
+                    );
+                }
+            }
+        }
+        if returns[position]["result"] != "Ok"
+            || native[position]["result"] != "Ok"
+            || native[position]["entry"] != "trace_main"
+            || native[position]["returnsOriginalPromise"] != true
+            || native[position]["device"] != native[0]["device"]
+        {
+            return Err("actual native Promise/device failure".into());
+        }
+        let constants = &native[position]["constants"];
+        for (key, expected) in [
+            ("CELL_ADVANCED_SURFACE", ticket["index"] == 10),
+            ("CELL_SOLID_TRANSPORT", ticket["index"] == 8),
+            ("CELL_THIN_TRANSPORT", ticket["index"] == 1),
+            ("CELL_COAT_TRANSPORT", ticket["index"] == 2),
+        ] {
+            let value = constants.get(key).and_then(Value::as_f64).unwrap_or(0.);
+            if value != if expected { 1. } else { 0. } {
+                return Err(format!(
+                    "actual native descriptor order mismatch {key}: {constants}"
+                ));
+            }
+        }
+        if position > 0
+            && native[position]["start"]
+                .as_u64()
+                .ok_or("native start missing")?
+                <= native[position - 1]["settle"]
+                    .as_u64()
+                    .ok_or("native settle missing")?
+        {
+            return Err("actual native calls overlapped or overtook".into());
+        }
+        let end = finish[position];
+        let event_position = |event: &Value| {
+            events
+                .iter()
+                .position(|value| value == event)
+                .ok_or("event not retained")
+        };
+        if event_position(begin[position])? >= event_position(returns[position])?
+            || event_position(returns[position])? >= event_position(end)?
+            || (position < 3 && event_position(end)? >= event_position(begin[position + 1])?)
+        {
+            return Err("actual begin/return/Take timeline order differs".into());
+        }
+        if end["previous_state"] != ticket["state"] || end["previous_index"] != ticket["index"] {
+            return Err("finish previous ticket differs".into());
+        }
+        if mode != 0 && position < 3 {
+            if end["result"] != "Take"
+                || end["next_state"] != creation[position + 1]["state"]
+                || end["next_index"] != creation[position + 1]["index"]
+                || end["head_before"] != position
+                || end["head_after"] != position + 1
+                || end["len_before"] != 3 - position
+                || end["len_after"] != 2 - position
+                || end["active_after"] != 1
+            {
+                return Err(format!("actual FIFO Take mismatch: {end}"));
+            }
+        } else if end["result"] != "Idle"
+            || end["len_before"] != 0
+            || end["len_after"] != 0
+            || end["active_after"] != 0
+        {
+            return Err("queue did not drain to actual Idle".into());
+        }
+        // ReadyLease is correlated to each ticket, not used as execution timing.
+        let ready = events
+            .iter()
+            .find(|e| e["event"] == "ReadyLease" && e["interest"] == ticket["interest"])
+            .ok_or("ticket ReadyLease missing")?;
+        if ready["cache"] != ticket["cache"]
+            || ready["domain"] != ticket["domain"]
+            || event_position(returns[position])? >= event_position(ready)?
+            || ready["state"] != ticket["state"]
+            || ready["index"] != ticket["index"]
+        {
+            return Err("ReadyLease differs from original ticket".into());
+        }
+        for older in creation.iter().take(position) {
+            let old = events
+                .iter()
+                .find(|e| e["event"] == "ReadyLease" && e["interest"] == older["interest"])
+                .ok_or("older ReadyLease missing")?;
+            if ready["resource"] == old["resource"] {
+                return Err("distinct keys alias same Ready resource".into());
+            }
+        }
+    }
+    if mode != 0 {
+        for join in requested
+            .iter()
+            .filter(|e| e["event"] == "Stage" && e["stage"] == "WaitingJoin")
+        {
+            let original = creation
+                .iter()
+                .find(|e| e["state"] == join["state"])
+                .ok_or("join creator missing")?;
+            let resource = |interest: &Value| {
+                events
+                    .iter()
+                    .find(|e| e["event"] == "ReadyLease" && &e["interest"] == interest)
+                    .map(|e| &e["resource"])
+            };
+            if resource(&join["interest"]).is_none()
+                || resource(&join["interest"]) != resource(&original["interest"])
+            {
+                return Err("active/queued join did not share actual Ready resource".into());
+            }
+        }
+    }
+    let validation = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let oom = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let internal = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Internal);
+    let mut raw = Vec::new();
+    for source in &inputs {
+        raw.push(dispatch_original(domain.clone(), source, held).await?);
+    }
+    let errors = [
+        internal.pop().await,
+        oom.pop().await,
+        validation.pop().await,
+    ];
+    if errors.iter().any(Option::is_some) {
+        return Err(format!("actual GPU scopes: {errors:?}"));
+    }
+    if native_calls()?.len() != 4 {
+        return Err("Jobs compiled an additional pipeline instead of acquiring Ready".into());
+    }
+    for (((reader, checks), snapshot), revision) in readers
+        .iter()
+        .zip([&advanced_checks, &thin_checks, &coat_checks])
+        .zip(before.iter())
+        .zip([27, 19, 7])
+    {
+        verify_original_at(reader, checks, &snapshot.0, &snapshot.1, revision)?;
+    }
+    Ok(
+        json!({"passed":true,"case":if mode==0{"serial-original-control"}else if mode==1{"three-queued-ascending"}else{"three-queued-descending"},"fixture_files":[171,110,53],"project_revisions":[27,19,7],"source_unchanged":true,"full_recipe_unchanged":true,"abi":"Compact4","queue_depth":if mode==0{0}else{3},"active_max":1,"requested_indices":order.map(|i|indices[i]),"requests":requested,"render_events":events,"native_promise_events":native,"gpu_scopes":{"validation":null,"oom":null,"internal":null},"raw":raw}),
+    )
+}
+async fn run_multi_fifo(mode: u8) {
+    initialize_logger();
+    let id = if mode == 0 {
+        "fifo-serial"
+    } else if mode == 1 {
+        "fifo-ascending"
+    } else {
+        "fifo-descending"
+    };
+    match multi_fifo_body(mode).await {
+        Ok(report) => emit_report(id, &serde_json::to_string(&report).unwrap()),
+        Err(error) => {
+            emit_report(id,&serde_json::to_string(&json!({"passed":false,"original_error":error,"render_events":event_snapshot().unwrap_or_default(),"native_promise_events":native_calls().unwrap_or_default()})).unwrap());
+            panic!("real multiple FIFO failure: {error}");
+        }
+    }
+}
+#[wasm_bindgen_test(async)]
+async fn original_recipes_serial_control_before_multi_fifo() {
+    run_multi_fifo(0).await;
+}
+#[wasm_bindgen_test(async)]
+async fn original_recipes_three_waiters_fifo_ascending() {
+    run_multi_fifo(1).await;
+}
+#[wasm_bindgen_test(async)]
+async fn original_recipes_three_waiters_fifo_descending() {
+    run_multi_fifo(2).await;
 }

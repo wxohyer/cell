@@ -99,6 +99,24 @@ warning，测试runnerfavicon404／deprecated init／unreachable保留，不宣�
 细节见[真实共享／排队验收](../evidence/web-shared-promise-queue-2026-10-12/README.md)。
 旧三材质GUI切换没有直接same-Promise join的批次结论不回写成本轮renderer集成结果。
 
+## 三个等待项的真实FIFO集成（2026-10-12）
+
+接续同Promise／depth1验收，本轮仅扩wasm测试：三个原saved Core项目171／110／53文件、
+PR27／19／7，经原freeze／factory形成Compact4 keys10／1／2／8；配方和production源码／
+Cargo／lock保持。真实同domain一个active与三个waiting，两轮push10→1→2→8及10→8→2→1，
+精确Take／Native调用都按对应顺序，两个same-key join不增producer项。独立serial与两FIFO、
+原shared／queued回归五个fresh-profile case均1passed／0failed／4filtered。
+
+三新轮共15份linearRGBA32le，独立FIFO对serial共10对全部字节相同；9份Advanced输出与
+旧accepted raw相同，老两用例另5份也相同。三SSS原7676ROI门仍ratio≤.25／mean≤.015，
+实测.03413342895／.00016594648全部通过；不是fullPixel80或Native／901本轮重跑。
+测试helper将跨Reader已持有上界送原budget预准入，最终保守297,548,377字节＜512MiB，
+不代表driver／browser总RSS。真实GUI仍single-active；四key／depth3两顺序不授更多竞争规模。
+
+来源、原尺寸／SPP、console的favicon404＋两条既有warning、时序与复现入口见
+[多等待项FIFO验收](../evidence/web-multi-fifo-2026-10-12/README.md)。旧GUI／Native历史保持，
+不将ReadyLease poll顺序当Native执行顺序，也不插compiler延迟或替换原Promise。
+
 ## 2026-09-14 启动故障
 
 服务和静态文件请求正常，失败发生在浏览器 WebGPU 着色器校验：UI fusion 分支内的 `fwidth` 不满足一致控制流约束，导致 UI 管线和后续命令缓冲无效。此前 CPU 提交成功就标记 ready，掩盖了异步 GPU 错误。

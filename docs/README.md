@@ -89,6 +89,7 @@
 - [Web resize／首次管线准备验收（2026-10-12）](development/evidence/web-resize-cold-closure-2026-10-12/README.md)
 - [Web三材质首用与Preparing取消／切换验收（2026-10-12）](development/evidence/web-material-lifecycle-2026-10-12/README.md)
 - [真实Browser同Promise共享与单项FIFO验收（2026-10-12）](evidence/web-shared-promise-queue-2026-10-12/README.md)
+- [真实Browser四原key／三个等待项FIFO验收（2026-10-12）](evidence/web-multi-fifo-2026-10-12/README.md)
 - [Editor 边界收敛记录与待办里程碑](development/editor-boundary-adoption.md)
 - [编辑器平移惯性与缓动](development/editor-pan-inertia.md)
 - [2026-09-07 项目结构与可靠性审查（问题与建议，非修复完成声明）](development/cell-project-review-2026-09-07.md)

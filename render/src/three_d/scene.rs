@@ -237,6 +237,8 @@ pub(super) struct MaterialGpu {
 pub(super) struct Material {
     pub gpu: Arc<SharedGpuResource<MaterialGpu>>,
     pub blend: bool,
+    /// Derived from accepted author AlphaMode; remains in opaque ordering.
+    pub mask: bool,
     pub transmission: bool,
     pub solid_transmission: bool,
     pub double_sided: bool,
@@ -1497,6 +1499,7 @@ impl StaticSceneRenderer {
                 Arc::new(Material {
                     gpu,
                     blend: cpu.blend,
+                    mask: cpu.uniform.params[3] == 1.,
                     transmission: cpu.transmission,
                     solid_transmission: cpu.solid_transmission,
                     double_sided: cpu.double_sided,

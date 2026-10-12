@@ -1,0 +1,37 @@
+{
+  "date": "2026-10-13 Asia/Shanghai",
+  "actor": "Root actual CUA browser controls and screenshots",
+  "browser": "Codex In-app Browser",
+  "url": "http://127.0.0.1:18141/",
+  "candidate": "c4-web/build-04.py ordinary Trunk pathtrace application",
+  "formal_import": "File / Import GLB; unchanged fixture cutout.glb SHA256 7f37d11258f1ca63d28d4e7b8dc23c38560932b1bf88aa7acadb8d2b465d3e23",
+  "folder": "import-01a1312c71e47991b5d424623f6b07a1",
+  "original_cutoff": 0.6,
+  "texture_reference": "Image 1 current floating; imported original UV offset0; no texture or parameter edit",
+  "sphere": "visible green covered portions and holes",
+  "imported_model": "original high-UV geometry green pixels and holes visible",
+  "save": "Cmd+S; returned author preview, status Save project no change (import already persisted)",
+  "reopen": "reload destroys page/WASM; Open Web Project same persisted project, no reimport; Material1 sphere visible, original cutoff.6 and Image1 floating observed",
+  "warning_error_logs_at_model_and_reopen": [],
+  "viewport_override_reset": true,
+  "screenshots": [
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-web/mask-imported-model-04.jpg",
+      "sha256": "5b2812a1abf87f717d24d616e8517264dcc0625fae7103c7ccff81b6198708e8"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-web/mask-reopened-04.jpg",
+      "sha256": "4e39f8fb46a1fd96d7cc9d54727b31e690e0d8bfe507a49cb7c3130c6d232e02"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-web/mask-sphere-04.jpg",
+      "sha256": "410088f8f848cd04b85309f4c8564ee6b7774c9c0d88467ff093c2f8d8950507"
+    }
+  ],
+  "not_claimed": [
+    "New Web texture-reference author edit",
+    "Native/Web pixel identity",
+    "Driver/compiler root cause",
+    "Fresh Trace numerical gate"
+  ]
+}

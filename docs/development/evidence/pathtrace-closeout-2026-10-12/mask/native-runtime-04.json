@@ -1,0 +1,53 @@
+{
+  "date": "2026-10-13 Asia/Shanghai",
+  "actor": "Root actual CUA macOS AX and screenshots",
+  "raster_binary_sha256": "28e0004f2ea8bcd6953de58e0f6cc802d3073165fe39b974c19289a619d4e950",
+  "trace_binary_sha256": "172b00976ab6bd00cf3f1dd3a5407a764715c40048afd7bb86d2baa576a0c142",
+  "raster": {
+    "saved_original_material": "import-01a130ce910a7ff29afd7961994f20da/Material 1",
+    "cutoff": 0.6,
+    "uv_u": 0.125,
+    "exact_texture_revision": "8db4d0f8-8356-51a0-aaf3-2b6f2c5dc415",
+    "sphere": "green covered portions and holes visible",
+    "model": "original cutout high-UV geometry chosen from model dropdown, green pixels and holes visible",
+    "normal_save_quit": true,
+    "import_note": "Toolbar Import Model formally added duplicate original fixture folder import-01a13129ec957f93a0f7919ac6d71abf; old authored materials unchanged."
+  },
+  "trace_feature_on": {
+    "same_saved_project_reopened": true,
+    "original_material_sphere_visible": true,
+    "cutoff": 0.6,
+    "uv_u": 0.125,
+    "exact_texture_revision": "8db4d0f8-8356-51a0-aaf3-2b6f2c5dc415",
+    "normal_quit": true,
+    "new_trace_job_executed": false
+  },
+  "screenshots": [
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/raster/mask-imported-model.png",
+      "sha256": "a327f204ccd5840ffb72ed1520856fff4dbaa365efed1dad2213b713d2191def"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/raster/mask-sphere-settings.png",
+      "sha256": "dd0704af798373e3943410c1c7d1099869b7d72bfe001ff933bbd1510118df89"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/raster/mask-sphere.png",
+      "sha256": "c43d45f1af072a0cd64b9239f5ce7d155f85b722f69ace667271bd23ccc2a2e2"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/source-after-trace/untracked/docs/development/evidence/pathtrace-closeout-2026-10-12/mask/cutout-sphere.png",
+      "sha256": "a82ff820a0aa4469c35e93ca3303ec01ed4c32af4455a86b3885463e9277d5bf"
+    },
+    {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/trace/mask-reopened.png",
+      "sha256": "583d7c8c983a4eb395aaed43f54c626d5bd523a096c92798a055e9f2be7e7e21"
+    }
+  ],
+  "not_claimed": [
+    "Driver/compiler root cause",
+    "Fresh Trace numerical comparison",
+    "Any new author field edit in candidate04",
+    "Other GPU backends"
+  ]
+}

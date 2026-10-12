@@ -1,0 +1,206 @@
+[
+  {
+    "path": "source-freeze-04.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/mask-source-freeze-01.json",
+    "sha256": "259bfd48ea6d3bb15f8b3a2faa12e02ffeea373a84d416ae59adac37f4230eca",
+    "bytes": 828
+  },
+  {
+    "path": "final-checks.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/mask-final-checks.json",
+    "sha256": "f49d85607cee5f6ac7d4bf930b2eeaff1ae5885fc9f4924d20e525eab76fd879",
+    "bytes": 2688
+  },
+  {
+    "path": "mask-depth-gates.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/mask-depth-gates-final.log",
+    "sha256": "3d5b83972d82f8889d75cae6c665d6c9bff6710fb7881467a97ae01247db29bc",
+    "bytes": 9155
+  },
+  {
+    "path": "optional-output-unset.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/optional-output-unset.log",
+    "sha256": "6bf7ed3c77fc36bdee9817ce4b4ffb8ec7bd9e370cfaa58c548c434b821e6304",
+    "bytes": 9063
+  },
+  {
+    "path": "existing-complete.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/existing-complete-final.log",
+    "sha256": "512951e572f014cf6ff9925903d34c77b2b395056e3fbaf9298136350a124f62",
+    "bytes": 8976
+  },
+  {
+    "path": "pipeline-key.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/mask-pipeline-key.log",
+    "sha256": "073f9e70c899e82f7216cf571018741feb215f47ad53cf0f6f471f1476bdbf98",
+    "bytes": 1126
+  },
+  {
+    "path": "fmt.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/final-fmt.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "path": "counts.txt",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/mask-depth-gates-final/counts.txt",
+    "sha256": "cf2e95a22074b70967578744a44f163086315a2ec8014e02ad0b3f3fddcb25c8",
+    "bytes": 160
+  },
+  {
+    "path": "cutout-sphere.png",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/mask-depth-gates-final/cutout-sphere.png",
+    "sha256": "a82ff820a0aa4469c35e93ca3303ec01ed4c32af4455a86b3885463e9277d5bf",
+    "bytes": 7728
+  },
+  {
+    "path": "solution-review.md",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/mask-solution-review-01.md",
+    "sha256": "ab18cab2f2cd1521a99aa21e753e2de0d10b3bc976705fbba4ab142e3d85f413",
+    "bytes": 2877
+  },
+  {
+    "path": "solution-review.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/mask-solution-review-01.json",
+    "sha256": "3e7ac4625220254948d32d1cb9bd8b6b7a2754ab72600b4831625e54caaeaedf",
+    "bytes": 3512
+  },
+  {
+    "path": "test-review.md",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/mask-test-review-01.md",
+    "sha256": "2ac13cf34ac4e6e95777e53e9dd0eddbe91867cbfb5cd5f46f7ecef835138364",
+    "bytes": 3323
+  },
+  {
+    "path": "test-review.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/mask-test-review-01.json",
+    "sha256": "0d1cb642772c685a6138126de428cda8eed39362014767373cebcd96fc372b14",
+    "bytes": 6209
+  },
+  {
+    "path": "source-reuse-04.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/source-reuse-after-mask-04.json",
+    "sha256": "79c12ff9d6e7fca1a0de813b4efcb6580806ff86cd0ab75ba6fece7e1c68e6f1",
+    "bytes": 9173
+  },
+  {
+    "path": "native-runtime-04.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/runtime-proof-04.json",
+    "sha256": "0bda6859fe499b7f1df3200b8ba1630e45ce4ff68a3b4e16b88f692c92c9e472",
+    "bytes": 2529
+  },
+  {
+    "path": "native-build-04.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/build-summary.json",
+    "sha256": "5efea1bea2f570bdf4a6a1eeae72f78c8da42929ad2c61b1db41e54fb2891d36",
+    "bytes": 5887
+  },
+  {
+    "path": "native-project-delta-04.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/project-after-raster.json",
+    "sha256": "e370b2a767b08d0667b616c219dfed3fefce314069a2dbe9217f4a7ed4231caf",
+    "bytes": 2146
+  },
+  {
+    "path": "native-raster-04.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/raster/runtime.log",
+    "sha256": "f7c6e954a8a4a3e299578a159e470c132bed3c9c66eb560322a753fe291681c4",
+    "bytes": 188
+  },
+  {
+    "path": "native-trace-04.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/trace/runtime.log",
+    "sha256": "5c2855cc83c4582bad11f781d3681eca8160e248a29af6c415c36573fa4915f5",
+    "bytes": 186
+  },
+  {
+    "path": "native-mask-reopened.png",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/native/candidate-04/trace/mask-reopened.png",
+    "sha256": "583d7c8c983a4eb395aaed43f54c626d5bd523a096c92798a055e9f2be7e7e21",
+    "bytes": 378893
+  },
+  {
+    "path": "web-runtime-04.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-web/runtime-proof-04.json",
+    "sha256": "e82fad53660d3d02dbf16a0bc14c02ce6c893837d71d9c8c05ddcb14e3534355",
+    "bytes": 1880
+  },
+  {
+    "path": "web-build-04.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-web/build-result.json",
+    "sha256": "34d90837c6c6daa9be34f828552e8036da114451949332e886cfcaeebd6255ca",
+    "bytes": 2463
+  },
+  {
+    "path": "web-mask-reopened.jpg",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c4-web/mask-reopened-04.jpg",
+    "sha256": "4e39f8fb46a1fd96d7cc9d54727b31e690e0d8bfe507a49cb7c3130c6d232e02",
+    "bytes": 79924
+  },
+  {
+    "path": "candidate04-source-identity.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/candidate04-source-identity.json",
+    "sha256": "2fe3325d984495e555087e85242b805230f0e4fd53d25046373566218e397031",
+    "bytes": 1132
+  },
+  {
+    "path": "gpu-acceptance.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/mask-fix-acceptance-01.json",
+    "sha256": "ceae0fef19d142ae3514403e9f85ff88086193c1105157f300d32725f4ea3e8e",
+    "bytes": 3073
+  },
+  {
+    "path": "original-failure.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/original-cutout-01.log",
+    "sha256": "0b4648aec7dda61b2a08115a76f8adabf430d928957f1f4d32487336b71c5d2b",
+    "bytes": 9569
+  },
+  {
+    "path": "original-failure.png",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/original-cutout-01/cutout-sphere.png",
+    "sha256": "78f20016f75f514b3bd4f55b88cfde474d868211ac013eb77f7bf14bc34a119d",
+    "bytes": 7078
+  },
+  {
+    "path": "closeout-checks.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c5/checks-final-04.json",
+    "sha256": "2d446854f7467050410b8e64a66bbf88ce0931cf08b1647693666e15e7d1f643",
+    "bytes": 1979
+  },
+  {
+    "path": "environment.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c5/environment-04.log",
+    "sha256": "dcf4c735511706be446a8a0b8b4255f20f8764bf257507b3533d720e1203dd8b",
+    "bytes": 76570
+  },
+  {
+    "path": "docs-final.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c5/docs-final-04.log",
+    "sha256": "45fee75d5382e713deb3f4e3eb74cbfe7b5aabf4be9e901d375cc63a46927348",
+    "bytes": 50
+  },
+  {
+    "path": "dependencies.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c5/dependencies-04.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "path": "diff-final.log",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c5/diff-final-04.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "path": "release-review.md",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/mask-c5-review-04.md",
+    "sha256": "e77a53309ebe9d336596b6d03b4c4c1da3bd164c0977a9ce0d0119c84e22cfd5",
+    "bytes": 2288
+  },
+  {
+    "path": "release-review.json",
+    "original": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/mask-c5-review-04.json",
+    "sha256": "68720190a6a4ce164ae0d002d8459f8d1ed215ad3a1a64e6c234d5aa02aab9f2",
+    "bytes": 7873
+  }
+]

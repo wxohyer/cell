@@ -1,0 +1,69 @@
+[
+  {
+    "name": "environment",
+    "command": [
+      "python3",
+      "scripts/check_environment.py"
+    ],
+    "exit_code": 0,
+    "seconds": 1.036262035369873,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c5/environment-04.log",
+    "sha256": "dcf4c735511706be446a8a0b8b4255f20f8764bf257507b3533d720e1203dd8b"
+  },
+  {
+    "name": "docs",
+    "command": [
+      "python3",
+      "scripts/check_docs.py"
+    ],
+    "exit_code": 0,
+    "seconds": 0.40412306785583496,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c5/docs-04.log",
+    "sha256": "b46817d072fdd439e2cae8cae1746ce9f78813e42756c6b1b60ae624f4981546"
+  },
+  {
+    "name": "dependencies",
+    "command": [
+      "python3",
+      "scripts/workspace_dependencies.py",
+      "--check"
+    ],
+    "exit_code": 0,
+    "seconds": 0.05511116981506348,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c5/dependencies-04.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "diff",
+    "command": [
+      "git",
+      "diff",
+      "--check"
+    ],
+    "exit_code": 0,
+    "seconds": 0.01917099952697754,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c5/diff-04.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "docs-final",
+    "command": [
+      "python3",
+      "scripts/check_docs.py"
+    ],
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c5/docs-final-04.log",
+    "sha256": "45fee75d5382e713deb3f4e3eb74cbfe7b5aabf4be9e901d375cc63a46927348"
+  },
+  {
+    "name": "diff-final",
+    "command": [
+      "git",
+      "diff",
+      "--check"
+    ],
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/c5/diff-final-04.log",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+]

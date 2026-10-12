@@ -225,7 +225,8 @@ fn raster_dielectric_specular(input:VertexOutput)->RasterDielectricSpecular {
     let f90=select(weight,0.0,material.extension_factors.w==1.0);
     return RasterDielectricSpecular(min(f0,vec3<f32>(1.0))*weight,f90);
 }
-@fragment fn fs_main(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+struct ShadedMaterial { color: vec4<f32>, coverage_alpha: f32 }
+fn shade_material(input: VertexOutput, front: bool) -> ShadedMaterial {
     // With no authored normals glTF calls for flat faces, not averaged smoothing across edges.
     // WebGPU screen Y points down, hence dy x dx. Evaluate derivatives before alpha discard.
     let geometric = unit(cross(dpdy(input.world),dpdx(input.world)),vec3<f32>(0.0,0.0,1.0));
@@ -325,11 +326,22 @@ fn raster_dielectric_specular(input:VertexOutput)->RasterDielectricSpecular {
             radiance+=raster_transmission(input,n,v,color.rgb,roughness)*(1.0-metallic)*coat_scale;
         }
     }
-    // Keep implicit texture derivatives above alpha-dependent discard. Discarding
-    // earlier makes subsequent PBR/matcap sampling non-uniform on browser WebGPU.
-    if material.params.w == 1.0 && color.a < material.params.z { discard; }
     // Finite half-float HDR storage; exposure and display encoding happen exactly once later.
-    return vec4<f32>(clamp(radiance,vec3<f32>(0.0),vec3<f32>(60000.0)) * alpha, alpha);
+    return ShadedMaterial(vec4<f32>(clamp(radiance,vec3<f32>(0.0),vec3<f32>(60000.0)) * alpha, alpha), color.a);
+}
+// Opaque and Blend retain their original color-only output and fixed-function depth.
+@fragment fn fs_main(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return shade_material(input, front).color;
+}
+struct MaskFragmentOutput { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 }
+@fragment fn fs_mask(input: VertexOutput, @builtin(front_facing) front: bool) -> MaskFragmentOutput {
+    let shaded = shade_material(input, front);
+    let covered = !(material.params.w == 1.0 && shaded.coverage_alpha < material.params.z);
+    // Only the Mask pipeline enables premultiplied blending plus this depth output.
+    // With forward depth and LessEqual, rejected samples preserve existing color
+    // and cannot overwrite any nearer depth; clear-depth 1 remains exactly 1.
+    // Evaluate the original shading and all derivatives before coverage selection.
+    return MaskFragmentOutput(select(vec4<f32>(0.0), shaded.color, covered), select(1.0, input.position.z, covered));
 }
 
 // Reuse exactly the scene vertex deformation, UV transform, winding and alpha cutout.

@@ -942,12 +942,13 @@ impl StaticSceneRenderer {
                     view.shading.mode,
                     ShadingMode::Scene | ShadingMode::MaterialPreview
                 );
-            let pipeline = pipeline_index(material.blend, material.double_sided, mirror)
-                | if is_transmission {
-                    16 | if material.solid_transmission { 64 } else { 0 }
-                } else {
-                    0
-                };
+            let pipeline =
+                pipeline_index(material.blend, material.mask, material.double_sided, mirror)
+                    | if is_transmission {
+                        16 | if material.solid_transmission { 64 } else { 0 }
+                    } else {
+                        0
+                    };
             let key = BatchKey {
                 cast_shadow: draw.cast_shadows && !material.blend && !is_transmission,
                 geometry: draw.geometry.clone(),
@@ -1958,8 +1959,12 @@ impl StaticSceneRenderer {
         Ok(())
     }
 }
-fn pipeline_index(blend: bool, double_sided: bool, mirror: bool) -> usize {
-    usize::from(blend) * 4 + usize::from(double_sided) * 2 + usize::from(mirror)
+pub(super) const MASK_PIPELINE_BIT: usize = 128;
+fn pipeline_index(blend: bool, mask: bool, double_sided: bool, mirror: bool) -> usize {
+    usize::from(blend) * 4
+        + usize::from(double_sided) * 2
+        + usize::from(mirror)
+        + usize::from(mask) * MASK_PIPELINE_BIT
 }
 pub(super) fn tonemap_pipeline(
     device: &wgpu::Device,
@@ -2032,6 +2037,7 @@ pub(super) fn pipeline_for(
     });
 
     let blend = index & 4 != 0;
+    let mask = index & MASK_PIPELINE_BIT != 0 && highlight.is_none() && !shadow_cast;
     let double_sided = index & 2 != 0;
     let mirror = index & 1 != 0;
     let buffers = [
@@ -2068,7 +2074,7 @@ pub(super) fn pipeline_for(
                 alpha: max,
             })
         } else {
-            blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)
+            (blend || mask).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)
         },
         write_mask: wgpu::ColorWrites::ALL,
     })];
@@ -2089,6 +2095,7 @@ pub(super) fn pipeline_for(
                 match highlight {
                     Some(SceneHighlight::Selected) => "fs_selected",
                     Some(SceneHighlight::Hovered) => "fs_hovered",
+                    None if mask => "fs_mask",
                     None => "fs_main",
                 }
             }),
@@ -2135,6 +2142,27 @@ pub(super) fn pipeline_for(
 #[cfg(test)]
 mod preview_budget_tests {
     use super::*;
+    #[test]
+    fn mask_pipeline_key_preserves_opaque_order_and_existing_variant_bits() {
+        assert_eq!(MASK_PIPELINE_BIT & 127, 0);
+        for double_sided in [false, true] {
+            for mirror in [false, true] {
+                let opaque = pipeline_index(false, false, double_sided, mirror);
+                let mask = pipeline_index(false, true, double_sided, mirror);
+                let blend = pipeline_index(true, false, double_sided, mirror);
+                assert_eq!(mask, opaque | MASK_PIPELINE_BIT);
+                assert_eq!(mask & 4, 0, "Mask remains an opaque depth-writing batch");
+                assert_eq!(blend, opaque | 4);
+                assert_eq!(blend & MASK_PIPELINE_BIT, 0);
+                for feature_bits in [8, 16, 16 | 32, 16 | 64] {
+                    assert_eq!(
+                        (mask | feature_bits) & !MASK_PIPELINE_BIT,
+                        opaque | feature_bits
+                    );
+                }
+            }
+        }
+    }
     #[test]
     fn preview_limits_cover_exact_full_graph_at_host_sizes() {
         for edge in [1, 3, 192, 512, 2048] {

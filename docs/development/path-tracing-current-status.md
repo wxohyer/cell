@@ -1,10 +1,13 @@
 # RT0–RT9 当前总进度与剩余任务
 
-核对日期：2026-10-12。初始盘点基线：`e798fefc4b866b4710f1c7c0f03eef82f1f5e8d0`；整体审查生产基线：`f33f4c28`。
-状态：**实施中，整份计划尚未完成；当前按已批准的C0–C5执行有限版本收尾**。
+核对日期：2026-10-13。初始盘点基线：`e798fefc4b866b4710f1c7c0f03eef82f1f5e8d0`；整体审查生产基线：`f33f4c28`。
+状态：**整份RT0–RT9计划尚未完成；已批准的C0–C5有限基础版已完成收尾**。
 
 2026-10-12整体审查及建议发布范围见[收尾计划](path-tracing-closeout-plan-2026-10-12.md)。
-C0已在`e2fb532c`提交并收束V06a2.1；C1和C3当前范围已验，Native/Web新作者保存重开通过；C2剩余原cutout的Raster Alpha视觉阻断继续定位；[执行记录](path-tracing-closeout-status-2026-10-12.md)登记当前候选和实际验收。原验收状态不因重排计划而自动关闭。
+C0已在`e2fb532c`提交并收束V06a2.1，UI/能力说明与错误反馈由`5ba8932e`收束。
+最后的原cutout Mask视觉阻断由固定候选04修复，原素材与门限不变；Native/Web实际画面和保存重开通过。
+[执行记录](path-tracing-closeout-status-2026-10-12.md)登记C0–C5有限交付与实际证据，
+原RT0–RT9验收状态和后续范围继续保留。
 
 本页是当前状态入口；[原计划](path-tracing-implementation-plan-2026-10-05.md)保留范围和原门，
 [历史实施记录](path-tracing-implementation-progress-2026-10-05.md)保留各日期事实。

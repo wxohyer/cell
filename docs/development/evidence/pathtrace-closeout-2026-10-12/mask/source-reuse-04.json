@@ -1,0 +1,191 @@
+{
+  "scope": "Current source identity refresh after Mask production freeze; not new numerical or runtime evidence",
+  "head": "5ba8932e96d4c7e357aaaf1504291926854d16b1",
+  "checks": {
+    "v05p_source20": [
+      {
+        "path": "render/README.md",
+        "reference_sha256": "efa7dee9bbf388aab64629763805c0cab9cdbd2065145855d646ae28866f5baa",
+        "current_sha256": "1bed3892dc2b816ba410b6f51fa9bddc133ef3e93b83182593707ac2c63f207e",
+        "matches": false
+      },
+      {
+        "path": "render/docs/path-tracing.md",
+        "reference_sha256": "67e416c5295a62e1f02673efbf2c2b7bb90449354ce5e87dcb3977d4776ac5df",
+        "current_sha256": "edb0f25e80d65063545318b72417ea1cfea819a802ec998f1460be5365180852",
+        "matches": false
+      },
+      {
+        "path": "render/docs/pathtrace-accumulation-precision.md",
+        "reference_sha256": "a3a546d8ea4a1a64b19dd98e8a9a8b5a3b1daaf600745687b1a4cd22727f624b",
+        "current_sha256": "a3a546d8ea4a1a64b19dd98e8a9a8b5a3b1daaf600745687b1a4cd22727f624b",
+        "matches": true
+      },
+      {
+        "path": "render/src/pathtrace/job.rs",
+        "reference_sha256": "5653154404140e5edbf7ce6e9718955fd02c963d5929ecd12ae8f6207f58b45d",
+        "current_sha256": "5653154404140e5edbf7ce6e9718955fd02c963d5929ecd12ae8f6207f58b45d",
+        "matches": true
+      },
+      {
+        "path": "render/src/pathtrace/prepare/abi_gpu_tests.rs",
+        "reference_sha256": "b96ba251cb50c41258208c7e726dca8a0485365405e5cf2a66aab749e5741883",
+        "current_sha256": "b96ba251cb50c41258208c7e726dca8a0485365405e5cf2a66aab749e5741883",
+        "matches": true
+      },
+      {
+        "path": "render/src/pathtrace/prepare/thin_flat_surface_gpu_tests.rs",
+        "reference_sha256": "aa269105e0d4e97f3863334959ddf866fb74e4599728252ed6639a694719c873",
+        "current_sha256": "aa269105e0d4e97f3863334959ddf866fb74e4599728252ed6639a694719c873",
+        "matches": true
+      },
+      {
+        "path": "render/src/pathtrace/prepare/thin_optical_gpu_tests.rs",
+        "reference_sha256": "3e914b9ebb36b92144c0bc4a2a408475b8d3b5c02d7bcd5eb6894eebdccdba46",
+        "current_sha256": "3e914b9ebb36b92144c0bc4a2a408475b8d3b5c02d7bcd5eb6894eebdccdba46",
+        "matches": true
+      },
+      {
+        "path": "render/src/pathtrace/prepare/thin_ray_interval_tests.rs",
+        "reference_sha256": "a75bc2dae5115a2fdd7394227e4d65f7d8b49c75e8d356d144e71cf10789d3f3",
+        "current_sha256": "a75bc2dae5115a2fdd7394227e4d65f7d8b49c75e8d356d144e71cf10789d3f3",
+        "matches": true
+      },
+      {
+        "path": "render/src/pathtrace/shaders/clearcoat_controlled_r1.wgsl",
+        "reference_sha256": "37ff41a01e433d9e97255f36ccea49f425655f20d8c524cf53a383d349742681",
+        "current_sha256": "37ff41a01e433d9e97255f36ccea49f425655f20d8c524cf53a383d349742681",
+        "matches": true
+      },
+      {
+        "path": "render/src/pathtrace/shaders/trace.wgsl",
+        "reference_sha256": "1e7e0cb7b33a9a635f8fefdc714ac0781a6ca0451519dd24fddad36430a750f3",
+        "current_sha256": "1e7e0cb7b33a9a635f8fefdc714ac0781a6ca0451519dd24fddad36430a750f3",
+        "matches": true
+      },
+      {
+        "path": "render/src/pathtrace/shaders/types.wgsl",
+        "reference_sha256": "3a1f0003cefc8de589910656d58974576300753fa197babdd2316b5600f67de3",
+        "current_sha256": "3a1f0003cefc8de589910656d58974576300753fa197babdd2316b5600f67de3",
+        "matches": true
+      },
+      {
+        "path": "render/src/pathtrace/tracer.rs",
+        "reference_sha256": "51a4837fae6d1d6f073ea7f1f945429adb55c336e3562166b86853e223339901",
+        "current_sha256": "51a4837fae6d1d6f073ea7f1f945429adb55c336e3562166b86853e223339901",
+        "matches": true
+      },
+      {
+        "path": "render/src/pathtrace/tracer/controlled_r1_gpu_tests.rs",
+        "reference_sha256": "447676dc3e786b76c2c43940a12e2fcdc0acbe357ac3904c6bddff349697bb8e",
+        "current_sha256": "447676dc3e786b76c2c43940a12e2fcdc0acbe357ac3904c6bddff349697bb8e",
+        "matches": true
+      },
+      {
+        "path": "render/src/pathtrace/tracer/thin_interval_legacy_raw_tests.rs",
+        "reference_sha256": "ce3a874ad899d8df63ca43c687abe6485db69dfafe6009707e6af699d9c6b170",
+        "current_sha256": "ce3a874ad899d8df63ca43c687abe6485db69dfafe6009707e6af699d9c6b170",
+        "matches": true
+      },
+      {
+        "path": "render/tests/pathtrace_thin_bsdf_shader.rs",
+        "reference_sha256": "353c98ecfc1ac17d657c4208198749125929a032c8d0603206fd2357899039c3",
+        "current_sha256": "353c98ecfc1ac17d657c4208198749125929a032c8d0603206fd2357899039c3",
+        "matches": true
+      },
+      {
+        "path": "render/tests/support/pixel_storage.rs",
+        "reference_sha256": "df3ba2bbfad92a38e3e8b83bba5fbf34e28d686deccb9bba5cfde140d9c2fe29",
+        "current_sha256": "df3ba2bbfad92a38e3e8b83bba5fbf34e28d686deccb9bba5cfde140d9c2fe29",
+        "matches": true
+      },
+      {
+        "path": "render/tests/fixtures/material32-v8/README.md",
+        "reference_sha256": "42c8da147a2c86ceaa9781005a30154e1538ca4044dc16df148731c38fddcb21",
+        "current_sha256": "42c8da147a2c86ceaa9781005a30154e1538ca4044dc16df148731c38fddcb21",
+        "matches": true
+      },
+      {
+        "path": "render/tests/fixtures/material32-v8/compact4.wgsl",
+        "reference_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93",
+        "current_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93",
+        "matches": true
+      },
+      {
+        "path": "render/tests/fixtures/material32-v8/extended8.wgsl",
+        "reference_sha256": "01b9da547ef29b4c601063dae9c05dfab5ee0571b8fc44bb2c52089f292e5119",
+        "current_sha256": "01b9da547ef29b4c601063dae9c05dfab5ee0571b8fc44bb2c52089f292e5119",
+        "matches": true
+      },
+      {
+        "path": "render/src/pathtrace/shaders/resolve.wgsl",
+        "reference_sha256": "5051f3af7a891bf7d752e5b94d67585edb14d1d150498c6a13921f657d9e184c",
+        "current_sha256": "5051f3af7a891bf7d752e5b94d67585edb14d1d150498c6a13921f657d9e184c",
+        "matches": true
+      }
+    ],
+    "c1_cli_source10": [
+      {
+        "path": "Cargo.lock",
+        "reference_sha256": "eac4081bf9745cd82b8461edc9dd0e5e21d092d3df805ec9895428b754fb6a2b",
+        "current_sha256": "eac4081bf9745cd82b8461edc9dd0e5e21d092d3df805ec9895428b754fb6a2b",
+        "matches": true
+      },
+      {
+        "path": "rust-toolchain.toml",
+        "reference_sha256": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb",
+        "current_sha256": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb",
+        "matches": true
+      },
+      {
+        "path": "render/Cargo.toml",
+        "reference_sha256": "9104843c7cc85791e1743ddd04438f751d90ce5c2b45bbb4577ddea4b1b550f4",
+        "current_sha256": "9104843c7cc85791e1743ddd04438f751d90ce5c2b45bbb4577ddea4b1b550f4",
+        "matches": true
+      },
+      {
+        "path": "render/src/pathtrace/denoise_oidn.rs",
+        "reference_sha256": "56fe3a4fe13b136ceb67fc2bb98ec7c009dcade1bce98e3fa51ecf88fca84820",
+        "current_sha256": "56fe3a4fe13b136ceb67fc2bb98ec7c009dcade1bce98e3fa51ecf88fca84820",
+        "matches": true
+      },
+      {
+        "path": "app/cell_editor/Cargo.toml",
+        "reference_sha256": "607df03544639988eef1437e9d899a74a580aa4a248edeb7118607c90c701730",
+        "current_sha256": "607df03544639988eef1437e9d899a74a580aa4a248edeb7118607c90c701730",
+        "matches": true
+      },
+      {
+        "path": "app/cell_editor/src/recipe_render_cli.rs",
+        "reference_sha256": "4045f5d619e3ec32603575f96e85637141a20d0cea55c51258bbd107a7205c60",
+        "current_sha256": "4045f5d619e3ec32603575f96e85637141a20d0cea55c51258bbd107a7205c60",
+        "matches": true
+      },
+      {
+        "path": "app/cell_editor/src/recipe_render_job_cli.rs",
+        "reference_sha256": "68191107706ca7bd3f22e038413bc2e52a9cdca75ebc34facdc4aa7595a595a7",
+        "current_sha256": "68191107706ca7bd3f22e038413bc2e52a9cdca75ebc34facdc4aa7595a595a7",
+        "matches": true
+      },
+      {
+        "path": "project/src/lib.rs",
+        "reference_sha256": "1897d70de8a8b7256cb8bafacb4a0bdfb053a8d7f1f50e85c6befc8a5de9a56a",
+        "current_sha256": "1897d70de8a8b7256cb8bafacb4a0bdfb053a8d7f1f50e85c6befc8a5de9a56a",
+        "matches": true
+      },
+      {
+        "path": "eui_winit/src/lib.rs",
+        "reference_sha256": "cd9f698b2525c63380c1828eda5e43ff509c49247c645f1ed55dd9617e31e95a",
+        "current_sha256": "cd9f698b2525c63380c1828eda5e43ff509c49247c645f1ed55dd9617e31e95a",
+        "matches": true
+      },
+      {
+        "path": "three_d/tests/material_extensions.rs",
+        "reference_sha256": "ca945d820f9446c3e393f9074c79c0b95f19b641502affa5070c8b15f3c8a415",
+        "current_sha256": "ca945d820f9446c3e393f9074c79c0b95f19b641502affa5070c8b15f3c8a415",
+        "matches": true
+      }
+    ]
+  },
+  "interpretation": "V05P two docs differ; listed code/test/reference inputs and C1 CLI identity inputs remain exact. Raster Mask files change and have dedicated new tests/runtime. Full trace numerical matrix is reused only for unchanged components."
+}

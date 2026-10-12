@@ -1,0 +1,98 @@
+{
+  "scope": "Independent read-only assertion/source wiring review; no Cargo/GPU/UI or source modifications",
+  "baseline": "5ba8932e",
+  "test_source_sha256": "9684c211d103f4701d1a02a01c2e5e83fd552c651bfb78d3f760bb65a4c83c2e",
+  "result": "no_remaining_static_blocker",
+  "corrected_findings": [
+    {
+      "finding": "Optional output env was unconditionally unwrapped",
+      "now": "HDR write is inside if let Ok(output); every assertion still executes without output env"
+    },
+    {
+      "finding": "Per-render HDR overwrote cutout-sphere.rgba16f",
+      "now": "25 predeclared unique semantic scene names; sequence index bounded and final count==names.len; initial sphere uses its name once"
+    },
+    {
+      "finding": "Equality references could be vacuous if colored draw absent",
+      "now": "Background, front-only and later-Blend references require >100 red pixels; subject requires >100 green pixels"
+    }
+  ],
+  "wiring_checks": [
+    "Original committed GLB embedded PNG bytes decoded and asserted exact2x2 checker; alphaCutoff read from original and asserted .6; current UV .125 retained",
+    "Modified fixture texture has matching block hash/length/dimensions and freshly rebuilt PreparedResources with fresh ResourceCache; old prepared mip owner is not reused",
+    "Material variant generates fresh root revision and updates materials/current_versions; texture ref remains same qualified input",
+    "Studio prepared geometry stays resident because shape/ground/model key unchanged; foreground material Asset ID recognized and rebound to current display_version by production encode_source",
+    "Neutral material resolves by its updated exact version; it is cloned foreground geometry so cast_shadow/geometry keys equal; min/max neutral Asset ID assertion places material before/after subject in BTreeMap BatchKey order",
+    "Zero-alpha Blend reference keeps valid committed subject binding and is non-depth-writing; removing foreground is deliberately avoided",
+    "Readback requires image exists, streams settled, queue submitted/polled/mapped, alpha255; no skip branch precedes pixel assertions"
+  ],
+  "assertion_coverage": {
+    "original_visible": "green>100",
+    "empty_holes": "all-masked floor == zero-alpha Blend floor; all-masked no-floor image uniform",
+    "background_both_orders": "Mask vs binary Blend byte-exact; all-masked vs real background byte-exact with red>100; green>100 on Mask",
+    "near_opaque_both_orders": "front+Mask == front+zeroBlend byte-exact and front red>100",
+    "coplanar": "When red first, covered green>100; when red later, entire image equals coplanar-only reference, preserving LessEqual overwrite order",
+    "later_blend": "Reference red>100; expected composed from standalone Mask at covered pixels and real laterBlend at background/hole pixels; entire output byte-exact both first variants",
+    "mode_updates": "Existing complete Draft test on same preview applies Blend then Mask and asserts >200 changed pixels, restores supported draft/UV and byte-exact Cancel author; CPU key test verifies mask/opaque/blend and flags disjoint",
+    "threshold": "No epsilon/tolerance added; equality macro compares entire Vec (including length), mismatch count only diagnostic"
+  },
+  "limitations": [
+    "Reviewer did not execute GPU; inspected final log showing exact requested test1 passed, 0failed, both order markers, Apple M4 Metal. Source5 matches seal.",
+    "Synthetic sphere/layer transforms test renderer occlusion; actual imported-model Native/Web acceptance remains Root responsibility",
+    "Original test replaces obsolete IOR1.7 Unsupported expectation with current supported IOR positive and texturedSSS negative; does not weaken Mask numeric/pixel assertions",
+    "No new test matrix requested beyond the already authorized compact fixture"
+  ],
+  "files_inspected": [
+    "frontend/asset_preview/src/material_preview/draft_gpu_tests.rs",
+    "frontend/asset_preview/src/material_preview.rs",
+    "frontend/asset_preview/src/material_overlay_tests.rs",
+    "frontend/asset_preview/src/material_draft_overlay_tests.rs",
+    "render/src/three_d/view.rs",
+    "render/src/three_d/scene.rs"
+  ],
+  "final_source_seal": {
+    "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/mask-source-freeze-01.json",
+    "sha256": "259bfd48ea6d3bb15f8b3a2faa12e02ffeea373a84d416ae59adac37f4230eca",
+    "files": [
+      {
+        "path": "render/src/three_d/scene.rs",
+        "sha256": "a1c2535bd832ff588693bfb88c4df7d32a63b40f2483409dc7fcb660a3c6b2e8",
+        "current_sha256": "a1c2535bd832ff588693bfb88c4df7d32a63b40f2483409dc7fcb660a3c6b2e8",
+        "matches": true
+      },
+      {
+        "path": "render/src/three_d/view.rs",
+        "sha256": "11354550541932515f420f5e59914cfce363ef724ecd7b95b70011aa3a49e21b",
+        "current_sha256": "11354550541932515f420f5e59914cfce363ef724ecd7b95b70011aa3a49e21b",
+        "matches": true
+      },
+      {
+        "path": "render/src/three_d/auxiliary.rs",
+        "sha256": "75808954d34aef95a6ef1f7c1db3e4d9120770f2df094094dbf965722ff97e90",
+        "current_sha256": "75808954d34aef95a6ef1f7c1db3e4d9120770f2df094094dbf965722ff97e90",
+        "matches": true
+      },
+      {
+        "path": "render/src/three_d/static_preview.wgsl",
+        "sha256": "fa39ee04128c21f4a0458b917a14f2d6e638a282d26b43716b9708ee29437344",
+        "current_sha256": "fa39ee04128c21f4a0458b917a14f2d6e638a282d26b43716b9708ee29437344",
+        "matches": true
+      },
+      {
+        "path": "frontend/asset_preview/src/material_preview/draft_gpu_tests.rs",
+        "sha256": "9684c211d103f4701d1a02a01c2e5e83fd552c651bfb78d3f760bb65a4c83c2e",
+        "current_sha256": "9684c211d103f4701d1a02a01c2e5e83fd552c651bfb78d3f760bb65a4c83c2e",
+        "matches": true
+      }
+    ],
+    "all_match": true
+  },
+  "final_execution_receipt": {
+    "path": "/Volumes/App/codex/Cell-raytrace-qa/closeout-c0-c5-2026-10-12/cutout-diagnosis/mask-depth-gates-final.log",
+    "sha256": "3d5b83972d82f8889d75cae6c665d6c9bff6710fb7881467a97ae01247db29bc",
+    "actual_one_test_pass": true,
+    "adapter": "Apple M4 Metal",
+    "control_renders": 25,
+    "reviewer_executed": false
+  }
+}

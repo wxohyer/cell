@@ -154,10 +154,13 @@ impl StaticSceneRenderer {
         family: u8,
         variant: usize,
     ) -> Result<Arc<SharedGpuResource<StaticPipeline>>, StaticRenderError> {
-        // Mask passes always use MAX blending and read-only depth; material alpha is sampled
+        // Selection mask passes always use MAX blending and read-only depth; material alpha is sampled
         // in the shader. Their opaque/blend bit therefore describes the same GPU pipeline.
         let variant = if matches!(family, 3 | 4) {
             variant & 3
+        } else if family == 12 {
+            // Shadow coverage keeps its simple alpha shader and existing depth behavior.
+            variant & !super::view::MASK_PIPELINE_BIT
         } else {
             variant
         };

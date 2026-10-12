@@ -69,6 +69,24 @@ metadata validation/fingerprint 和实际 small material key 输入字节计数�
 原 `StaticSceneView` 每次绘制仍按 draw 选 alpha/double-sided pipeline、构建实例与排序透明
 对象；本 API 不承诺整帧零 draw 遍历。资源准备/提交阶段不做几何扫描。
 
+### Mask 的颜色与深度覆盖
+
+`Material.mask` 从现有 `AlphaMode::Mask` 派生，保持不透明批次顺序与深度写入；
+它不进入作者格式，也不把 Mask 当作需要中心排序的 Blend。主颜色管线使用独立位128与
+`fs_mask`，Opaque/Blend 保持原颜色入口，阴影与选择轮廓保持各自的截断入口。
+
+Mask 在完成原着色与导数采样后，仍按原 `alpha < cutoff` 判定：保留片元输出原颜色和
+`input.position.z`；被裁片元输出预乘 RGBA0 与深度1。该路径依赖当前正向深度、
+Depth32Float、LessEqual、clear1、单采样且无 stencil 写入/occlusion query：已有深度小于1时
+被裁片元不能写入，已有深度等于1时颜色与深度均保持。它不增加 pass、attachment 或 bind group。
+更改这些深度/采样约定时必须重新评估；显式写深度可能影响 early-Z，不承诺性能提升。
+
+此实现修复了原2×2 alpha棋盘、cutoff .6在完整PBR预览中主体消失的问题；尚未把具体驱动或
+编译器确定为根因。原素材、UV和门限不因修复改变。实际像素回归位于
+`frontend/asset_preview/src/material_preview/draft_gpu_tests.rs` 的
+`gpu_original_cutout_mask_retains_visible_opaque_texels`；发布平台和运行结果见
+[基础版收尾验收](../../docs/development/evidence/pathtrace-closeout-2026-10-12/README.md)。
+
 CPU 合同位于 `scene::material_updates::tests`；实际设备门禁位于
 `tests/streamed_static/material_updates.rs`，通过 `streamed_static_gpu` 登记。Native 精确执行：
 

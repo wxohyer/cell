@@ -1,0 +1,74 @@
+{
+  "scope": "Read-only narrowed Mask solution review; no tests/GPU/UI or repository edits",
+  "baseline": "5ba8932e",
+  "status": "no_static_blocker_found_runtime_required",
+  "files": [
+    {
+      "path": "render/src/three_d/scene.rs",
+      "sha256": "a1c2535bd832ff588693bfb88c4df7d32a63b40f2483409dc7fcb660a3c6b2e8"
+    },
+    {
+      "path": "render/src/three_d/view.rs",
+      "sha256": "4e92cf7cf63589affaba4923a29c0d506198e942f2ad8770e6cc37542355b1ef"
+    },
+    {
+      "path": "render/src/three_d/auxiliary.rs",
+      "sha256": "75808954d34aef95a6ef1f7c1db3e4d9120770f2df094094dbf965722ff97e90"
+    },
+    {
+      "path": "render/src/three_d/static_preview.wgsl",
+      "sha256": "fa39ee04128c21f4a0458b917a14f2d6e638a282d26b43716b9708ee29437344"
+    }
+  ],
+  "assumptions": [
+    "Depth32Float with LessEqual and depthWrite true for Mask",
+    "Viewport depth [0,1], clear depth 1, zero main depth bias",
+    "One sample, no alpha-to-coverage, stencil inactive, no occlusion query",
+    "Mask retains opaque batch ordering and alpha1 for covered pixels"
+  ],
+  "depth_color_cases": [
+    {
+      "existing_depth": "<1",
+      "hole_depth": 1,
+      "result": "Depth test fails; color/depth preserved"
+    },
+    {
+      "existing_depth": "=1",
+      "hole_depth": 1,
+      "result": "Passes; writes unchanged1; premult RGBA0 leaves destination color/alpha unchanged"
+    },
+    {
+      "fragment": "covered",
+      "result": "Original shaded color with alpha1, original interpolated fragment input.position.z"
+    }
+  ],
+  "implementation_checks": [
+    "Mask derived from accepted material uniform mode; uniform already participates in material state/signature",
+    "Independent bit128 does not collide with bits1/2/4/8/16/32/64",
+    "Mask remains in opaque order; material.blend not forced true",
+    "Only fs_mask has frag_depth and premult blend; Opaque/Blend fs_main color-only",
+    "Shadow family12 clears bit128; selection families3/4 normalize to low2bits",
+    "No extra pass/attachment/bindgroup/storage resource or trace shader changes"
+  ],
+  "bounded_risks": [
+    "Writing frag_depth may reduce early-Z for Mask; do not promise performance gain",
+    "Color/depth equivalence is not a generic discard replacement with stencil writes, occlusion queries, reversed depth or altered viewport semantics",
+    "Simple shadow/selection discard entry remains unchanged; existing regressions should not be falsely described as new compiler-bug diagnosis",
+    "Shader helper refactoring still requires current compiler/actual original Mask and focused Opaque/Blend regressions"
+  ],
+  "minimal_validation": [
+    "Original imported cutout cutoff .6 with texture pin/UV unchanged, all normal display modes",
+    "Hole foreground over opaque background in both submission orders; nearer foreground preserved and later rear geometry visible through holes",
+    "Later Blend geometry visible through hole and occluded by covered Mask; use one compact fixture if possible",
+    "Opaque/Mask/Blend material mode replacement keeps corresponding pipeline key and depth behavior",
+    "Actual Native and Web focused Mask visual acceptance plus normal existing author reopen; no full Trace matrix rerun for this Raster-only change"
+  ],
+  "spec_sources": [
+    "https://www.w3.org/TR/WGSL/#builtin-values",
+    "https://www.w3.org/TR/webgpu/"
+  ],
+  "limits": [
+    "Read-only mathematical/configuration review, not execution proof",
+    "Source may still be edited by owner after these hashes"
+  ]
+}

@@ -1,0 +1,24 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+warning: associated items `limits` and `static_arc_layout_bytes` are never used
+  --> render/src/core/frame_resources.rs:59:19
+   |
+52 | impl FixedNoWakeFrameQualification {
+   | ---------------------------------- associated items in this implementation
+...
+59 |     pub(crate) fn limits(&self) -> FrameResourceLimits {
+   |                   ^^^^^^
+...
+62 |     pub(crate) fn static_arc_layout_bytes() -> Result<u64, ResourceBudgetError> {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `render` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.71s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target/debug/deps/render-bb5e6fba1c9513ba)
+
+running 1 test
+test three_d::view::preview_budget_tests::mask_pipeline_key_preserves_opaque_order_and_existing_variant_bits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 248 filtered out; finished in 0.00s
+

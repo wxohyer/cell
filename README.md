@@ -28,6 +28,7 @@ cargo test --locked --workspace --all-targets
 
 应用默认使用光栅；可选 `pathtrace` 提供 RenderRecipe 光追预览与 Native 单配方出图。
 当前入口和材质限制见[可选光追基础版支持表](docs/development/path-tracing-closeout-plan-2026-10-12.md)，
+本版交付与Native/Web实际验收见[收尾记录](docs/development/path-tracing-closeout-status-2026-10-12.md)，
 使用方式见[配方作者编辑](app/cell_editor/README.md#渲染配方作者编辑)与[无窗口配方命令](app/cell_editor/docs/render-recipe-cli.md)。
 
 ## 工作区

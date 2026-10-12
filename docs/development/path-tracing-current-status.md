@@ -1,7 +1,10 @@
 # RT0–RT9 当前总进度与剩余任务
 
-核对日期：2026-10-12。初始盘点基线：`e798fefc4b866b4710f1c7c0f03eef82f1f5e8d0`；本版提交前HEAD：`541fde2b`。
-状态：**实施中，按原计划逐版补齐，整份计划尚未完成**。
+核对日期：2026-10-12。初始盘点基线：`e798fefc4b866b4710f1c7c0f03eef82f1f5e8d0`；整体审查生产基线：`f33f4c28`。
+状态：**实施中，整份计划尚未完成；当前进入整体审查与有限版本收尾规划**。
+
+2026-10-12整体审查及建议发布范围见[收尾计划](path-tracing-closeout-plan-2026-10-12.md)。
+最新已提交基线为`f33f4c28`，另有V06a2.1未提交改动；原验收状态不因重排计划而自动关闭。
 
 本页是当前状态入口；[原计划](path-tracing-implementation-plan-2026-10-05.md)保留范围和原门，
 [历史实施记录](path-tracing-implementation-progress-2026-10-05.md)保留各日期事实。
@@ -29,8 +32,9 @@
    Native/Wasm检查、现有测试、原Cornell实际出图和严格回放验证后提交。
 2. **V02：RT0同耗时与测量。** 复用现成snapshot/capture和Host pump；明确未到target与实际SPP，
    不把暂停捕获当完整目标完成，不用timeout失败输出冒充成功。补分段/峰值和原件归档。
-3. RT0条款闭合后按RT1、RT2、RT3…顺序继续；已有实现优先补证据和缺口，保留原算法/门。
-   原计划跨阶段依赖以清单明确记录，不用空feature或无调用源码关闭功能。
+3. 按原计划的真实依赖和收尾版本范围调度。RT0固定当前能力域的输入与对照；复杂室内依赖RT5/RT6后补，
+   不再要求所有后续材质、平台和完整预算条款先于RT1关闭。已有实现优先补对应证据，保留原算法与数值门；
+   原条款仍逐项追踪，不用空feature或无调用源码关闭功能。
 4. 每版记录源码/输入/参考/环境资格，分别报告编译、测试、实际运行与视觉；原始失败不覆盖。
    实际所需门通过才提交。不能执行的平台明确保持未验；不以静态推断或单张图替代。
 
@@ -50,7 +54,7 @@
 
 - **V04b（2026-10-12）已验证：** 当前四qualified原来源344实际Metal作业、两ABI/8seed/3SPP/5pairedcache/same-time全部终结，完整请求/来源/metadata/count/byte门及诊断统计通过。[证据](evidence/pathtrace-rt0-current-matrix-2026-10-12/README.md)。未qualified室内、独立bias/UI/完整预算等原门继续，RT0整体开放。
 
-- **V05M（2026-10-12）有限范围已验证：** 当前解析／黑环境／Mask／194白炉与46光栅通过；修正陈旧材质记录大小断言与测试目标平台边界。Native首次SSS、Scene/UI正式编辑保存与进程重开完成。[证据](evidence/pathtrace-rt0-math-compatibility-2026-10-12/README.md)。mirror原3e−7门当前失败，RT0仍开放。
+- **V05M（2026-10-12）有限范围已验证：** 当前解析／黑环境／Mask／194白炉与46光栅通过；修正陈旧材质记录大小断言与测试目标平台边界。Native首次SSS、Scene/UI正式编辑保存与进程重开完成。[证据](evidence/pathtrace-rt0-math-compatibility-2026-10-12/README.md)。该批次mirror原3e−7门失败；随后V05P已修复并通过，历史失败记录保留。
 
 - **V05a（2026-10-12）有限范围已验证：** 发光强度Exact导入、Node原精度保留，96tools/9Node及901既有App回归通过；正式来源6CPUcase／10MetalJob HDR端点、独立2,560像素零ULP通过。[证据](evidence/pathtrace-emissive-strength-2026-10-12/README.md)。Veach透射／体积与完整阶段继续开放。
 

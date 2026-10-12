@@ -89,7 +89,9 @@ sweep，reset/取消使旧证明失效。它增加每 sweep 读回和独立发�
 0／0／1.5／白色。全部默认才省略；weight=0的自定义其它参数仍保存，但不要求清漆
 渲染支持。Command、完整Diff与Inspector沿用现有流程。软件光追已接入受限scalar表面层，
 新增两条独立coat记录，不占原薄片字段；独立normal/贴图及KHR clearcoat映射仍未实现，
-Raster active清漆仍Unsupported。完整正式作业与新布局旧内核对照需分别验收。
+这段是首个scalar光追片的历史范围；当前Raster已支持scalar清漆直接光与IBL，
+以[当前材质支持盘点](../../docs/development/path-tracing-closeout-plan-2026-10-12.md#4-材质支持的判定口径)
+和后文roughcoat范围为准。独立normal／coat贴图与KHR导入缺口仍保留；具体版本的正式Job与旧内核对照分别登记。
 
 首清漆模型为同点、互易、单次通过的表面层近似：coat反射与经过稳定透过系数和tint²的
 完整base BSDF相加；不模拟折射后内部路径或重复界面反射。共用镜面事件合并实际物理值和

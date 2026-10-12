@@ -6,7 +6,7 @@
   "original_plan": "path-tracing-implementation-plan-2026-10-05.md",
   "original_plan_sha256": "9607310fcc9eac8f2000592b842e30a92f8eacee602fccf4799600b7ac658741",
   "completion_rule": "所有原计划必做条款有实现、原门测试和对应实际运行证据后才关闭；conditional按原触发条件处理。Implemented不是验收完成。条款数量不代表完成百分比。",
-  "next_version": "V06a.2: earliest source-loader gap: actual Project/provider open, catalog and descriptor preallocation bounds and owner lifetimes; keep512MiB and all11Missing until fully proved",
+  "next_version": "C0 closeout baseline: reconcile and independently finish existing V06a2.1 WIP; then finite optional-feature/material/user-flow acceptance per path-tracing-closeout-plan-2026-10-12.md. Do not automatically expand into new parser/catalog work or require every future RT0 dependency before later stages.",
   "items": [
     {
       "id": "RT0-01",
@@ -2576,5 +2576,15 @@
       "scope": "One512MiB known-layout domain; actual strict cache producer, typed source/factory/output cover and controlled failure ownership; original mirror/history/emissive/pendingcancel real Metal passed; all11Missing remain",
       "evidence": "evidence/pathtrace-source-admission-2026-10-12/README.md"
     }
-  ]
+  ],
+  "closeout_review": {
+    "date": "2026-10-12",
+    "baseline": "f33f4c28d2a8f1585bfebedb2e0f493684998861",
+    "plan": "path-tracing-closeout-plan-2026-10-12.md",
+    "recommended_release": "Optional pathtrace core and RenderRecipe rendering foundation",
+    "original_plan_completion_claimed": false,
+    "original_gates_changed": false,
+    "item_states_changed": false,
+    "status": "review_and_implementation_plan"
+  }
 }

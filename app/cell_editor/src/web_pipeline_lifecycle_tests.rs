@@ -986,7 +986,28 @@ async fn original_pr27_distinct_sss_ticket_waits_for_original_native_promise() {
 
 /// All contenders come from existing saved projects. This adds neither author
 /// parameters nor ABI variants to obtain extra queue identities.
-async fn multi_fifo_body(mode: u8) -> Result<Value, String> {
+struct FifoFixture {
+    readers: [Rc<ProjectReader>; 3],
+    checks: [Vec<(VirtualPath, String)>; 3],
+    before: Vec<(ResourceCatalog, ProjectHistoryState)>,
+    inputs: Vec<Inputs>,
+    held: u64,
+}
+impl FifoFixture {
+    fn verify_originals(&self) -> Result<(), String> {
+        for (((reader, checks), snapshot), revision) in self
+            .readers
+            .iter()
+            .zip(&self.checks)
+            .zip(&self.before)
+            .zip([27, 19, 7])
+        {
+            verify_original_at(reader, checks, &snapshot.0, &snapshot.1, revision)?;
+        }
+        Ok(())
+    }
+}
+async fn load_fifo_fixture() -> Result<FifoFixture, String> {
     let (advanced, advanced_checks) = load_project().await?;
     let base = fixture_url();
     let sibling = |name: &str| {
@@ -1074,6 +1095,19 @@ async fn multi_fifo_body(mode: u8) -> Result<Value, String> {
     if held > CPU_LIMIT {
         return Err("five original CPU inputs exceed 512MiB".into());
     }
+    Ok(FifoFixture {
+        readers: [advanced, thin, coat],
+        checks: [advanced_checks, thin_checks, coat_checks],
+        before,
+        inputs,
+        held,
+    })
+}
+async fn multi_fifo_body(mode: u8) -> Result<Value, String> {
+    let fixture = load_fifo_fixture().await?;
+    let inputs = &fixture.inputs;
+    let held = fixture.held;
+    let indices = [10u64, 10, 8, 1, 2];
     let domain = device_domain().await?;
     spy_install().map_err(js_error)?;
     let _spy = SpyGuard;
@@ -1349,7 +1383,7 @@ async fn multi_fifo_body(mode: u8) -> Result<Value, String> {
         .device()
         .push_error_scope(wgpu::ErrorFilter::Internal);
     let mut raw = Vec::new();
-    for source in &inputs {
+    for source in inputs {
         raw.push(dispatch_original(domain.clone(), source, held).await?);
     }
     let errors = [
@@ -1363,14 +1397,7 @@ async fn multi_fifo_body(mode: u8) -> Result<Value, String> {
     if native_calls()?.len() != 4 {
         return Err("Jobs compiled an additional pipeline instead of acquiring Ready".into());
     }
-    for (((reader, checks), snapshot), revision) in readers
-        .iter()
-        .zip([&advanced_checks, &thin_checks, &coat_checks])
-        .zip(before.iter())
-        .zip([27, 19, 7])
-    {
-        verify_original_at(reader, checks, &snapshot.0, &snapshot.1, revision)?;
-    }
+    fixture.verify_originals()?;
     Ok(
         json!({"passed":true,"case":if mode==0{"serial-original-control"}else if mode==1{"three-queued-ascending"}else{"three-queued-descending"},"fixture_files":[171,110,53],"project_revisions":[27,19,7],"source_unchanged":true,"full_recipe_unchanged":true,"abi":"Compact4","queue_depth":if mode==0{0}else{3},"active_max":1,"requested_indices":order.map(|i|indices[i]),"requests":requested,"render_events":events,"native_promise_events":native,"gpu_scopes":{"validation":null,"oom":null,"internal":null},"raw":raw}),
     )
@@ -1403,4 +1430,579 @@ async fn original_recipes_three_waiters_fifo_ascending() {
 #[wasm_bindgen_test(async)]
 async fn original_recipes_three_waiters_fifo_descending() {
     run_multi_fifo(2).await;
+}
+
+fn budget_counts(domain: &DeviceResources) -> Value {
+    let s = domain.budget().stats();
+    json!({"reservations":s.reservations,"physical_resources":s.physical_resources,"consumers":s.consumers,"submitted_frames":s.submitted_frames,"generation":s.generation,"valid":s.valid})
+}
+fn creation_tickets(events: &[Value]) -> Vec<Value> {
+    events
+        .iter()
+        .filter(|e| e["event"] == "Stage" && e["stage"] == "Creation")
+        .cloned()
+        .collect()
+}
+fn event_order(events: &[Value], event: &Value) -> Result<usize, String> {
+    events
+        .iter()
+        .position(|e| e == event)
+        .ok_or("actual event not retained".into())
+}
+fn verify_queue_epoch(events: &[Value], tickets: &[Value], head: usize) -> Result<(), String> {
+    if tickets.len() != 4 {
+        return Err("epoch requires four real producer tickets".into());
+    }
+    for (i, ticket) in tickets.iter().enumerate() {
+        let push = events
+            .iter()
+            .find(|e| e["event"] == "QueuePush" && e["state"] == ticket["state"])
+            .ok_or("actual queue push missing")?;
+        for field in ["cache", "domain", "index"] {
+            if push[field] != ticket[field] {
+                return Err("queue push lost ticket identity".into());
+            }
+        }
+        if push["result"] != if i == 0 { "Start" } else { "Queued" }
+            || push["active_before"] != usize::from(i != 0)
+            || push["head_before"] != head
+            || push["head_after"] != head
+            || push["len_before"] != i.saturating_sub(1)
+            || push["len_after"] != i
+        {
+            return Err(format!("actual queue admission differs: {push}"));
+        }
+        let finish = events
+            .iter()
+            .find(|e| e["event"] == "QueueFinish" && e["previous_state"] == ticket["state"])
+            .ok_or("actual FIFO finish missing")?;
+        if finish["cache"] != ticket["cache"]
+            || finish["previous_index"] != ticket["index"]
+            || finish["head_before"] != head + i.min(3)
+            || finish["len_before"] != 3 - i
+            || finish["len_after"] != if i < 3 { 2 - i } else { 0 }
+            || event_order(events, push)? >= event_order(events, finish)?
+        {
+            return Err(format!("actual queue drain differs: {finish}"));
+        }
+        if i < 3 {
+            if finish["result"] != "Take"
+                || finish["next_state"] != tickets[i + 1]["state"]
+                || finish["next_index"] != tickets[i + 1]["index"]
+                || finish["head_after"] != head + i + 1
+                || finish["active_after"] != 1
+            {
+                return Err("FIFO did not take the exact next ticket".into());
+            }
+            let next_finish = events
+                .iter()
+                .find(|e| {
+                    e["event"] == "QueueFinish" && e["previous_state"] == tickets[i + 1]["state"]
+                })
+                .ok_or("next ticket finish missing")?;
+            if event_order(events, finish)? >= event_order(events, next_finish)? {
+                return Err("FIFO finish ordering changed".into());
+            }
+        } else if finish["result"] != "Idle"
+            || finish["head_after"] != head + 3
+            || finish["active_after"] != 0
+        {
+            return Err("epoch did not drain to Idle".into());
+        }
+    }
+    Ok(())
+}
+fn verify_actual_execution(
+    events: &[Value],
+    calls: &[Value],
+    tickets: &[Value],
+) -> Result<(), String> {
+    let begin: Vec<_> = events
+        .iter()
+        .filter(|e| e["event"] == "NativeCallBegin")
+        .collect();
+    let end: Vec<_> = events
+        .iter()
+        .filter(|e| e["event"] == "NativeCallReturn")
+        .collect();
+    if begin.len() != tickets.len() || end.len() != tickets.len() || calls.len() != tickets.len() {
+        return Err("actual native invocation count changed".into());
+    }
+    for (i, ticket) in tickets.iter().enumerate() {
+        for event in [begin[i], end[i]] {
+            for key in ["state", "index", "cache", "domain"] {
+                if event[key] != ticket[key] {
+                    return Err("native invocation did not follow exact live tickets".into());
+                }
+            }
+        }
+        if end[i]["result"] != "Ok"
+            || calls[i]["result"] != "Ok"
+            || calls[i]["entry"] != "trace_main"
+            || calls[i]["returnsOriginalPromise"] != true
+            || calls[i]["device"] != calls[0]["device"]
+            || calls[i]["start"] != i * 2 + 1
+            || calls[i]["settle"] != i * 2 + 2
+            || event_order(events, begin[i])? >= event_order(events, end[i])?
+        {
+            return Err("original native Promise execution failed or reordered".into());
+        }
+        if i > 0 && event_order(events, end[i - 1])? >= event_order(events, begin[i])? {
+            return Err("native producers overlapped or overtook".into());
+        }
+        for (key, expected) in [
+            ("CELL_ADVANCED_SURFACE", ticket["index"] == 10),
+            ("CELL_SOLID_TRANSPORT", ticket["index"] == 8),
+            ("CELL_THIN_TRANSPORT", ticket["index"] == 1),
+            ("CELL_COAT_TRANSPORT", ticket["index"] == 2),
+        ] {
+            let v = calls[i]["constants"]
+                .get(key)
+                .and_then(Value::as_f64)
+                .unwrap_or(0.);
+            if v != if expected { 1. } else { 0. } {
+                return Err("native descriptor no longer corresponds to original key".into());
+            }
+        }
+        let finish = events
+            .iter()
+            .find(|e| e["event"] == "QueueFinish" && e["previous_state"] == ticket["state"])
+            .ok_or("native producer finish missing")?;
+        if event_order(events, end[i])? >= event_order(events, finish)? {
+            return Err("producer handed off before original native return".into());
+        }
+    }
+    Ok(())
+}
+fn verify_cancelled_owners(
+    events: &[Value],
+    stages: &[Value],
+    owners: &[TracePipelinePreparation],
+    cancelled: &[usize],
+) -> Result<(), String> {
+    for &i in cancelled {
+        if !owners[i].is_cancelled() || !owners[i].is_settled() {
+            return Err("cancelled owner did not reach its terminal state".into());
+        }
+        if events
+            .iter()
+            .any(|e| e["event"] == "ReadyLease" && e["interest"] == stages[i]["interest"])
+        {
+            return Err("cancelled interest incorrectly acquired a Ready lease".into());
+        }
+    }
+    Ok(())
+}
+fn verify_live_ready(events: &[Value], stages: &[Value]) -> Result<(), String> {
+    for stage in stages {
+        let ready = events
+            .iter()
+            .find(|e| e["event"] == "ReadyLease" && e["interest"] == stage["interest"])
+            .ok_or("live interest did not acquire real Ready lease")?;
+        for key in ["state", "index", "cache", "domain"] {
+            if ready[key] != stage[key] {
+                return Err("live Ready lease lost source identity".into());
+            }
+        }
+        let end = events
+            .iter()
+            .find(|e| e["event"] == "NativeCallReturn" && e["state"] == stage["state"])
+            .ok_or("Ready producer native return missing")?;
+        if event_order(events, end)? >= event_order(events, ready)? {
+            return Err("Ready observed before native return".into());
+        }
+        for other in stages {
+            let r = events
+                .iter()
+                .find(|e| e["event"] == "ReadyLease" && e["interest"] == other["interest"])
+                .ok_or("other live Ready missing")?;
+            if (r["resource"] == ready["resource"]) != (other["state"] == stage["state"]) {
+                return Err(
+                    "Ready resource sharing differs from actual producer identities".into(),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+// mode0: middle skip + explicit idle restart; mode1: cancel everything and drain;
+// mode2: cancel everything then restart before settle; mode3: restart after Idle.
+async fn fifo_cancel_body(mode: u8) -> Result<Value, String> {
+    let fixture = load_fifo_fixture().await?;
+    let domain = device_domain().await?;
+    let validation = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let oom = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let internal = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Internal);
+    let baseline = budget_counts(&domain);
+    spy_install().map_err(js_error)?;
+    let _spy = SpyGuard;
+    EVENTS.lock().unwrap().clear();
+    *LOG_ERROR.lock().unwrap() = None;
+    let mut old = vec![PathTracer::prepare_pipeline(
+        domain.clone(),
+        fixture.inputs[0].input.prepared(),
+        TraceAbi::Compact4,
+    )?];
+    JsFuture::from(js_sys::Promise::resolve(&JsValue::UNDEFINED))
+        .await
+        .map_err(js_error)?;
+    let pending = native_calls()?;
+    if pending.len() != 1 || !pending[0]["settle"].is_null() {
+        return Err("natural native pending window was not hit; no delay fallback".into());
+    }
+    for source in [3, 4, 2, 1, 2] {
+        old.push(PathTracer::prepare_pipeline(
+            domain.clone(),
+            fixture.inputs[source].input.prepared(),
+            TraceAbi::Compact4,
+        )?);
+    }
+    let requested = event_snapshot()?;
+    let stages: Vec<_> = requested
+        .iter()
+        .filter(|e| e["event"] == "Stage")
+        .cloned()
+        .collect();
+    let initial = creation_tickets(&requested);
+    if initial.len() != 4
+        || stages.len() != 6
+        || stages
+            .iter()
+            .map(|e| e["index"].as_u64())
+            .collect::<Vec<_>>()
+            != vec![Some(10), Some(1), Some(2), Some(8), Some(10), Some(8)]
+    {
+        return Err("original four producers and two same-key interests differ".into());
+    }
+    for (i, e) in initial.iter().enumerate() {
+        if e["cache"] != initial[0]["cache"]
+            || e["domain"] != initial[0]["domain"]
+            || initial[..i].iter().any(|old| old["state"] == e["state"])
+        {
+            return Err("initial producer identities changed".into());
+        }
+    }
+    for (i, p) in [(4, 0), (5, 3)] {
+        if stages[i]["stage"] != "WaitingJoin"
+            || stages[i]["state"] != stages[p]["state"]
+            || stages[i]["interest"] == stages[p]["interest"]
+        {
+            return Err("initial same-key joins differ".into());
+        }
+    }
+    let admitted = budget_counts(&domain);
+    let base_r = baseline["reservations"]
+        .as_u64()
+        .ok_or("baseline count missing")?;
+    let base_p = baseline["physical_resources"]
+        .as_u64()
+        .ok_or("baseline resource count missing")?;
+    if admitted["reservations"] != base_r + 10 || admitted["physical_resources"] != base_p + 4 {
+        return Err(format!(
+            "producer/reader reservation admission differs: {admitted}"
+        ));
+    }
+    let cancelled: Vec<usize> = if mode == 0 { vec![2] } else { (0..6).collect() };
+    for &i in &cancelled {
+        old[i].cancel();
+        if !old[i].is_cancelled() {
+            return Err("actual owner cancel was not applied".into());
+        }
+    }
+    let after_cancel = budget_counts(&domain);
+    if after_cancel["reservations"] != base_r + if mode == 0 { 9 } else { 4 }
+        || after_cancel["physical_resources"] != base_p + 4
+    {
+        return Err(format!(
+            "cancelled reader reservation release differs: {after_cancel}"
+        ));
+    }
+    let still_pending = native_calls()?;
+    if still_pending.len() != 1 || !still_pending[0]["settle"].is_null() {
+        return Err("original native call finished during synchronous cancellation batch".into());
+    }
+    for &i in &cancelled {
+        if old[i].is_settled() {
+            return Err(
+                "cancel forged completion while the original producer is still pending".into(),
+            );
+        }
+    }
+    let cancellation_marker = json!({"event":"CallerCancelled","event_count":requested.len(),"native_snapshot":still_pending,"owner_indices":cancelled,"is_cancelled":old.iter().map(TracePipelinePreparation::is_cancelled).collect::<Vec<_>>(),"is_settled":old.iter().map(TracePipelinePreparation::is_settled).collect::<Vec<_>>(),"budget":after_cancel});
+    let mut fresh = Vec::new();
+    let mut checkpoints = Vec::new();
+    if mode == 2 {
+        // Caller immediately requests the unchanged sources; no event handler,
+        // timer or artificial compiler stall constructs these new interests.
+        for source in [0, 3, 4, 2] {
+            fresh.push(PathTracer::prepare_pipeline(
+                domain.clone(),
+                fixture.inputs[source].input.prepared(),
+                TraceAbi::Compact4,
+            )?);
+        }
+        let rescued = event_snapshot()?;
+        let new: Vec<_> = rescued[requested.len()..]
+            .iter()
+            .filter(|e| e["event"] == "Stage")
+            .cloned()
+            .collect();
+        if new.len() != 4 || rescued.iter().filter(|e| e["event"] == "QueuePush").count() != 4 {
+            return Err("pending restart inserted new FIFO producers".into());
+        }
+        for (e, ticket) in new.iter().zip(&initial) {
+            for k in ["state", "index", "cache", "domain"] {
+                if e[k] != ticket[k] {
+                    return Err("pending restart lost original producer identity".into());
+                }
+            }
+            if e["stage"] != "WaitingJoin"
+                || stages.iter().any(|old| old["interest"] == e["interest"])
+            {
+                return Err("pending restart was not a distinct new waiting interest".into());
+            }
+        }
+        if native_calls()?.len() != 1 || !native_calls()?[0]["settle"].is_null() {
+            return Err("pending restart missed original live Promise".into());
+        }
+        let rescue_budget = budget_counts(&domain);
+        if rescue_budget["reservations"] != base_r + 8
+            || rescue_budget["physical_resources"] != base_p + 4
+        {
+            return Err("pending rescue reservation counts changed".into());
+        }
+        checkpoints.push(json!({"phase":"immediate-pending-restart","stages":new,"budget":budget_counts(&domain),"new_queue_items":0}));
+        wait_ready(&mut fresh).await?;
+        wait_ready(&mut old).await?;
+    } else {
+        wait_ready(&mut old).await?;
+    }
+    let first_events = event_snapshot()?;
+    verify_queue_epoch(&first_events, &initial, 0)?;
+    verify_cancelled_owners(&first_events, &stages, &old, &cancelled)?;
+    let first_executed = if mode == 0 {
+        vec![initial[0].clone(), initial[1].clone(), initial[3].clone()]
+    } else if mode == 2 {
+        initial.clone()
+    } else {
+        vec![initial[0].clone()]
+    };
+    verify_actual_execution(&first_events, &native_calls()?, &first_executed)?;
+    for ticket in &initial {
+        if !first_executed.iter().any(|e| e["state"] == ticket["state"])
+            && first_events.iter().any(|e| {
+                (e["event"] == "NativeCallBegin" || e["event"] == "NativeCallReturn")
+                    && e["state"] == ticket["state"]
+            })
+        {
+            return Err("unwanted queued ticket reached native API".into());
+        }
+    }
+    if mode == 0 {
+        verify_live_ready(
+            &first_events,
+            &stages
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != 2)
+                .map(|(_, e)| e.clone())
+                .collect::<Vec<_>>(),
+        )?;
+    }
+    if mode == 2 {
+        verify_live_ready(
+            &first_events,
+            &checkpoints[0]["stages"]
+                .as_array()
+                .ok_or("restart stages missing")?
+                .to_vec(),
+        )?;
+    }
+    let first_budget = budget_counts(&domain);
+    if first_budget["reservations"] != baseline["reservations"]
+        || first_budget["physical_resources"]
+            != base_p
+                + if mode == 0 {
+                    3
+                } else if mode == 2 {
+                    4
+                } else {
+                    0
+                }
+    {
+        return Err(format!("post drain ledger counts differ: {first_budget}"));
+    }
+    checkpoints.push(json!({"phase":"first-epoch-idle","native_calls":native_calls()?,"events":first_events,"budget":first_budget,"cancelled_owners_settled":true,"cancelled_owners_acquired_ready":false}));
+    let mut executed = first_executed;
+    if mode == 0 || mode == 3 {
+        let offset = event_snapshot()?.len();
+        if mode == 0 {
+            fresh.push(PathTracer::prepare_pipeline(
+                domain.clone(),
+                fixture.inputs[4].input.prepared(),
+                TraceAbi::Compact4,
+            )?);
+        } else {
+            fresh.push(PathTracer::prepare_pipeline(
+                domain.clone(),
+                fixture.inputs[2].input.prepared(),
+                TraceAbi::Compact4,
+            )?);
+            JsFuture::from(js_sys::Promise::resolve(&JsValue::UNDEFINED))
+                .await
+                .map_err(js_error)?;
+            let p = native_calls()?;
+            if p.len() != 2 || !p[1]["settle"].is_null() {
+                return Err("new original pending window not hit after Idle restart".into());
+            }
+            for source in [4, 3, 0] {
+                fresh.push(PathTracer::prepare_pipeline(
+                    domain.clone(),
+                    fixture.inputs[source].input.prepared(),
+                    TraceAbi::Compact4,
+                )?);
+            }
+            let p = native_calls()?;
+            if p.len() != 2 || !p[1]["settle"].is_null() {
+                return Err(
+                    "fresh restart original Promise finished during queue admission".into(),
+                );
+            }
+        }
+        let restart = event_snapshot()?;
+        let new = creation_tickets(&restart[offset..]);
+        let expected: Vec<u64> = if mode == 0 {
+            vec![2]
+        } else {
+            vec![8, 2, 1, 10]
+        };
+        if new.iter().map(|e| e["index"].as_u64()).collect::<Vec<_>>()
+            != expected.iter().map(|i| Some(*i)).collect::<Vec<_>>()
+            || restart[offset..]
+                .iter()
+                .any(|e| e["event"] == "Stage" && e["stage"] != "Creation")
+        {
+            return Err(
+                "Idle restart did not create fresh producer tickets in caller order".into(),
+            );
+        }
+        for e in &new {
+            if e["cache"] != initial[0]["cache"]
+                || e["domain"] != initial[0]["domain"]
+                || initial.iter().any(|old| old["state"] == e["state"])
+                || stages.iter().any(|old| old["interest"] == e["interest"])
+            {
+                return Err(
+                    "fresh producer ticket aliased a retained cancelled owner or another domain"
+                        .into(),
+                );
+            }
+        }
+        wait_ready(&mut fresh).await?;
+        let all = event_snapshot()?;
+        if mode == 3 {
+            verify_queue_epoch(&all, &new, 3)?;
+        } else {
+            let push = all
+                .iter()
+                .find(|e| e["event"] == "QueuePush" && e["state"] == new[0]["state"])
+                .ok_or("Coat restart push missing")?;
+            let end = all
+                .iter()
+                .find(|e| e["event"] == "QueueFinish" && e["previous_state"] == new[0]["state"])
+                .ok_or("Coat restart finish missing")?;
+            if push["result"] != "Start"
+                || push["active_before"] != 0
+                || push["head_before"] != 3
+                || push["head_after"] != 3
+                || push["len_before"] != 0
+                || push["len_after"] != 0
+                || end["result"] != "Idle"
+                || end["head_before"] != 3
+                || end["head_after"] != 3
+                || end["len_before"] != 0
+                || end["len_after"] != 0
+                || end["active_after"] != 0
+            {
+                return Err("middle item's fresh idle restart changed retained head".into());
+            }
+        }
+        executed.extend(new.clone());
+        verify_actual_execution(&all, &native_calls()?, &executed)?;
+        verify_live_ready(&all, &new)?;
+        verify_cancelled_owners(&all, &stages, &old, &cancelled)?;
+        checkpoints.push(json!({"phase":"fresh-idle-restart-ready","stages":new,"native_calls":native_calls()?,"budget":budget_counts(&domain)}));
+    }
+    let recovered_budget = budget_counts(&domain);
+    if recovered_budget["reservations"] != baseline["reservations"]
+        || recovered_budget["physical_resources"] != base_p + if mode == 1 { 0 } else { 4 }
+    {
+        return Err("recovered ledger counts did not reach their exact expected state".into());
+    }
+    let before_jobs = event_snapshot()?;
+    let native_before_jobs = native_calls()?;
+    let mut raw = Vec::new();
+    if mode != 1 {
+        for source in &fixture.inputs {
+            raw.push(dispatch_original(domain.clone(), source, fixture.held).await?);
+        }
+    }
+    let errors = [
+        internal.pop().await,
+        oom.pop().await,
+        validation.pop().await,
+    ];
+    if errors.iter().any(Option::is_some) {
+        return Err(format!(
+            "actual GPU scopes after cancellation/restoration: {errors:?}"
+        ));
+    }
+    if native_calls()?.len() != native_before_jobs.len()
+        || event_snapshot()?.len() != before_jobs.len()
+    {
+        return Err("recovered Jobs introduced an unexpected pipeline preparation".into());
+    }
+    fixture.verify_originals()?;
+    Ok(
+        json!({"passed":true,"case":(["middle-cancel-and-idle-restart","all-cancel-drain","all-cancel-pending-restart","all-cancel-idle-restart"][mode as usize]),"abi":"Compact4","queue_depth":3,"active_max":1,"fixture_files":[171,110,53],"project_revisions":[27,19,7],"source_unchanged":true,"full_recipe_unchanged":true,"requests":requested,"cancellation":cancellation_marker,"checkpoints":checkpoints,"baseline_budget":baseline,"admitted_budget":admitted,"recovered_budget":recovered_budget,"render_events":before_jobs,"native_promise_events":native_before_jobs,"gpu_scopes":{"validation":null,"oom":null,"internal":null},"raw":raw,"cancelled_poll_is_not_ready":true,"ledger_is_not_driver_physical_memory":true}),
+    )
+}
+async fn run_fifo_cancel(mode: u8) {
+    initialize_logger();
+    let id = [
+        "cancel-middle",
+        "cancel-all",
+        "restart-pending",
+        "restart-idle",
+    ][mode as usize];
+    match fifo_cancel_body(mode).await {
+        Ok(report) => emit_report(id, &serde_json::to_string(&report).unwrap()),
+        Err(error) => {
+            emit_report(id,&serde_json::to_string(&json!({"passed":false,"original_error":error,"render_events":event_snapshot().unwrap_or_default(),"native_promise_events":native_calls().unwrap_or_default()})).unwrap());
+            panic!("actual FIFO cancellation failure: {error}");
+        }
+    }
+}
+#[wasm_bindgen_test(async)]
+async fn original_fifo_middle_cancel_then_idle_restart() {
+    run_fifo_cancel(0).await;
+}
+#[wasm_bindgen_test(async)]
+async fn original_fifo_all_cancel_then_drain() {
+    run_fifo_cancel(1).await;
+}
+#[wasm_bindgen_test(async)]
+async fn original_fifo_all_cancel_then_pending_restart() {
+    run_fifo_cancel(2).await;
+}
+#[wasm_bindgen_test(async)]
+async fn original_fifo_all_cancel_then_idle_restart() {
+    run_fifo_cancel(3).await;
 }

@@ -117,6 +117,20 @@ Cargo／lock保持。真实同domain一个active与三个waiting，两轮push10�
 [多等待项FIFO验收](../evidence/web-multi-fifo-2026-10-12/README.md)。旧GUI／Native历史保持，
 不将ReadyLease poll顺序当Native执行顺序，也不插compiler延迟或替换原Promise。
 
+## 多等待FIFO取消与重启（2026-10-12）
+
+仅扩wasm测试，原334文件／配方／production Render／App启动／Cargo／锁保持。真实Browser
+四新场景通过：中间Coat原票Take后skip、Idle显式fresh重启；全取消原active自然settle与
+queued排空；drain前四WaitingJoin旧state救活原producer；drain后换序四freshCreation新票、
+head3继续至6。四new＋五old回归九个fresh-profile均1passed／0failed／8filtered。
+
+三恢复case共15份linearRGBA32le对本轮与前轮serial全字节相同，三SSS原7676ROI／.25／.015
+门保持且通过；全取消raw0不授图片门。all drain Cell ledger res0／physical0但old consumer6
+仍held，不能写成driver free。保留60秒host观察未取得report的attempt，后续新profile实际
+通过；source prepare／Job原240秒预算不变。public cancel结果不扩Drop／device-loss／GUI并发，
+历史Native／App901／Pixel80与作者验收不假称重跑。
+详见[取消／重启证据](../evidence/web-fifo-cancel-2026-10-12/README.md)。
+
 ## 2026-09-14 启动故障
 
 服务和静态文件请求正常，失败发生在浏览器 WebGPU 着色器校验：UI fusion 分支内的 `fwidth` 不满足一致控制流约束，导致 UI 管线和后续命令缓冲无效。此前 CPU 提交成功就标记 ready，掩盖了异步 GPU 错误。

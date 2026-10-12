@@ -1,0 +1,48 @@
+{
+  "baseline": "feb261839b65558d67d85564ea967354c74cbe4f",
+  "source_sha256": {
+    "render/src/pathtrace/pipelines.rs": "4b16c9d779e99db27a6db01cfe4dacd6e315f78de54082b441f849b78aba1bd0",
+    "render/src/core/shared_gpu_pool.rs": "fa915b6f74886fc476bc5058f16e6aa3bf9472b9334d1f34e52c3870401450d3",
+    "render/src/core/resource_budget.rs": "8a87526a390958607d38a54b76a94eb1beb4f5f0d2ee586e00919252403fa20c"
+  },
+  "fixtures": [
+    {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01/native-project/enabled-checkpoint-01/AdvancedMaterialsEnabled.cell",
+      "current_fixture": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-multi-fifo-closure-01/fixture/AdvancedMaterialsEnabled.cell",
+      "source_files": 171,
+      "fixture_files": 171,
+      "source_equals_fixture": true,
+      "source_equals_manifest": true,
+      "manifest_sha256": "97575f04825c6d5226d20a9596dd68b0d6c11843c8171464372c1a822b6e9ba5",
+      "manifest_sha256_unchanged": true,
+      "expected_revision": 27
+    },
+    {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/transmission-core/native-thin-01/ThinNativeQA.cell",
+      "current_fixture": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-multi-fifo-closure-01/fixture/ThinNativeQA.cell",
+      "source_files": 110,
+      "fixture_files": 110,
+      "source_equals_fixture": true,
+      "source_equals_manifest": true,
+      "manifest_sha256": "7f6c98196212d22160670544bbd63c75391e1ad6dd383fdbbde8f4d6cf71aa7b",
+      "manifest_sha256_unchanged": true,
+      "expected_revision": 19
+    },
+    {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/rough-pbr-core-01/formal-source-01/project-01/PbrCoat.cell",
+      "current_fixture": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-multi-fifo-closure-01/fixture/PbrCoat.cell",
+      "source_files": 53,
+      "fixture_files": 53,
+      "source_equals_fixture": true,
+      "source_equals_manifest": true,
+      "manifest_sha256": "d9e9827c14f746db746685015a6ff2c6df79aca4587c8d7a16a3e5b3f9887d59",
+      "manifest_sha256_unchanged": true,
+      "expected_revision": 7
+    }
+  ],
+  "total_files": 334,
+  "all_334_original_files_unchanged": true,
+  "code_modified": false,
+  "gpu_executed": false,
+  "static_gates": "deferred until Root final test source notice"
+}

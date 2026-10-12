@@ -1,0 +1,11 @@
+{
+  "helper_wait_ms": 60000,
+  "test_original_timeouts_unchanged": true,
+  "test_result_not_obtained": true,
+  "retained_console": [
+    {
+      "file": "playwright-output/console-2026-10-12T01-18-41-546Z.log",
+      "diagnostics": "[     209ms] [WARNING] using deprecated parameters for the initialization function; pass a single object instead @ http://127.0.0.1:18129/:16\n[     225ms] [ERROR] Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:18129/favicon.ico:0\n[   24260ms] [LOG] Invoking test: web_pipeline_lifecycle_tests::original_recipes_three_waiters_fifo_descending @ http://127.0.0.1:18129/:16\n[   41195ms] [WARNING] Compilation log for [ShaderModule \"raytrace integrator\"]:\n\n1 warning(s) generated while compiling the shader:\n:3041:21 warning: code is unreachable\n    out.failure_mask|=THIN_PATH_QUERY;return out;\n                    ^^\n @ http://127.0.0.1:18129/:0"
+    }
+  ]
+}

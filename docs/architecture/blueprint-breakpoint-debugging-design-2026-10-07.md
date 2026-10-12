@@ -1,5 +1,10 @@
 # 蓝图断点调试设计方案
 
+> 后续状态：用户已批准 2026-10-11 的扩展方案，实施进度见
+> [蓝图调试与 VM 改进记录](../development/blueprint-debugging-implementation-2026-10-11.md)。
+> 下文保留为旧提案；其中 SourceLocation 自带冻结版本、命中相位与逐实例安装的描述
+> 不作为当前协议依据，新的精确版本和原子校验以源码及实施记录为准。
+
 > 状态：2026-10-07 提案，未经批准。核对基线：`main@dac12938`，工作区干净；
 > `cargo test --locked -p blueprint -p blueprint_definition -p blueprint_editor -p blueprint_editor_frontend` 全部通过。
 > 本文只描述当前缺口与拟议方案；现有 API 以源码为准，历史阶段文档不构成当前行为。

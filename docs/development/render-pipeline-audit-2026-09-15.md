@@ -65,7 +65,8 @@ FX/Gaussian 与透明 mesh 没有跨类别统一排序；整合初期必须保�
 Scene 当前按钮只是预览动画与特效。作者 Animator 有 `controller/autoplay`，但
 [scene_effects.rs](../../frontend/scene_view/src/scene_effects.rs) 314–343 只取 clips/speed。
 独立 Blueprint 文档运行态也不是 Scene 组件运行态，见
-[blueprint_runtime.rs](../../frontend/blueprint/src/blueprint_runtime.rs) 9–35、84–105。
+历史 `blueprint_runtime.rs` 9–35、84–105（P6 已删除该文件；现行执行归属见
+[执行内核说明](../architecture/blueprint-execution-kernel.md)）。
 因此新 Run 必须建立运行会话，首批明确支持 Animator/Effect；不能宣称已经运行任意脚本、物理或音频。
 
 Gaussian 的不可变数据可共享，但排序、相机及实例缓冲应按 view/提交隔离。

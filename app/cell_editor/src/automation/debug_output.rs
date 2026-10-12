@@ -3,6 +3,8 @@ use super::{DebugLease, DebugSource, DebugTaskRef, RuntimeInstanceRef};
 use blueprint::*;
 use cell_runtime::*;
 use serde_json::{Value as Json, json};
+#[path = "debug_inspection_output.rs"]
+pub mod inspection;
 pub fn resource(value: FrozenResourceRef) -> Json {
     let version = match value.version {
         ResourceVersion::Published { revision } => {
@@ -69,7 +71,10 @@ fn row(value: DebugValueSnapshot) -> Json {
     json!({"name":value.name,"port":value.port,"type":value_type(value.ty),"value":redacted(value.value.as_ref()),"truncated":value.truncated})
 }
 pub fn frames(value: InvocationDebugSnapshot, lease: DebugTaskLease) -> Json {
-    json!({"lease":DebugLease::from(lease),"code_source":value.definition_source.map(definition),"frames":value.frames.into_iter().map(|frame|json!({"frame":frame.frame,"graph":frame.graph,"entry":frame.entry.map(entry),"source":frame.source.map(DebugSource::from),"arguments":frame.arguments.into_iter().map(row).collect::<Vec<_>>(),"outputs":frame.outputs.into_iter().map(row).collect::<Vec<_>>(),"temporaries":frame.temporaries.into_iter().map(row).collect::<Vec<_>>(),"locals":frame.locals.into_iter().map(|v|json!({"id":v.id,"name":v.name,"type":value_type(v.ty),"value":redacted(v.value.as_ref()),"truncated":v.truncated})).collect::<Vec<_>>(),"local_epoch":frame.local_epoch,"truncated":frame.truncated})).collect::<Vec<_>>(),"steps_used":value.steps_used,"charged_bytes":value.charged_bytes,"truncated":value.truncated,"author_history_changed":false})
+    json!({"lease":DebugLease::from(lease),"code_source":value.definition_source.map(definition),"frames":value.frames.into_iter().map(frame).collect::<Vec<_>>(),"steps_used":value.steps_used,"charged_bytes":value.charged_bytes,"truncated":value.truncated,"author_history_changed":false})
+}
+pub fn frame(value: DebugFrameSnapshot) -> Json {
+    json!({"frame":value.frame,"graph":value.graph,"entry":value.entry.map(entry),"source":value.source.map(DebugSource::from),"arguments":value.arguments.into_iter().map(row).collect::<Vec<_>>(),"outputs":value.outputs.into_iter().map(row).collect::<Vec<_>>(),"temporaries":value.temporaries.into_iter().map(row).collect::<Vec<_>>(),"locals":value.locals.into_iter().map(|v|json!({"id":v.id,"name":v.name,"type":value_type(v.ty),"value":redacted(v.value.as_ref()),"truncated":v.truncated})).collect::<Vec<_>>(),"local_epoch":value.local_epoch,"truncated":value.truncated})
 }
 fn entry(value: EntryKey) -> Json {
     match value {

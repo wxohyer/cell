@@ -7,14 +7,15 @@ use editor_ui_shared::{
 
 pub mod author_members;
 pub mod blueprint_actions;
+pub mod blueprint_debug;
 pub mod blueprint_messages;
 pub mod blueprint_paint;
 pub mod blueprint_palette;
 pub mod blueprint_pan_cache;
 pub mod blueprint_pan_gpu;
-pub mod blueprint_runtime;
 pub mod blueprint_surface;
 pub mod debugger;
+pub mod debugger_inspection;
 pub mod document;
 pub mod hierarchy;
 pub mod input_intent;

@@ -1044,7 +1044,9 @@ fn texture_descriptor(
 mod tests {
     use super::*;
     use cell_graphics::svg::VectorVertex;
-    use math::{Color32, Vec2, linear_f32_from_gamma_u8};
+    #[cfg(not(target_arch = "wasm32"))]
+    use math::linear_f32_from_gamma_u8;
+    use math::{Color32, Vec2};
 
     fn triangle() -> Arc<VectorGeometry> {
         Arc::new(VectorGeometry {
@@ -1061,6 +1063,7 @@ mod tests {
         })
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "requires a native GPU"]
     fn managed_vector_raster_allocations_remain_charged_through_retirement() {
@@ -1133,6 +1136,7 @@ mod tests {
         assert!(validate_geometry(&geometry).is_err());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn offscreen_context() -> RenderContext<'static> {
         pollster::block_on(async {
             let instance = Arc::new(wgpu::Instance::new(
@@ -1154,6 +1158,7 @@ mod tests {
         })
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn backend(ctx: &RenderContext<'_>) -> VectorRenderer {
         let layout = ctx
             .device()
@@ -1184,6 +1189,7 @@ mod tests {
         VectorRenderer::new(ctx, &layout, &sampler)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn readback(ctx: &RenderContext<'_>, image: &PreparedVector) -> Vec<[u8; 4]> {
         let stride = (image.width * 4).div_ceil(256) * 256;
         let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
@@ -1248,6 +1254,7 @@ mod tests {
         pixels
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "requires a native GPU adapter; run with --ignored"]
     fn gradient_pixels_match_raster_and_reuse_geometry() {
@@ -1336,6 +1343,7 @@ mod tests {
     }
 
     /// Explicit GPU/readback gate; no window or browser required.
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "requires a native GPU adapter; run with --ignored"]
     fn vector_offscreen_msaa_color_cache_and_limits() {

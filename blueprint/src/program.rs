@@ -588,10 +588,10 @@ impl CompiledProgram {
                     bytes = bytes.saturating_add(key.len());
                 }
                 if let crate::NodeKind::Const { value } = &node.kind {
-                    if crate::execution::value_bytes(value) > 1024 * 1024 {
+                    if crate::run_support::value_bytes(value) > 1024 * 1024 {
                         return Err("compiled constant exceeds single-value budget".into());
                     }
-                    bytes = bytes.saturating_add(crate::execution::value_bytes(value));
+                    bytes = bytes.saturating_add(crate::run_support::value_bytes(value));
                 }
             }
         }
@@ -631,7 +631,7 @@ impl CompiledProgram {
                 }
                 bytes = bytes
                     .saturating_add(local.name.len())
-                    .saturating_add(crate::execution::value_bytes(&local.default));
+                    .saturating_add(crate::run_support::value_bytes(&local.default));
             }
         }
         for (graph, nodes) in &self.graphs {
@@ -681,7 +681,7 @@ impl CompiledProgram {
                             })
                     })
                     .is_some_and(|binding| ty.can_cast_from(binding));
-            if crate::execution::value_bytes(value) > 1024 * 1024
+            if crate::run_support::value_bytes(value) > 1024 * 1024
                 || !pending_binding && !ty.can_cast_from(value.value_type())
             {
                 return Err("compiled variable default has invalid type or size".into());
@@ -1257,6 +1257,28 @@ pub trait Host {
         _values: NamedValues,
     ) -> Result<HostTaskHandle, String> {
         Err("public call dispatcher unavailable".into())
+    }
+    /// Resolve the frozen public endpoint without starting work. Runtime owns
+    /// the endpoint kind and must revalidate it before accepting the call.
+    fn public_call_is_synchronous(
+        &self,
+        _scope: &InvocationScope,
+        _import: blueprint_definition::ImportId,
+        _target: RuntimeHandle,
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
+    /// Start only a Runtime-validated synchronous public endpoint. The ticket
+    /// represents its resumable call chain, never permission for asynchronous work.
+    fn begin_synchronous_public_call(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _import: blueprint_definition::ImportId,
+        _target: RuntimeHandle,
+        _values: NamedValues,
+    ) -> Result<HostTaskHandle, String> {
+        Err("synchronous public call dispatcher unavailable".into())
     }
     fn subscribe_public_signal(
         &mut self,

@@ -259,6 +259,14 @@ impl CellEditor {
         }
     }
     pub(super) fn shared_event_action(&mut self, action: &eui::UiAction) -> bool {
+        if self
+            .shared_event_navigation
+            .views
+            .as_ref()
+            .is_some_and(|views| views.handle_action(action))
+        {
+            return true;
+        }
         if self.shared_event_navigation.close == Some(action.source)
             && action.kind == UiActionKind::Activated
         {

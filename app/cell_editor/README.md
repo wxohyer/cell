@@ -11,6 +11,8 @@
 控制器整合测试在 `src/project_controller/tests/`，Workbench 整合测试在
 `src/ui/tests.rs` 与同目录的专题测试文件中。测试入口不进入生产调用链。
 蓝图作者读取的来源校验、有界重试与缓存租约见[读取租约契约](docs/blueprint-read-leases.md)。
+个人断点的用户状态、写入回执、离线 Agent 入口与冻结代码绑定见
+[个人断点配置契约](../../docs/architecture/blueprint-personal-breakpoints.md)。
 当前 Cell 自有文件与协议采用 `cell-baseline-1`，各格式版本统一为 1，generation 必填。
 旧项目和旧作者文件已退出支持范围，必须重新创建；不提供旧 decoder、版本转换、迁移或升级菜单。
 稳定 ID、Revision、Undo/Redo、权限、精确资源引用与当前事务恢复保持原语义。
@@ -822,3 +824,50 @@ Demo 用法、实际验收与尚未验证项见[音频第一、第二阶段验�
 
 Scene 读取区分同发布版本的新作者回执与旧 Head；同路径 Session 复用不得改变请求访问模式。
 具体来源守卫、失败保留与验证范围见 [Scene 读取租约](docs/scene-read-leases.md)。
+
+## 蓝图调用现场检查
+
+运行调试页默认位于可移动的右侧栏，接入真实调用栈、分组变量、只读 Pin 监视、
+有界执行轨迹与故障历史。当前格式新项目的成功输出、故障任务移除后检查与
+作者状态不变已有 P4 阶段 Native 证据；后续 Web 实测与完整应用门禁见下述 P6 记录。
+GUI 与 Agent 共享 Runtime 查询服务，源码定位使用当前 Run 的确切冻结定义。
+身份、预算、默认脱敏和生命周期见
+[蓝图调用现场与只读调试检查](../../docs/architecture/blueprint-debug-inspection.md)。
+分阶段回归与 Native/Web 验收边界见
+[调试实施记录](../../docs/development/blueprint-debugging-implementation-2026-10-11.md)。
+
+## P5 跨实例调试（2026-10-12）
+
+调试面板提供真实同步调用方、异步发起方和 Delay/Event/HostTask 等待来源，
+共享现有授权服务和 Frames/History 查询。帧列表仍属于各自实际 Invocation；
+跨 VM 来源单独展示，历史保存有界冻结来源，不制造帧或猜测共同执行预算。
+Function 调用的 Into/Over/Out 保留返回现场与 Owner 同步段，实际作者实参依赖
+仍是单步位置；目标初始化/FIFO 前驱不能在 StopWorld 中被擅自执行。
+选择调用方后 Continue 恢复全部实际停放的 Core 暂停，不提前执行效果或时钟。
+
+当前格式 Function、Task 与嵌套公开 Function 的正式导入、编译、执行及保存重开
+回归通过，输出 `42`；相关自动化、运行集成、旧调试器与现场回归通过。
+隔离 Native Function 已实际验收调用栈、参数、来源、Into/Over/Out 与缓存返回 `42`；
+新版公开 Pin／Watch 显示 `argument/result`，读取缓存不增加轨迹。Task 已实际验收
+独立异步来源、冻结 Delay、选择真实调用方后恢复、Host 创建节点断点、返回 `42`
+及终态来源捕获。最终六个 P5 作者文件和两个完整项目 HEAD 与验收前完全一致。
+P5 独立阶段交付；其后 P6 与浏览器交互验收见下节，不以 P5 的历史边界代替当前状态。
+Native/wasm 全目标编译已通过，不代替浏览器交互、GPU 像素或 P6 完整应用门禁。
+契约与当前证据见[跨实例调试](../../docs/architecture/blueprint-debug-calls.md)及
+[阶段实施记录](../../docs/development/blueprint-debugging-implementation-2026-10-11.md)。
+
+## P6 执行收敛与完整应用验收（2026-10-12）
+
+项目运行、当前图试跑与 UI 测试统一使用正式 ApplicationRun。Core 的不可变准备目录
+由 Runtime 按确切冻结程序共享，画布刷新不驱动 VM。调试列表按 task/scope/状态更新，
+等数量替换和任务完成不再保留旧等待选择，历史终态保持只读；首次点击调试页即挂载控件。
+
+声明表单以原请求的类型化接受/拒绝回执完成提交，不再猜测状态文字。接受后回显失败
+只重读投影，不重放 Command；明确拒绝保留草稿并允许修改后重新确认。
+蓝图 GPU 缓存仅在 atlas、mesh 与 viewport 完整准备后发布 ready，并通过真实提交完成回调恢复。
+
+固定同一代码候选后，完整 App lib 974 通过、0 失败、25 默认忽略；workspace 与 wasm
+全目标编译通过。Native/Web 的 Function、Task、嵌套、Shared、UI 按钮、Scene/Prefab、
+旧等待自动清理、声明拒绝后恢复及保存冷重开通过。默认忽略项、环境 LFS 提示和
+历史作者基线限制见[P6 验收记录](../../docs/development/blueprint-debugging-p6-acceptance-2026-10-12.md)，
+运行与作者权威边界见[执行内核说明](../../docs/architecture/blueprint-execution-kernel.md)。

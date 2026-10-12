@@ -998,7 +998,7 @@ fn compile_program_checked(
                     let source = location(owner, graph.id, node, Some(index));
                     program.sources.debug_sources.insert(
                         (graph.id, input_id.clone()),
-                        blueprint::DebugSourceKind::Authored,
+                        blueprint::DebugSourceKind::ParameterBinding,
                     );
                     program
                         .sources
@@ -1489,6 +1489,10 @@ fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Program
                     });
                 }
             }
+            let synchronous_public_call = node.template == NodeTemplate::PublicCall
+                && matches!(&node.property, NodeProperty::PublicInterface(property)
+                    if property.import.and_then(|id| def.imports.iter().find(|import| import.id == id))
+                        .is_some_and(|import| import.signature.kind == InterfaceKind::Function));
             if matches!(
                 node.template,
                 NodeTemplate::Delay
@@ -1498,7 +1502,8 @@ fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Program
                     | NodeTemplate::PublicCall
                     | NodeTemplate::SetPublicProperty
                     | NodeTemplate::SubscribePublicSignal
-            ) {
+            ) && !synchronous_public_call
+            {
                 return Err(ProgramCompileError {
                     graph: export.graph,
                     node: Some(node.id),

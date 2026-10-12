@@ -881,7 +881,15 @@ fn application_control_memory_cursor_rejects_prepared_input_and_marks_live_sourc
     app.start_application_run().unwrap();
     completed.recv_timeout(Duration::from_secs(30)).unwrap();
     let outcome = app.project_controller.ui_create_widget("Label", None);
-    assert!(outcome.error_code.is_none());
+    assert!(
+        outcome.error_code.is_none(),
+        "first queued-candidate author command: {outcome:?}; preparing={}; resolver_pending={}; live_installed={}; author_pending={}; background_reads={}",
+        app.application_run_ui.preparing.is_some(),
+        app.application_run_ui.tasks.is_pending(),
+        app.application_run_ui.shared.borrow().is_some(),
+        app.project_controller.has_pending_author_operation(),
+        app.project_controller.background_read_in_flight_for_test()
+    );
     app.apply_project_outcome(outcome);
     for _ in 0..16 {
         if !app.project_controller.has_pending_operation() {

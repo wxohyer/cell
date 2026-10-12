@@ -29,6 +29,18 @@ impl RuntimeHost<'_> {
         if scope.run != self.session.run {
             return Err("foreign run scope".into());
         }
+        if self.session.state == RunState::Paused
+            && self.session.cleanup_owner.is_none()
+            && self.session.debug.stepping != Some(*scope)
+            && !self
+                .session
+                .debug
+                .installing
+                .as_ref()
+                .is_some_and(|install| install.identity.scope == *scope)
+        {
+            return Err("paused Host access requires the exact selected invocation permit".into());
+        }
         self.session
             .instance(scope.instance)
             .map_err(|e| e.to_string())?;
@@ -235,6 +247,41 @@ impl Host for RuntimeHost<'_> {
             .begin_public_request_at(*scope, Some(call.clone()), lease, values)
             .map_err(|e| e.to_string())
     }
+    fn public_call_is_synchronous(
+        &self,
+        scope: &InvocationScope,
+        import: blueprint_definition::ImportId,
+        target: RuntimeHandle,
+    ) -> Result<bool, String> {
+        self.scope(scope)?;
+        let lease = self
+            .session
+            .resolve_public_setter(scope.instance, import, target)
+            .map_err(|error| error.to_string())?;
+        Ok(lease.is_function())
+    }
+    fn begin_synchronous_public_call(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        import: blueprint_definition::ImportId,
+        target: RuntimeHandle,
+        values: NamedValues,
+    ) -> Result<HostTaskHandle, String> {
+        self.scope(scope)?;
+        let lease = self
+            .session
+            .resolve_public_setter(scope.instance, import, target)
+            .map_err(|error| error.to_string())?;
+        if !lease.is_function() {
+            return Err(
+                "synchronous function may only invoke a synchronous public Function".into(),
+            );
+        }
+        self.session
+            .begin_public_request_at(*scope, Some(call.clone()), lease, values)
+            .map_err(|error| error.to_string())
+    }
     fn subscribe_public_signal(
         &mut self,
         scope: &InvocationScope,
@@ -361,14 +408,20 @@ impl Host for RuntimeHost<'_> {
             request.target_scope.invocation == scope.invocation && request.lease.is_function()
         }) && matches!(
             op,
-            HostOperation::UiClose | HostOperation::UiMount | HostOperation::SceneReplace
+            HostOperation::UiClose
+                | HostOperation::UiMount
+                | HostOperation::SceneReplace
+                | HostOperation::SceneDestroyPrefab
         ) {
             return Err("public synchronous function cannot queue a lifecycle boundary".into());
         }
         if self.session.cleanup_owner.is_some()
             && matches!(
                 op,
-                HostOperation::UiClose | HostOperation::UiMount | HostOperation::SceneReplace
+                HostOperation::UiClose
+                    | HostOperation::UiMount
+                    | HostOperation::SceneReplace
+                    | HostOperation::SceneDestroyPrefab
             )
         {
             return Err("lifecycle operations cannot recurse during synchronous cleanup".into());

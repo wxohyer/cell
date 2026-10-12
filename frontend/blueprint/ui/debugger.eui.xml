@@ -1,20 +1,85 @@
-<ScrollView>
-  <VBox padding="12" spacing="8">
-    <HBox spacing="6"><Button id="debug-start-project" text="调试项目"/><Button id="debug-start-graph" text="调试当前图"/></HBox>
-    <Label id="debug-run" text="运行调试"/>
-    <Label text="实例 / 调用"/>
-    <Select id="debug-target"/>
-    <HBox spacing="6">
-      <Button id="debug-refresh" text="刷新"/>
-      <Button id="debug-pause" text="暂停"/>
-      <Button id="debug-continue" text="继续"/>
-      <Button id="debug-into" text="步入"/>
-      <Button id="debug-over" text="步过"/>
-      <Button id="debug-out" text="步出"/>
-      <Button id="debug-breakpoint" text="切换断点"/>
-    </HBox>
-    <Label id="debug-status" text="选择一个运行调用。文本默认隐藏。"/>
-    <Label id="debug-stack" text="调用栈"/>
-    <Label id="debug-values" text="实例变量"/>
-  </VBox>
-</ScrollView>
+<VBox padding="8" spacing="6">
+  <HBox spacing="6">
+    <Button id="debug-start-project" text="调试项目" width="108" height="26"/>
+    <Button id="debug-start-graph" text="调试当前图" width="108" height="26"/>
+  </HBox>
+  <Label id="debug-run" text="运行调试"/>
+  <Select id="debug-target"/>
+  <HBox spacing="6">
+    <Button id="debug-pause" text="暂停" width="68" height="26"/>
+    <Button id="debug-continue" text="继续" width="68" height="26"/>
+    <Button id="debug-refresh" text="刷新" width="68" height="26"/>
+  </HBox>
+  <HBox spacing="6">
+    <Button id="debug-into" text="步入" width="68" height="26"/>
+    <Button id="debug-over" text="步过" width="68" height="26"/>
+    <Button id="debug-out" text="步出" width="68" height="26"/>
+  </HBox>
+  <HBox spacing="6">
+    <Button id="debug-breakpoint" text="当前节点断点" width="116" height="26"/>
+    <Button id="debug-inspect-live" text="实时现场" width="100" height="26"/>
+  </HBox>
+  <ScrollView slot-grow="1" slot-min-height="0px" slot-cross-align="stretch">
+    <VBox padding="4" spacing="8">
+      <Label id="debug-status" text="选择运行调用。调试会暂停整个运行。"/>
+      <Label id="debug-inspection-status" text="值只读，文本由宿主脱敏。"/>
+      <Label text="因果来源 · 与真实调用帧分开展示"/>
+      <Select id="debug-causal-list"/>
+      <SizeBox height="120" padding="0"><ScrollView>
+        <Label id="debug-causal-detail" text="没有已捕获的公开调用来源。"/>
+      </ScrollView></SizeBox>
+      <Button id="debug-select-caller" text="选择真实调用方" height="26"/>
+      <Label text="等待来源 · 只读"/>
+      <SizeBox height="90" padding="0"><ScrollView>
+        <Label id="debug-wait-detail" text="当前调用没有已安装的异步等待。"/>
+      </ScrollView></SizeBox>
+      <Label text="调用栈 · 选择帧"/>
+      <Select id="debug-frame"/>
+      <Button id="debug-reveal-source" text="定位所选现场源码" height="26"/>
+      <SizeBox height="180" padding="0"><ScrollView>
+        <TreeView id="debug-frame-values"/>
+      </ScrollView></SizeBox>
+      <Label text="实例变量 · 只读"/>
+      <SizeBox height="110" padding="0"><ScrollView>
+        <TreeView id="debug-instance-values"/>
+      </ScrollView></SizeBox>
+      <Label text="Pin 监视"/>
+      <Select id="debug-watch-pin"/>
+      <HBox spacing="6">
+        <Button id="debug-watch-add" text="添加监视" width="108" height="26"/>
+        <Button id="debug-watch-remove" text="移除选中" width="108" height="26"/>
+      </HBox>
+      <Select id="debug-watch-list"/>
+      <SizeBox height="90" padding="0"><ScrollView>
+        <Label id="debug-watch-detail" text="选择监视项以查看值与状态。"/>
+      </ScrollView></SizeBox>
+      <Label text="执行轨迹"/>
+      <HBox spacing="6">
+        <Button id="debug-trace-toggle" text="开始记录" width="108" height="26"/>
+        <Button id="debug-trace-clear" text="清空轨迹" width="108" height="26"/>
+      </HBox>
+      <Select id="debug-trace-list"/>
+      <SizeBox height="110" padding="0"><ScrollView>
+        <Label id="debug-trace-detail" text="选择轨迹记录以查看位置与阶段。"/>
+      </ScrollView></SizeBox>
+      <Label text="保留现场 / 故障历史"/>
+      <Select id="debug-history-list"/>
+      <SizeBox height="130" padding="0"><ScrollView>
+        <Label id="debug-fault-detail" text="无故障现场。"/>
+      </ScrollView></SizeBox>
+      <Label text="个人断点 · 不修改作品"/>
+      <Label id="debug-breakpoint-summary" text="正在读取个人配置。"/>
+      <Select id="debug-breakpoint-list"/>
+      <HBox spacing="6">
+        <Button id="debug-breakpoint-toggle" text="启用 / 禁用" width="108" height="26"/>
+        <Button id="debug-breakpoint-remove" text="移除选中" width="108" height="26"/>
+      </HBox>
+      <Button id="debug-breakpoint-clear" text="清空全部个人断点" height="26"/>
+      <HBox spacing="6">
+        <Button id="debug-breakpoint-previous" text="上一页" width="68" height="26"/>
+        <Button id="debug-breakpoint-next" text="下一页" width="68" height="26"/>
+        <Button id="debug-breakpoint-retry" text="重试保存" width="68" height="26"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</VBox>

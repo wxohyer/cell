@@ -614,7 +614,7 @@ fn browser_state_controller(
     .unwrap();
     register_session_adapters(session.as_ref()).unwrap();
     let project = session.manifest().project_id;
-    let controller = ProjectController {
+    let mut controller = ProjectController {
         package_export: None,
         resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
             Default::default(),
@@ -639,6 +639,7 @@ fn browser_state_controller(
         material_previews: MaterialPreviewState::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(debounce),
+        debug_breakpoints: Default::default(),
         browser_state_warnings: VecDeque::new(),
         browser_state_poll_pending: false,
         restored_browser_state: None,
@@ -658,6 +659,7 @@ fn browser_state_controller(
         ui_author: UiControllerState::default(),
         blueprint_author: BlueprintControllerState::default(),
     };
+    controller.bind_breakpoint_session();
     (temporary, project, provider, controller)
 }
 
@@ -1030,6 +1032,28 @@ fn browser_state_failure_is_visible_without_project_conflict() {
     assert!(warning.status.contains("状态保存失败"));
     assert!(!warning.model_changed);
     assert_eq!(controller.model.state, ProjectExplorerState::Ready);
+    // Consuming the browser write failure also starts the independently bound
+    // breakpoint load. Its successful receipt is not a project outcome, but it
+    // must be consumed before asserting that every background lane is idle.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while controller.breakpoint_load_pending() {
+        let completion = controller.poll_async();
+        assert!(
+            completion.is_none(),
+            "unexpected background outcome: {completion:?}"
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "breakpoint load did not settle: {:?}",
+            controller.breakpoint_persistence_status(),
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        controller.breakpoint_persistence_status().phase,
+        BreakpointPersistencePhase::Ready,
+    );
+    assert_eq!(controller.model.state, ProjectExplorerState::Ready);
     assert!(!controller.needs_background_poll());
 }
 
@@ -1212,6 +1236,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         material_previews: MaterialPreviewState::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
+        debug_breakpoints: Default::default(),
         browser_state_warnings: VecDeque::new(),
         browser_state_poll_pending: false,
         restored_browser_state: None,
@@ -1231,6 +1256,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         ui_author: UiControllerState::default(),
         blueprint_author: BlueprintControllerState::default(),
     };
+    controller.bind_breakpoint_session();
     controller.activate_editor("editor-blueprint");
     assert_eq!(controller.active_editor, EditorKind::Blueprint);
     controller.activate_editor("editor-ui");
@@ -1682,6 +1708,7 @@ pub(super) fn drain_scene_tasks(
         || controller.has_pending_publication()
         || controller.author_read_requested()
         || controller.scene.load_plan.is_some()
+        || controller.background_read_in_flight()
     {
         if let Some(outcome) = controller.poll_async() {
             outcomes.push(outcome);
@@ -1700,6 +1727,47 @@ pub(super) fn drain_scene_tasks(
         std::thread::yield_now();
     }
     outcomes
+}
+
+impl ProjectController {
+    // Test awaiters must not read a non-blocking author cursor while a real
+    // preview/thumbnail reader still owns the shared Session read gate.
+    pub(crate) fn background_read_in_flight_for_test(&self) -> bool {
+        self.background_read_in_flight()
+    }
+
+    pub(crate) fn source_busy_observation_for_test(&self) -> String {
+        format!(
+            "project={:?} binding={} root_pending={} author_pending={} background_reads={} recovery={:?}",
+            self.current_project_id(),
+            self.session_binding_generation,
+            self.has_pending_operation(),
+            self.has_pending_author_operation(),
+            self.background_read_in_flight(),
+            self.session_recovery.drain_observations_for_test()
+        )
+    }
+}
+
+pub(super) fn retire_controller_for_reopen(
+    controller: ProjectController,
+    source: ProjectSessionHandle,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    drop(controller);
+    // A consumed command receipt does not mean every native read worker has
+    // dropped its captured Session. Wait for ownership, not a sleep/reopen retry,
+    // and let the final real Session drop release its own write lease.
+    while Arc::strong_count(&source) != 1 {
+        assert!(
+            Instant::now() < deadline,
+            "retired controller still has {} Session owners (real process {})",
+            Arc::strong_count(&source),
+            std::process::id()
+        );
+        std::thread::yield_now();
+    }
+    drop(source);
 }
 
 fn scene_fixture(name: &str) -> (tempfile::TempDir, ProjectController, AssetId, AssetId) {

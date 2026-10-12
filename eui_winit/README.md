@@ -181,6 +181,14 @@ Native在AboutToWait以最多16ms的poll-only唤醒退休在途工作，不把pe
 关闭/交回app前最多Wait 5秒，超时记录错误并保持保守账本，不假定GPU完成或销毁共享设备。
 Web沿用浏览器队列完成回调；仅明确拒绝的提交在完成后重试，不以普通pending制造无限新帧。
 
+Host 在 surface 获取与生产者编码前检查 tracked 提交容量；已满时保留被拒绝帧，
+Web 订阅真实 `queue.on_submitted_work_done` 后唤醒重试，Native 沿用非阻塞 poll 与恢复需求。
+编码期间其它上传耗尽剩余槽时，最终 submit 拒绝也经过同一回执路径。设备失效与固定预算
+错误不伪装成临时背压。Renderer 初始 uniform 不占提交槽，后续上传与 busy 租约仍遵守原合同。
+`ui_preparation_retry_gpu_tests::full_queue_constructor_and_host_retry_recover_initialized_pixels`
+验证满队列、真实回执、一次恢复需求与构造初始 uniform 的实际像素；它是离屏回归，
+不能替代完整应用 Web 冷重开验收。
+
 ## 资源准备、上传与回读
 
 所有生产者在`encode_gpu_frame`内共享`frame.resources`，依次消费 CPU packing 额度，

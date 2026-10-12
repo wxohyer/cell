@@ -2478,9 +2478,31 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
     }
 
+    fn defer_gpu_submission(&mut self, error: render::core::resource_budget::ResourceBudgetError) {
+        let domain = self.bootstrap.context.device_resources();
+        self.gpu_submission_deferred =
+            host_submission_backpressure(error, domain.has_pending_frames());
+        #[cfg(target_arch = "wasm32")]
+        if self.gpu_submission_deferred {
+            // Real queue completion only. Ordinary pending work does not request new frames.
+            let window = Arc::downgrade(&self.window);
+            domain.queue().on_submitted_work_done(move || {
+                if let Some(window) = window.upgrade() {
+                    window.request_redraw();
+                }
+            });
+        }
+    }
+
     fn render(&mut self) -> Result<HostFrameStats, HostRenderError> {
         self.gpu_submission_deferred = false;
         self.resource_ready_pending = false;
+        if let Some(error) = host_submission_admission(self.bootstrap.context.device_resources()) {
+            // Do not enter producers (including newly opened offscreen UI views) while the
+            // domain is already full. Keep the rejected frame and retry after real retirement.
+            self.defer_gpu_submission(error);
+            return Err(HostRenderError::Resources(error));
+        }
         let producer_completion_generation = self.uploads.completion_generation();
         let mut resource_budget = FrameResourceBudget::new(self.app.gpu_frame_resource_limits());
         let queued_at_frame_start = self.uploads.work_status().queued_jobs > 0;
@@ -2523,6 +2545,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             physical_size: (output.texture.width(), output.texture.height()),
             scale_factor: self.window.scale_factor() as f32,
         });
+        if let render::core::frame_resources::RendererPreparationOutcome::Deferred(error) =
+            resource_budget.renderer_preparation_outcome()
+        {
+            // The producer captured real pending submissions at rejection. Do not
+            // resample here: their callbacks may already have retired those frames.
+            // A successful old UI submission must not consume this recovery demand.
+            self.ui_preparation_retry.rejected(error, true);
+        }
         // Exactly one device scheduler pump after all visible producers consumed their shared
         // CPU allowance and reserved private uploads. Ready resources publish on a later encode.
         // Preserve readiness even if the subsequent pump itself is refused admission.
@@ -2615,22 +2645,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             .device_resources()
             .submit_tracked(encoder.finish(), pins)
         {
-            self.gpu_submission_deferred = matches!(
-                error,
-                render::core::resource_budget::ResourceBudgetError::LimitExceeded(_)
-                    | render::core::resource_budget::ResourceBudgetError::Busy
-            ) && context.device_resources().has_pending_frames();
-            #[cfg(target_arch = "wasm32")]
-            if self.gpu_submission_deferred {
-                // A dirty Web host may otherwise be asleep when the browser retires the queue.
-                // Wake only this failed frame, not every successful tracked submission.
-                let window = Arc::downgrade(&self.window);
-                context.queue().on_submitted_work_done(move || {
-                    if let Some(window) = window.upgrade() {
-                        window.request_redraw();
-                    }
-                });
-            }
+            self.defer_gpu_submission(error);
             return Err(HostRenderError::Resources(error));
         }
         // Include the coherent UI submission itself in the retirement boundary.
@@ -2670,6 +2685,34 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.app.observe_host_frame(stats);
         Ok(stats)
     }
+}
+
+fn host_submission_admission(
+    domain: &render::DeviceResources,
+) -> Option<render::core::resource_budget::ResourceBudgetError> {
+    use render::core::resource_budget::ResourceBudgetError;
+    if !domain.budget().is_valid() {
+        Some(ResourceBudgetError::DeviceLost)
+    } else if !domain.has_submission_capacity() {
+        Some(ResourceBudgetError::LimitExceeded(
+            "submitted frame count exceeded",
+        ))
+    } else {
+        None
+    }
+}
+
+fn host_submission_backpressure(
+    error: render::core::resource_budget::ResourceBudgetError,
+    pending: bool,
+) -> bool {
+    use render::core::resource_budget::ResourceBudgetError;
+    pending
+        && matches!(
+            error,
+            ResourceBudgetError::Busy
+                | ResourceBudgetError::LimitExceeded("submitted frame count exceeded")
+        )
 }
 
 fn host_has_upload_and_present_slots(submitted: usize, limit: usize) -> bool {

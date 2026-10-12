@@ -4,6 +4,7 @@ use super::*;
 impl ProjectController {
     pub(crate) fn set_host_completion_waker(&self, wake: eui_winit::HostWaker) {
         self.tasks.set_completion_waker(Some(wake.clone()));
+        self.set_breakpoint_completion_waker(wake.clone());
         #[cfg(feature = "memory-authoring-test")]
         self.session_saves.set_completion_waker(Some(wake.clone()));
         // A runtime read waiting for a cancelled editor lane also needs its receipt wake.

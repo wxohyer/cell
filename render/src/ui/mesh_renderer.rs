@@ -15,6 +15,7 @@ use std::{
     ops::Range,
     sync::{Arc, LazyLock},
 };
+use wgpu::util::DeviceExt;
 use wgpu::{
     BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, CurrentSurfaceTexture,
     IndexFormat, PolygonMode, RenderPassColorAttachment, RenderPassDescriptor, Texture,
@@ -27,6 +28,10 @@ use crate::{core::context::RenderContext, ui::grid::UiGridRenderer};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "mesh_renderer_translation_tests.rs"]
 mod translation_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "mesh_renderer_admission_tests.rs"]
+mod admission_tests;
 
 /// GPU side vertex representation for UI rendering.
 #[repr(C)]
@@ -582,11 +587,23 @@ impl UiMeshRenderer {
                 cache: None,
             });
 
-        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        // These buffers have never been submitted. Initialize through the creation mapping,
+        // not a queue write/empty tracked submission: construction can happen inside a Host
+        // producer while all prior frame slots are occupied. Allocation admission still applies.
+        let viewport = ctx
+            .surface_config()
+            .map(|config| (config.width.max(1), config.height.max(1)))
+            .unwrap_or((1, 1));
+        let logical_size = Vec2::new(viewport.0 as f32, viewport.1 as f32);
+        let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("render.ui.uniform.buffer"),
-            size: std::mem::size_of::<ScreenUniform>() as u64,
+            contents: bytemuck::bytes_of(&ScreenUniform {
+                size: [logical_size.x, logical_size.y],
+                output_encoding: [u8::from(!format.is_srgb()) as f32, 0.0],
+                translation: [0.; 2],
+                _padding: [0.; 2],
+            }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
         });
 
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -598,19 +615,26 @@ impl UiMeshRenderer {
             }],
         });
 
-        let wireframe_fill_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        let wireframe_fill_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("render.ui.wireframe.fill.buffer"),
-            size: std::mem::size_of::<WireframeUniform>() as u64,
+            contents: bytemuck::bytes_of(&WireframeUniform {
+                size: [logical_size.x, logical_size.y],
+                translation: [0.; 2],
+                color: WIREFRAME_FILL_COLOR,
+            }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
         });
 
-        let wireframe_stroke_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("render.ui.wireframe.stroke.buffer"),
-            size: std::mem::size_of::<WireframeUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let wireframe_stroke_buffer =
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("render.ui.wireframe.stroke.buffer"),
+                contents: bytemuck::bytes_of(&WireframeUniform {
+                    size: [logical_size.x, logical_size.y],
+                    translation: [0.; 2],
+                    color: WIREFRAME_STROKE_COLOR,
+                }),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
 
         let wireframe_fill_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.ui.wireframe.fill.bindgroup"),
@@ -630,12 +654,18 @@ impl UiMeshRenderer {
             }],
         });
 
-        let wireframe_overlay_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("render.ui.wireframe.overlay.buffer"),
-            size: std::mem::size_of::<WireframeOverlayUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let wireframe_overlay_buffer =
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("render.ui.wireframe.overlay.buffer"),
+                contents: bytemuck::bytes_of(&WireframeOverlayUniform {
+                    size_line: [logical_size.x, logical_size.y, OVERLAY_LINE_WIDTH, 0.0],
+                    line_color: OVERLAY_LINE_COLOR,
+                    fill_color: OVERLAY_FILL_COLOR,
+                    translation: [0.; 2],
+                    _padding: [0.; 2],
+                }),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
 
         let wireframe_overlay_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.ui.wireframe.overlay.bindgroup"),
@@ -730,13 +760,8 @@ impl UiMeshRenderer {
             ],
         });
 
-        let viewport = ctx
-            .surface_config()
-            .map(|config| (config.width, config.height))
-            .unwrap_or((1, 1));
-
         let vectors = None;
-        let mut renderer = Self {
+        Ok(Self {
             vectors,
             external_images: ExternalImageRegistry::with_consumer(
                 ctx.device_resources().clone(),
@@ -790,7 +815,7 @@ impl UiMeshRenderer {
             uploaded_images: None,
             num_vertices: 0,
             num_indices: 0,
-            logical_size: Vec2::ZERO,
+            logical_size,
             translation: Vec2::ZERO,
             output_needs_srgb_encoding: !format.is_srgb(),
             debug_mode: UiDebugMode::Normal,
@@ -802,12 +827,7 @@ impl UiMeshRenderer {
             vertex_allocation: None,
             index_allocation: None,
             resource_error: None,
-        };
-        renderer.update_viewport(ctx, viewport.0, viewport.1);
-        if let Some(error) = renderer.resource_error {
-            return Err(error);
-        }
-        Ok(renderer)
+        })
     }
 
     /// Atomically publish atlas/mesh preparation. Changed atlas pixels go to candidate textures,

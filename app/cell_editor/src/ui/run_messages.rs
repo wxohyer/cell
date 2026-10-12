@@ -2,6 +2,22 @@
 use super::*;
 use crate::application_run_control::RunPurpose;
 
+fn event_once_active_elapsed(
+    started: &mut web_time::Instant,
+    pause_started: &mut Option<web_time::Instant>,
+    now: web_time::Instant,
+    paused: bool,
+) -> std::time::Duration {
+    if paused {
+        let pause = *pause_started.get_or_insert(now);
+        return pause.saturating_duration_since(*started);
+    }
+    if let Some(pause) = pause_started.take() {
+        *started = *started + now.saturating_duration_since(pause);
+    }
+    now.saturating_duration_since(*started)
+}
+
 impl CellEditor {
     pub(super) fn dispatch_application_messages(
         &mut self,
@@ -52,10 +68,24 @@ impl CellEditor {
     }
 
     pub(super) fn finish_event_once_if_ready(&mut self) {
-        let Some(started) = self.application_run_ui.event_once_started else {
+        let Some(mut started) = self.application_run_ui.event_once_started else {
+            self.application_run_ui.event_once_paused = None;
             return;
         };
-        let expired = started.elapsed() >= std::time::Duration::from_secs(10);
+        let paused = self
+            .application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .is_some_and(|live| live.run.observe().state == cell_runtime::RunState::Paused);
+        let elapsed = event_once_active_elapsed(
+            &mut started,
+            &mut self.application_run_ui.event_once_paused,
+            web_time::Instant::now(),
+            paused,
+        );
+        self.application_run_ui.event_once_started = Some(started);
+        let expired = !paused && elapsed >= std::time::Duration::from_secs(10);
         let exhausted = self.application_run_ui.event_once_steps >= 1_000_000;
         let terminal = self
             .application_run_ui
@@ -107,5 +137,48 @@ impl CellEditor {
         self.run_output.set_status(&self.application_run_ui.status);
         let status = self.application_run_ui.status.clone();
         self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = status);
+    }
+}
+
+#[cfg(test)]
+mod breakpoint_budget_tests {
+    use super::event_once_active_elapsed;
+    use std::time::Duration;
+
+    #[test]
+    fn breakpoint_pause_does_not_consume_or_reset_event_execution_budget() {
+        let origin = web_time::Instant::now();
+        let mut started = origin;
+        let mut paused = None;
+        let seconds = Duration::from_secs;
+        assert_eq!(
+            event_once_active_elapsed(&mut started, &mut paused, origin + seconds(4), false),
+            seconds(4)
+        );
+        assert_eq!(
+            event_once_active_elapsed(&mut started, &mut paused, origin + seconds(4), true),
+            seconds(4)
+        );
+        assert_eq!(
+            event_once_active_elapsed(&mut started, &mut paused, origin + seconds(64), true),
+            seconds(4)
+        );
+        assert_eq!(
+            event_once_active_elapsed(&mut started, &mut paused, origin + seconds(64), false),
+            seconds(4)
+        );
+        assert_eq!(
+            event_once_active_elapsed(&mut started, &mut paused, origin + seconds(67), true),
+            seconds(7)
+        );
+        assert_eq!(
+            event_once_active_elapsed(&mut started, &mut paused, origin + seconds(167), false),
+            seconds(7)
+        );
+        assert_eq!(
+            event_once_active_elapsed(&mut started, &mut paused, origin + seconds(170), false),
+            seconds(10)
+        );
+        assert!(paused.is_none());
     }
 }

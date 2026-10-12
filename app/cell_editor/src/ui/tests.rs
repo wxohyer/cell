@@ -387,7 +387,8 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
         vec![
             "blueprint-functions".to_owned(),
             "blueprint-variables".to_owned(),
-            "properties".to_owned()
+            "properties".to_owned(),
+            "debugger".to_owned()
         ]
     );
     scene
@@ -415,11 +416,11 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
                     .as_any()
                     .downcast_ref::<SideBarHost>()
                     .is_some_and(|host| {
-                        host.pages().iter().map(|page| page.key.as_str()).eq([
-                            "project",
-                            "debugger",
-                            "run-output",
-                        ]) && host.page_is_movable("project")
+                        host.pages()
+                            .iter()
+                            .map(|page| page.key.as_str())
+                            .eq(["project", "run-output"])
+                            && host.page_is_movable("project")
                     })
             })
             .unwrap()

@@ -90,8 +90,7 @@ fn actual_blueprint_adapter_accepts_in_memory_then_saves_and_reopens() {
     .unwrap();
     assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
     assert_eq!(saved.saved_through, accepted.to);
-    drop(session);
-    drop(controller);
+    retire_controller_for_reopen(controller, session);
 
     let mut reopened = ProjectController::new();
     let root = temporary.path().join("MemoryBlueprintHost.cell");
@@ -254,7 +253,8 @@ fn blueprint_controller_session_edit_reprojects_before_explicit_save() {
             .iter()
             .all(|outcome| outcome.error_code.is_none())
     );
-    drop(controller);
+    let source = controller.session.as_ref().unwrap().clone();
+    retire_controller_for_reopen(controller, source);
     let mut reopened = ProjectController::new();
     let root = temporary.path().join("MemoryBlueprintGui.cell");
     let opened = reopened.open_project(ProjectSelection::NativePath(
@@ -866,7 +866,8 @@ fn ui_controller_session_edits_reproject_undo_and_save_once() {
             .iter()
             .all(|outcome| outcome.error_code.is_none())
     );
-    drop(controller);
+    let source = controller.session.as_ref().unwrap().clone();
+    retire_controller_for_reopen(controller, source);
 
     let mut reopened = ProjectController::new();
     let path = temporary.path().join("MemoryUiGui.cell");

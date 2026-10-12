@@ -18,3 +18,9 @@ pub use execution::{
 };
 pub use graph::{Graph, Node, NodeId, NodeKind};
 pub use value::{Value, ValueType};
+
+mod prepared_program;
+pub use prepared_program::MAX_PREPARED_SCRATCH_BYTES;
+mod run_support;
+mod value_compute;
+pub use prepared_program::{MAX_PREPARED_INDEX_BYTES, PreparedProgram};

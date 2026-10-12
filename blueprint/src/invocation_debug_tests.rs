@@ -1,5 +1,146 @@
 use super::*;
 use crate::*;
+fn request_granularity_call_fixture() -> (ProgramInvocation, FakeHost, DebugPause) {
+    let (program, entry) = calls_fixture();
+    let call = program
+        .debug_sites()
+        .into_iter()
+        .find(|site| site.runtime_node == "call")
+        .unwrap()
+        .source;
+    let mut vm = ProgramInvocation::new(
+        Arc::new(program),
+        entry,
+        scope(),
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    vm.set_debug_policy(DebugPolicy {
+        breakpoints: vec![call],
+        granularity: DebugGranularity::Node,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut host = FakeHost::default();
+    let pause = debug_pause(&mut vm, &mut host);
+    assert_eq!(pause.cursor.runtime_node, "call");
+    assert_eq!(pause.cursor.phase, DebugPhase::BeforeNode);
+    (vm, host, pause)
+}
+
+#[test]
+fn breakpoint_clear_preserves_explicit_node_step_and_checkpoint_remains_selectable() {
+    for granularity in [DebugGranularity::Node, DebugGranularity::Checkpoint] {
+        let (mut vm, mut host, pause) = request_granularity_call_fixture();
+        // The exact default policy installed when a source batch loses its last key.
+        vm.set_debug_policy(Default::default()).unwrap();
+        vm.debug_resume_with_granularity(pause.generation, DebugCommand::StepInto, granularity)
+            .unwrap();
+        let next = debug_pause(&mut vm, &mut host);
+        if granularity == DebugGranularity::Node {
+            assert_eq!(next.cursor.runtime_node, "child");
+            assert_ne!(next.cursor.frame, pause.cursor.frame);
+        } else {
+            assert_eq!(next.cursor.runtime_node, "call");
+            assert_eq!(next.cursor.ordinal, pause.cursor.ordinal);
+            assert_eq!(next.cursor.phase, DebugPhase::BeforeEffect);
+        }
+    }
+}
+
+#[test]
+fn breakpoint_rebind_during_cpu_slices_keeps_the_accepted_request_granularity() {
+    for explicit in [false, true] {
+        let (mut vm, mut host, pause) = request_granularity_call_fixture();
+        if explicit {
+            vm.debug_resume_with_granularity(
+                pause.generation,
+                DebugCommand::StepOver,
+                DebugGranularity::Node,
+            )
+            .unwrap();
+        } else {
+            // The legacy entry point also captures the effective policy at acceptance.
+            vm.debug_resume(pause.generation, DebugCommand::StepOver)
+                .unwrap();
+        }
+        vm.step(&mut host, 1);
+        assert!(
+            vm.debug_pause().is_none(),
+            "one instruction cannot finish the nested call"
+        );
+        let steps = vm.steps_used();
+        vm.set_debug_policy(Default::default()).unwrap();
+        assert_eq!(vm.steps_used(), steps);
+        let next = debug_pause(&mut vm, &mut host);
+        assert_eq!(next.cursor.runtime_node, "end");
+        assert_eq!(next.cursor.frame, pause.cursor.frame);
+        assert_eq!(next.cursor.phase, DebugPhase::BeforeNode);
+    }
+}
+
+#[test]
+fn breakpoint_request_granularity_does_not_stick_to_later_agent_requests() {
+    let (program, entry) = calls_fixture();
+    let mut vm = ProgramInvocation::new(
+        Arc::new(program),
+        entry,
+        scope(),
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    vm.set_debug_policy(DebugPolicy {
+        stop_on_entry: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut host = FakeHost::default();
+    let begin = debug_pause(&mut vm, &mut host);
+    vm.debug_resume_with_granularity(
+        begin.generation,
+        DebugCommand::StepOver,
+        DebugGranularity::Node,
+    )
+    .unwrap();
+    let call = debug_pause(&mut vm, &mut host);
+    assert_eq!(call.cursor.runtime_node, "call");
+    // Failed requests cannot alter the paused lease or its future default mode.
+    assert!(
+        vm.debug_resume_with_granularity(
+            call.generation + 1,
+            DebugCommand::StepInto,
+            DebugGranularity::Node
+        )
+        .is_err()
+    );
+    assert_eq!(vm.debug_pause(), Some(&call));
+    vm.debug_resume(call.generation, DebugCommand::StepInto)
+        .unwrap();
+    let effect = debug_pause(&mut vm, &mut host);
+    assert_eq!(effect.cursor.runtime_node, "call");
+    assert_eq!(effect.cursor.phase, DebugPhase::BeforeEffect);
+}
+
+#[test]
+fn breakpoint_explicit_checkpoint_overrides_node_default_for_only_one_request() {
+    let (mut vm, mut host, call) = request_granularity_call_fixture();
+    vm.debug_resume_with_granularity(
+        call.generation,
+        DebugCommand::StepInto,
+        DebugGranularity::Checkpoint,
+    )
+    .unwrap();
+    let effect = debug_pause(&mut vm, &mut host);
+    assert_eq!(effect.cursor.phase, DebugPhase::BeforeEffect);
+    // The unchanged Node policy still governs a subsequent legacy request.
+    vm.debug_resume(effect.generation, DebugCommand::StepInto)
+        .unwrap();
+    let child = debug_pause(&mut vm, &mut host);
+    assert_eq!(child.cursor.runtime_node, "child");
+}
+
 fn mark_sources(program: &mut CompiledProgram) {
     let mut ids = cell_id::SystemIdGenerator;
     for (graph_id, graph) in &program.graphs {
@@ -438,4 +579,329 @@ fn debug_snapshot_row_and_byte_limits_are_real_bounds() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn node_breakpoint_does_not_rehit_root_after_nested_dependency_breakpoint() {
+    let mut graph = Graph::new();
+    constant(&mut graph, "a", Value::Int(2));
+    constant(&mut graph, "b", Value::Int(3));
+    graph.add_node(Node::new("sum", NodeKind::Add));
+    graph.connect("a", "out", "sum", "lhs").unwrap();
+    graph.connect("b", "out", "sum", "rhs").unwrap();
+    let (mut p, entry) = program(graph, "sum", vec![]);
+    mark_sources(&mut p);
+    let graph = p.entries[&entry].graph;
+    let points = ["sum", "a"].map(|name| p.sources.nodes[&(graph, name.into())].clone());
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        entry,
+        scope(),
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    vm.set_debug_policy(DebugPolicy {
+        breakpoints: points.into(),
+        granularity: DebugGranularity::Node,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut host = FakeHost::default();
+    for name in ["sum", "a"] {
+        let pause = debug_pause(&mut vm, &mut host);
+        assert_eq!(pause.reason, DebugPauseReason::Breakpoint);
+        assert_eq!(pause.cursor.runtime_node, name);
+        vm.debug_resume(pause.generation, DebugCommand::Continue)
+            .unwrap();
+    }
+    assert!(matches!(
+        complete(&mut vm, &mut host, 1),
+        InvocationState::Completed(_)
+    ));
+}
+
+#[test]
+fn node_step_over_skips_call_internals_and_step_into_uses_real_child_frame() {
+    for command in [DebugCommand::StepOver, DebugCommand::StepInto] {
+        let (p, entry) = calls_fixture();
+        let mut vm = ProgramInvocation::new(
+            Arc::new(p),
+            entry,
+            scope(),
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        vm.set_debug_policy(DebugPolicy {
+            stop_on_entry: true,
+            granularity: DebugGranularity::Node,
+            ..Default::default()
+        })
+        .unwrap();
+        let mut host = FakeHost::default();
+        let begin = debug_pause(&mut vm, &mut host);
+        vm.debug_resume(begin.generation, DebugCommand::StepOver)
+            .unwrap();
+        let call = debug_pause(&mut vm, &mut host);
+        assert_eq!(call.cursor.runtime_node, "call");
+        vm.debug_resume(call.generation, command).unwrap();
+        let next = debug_pause(&mut vm, &mut host);
+        if command == DebugCommand::StepOver {
+            assert_eq!(next.cursor.runtime_node, "end");
+            assert_eq!(next.cursor.frame, call.cursor.frame);
+        } else {
+            assert_eq!(next.cursor.runtime_node, "child");
+            assert_ne!(next.cursor.frame, call.cursor.frame);
+            vm.debug_resume(next.generation, DebugCommand::StepOut)
+                .unwrap();
+            let returned = debug_pause(&mut vm, &mut host);
+            assert_eq!(returned.cursor.phase, DebugPhase::CallReturn);
+            assert_eq!(returned.cursor.frame, call.cursor.frame);
+        }
+    }
+}
+
+#[test]
+fn node_step_over_still_honors_breakpoints_inside_the_callee() {
+    let (p, entry) = calls_fixture();
+    let child = p
+        .debug_sites()
+        .into_iter()
+        .find(|site| site.runtime_node == "child")
+        .unwrap();
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        entry,
+        scope(),
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    vm.set_debug_policy(DebugPolicy {
+        stop_on_entry: true,
+        granularity: DebugGranularity::Node,
+        breakpoints: vec![child.source],
+        ..Default::default()
+    })
+    .unwrap();
+    let mut host = FakeHost::default();
+    let begin = debug_pause(&mut vm, &mut host);
+    vm.debug_resume(begin.generation, DebugCommand::StepOver)
+        .unwrap();
+    let call = debug_pause(&mut vm, &mut host);
+    vm.debug_resume(call.generation, DebugCommand::StepOver)
+        .unwrap();
+    let child = debug_pause(&mut vm, &mut host);
+    assert_eq!(child.reason, DebugPauseReason::Breakpoint);
+    assert_eq!(child.cursor.runtime_node, "child");
+}
+
+#[test]
+fn debug_site_catalog_rejects_missing_generated_parameter_and_foreign_versions() {
+    let (mut p, entry) = calls_fixture();
+    let g = p.entries[&entry].graph;
+    let point = p.sources.nodes[&(g, "begin".into())].clone();
+    let exact = DefinitionSourceKey {
+        resource: FrozenResourceRef {
+            project: p.owner.project,
+            resource: p.owner.resource,
+            kind: ResourceKind::Blueprint,
+            version: ResourceVersion::Author {
+                project_revision: 1,
+                document_revision: 1,
+                fingerprint: [1; 32],
+            },
+        },
+        definition: p.owner.definition,
+    };
+    p.definition_source = Some(exact);
+    let good = DebugPolicy {
+        breakpoints: vec![point.clone()],
+        source: Some(exact),
+        ..Default::default()
+    };
+    p.validate_debug_policy(&good).unwrap();
+    assert!(
+        p.debug_sites()
+            .iter()
+            .all(|site| site.definition_source == Some(exact))
+    );
+    let mut bad = good.clone();
+    bad.source.as_mut().unwrap().resource.version = ResourceVersion::Author {
+        project_revision: 1,
+        document_revision: 2,
+        fingerprint: [2; 32],
+    };
+    assert!(p.validate_debug_policy(&bad).is_err());
+    let mut missing = good.clone();
+    missing.breakpoints[0].node = Some(cell_id::SystemIdGenerator.generate());
+    assert!(p.validate_debug_policy(&missing).is_err());
+    let mut duplicate = good.clone();
+    duplicate.breakpoints.push(point.clone());
+    assert!(p.validate_debug_policy(&duplicate).is_err());
+    for kind in [
+        DebugSourceKind::GeneratedDefault,
+        DebugSourceKind::ParameterBinding,
+        DebugSourceKind::ImportedProjection,
+    ] {
+        p.sources.debug_sources.insert((g, "begin".into()), kind);
+        assert!(p.validate_debug_policy(&good).is_err());
+        assert!(!p.debug_sites().iter().any(|site| site.source == point));
+    }
+}
+
+#[test]
+fn loop_body_breakpoint_hits_each_new_visit_without_resetting_budget() {
+    let mut graph = Graph::new();
+    constant(&mut graph, "count", Value::Int(3));
+    constant(&mut graph, "body", Value::Int(7));
+    graph.add_node(Node::new("loop", NodeKind::Loop));
+    graph.connect("count", "out", "loop", "count").unwrap();
+    graph.connect("body", "out", "loop", "body").unwrap();
+    let (mut p, entry) = program(graph, "loop", vec![]);
+    mark_sources(&mut p);
+    let source = p.sources.nodes[&(p.entries[&entry].graph, "body".into())].clone();
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        entry,
+        scope(),
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    vm.set_debug_policy(DebugPolicy {
+        breakpoints: vec![source],
+        granularity: DebugGranularity::Node,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut host = FakeHost::default();
+    let mut previous = 0;
+    let mut steps = 0;
+    for _ in 0..3 {
+        let pause = debug_pause(&mut vm, &mut host);
+        assert_eq!(pause.cursor.runtime_node, "body");
+        assert!(pause.cursor.ordinal > previous);
+        assert!(vm.steps_used() > steps);
+        previous = pause.cursor.ordinal;
+        steps = vm.steps_used();
+        vm.debug_resume(pause.generation, DebugCommand::Continue)
+            .unwrap();
+    }
+    assert!(matches!(
+        complete(&mut vm, &mut host, 1),
+        InvocationState::Completed(_)
+    ));
+}
+
+#[test]
+fn node_step_over_wait_preserves_delay_until_host_resume() {
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+    constant(&mut graph, "duration", Value::Float(2.));
+    graph.add_node(Node::new("delay", NodeKind::Delay));
+    graph.connect_execution("begin", "then", "delay").unwrap();
+    graph
+        .connect("duration", "out", "delay", "duration")
+        .unwrap();
+    let (mut p, key) = program(graph, "begin", vec![]);
+    mark_sources(&mut p);
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope(),
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    vm.set_debug_policy(DebugPolicy {
+        stop_on_entry: true,
+        granularity: DebugGranularity::Node,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut host = FakeHost::default();
+    let begin = debug_pause(&mut vm, &mut host);
+    vm.debug_resume(begin.generation, DebugCommand::StepOver)
+        .unwrap();
+    let delay = debug_pause(&mut vm, &mut host);
+    assert_eq!(delay.cursor.runtime_node, "delay");
+    vm.debug_resume(delay.generation, DebugCommand::StepOver)
+        .unwrap();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 1),
+        InvocationState::Suspended(Suspension::Delay(_))
+    ));
+    let steps = vm.steps_used();
+    let pause = vm.debug_pause().unwrap().clone();
+    vm.debug_snapshot(pause.generation, Default::default())
+        .unwrap();
+    assert_eq!(vm.step(&mut host, 1).steps_consumed, 0);
+    assert_eq!(vm.steps_used(), steps);
+    vm.debug_resume(pause.generation, DebugCommand::Continue)
+        .unwrap();
+    vm.resume(ResumePayload::DelayElapsed).unwrap();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 1),
+        InvocationState::Completed(_)
+    ));
+}
+
+#[test]
+fn debug_policy_capacity_is_budgeted_without_recharging_toggles() {
+    let (p, key) = calls_fixture();
+    let source = p.debug_sites()[0].source.clone();
+    let policy = DebugPolicy {
+        breakpoints: vec![source],
+        ..Default::default()
+    };
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p.clone()),
+        key,
+        scope(),
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let before = vm.retained_bytes();
+    vm.set_debug_policy(policy.clone()).unwrap();
+    let charged = vm.retained_bytes();
+    assert!(charged > before);
+    for _ in 0..20 {
+        vm.set_debug_policy(Default::default()).unwrap();
+        vm.set_debug_policy(policy.clone()).unwrap();
+        assert_eq!(vm.retained_bytes(), charged);
+    }
+    let private_base = before;
+    assert!(
+        ProgramInvocation::new(
+            Arc::new(p.clone()),
+            key,
+            scope(),
+            Default::default(),
+            ExecutionLimits {
+                retained_bytes: 1,
+                ..Default::default()
+            },
+        )
+        .is_err()
+    );
+    // Keep the original one-byte debug increment after explicit control fees.
+    let mut limited = ProgramInvocation::new(
+        Arc::new(p),
+        key,
+        scope(),
+        Default::default(),
+        ExecutionLimits {
+            retained_bytes: private_base + 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(limited.retained_bytes(), private_base);
+    let before = limited.retained_bytes();
+    assert!(limited.set_debug_policy(policy).is_err());
+    assert_eq!(limited.retained_bytes(), before);
+    assert!(limited.debug_pause().is_none());
 }

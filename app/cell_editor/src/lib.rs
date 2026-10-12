@@ -6,7 +6,6 @@ use blueprint_editor_frontend::blueprint_messages;
 #[cfg(test)]
 use blueprint_editor_frontend::blueprint_paint;
 use blueprint_editor_frontend::blueprint_palette;
-use blueprint_editor_frontend::blueprint_runtime;
 use blueprint_editor_frontend::blueprint_surface;
 pub mod application_run;
 mod application_run_control;
@@ -19,6 +18,7 @@ mod audio_preview;
 pub mod automation;
 mod blueprint_navigation_view;
 mod command;
+mod debug_breakpoints;
 mod editor_documents;
 mod editor_input;
 mod editor_registry;

@@ -284,6 +284,23 @@ fn declaration_action(
 }
 
 #[cfg(feature = "memory-first-authoring")]
+fn await_accepted_declaration(app: &mut CellEditor) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    // This fence is only for successful confirmations, including successful
+    // setup in rejection tests. Uncertain/rejected drafts use their own guards.
+    while app.blueprint_member_submission.is_some() {
+        let frame = app.update(&Default::default(), SIZE);
+        app.process_frame(frame, SIZE);
+        assert!(
+            std::time::Instant::now() < deadline,
+            "accepted declaration's UI confirmation did not finish: {:?}",
+            app.project_controller.blueprint_edit_context()
+        );
+        std::thread::yield_now();
+    }
+}
+
+#[cfg(feature = "memory-first-authoring")]
 fn declaration_acceptance_case(page: &str) {
     use super::blueprint_tests::{create_asset, open};
     use crate::project_controller::{ProjectAssetTemplate, ProjectAuthoringMode};
@@ -416,6 +433,7 @@ fn declaration_acceptance_case(page: &str) {
         assert_eq!(variable.data_type, PinType::Integer);
         assert_eq!(variable.default, blueprint_editor::AuthorValue::Integer(42));
     }
+    await_accepted_declaration(&mut app);
     let dropdown = declaration_source(&mut app, page, "member-existing");
     let options = app
         .declarative
@@ -759,6 +777,7 @@ fn sidebar_memory_reconfirm_existing_value_does_not_leave_a_pending_lock() {
         UiActionKind::Activated,
         UiActionValue::None,
     );
+    await_accepted_declaration(&mut app);
     let dropdown = declaration_source(&mut app, VARIABLES, "member-existing");
     let index = app
         .declarative
@@ -795,6 +814,7 @@ fn sidebar_memory_reconfirm_existing_value_does_not_leave_a_pending_lock() {
         UiActionKind::Activated,
         UiActionValue::None,
     );
+    await_accepted_declaration(&mut app);
     eprintln!(
         "reconfirm: cursor={:?} -> {:?}, pending={}",
         cursor,
@@ -835,9 +855,20 @@ fn sidebar_memory_rejected_declaration_retains_unconfirmed_draft() {
         UiActionKind::Activated,
         UiActionValue::None,
     );
+    await_accepted_declaration(&mut app);
     let before = author_state(&app);
     let source = app.project_controller.automation_session().unwrap();
     let cursor = source.edit_cursor().unwrap();
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-existing",
+        UiActionKind::SelectionChanged,
+        UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::Text("0".into())),
+        },
+    );
     declaration_action(
         &mut app,
         VARIABLES,
@@ -860,7 +891,9 @@ fn sidebar_memory_rejected_declaration_retains_unconfirmed_draft() {
             rejected |= outcome.error_code.is_some();
             app.apply_project_outcome(outcome);
         }
-        if !app.project_controller.has_pending_operation() {
+        if !app.project_controller.has_pending_operation()
+            && !app.project_controller.has_pending_author_operation()
+        {
             break;
         }
         assert!(std::time::Instant::now() < deadline);
@@ -899,6 +932,266 @@ fn sidebar_memory_rejected_declaration_retains_unconfirmed_draft() {
 #[test]
 fn sidebar_memory_function_is_selectable_before_save_and_partial_save_keeps_other_dirty() {
     declaration_acceptance_case(FUNCTIONS);
+}
+
+#[cfg(feature = "memory-first-authoring")]
+#[test]
+fn sidebar_memory_accepted_receipt_waits_for_projection_without_replaying_command() {
+    use std::sync::atomic::Ordering;
+    for page in [FUNCTIONS, VARIABLES] {
+        let (_temporary, mut app, _) = fixture();
+        open_from_menu(&mut app, page);
+        let name = if page == FUNCTIONS {
+            "DelayedReceiptFunction"
+        } else {
+            "DelayedReceiptVariable"
+        };
+        declaration_action(
+            &mut app,
+            page,
+            "member-name",
+            UiActionKind::ValueChanged,
+            UiActionValue::Text(name.into()),
+        );
+        let source = app.project_controller.automation_session().unwrap();
+        let before = author_state(&app);
+        let cursor = source.edit_cursor().unwrap();
+        let release_writer = app.project_controller.pause_writer_for_test();
+        let confirm = declaration_source(&mut app, page, "member-apply");
+        let mut frame = UiFrame::default();
+        frame
+            .actions
+            .push(UiAction::new(confirm, UiActionKind::Activated));
+        app.process_frame(frame, SIZE);
+        let projection = app.pause_blueprint_member_projection_for_test();
+        release_writer.send(()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut confirmed = false;
+        let label = if page == FUNCTIONS {
+            "修改蓝图函数"
+        } else {
+            "修改蓝图变量"
+        };
+        loop {
+            if let Some(outcome) = app.project_controller.poll_async_without_publication() {
+                assert!(outcome.error_code.is_none(), "{outcome:?}");
+                confirmed |= outcome.status.starts_with(label) && outcome.model_changed;
+                app.apply_project_outcome(outcome);
+            }
+            if confirmed
+                && !app.project_controller.has_pending_author_operation()
+                && !app.project_controller.background_read_in_flight_for_test()
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "real declaration receipt did not arrive"
+            );
+            std::thread::yield_now();
+        }
+        let accepted = author_state(&app);
+        assert_eq!(accepted.document_revision, before.document_revision + 1);
+        assert_eq!(accepted.project_revision, before.project_revision);
+        assert_eq!(accepted.history.2, before.history.2 + 1);
+        assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 1);
+        assert!(app.blueprint_member_submission.is_some());
+        app.consume_blueprint_member_outcome(&ProjectControllerOutcome {
+            status: "unrelated projection notification".into(),
+            model_changed: true,
+            ..Default::default()
+        });
+        assert!(app.blueprint_member_submission.is_some());
+        let form = if page == FUNCTIONS {
+            app.blueprint_functions.as_ref().unwrap()
+        } else {
+            app.blueprint_variables.as_ref().unwrap()
+        };
+        assert!(form.has_draft(app.declarative.runtime().scene()));
+        projection.store(true, Ordering::SeqCst);
+        // Normal projection refresh, with no replay of the accepted label/Command.
+        for _ in 0..2 {
+            let frame = app.update(&Default::default(), SIZE);
+            app.process_frame(frame, SIZE);
+        }
+        assert!(
+            app.blueprint_member_submission.is_none(),
+            "confirmed receipt lost across projection delay"
+        );
+        let form = if page == FUNCTIONS {
+            app.blueprint_functions.as_ref().unwrap()
+        } else {
+            app.blueprint_variables.as_ref().unwrap()
+        };
+        assert!(!form.has_draft(app.declarative.runtime().scene()));
+        assert_eq!(author_state(&app), accepted);
+        assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 1);
+        let dropdown = declaration_source(&mut app, page, "member-existing");
+        assert!(app.declarative.runtime().scene().with_widget(dropdown, |widget| {
+            let options = widget.as_any().downcast_ref::<eui::Select>().unwrap().options();
+            eprintln!("delayed confirmation page={page} name={name} options={options:?} accepted={accepted:?}");
+            options.iter().any(|option| option.label() == name)
+        }).unwrap(), "delayed confirmation dropdown missing page={page} member={name}");
+    }
+}
+
+#[cfg(feature = "memory-first-authoring")]
+#[test]
+fn sidebar_memory_rejected_receipt_waits_for_projection_and_preserves_draft() {
+    use std::sync::atomic::Ordering;
+    let (_temporary, mut app, _) = fixture();
+    open_from_menu(&mut app, VARIABLES);
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-name",
+        UiActionKind::ValueChanged,
+        UiActionValue::Text("DelayedCollision".into()),
+    );
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-apply",
+        UiActionKind::Activated,
+        UiActionValue::None,
+    );
+    await_accepted_declaration(&mut app);
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-existing",
+        UiActionKind::SelectionChanged,
+        UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::Text("0".into())),
+        },
+    );
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-name",
+        UiActionKind::ValueChanged,
+        UiActionValue::Text("DelayedCollision".into()),
+    );
+    let before = author_state(&app);
+    let source = app.project_controller.automation_session().unwrap();
+    let cursor = source.edit_cursor().unwrap();
+    let release_writer = app.project_controller.pause_writer_for_test();
+    let confirm = declaration_source(&mut app, VARIABLES, "member-apply");
+    let mut frame = UiFrame::default();
+    frame
+        .actions
+        .push(UiAction::new(confirm, UiActionKind::Activated));
+    app.process_frame(frame, SIZE);
+    let projection = app.pause_blueprint_member_projection_for_test();
+    release_writer.send(()).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut rejected = false;
+    loop {
+        if let Some(outcome) = app.project_controller.poll_async_without_publication() {
+            eprintln!("delayed duplicate actual outcome={outcome:?}");
+            rejected |= outcome.error_code.is_some() && outcome.discard_submitted_edit;
+            app.apply_project_outcome(outcome);
+        }
+        if rejected
+            && !app.project_controller.has_pending_author_operation()
+            && !app.project_controller.background_read_in_flight_for_test()
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "real duplicate rejection did not arrive"
+        );
+        std::thread::yield_now();
+    }
+    assert!(app.blueprint_member_submission.is_some());
+    assert_eq!(author_state(&app), before);
+    assert_eq!(source.edit_cursor().unwrap(), cursor);
+    projection.store(true, Ordering::SeqCst);
+    let frame = app.update(&Default::default(), SIZE);
+    app.process_frame(frame, SIZE);
+    assert!(app.blueprint_member_submission.is_none());
+    assert!(
+        app.blueprint_variables
+            .as_ref()
+            .unwrap()
+            .has_draft(app.declarative.runtime().scene())
+    );
+    assert_eq!(author_state(&app), before);
+    assert_eq!(source.edit_cursor().unwrap(), cursor);
+}
+
+#[cfg(feature = "memory-first-authoring")]
+#[test]
+fn sidebar_memory_accepted_command_survives_failed_first_delivery_without_replay() {
+    for page in [FUNCTIONS, VARIABLES] {
+        let (_temporary, mut app, _) = fixture();
+        open_from_menu(&mut app, page);
+        declaration_action(
+            &mut app,
+            page,
+            "member-name",
+            UiActionKind::ValueChanged,
+            UiActionValue::Text("RecoveredDeclaration".into()),
+        );
+        let source = app.project_controller.automation_session().unwrap();
+        let before = author_state(&app);
+        let cursor = source.edit_cursor().unwrap();
+        app.project_controller
+            .fail_next_blueprint_submission_delivery_for_test();
+        let release = app.project_controller.pause_writer_for_test();
+        let confirm = declaration_source(&mut app, page, "member-apply");
+        let mut frame = UiFrame::default();
+        frame
+            .actions
+            .push(UiAction::new(confirm, UiActionKind::Activated));
+        app.process_frame(frame, SIZE);
+        release.send(()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut saw_accepted_without_projection = false;
+        while !saw_accepted_without_projection {
+            if let Some(outcome) = app.project_controller.poll_async_without_publication() {
+                saw_accepted_without_projection =
+                    outcome.blueprint_submission.is_some_and(|receipt| {
+                        matches!(
+                            receipt.result,
+                            crate::project_controller::BlueprintSubmissionResult::Accepted { .. }
+                        )
+                    }) && !outcome.model_changed;
+                assert!(outcome.error_code.is_none(), "{outcome:?}");
+                app.apply_project_outcome(outcome);
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "missing real accepted write with failed delivery"
+            );
+            std::thread::yield_now();
+        }
+        assert!(app.blueprint_member_submission.is_some());
+        await_accepted_declaration(&mut app);
+        settle(&mut app, None);
+        let after = author_state(&app);
+        assert_eq!(after.document_revision, before.document_revision + 1);
+        assert_eq!(after.project_revision, before.project_revision);
+        assert_eq!(after.history.2, before.history.2 + 1);
+        assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 1);
+        assert!(app.blueprint_member_submission.is_none());
+        let dropdown = declaration_source(&mut app, page, "member-existing");
+        assert!(
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(dropdown, |widget| widget
+                    .as_any()
+                    .downcast_ref::<eui::Select>()
+                    .unwrap()
+                    .options()
+                    .iter()
+                    .any(|option| option.label() == "RecoveredDeclaration"))
+                .unwrap()
+        );
+    }
 }
 
 #[cfg(feature = "memory-first-authoring")]

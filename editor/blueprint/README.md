@@ -105,3 +105,12 @@ cargo check --locked -p blueprint_editor --target wasm32-unknown-unknown
 蓝图程序资源统一使用 `.bp`，新建默认为 `New Blueprint.bp`；按后缀导入也识别 `.bp`。
 内部 `cell.blueprint` domain、Blueprint AssetKind 和作品 schema 不因文件后缀变化而改名。
 蓝图库后缀不受此变更影响。既有工程的 Catalog 身份与路径不自动重命名，历史验收记录保留原文。
+
+## P5 同步函数的跨实例编译
+
+Function body 的 `PublicCall` 仅在实际导入签名是 Function 时通过同步可执行性校验；
+Task、公开 setter、Signal 订阅与其他等待继续拒绝。Pure Function 的外部效果限制保持，
+不能用公开调用伪装纯计算。编译仍输出原 `NodeKind::PublicCall` 和完整冻结 import，
+Runtime 在 begin 前再次解析真实同步端点，不新增平行的调用节点或执行器。
+真实作者参数依赖保留可见来源，只有已有合成参数绑定使用 `ParameterBinding`。
+契约与分层验收见[跨实例调试](../../docs/architecture/blueprint-debug-calls.md)。

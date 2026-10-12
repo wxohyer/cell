@@ -89,7 +89,7 @@ impl RunSession {
                         continue;
                     }
                 };
-                let program = self.instances[&instance.instance].program.clone();
+                let prepared = self.instances[&instance.instance].prepared.clone();
                 for (_, handler) in handlers {
                     report.handlers += 1;
                     let scope = InvocationScope {
@@ -112,16 +112,14 @@ impl RunSession {
                         }
                         let mut limits = self.execution_limits;
                         limits.steps = limits.steps.min(remaining as u64);
-                        let mut vm = ProgramInvocation::new_synchronous(
-                            program.clone(),
+                        let mut vm = ProgramInvocation::new_synchronous_prepared(
+                            prepared.clone(),
                             handler.entry,
                             scope,
                             Default::default(),
                             limits,
                         )
-                        .map_err(|message| {
-                            RuntimeError::new(RuntimeErrorKind::Protocol, message)
-                        })?;
+                        .map_err(crate::instance::invocation_constructor_error)?;
                         let retained = vm.retained_bytes();
                         if self.live_bytes().saturating_add(retained) > self.limits.live_bytes {
                             return Err(RuntimeError::new(

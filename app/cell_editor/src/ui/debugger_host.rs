@@ -5,6 +5,36 @@ use super::*;
 use std::collections::BTreeSet;
 
 impl CellEditor {
+    /// Metadata only: a Function receipt may wait behind an earlier target Owner
+    /// FIFO item. Reading it never advances that predecessor.
+    pub(super) fn debug_waiting_status(
+        &self,
+        scope: ::blueprint::InvocationScope,
+    ) -> Option<&'static str> {
+        self.authorize_debug_access(DebugAccess::Inspect).ok()?;
+        let shared = self.application_run_ui.shared.borrow();
+        let session = shared.as_ref()?.run.session();
+        let lease = session
+            .debug_selection()
+            .filter(|lease| lease.scope == scope)?;
+        let wait = session.debug_wait(&lease).ok()??;
+        let cell_runtime::DebugWaitKind::HostTask { ticket } = wait.kind else {
+            return None;
+        };
+        let relation = session
+            .observe_public_calls()
+            .into_iter()
+            .find(|call| call.caller == lease.scope && call.ticket == ticket)?;
+        match relation.kind {
+            blueprint_editor::InterfaceKind::Function => {
+                Some("当前 Function 正在等待目标 Owner 的同步队列／返回；运行仍暂停。")
+            }
+            blueprint_editor::InterfaceKind::Task => {
+                Some("当前调用正在等待独立 Task 的异步回执；运行仍暂停。")
+            }
+            _ => None,
+        }
+    }
     pub(super) fn application_debug_host_generation(&self) -> u64 {
         self.application_run_ui.next_sequence
     }

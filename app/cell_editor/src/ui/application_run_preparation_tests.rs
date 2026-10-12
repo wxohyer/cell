@@ -29,16 +29,30 @@ fn author(
     asset: db::AssetId,
 ) -> cell_project::ProjectAuthorDocument {
     let snapshot = session.current_explorer_snapshot().unwrap();
-    pollster::block_on(session.read_author_document(
-        ProjectAuthorDocumentRequest {
-            project: snapshot.project_id,
-            asset,
-            expected_project_revision: cell_project::ProjectRevision::new(snapshot.generation),
-            max_bytes: 32 * 1024 * 1024,
-        },
-        OperationContext::default(),
-    ))
-    .unwrap()
+    let deadline = web_time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let result = pollster::block_on(session.read_author_document(
+            ProjectAuthorDocumentRequest {
+                project: snapshot.project_id,
+                asset,
+                expected_project_revision: cell_project::ProjectRevision::new(snapshot.generation),
+                max_bytes: 32 * 1024 * 1024,
+            },
+            OperationContext::default(),
+        ));
+        match result {
+            Ok(document) => return document,
+            Err(error)
+                if error.code() == cell_project::ProjectSessionErrorCode::Busy
+                    && web_time::Instant::now() < deadline =>
+            {
+                // Only repeat this read at the same exact published revision.
+                // No Host receipts, commands, frames or VM clocks are advanced.
+                std::thread::yield_now();
+            }
+            Err(error) => panic!("author observation failed: {error:?}"),
+        }
+    }
 }
 fn notified(app: &mut CellEditor) -> mpsc::Receiver<()> {
     let (send, receive) = mpsc::channel();
@@ -186,7 +200,29 @@ fn host_work_discards_completed_cancelled_receipt_and_preserves_waker_for_next_s
     app.start_application_run().unwrap();
     finished(&ready);
     assert!(app.application_run_ui.preparing.as_ref().unwrap().sequence > cancelled);
-    assert!(EuiApplication::service_host_work(&mut app));
+    let sequence = app.application_run_ui.preparing.as_ref().unwrap().sequence;
+    let deadline = web_time::Instant::now() + Duration::from_secs(30);
+    let mut advanced = false;
+    // A preserved waker may already contain the cancelled worker's notification.
+    // Consume the new sequence's actual receipts, including personal settings,
+    // without injecting a frame or advancing the independent VM clock.
+    while app.application_run_ui.preparing.is_some() || app.application_run_ui.tasks.is_pending() {
+        advanced |= EuiApplication::service_host_work(&mut app);
+        assert!(
+            web_time::Instant::now() < deadline,
+            "restarted preparation {sequence} did not finish: {} / {:?}",
+            app.application_run_ui.status,
+            app.application_run_ui.automation_start_outcome,
+        );
+        if app.application_run_ui.preparing.is_some() || app.application_run_ui.tasks.is_pending() {
+            let _ = ready.recv_timeout(Duration::from_millis(1));
+        }
+    }
+    assert!(advanced);
+    assert_eq!(
+        app.application_run_ui.automation_start_outcome,
+        Some((sequence, Ok(())))
+    );
     assert!(app.application_run_ui.shared.borrow().is_some());
     assert_eq!(
         app.application_run_ui

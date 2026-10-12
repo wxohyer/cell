@@ -321,6 +321,14 @@ pub(super) struct SessionRecoveryHost {
 }
 
 impl SessionRecoveryHost {
+    /// Exact-source recovery work may briefly own the resource mutex while
+    /// freezing or acknowledging its batch. Dirty state/timers are not work.
+    pub(super) fn source_operation_in_flight(&self, source: &ProjectSessionHandle) -> bool {
+        self.projects.iter().any(|state| {
+            ProjectSessionHandle::ptr_eq(&state.session, source) && state.tasks.is_pending()
+        })
+    }
+
     /// A trusted binding may reattach the same original provider. Late accepted
     /// receipts never activate it; keep its scheduler and outstanding tasks intact.
     pub(super) fn activate(&mut self, source: &ProjectSessionHandle) {

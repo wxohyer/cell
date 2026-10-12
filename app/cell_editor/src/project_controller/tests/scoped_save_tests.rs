@@ -633,8 +633,7 @@ fn scoped_save_case(name: &str, template: ProjectAssetTemplate, event: Option<&s
     let closed = controller.close_project();
     assert!(closed.error_code.is_none(), "{closed:?}");
     settle(&mut controller, closed);
-    drop(controller);
-    drop(session);
+    retire_controller_for_reopen(controller, session);
 
     let mut reopened = ProjectController::new();
     let opened = reopened.open_project(ProjectSelection::NativePath(

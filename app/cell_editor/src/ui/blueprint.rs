@@ -1,10 +1,10 @@
 //! Unified Blueprint editing and execution routing. All author writes use ProjectSession.
 use super::*;
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
-use crate::blueprint_runtime::BlueprintRunTarget;
 
 impl CellEditor {
     pub(super) fn process_blueprint_navigation(&mut self, input: &InputFrame) {
+        self.process_blueprint_breakpoint_shortcut(input);
         self.blueprint_views.begin_navigation_frame();
         if !self.editor_area_visible()
             || self
@@ -75,9 +75,6 @@ impl CellEditor {
     }
 
     pub(super) fn apply_blueprint_action(&mut self, action: BlueprintEditAction) {
-        if self.blueprint_run.is_running() {
-            self.blueprint_run.stop();
-        }
         let outcome = self.project_controller.apply_blueprint_edit(action.clone());
         self.blueprint_views.move_submission_result(
             &action,
@@ -103,20 +100,9 @@ impl CellEditor {
             .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
     }
 
-    fn blueprint_target(&self) -> Option<BlueprintRunTarget> {
-        let snapshot = self.project_controller.blueprint_snapshot()?;
-        Some(BlueprintRunTarget {
-            graph: snapshot.graph,
-            project: snapshot.project,
-            asset: snapshot.asset,
-            project_revision: snapshot.project_revision,
-            document_revision: snapshot.document_revision,
-        })
-    }
-
-    pub(super) fn sync_blueprint_runtime(&mut self, delta: f64) {
-        self.blueprint_run
-            .synchronize_target(self.blueprint_target());
+    /// Project authorized runtime output only. ApplicationRun owns all execution and time.
+    /// Changing the visible author graph must not cancel its frozen invocation.
+    pub(super) fn sync_blueprint_runtime(&mut self, _delta: f64) {
         let (runtime_scope, runtime_bounds) = self
             .application_run_ui
             .shared
@@ -150,8 +136,6 @@ impl CellEditor {
                     messages.viewport = bounds;
                 });
         }
-        self.blueprint_run.tick(delta);
-        let messages = self.blueprint_run.take_screen_messages();
         let runtime_messages = self
             .application_run_ui
             .shared
@@ -162,59 +146,8 @@ impl CellEditor {
         if let Some((run, messages)) = runtime_messages {
             self.dispatch_application_messages(run, messages);
         }
-        // The graph-trial executor already evaluated the Log switch; do not rebuild its decision.
-        let console = self.blueprint_run.take_console_messages();
-        if !console.is_empty() {
-            let asset = self.blueprint_target().map(|target| target.asset);
-            let name = self
-                .editor_documents
-                .active_titlebar_document(&self.declarative)
-                .map(|(_, _, _, _, _, name)| name)
-                .unwrap_or_else(|| "蓝图".into());
-            let source = crate::output_service::OutputSource {
-                origin: crate::output_service::OutputOrigin::Blueprint,
-                asset,
-                display_name: name,
-            };
-            for text in console {
-                self.run_output
-                    .publish_console(source.clone(), None, None, None, &text);
-            }
-        }
         self.run_output.set_status(&self.application_run_ui.status);
         self.run_output.sync(&mut self.declarative);
-        if !messages.is_empty() {
-            if let Some(id) = self.declarative.output().id("blueprint-messages") {
-                self.declarative
-                    .runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut(id, |widget| {
-                        let host = &mut widget
-                            .as_any_mut()
-                            .downcast_mut::<crate::blueprint_messages::BlueprintMessages>()
-                            .unwrap()
-                            .message;
-                        for message in messages {
-                            let c = message
-                                .color
-                                .map(|v| (v.clamp(0., 1.) * 255.).round() as u8);
-                            let mut config =
-                                eui::MessageConfig::new(message.text, eui::MessageKind::Info)
-                                    .with_duration(message.duration.as_secs_f32())
-                                    .with_text_color(math::Color32::from_rgba_unmultiplied(
-                                        c[0], c[1], c[2], c[3],
-                                    ));
-                            config.key = message.key;
-                            host.open(config);
-                        }
-                    });
-            }
-        }
-        self.editor_documents.sync_blueprint_toolbar(
-            &mut self.declarative,
-            &self.project_controller,
-            &self.blueprint_run,
-        );
     }
 
     pub(super) fn handle_blueprint_command(&mut self, command: &str) {
@@ -226,9 +159,6 @@ impl CellEditor {
                 self.sync_blueprint_palette();
             }
             "blueprint-undo" | "blueprint-redo" => {
-                if self.blueprint_run.is_running() {
-                    self.blueprint_run.stop();
-                }
                 self.execute_command_id(if command == "blueprint-undo" {
                     "edit.undo"
                 } else {

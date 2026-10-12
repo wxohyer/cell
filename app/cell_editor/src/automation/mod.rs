@@ -1,5 +1,7 @@
 //! Local automation is a transport into the running Host's sole project session.
 //! GUI composition calls `pump` at a safe point; socket threads never operate on Widgets.
+pub mod breakpoint_protocol;
+pub use breakpoint_protocol::BreakpointIntent;
 pub mod debug_output;
 pub mod debug_protocol;
 pub mod debug_schema;

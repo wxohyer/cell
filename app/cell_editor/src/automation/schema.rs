@@ -478,6 +478,16 @@ pub fn bundle() -> Value {
     bundle["import3d"] = json!({"tools":super::import_protocol::inputs().into_iter().map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
     bundle["project_lifecycle"] = json!({"tools":super::lifecycle_protocol::inputs().into_iter().map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
     bundle["runtime"] = super::runtime_schema::bundle();
+    bundle["runtime"]["tools"].as_array_mut().unwrap().extend(
+        debug_inspection_inputs().into_iter().map(|(name, description, schema, read_only)|
+            json!({"name":name,"description":description,"inputSchema":schema,"read_only":read_only})),
+    );
+    bundle["runtime"]["debug_inspection"] = debug_inspection_bundle();
+    bundle["project_breakpoints"] = json!({
+        "tools":super::breakpoint_protocol::inputs().into_iter().map(|(name,description,schema,_)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>(),
+        "reply_contract":"accepted acknowledges the Controller configuration only. persistence reports Controller phase, generation, saved_generation, writer_generation and error separately. Runtime binding reports preserve desired_config_generation and reported_config_generation; matching generations do not acknowledge installation. page_records.record_index references records in this response.",
+        "pagination":"Start at offset 0; pass the returned config_generation as expected_config_generation on every continuation page. Session generation and project are always required."
+    });
     bundle["m7_authoring"] = m7_inventory();
     bundle["blueprint_program"] = program_inventory();
     bundle["behavior_operation_schema"] =
@@ -958,4 +968,131 @@ fn m7_inventory() -> Value {
         "typed_values":"Nominal array/struct/enum and local type members are selected using complete SemanticRef; imported types include qualified code source/version. Compound AuthorValue uses the namespaced behavior.kind/value formal schema. Use adapter discovery for current fields/variants and bounded literals; no Any↔nominal cast.",
         "public_tasks":"InterfaceKind task accepts multiple stable typed input/output ports; configure imports from trusted actual public_signature query and select code symbol separately from endpoint Slot. Cross-owner task executes on target FIFO with causal HostTask receipt, cancellation and bounded recursion; never embeds a foreign graph into caller VM.",
         "debug":"Private run.debug.* tools require independent explicit write/debug grant even for frames/variables. Full frozen closure permissions and exact run/session/lease are rechecked. Runtime reads never write author history."})
+}
+
+/// P4 extends the formal runtime inventory without changing the public observe shape.
+pub fn runtime_inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
+    let mut tools = super::runtime_schema::inputs();
+    tools.extend(debug_inspection_inputs());
+    tools
+}
+pub fn debug_inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
+    let mut tools = super::debug_schema::inputs();
+    tools.extend(debug_inspection_inputs());
+    tools
+}
+fn debug_count(max: usize, zero: bool) -> Value {
+    json!({"type":"integer","minimum":if zero {0} else {1},"maximum":max})
+}
+pub fn debug_scope() -> Value {
+    object(
+        json!({"run":typed_id::<blueprint::RunId>(),"owner":super::runtime_schema::owner(),"instance":super::runtime_schema::instance(),"invocation":typed_id::<blueprint::InvocationId>(),"task":typed_id::<blueprint::TaskId>()}),
+        &["run", "owner", "instance", "invocation", "task"],
+    )
+}
+pub fn debug_history_lease() -> Value {
+    object(
+        json!({"scope":debug_scope(),"generation":debug_count(u64::MAX as usize,false)}),
+        &["scope", "generation"],
+    )
+}
+pub fn debug_frame_lease() -> Value {
+    object(
+        json!({"task":super::debug_schema::lease(),"frame":typed_id::<blueprint::FrameId>()}),
+        &["task", "frame"],
+    )
+}
+fn debug_limits(zero: bool) -> Value {
+    object(
+        json!({"frames":debug_count(64,zero),"values":debug_count(4096,zero),"bytes":debug_count(1024*1024,zero)}),
+        &["frames", "values", "bytes"],
+    )
+}
+pub fn debug_inspection_inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
+    let run = typed_id::<blueprint::RunId>();
+    let count = debug_count(4096, false);
+    let bytes = debug_count(1024 * 1024, false);
+    vec![
+        (
+            "run.debug.pins",
+            "Private full pin catalog for the exact instance, including complete frozen code source, runtime node, pin name, direction and type. Explicit count and encoded byte bounds; insufficient budget rejects instead of silently truncating. Requires Host debug opt-in and project write access.",
+            object(
+                json!({"instance":super::runtime_schema::instance(),"limit":count,"bytes":bytes}),
+                &["instance", "limit", "bytes"],
+            ),
+            false,
+        ),
+        (
+            "run.debug.watch",
+            "Read a cached real pin at the exact DebugFrameLease and complete pin_source. Never force evaluation. Cached/not_evaluated/unavailable/truncated are explicit; private text and compound contents remain hidden. Entire encoded result must fit limits.bytes.",
+            object(
+                json!({"lease":debug_frame_lease(),"pin_source":super::debug_schema::source(),"limits":debug_limits(false)}),
+                &["lease", "pin_source", "limits"],
+            ),
+            false,
+        ),
+        (
+            "run.debug.trace",
+            "Read bounded captured execution cursors at the current exact task lease; no values, messages, execution or effect replay. Entire encoded result must fit bytes.",
+            object(
+                json!({"lease":super::debug_schema::lease(),"limit":count,"bytes":bytes}),
+                &["lease", "limit", "bytes"],
+            ),
+            false,
+        ),
+        (
+            "run.debug.capture",
+            "Atomically configure this exact Run's diagnostic capture. Explicit trace and fault budgets; both trace capacities zero disables trace. Fault capture requires positive fault limits. Optional history_limits defaults to 32 records/2 MiB. Returns accepted and freshly queried lease; no author history change or implicit execution.",
+            object(
+                json!({"run":run,"trace_events":debug_count(4096,true),"trace_bytes":debug_count(1024*1024,true),"fault_limits":debug_limits(true),"capture_faults":{"type":"boolean"},"history_limits":object(json!({"records":debug_count(32,true),"bytes":debug_count(2*1024*1024,true)}), &["records","bytes"])}),
+                &[
+                    "run",
+                    "trace_events",
+                    "trace_bytes",
+                    "fault_limits",
+                    "capture_faults",
+                ],
+            ),
+            false,
+        ),
+        (
+            "run.debug.history",
+            "Read at most 32 immutable terminal invocation summaries for the exact live Run; full scope/generation history lease, distinct code/endpoint versions, and redacted fault_message. No live Scheduler task is required. Encoded response capped at 64 KiB.",
+            object(
+                json!({"run":run,"limit":debug_count(32,false)}),
+                &["run", "limit"],
+            ),
+            false,
+        ),
+        (
+            "run.debug.history_fault",
+            "Read immutable captured fault frames and pins using the original full scope/generation history lease. Fault message and private values are redacted. Instance variables are available through history_variables from the same saved context. Requires a live Run and current proof, not a live task.",
+            object(
+                json!({"lease":debug_history_lease(),"limits":debug_limits(false)}),
+                &["lease", "limits"],
+            ),
+            false,
+        ),
+        (
+            "run.debug.history_trace",
+            "Read bounded terminal trace using the exact history lease returned by history. Kernel validates Run/Owner/Instance retirement and history generation. No task reconstruction or effect replay.",
+            object(
+                json!({"lease":debug_history_lease(),"limit":count,"bytes":bytes}),
+                &["lease", "limit", "bytes"],
+            ),
+            false,
+        ),
+        (
+            "run.debug.history_variables",
+            "Read immutable fault-time instance variables with the same exact history lease; never substitutes current live variables. Offset/limit/encoded bytes are bounded, text/compound/object contents are redacted.",
+            object(
+                json!({"lease":debug_history_lease(),"offset":{"type":"integer","minimum":0},"limit":debug_count(256,false),"bytes":bytes}),
+                &["lease", "offset", "limit", "bytes"],
+            ),
+            false,
+        ),
+    ]
+}
+pub fn debug_inspection_bundle() -> Value {
+    json!({"scope":debug_scope(),"frame_lease":debug_frame_lease(),"history_lease":debug_history_lease(),"limits":{"pins":4096,"trace_events":4096,"trace_bytes":1024*1024,"frames":64,"values":4096,"snapshot_bytes":1024*1024,"variable_page":256,"history_records":32,"history_bytes":2*1024*1024,"summary_response_bytes":64*1024},"editor_defaults":{"trace_events":128,"trace_bytes":32768,"fault_limits":{"frames":16,"values":64,"bytes":16384},"capture_faults":true,"history_limits":{"records":32,"bytes":2*1024*1024}},"runtime_default":"disabled","encoding":"Entire encoded result including proof metadata is checked with encode_bounded; insufficient budgets reject. Full exact code and endpoint versions remain separate. Fault text and protected values never use Debug formatting.","native":"Generic versioned request with method=runtime, intent=debug and the same control action; named CLI shorthand remains the existing set."})
 }

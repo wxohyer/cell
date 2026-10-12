@@ -7,7 +7,10 @@
 
 - `value.rs`：`Value` 与 `ValueType`；
 - `graph.rs`：`Graph`、`Node`、`NodeKind` 和连接关系；
-- `execution.rs`：求值、可恢复控制流、调试器、日志和屏幕消息。
+- `execution.rs`：保留真实调用方使用的旧图求值、可恢复控制流与调试适配；
+- `run_support.rs` / `value_compute.rs`：共享预算、取消、值计算与消息生成，不拥有执行控制器；
+- `prepared_program.rs`：不可变且构建过程有预算的执行目录；
+- `invocation.rs` / `invocation/`：正式可恢复 VM、私有 Frame、调试检查与受控集合。
 
 ## 当前能力
 
@@ -32,7 +35,8 @@
 ## 验证
 
 ```bash
-cargo test -p blueprint
+cargo test --locked --offline -p blueprint --all-targets
+cargo check --locked --offline -p blueprint --target wasm32-unknown-unknown --all-targets
 ```
 
 编辑器模型见 [`blueprint_editor`](../editor/blueprint/README.md)，正式应用集成见
@@ -43,6 +47,31 @@ cargo test -p blueprint
 `execution_timestamp` 回归同时支持原生测试和 wasm-bindgen 浏览器测试。
 
 ## 多入口程序与可恢复执行
+
+### 调用帧、Pin 检查与有界诊断
+
+`debug_snapshot` 和 `debug_watch` 校验暂停 generation、实际 FrameId 和完整作者
+SourceLocation。`CompiledProgram::debug_pin_sites` 只列出确实映射到运行时数据 Pin 的
+作者 Pin；入口参数绑定可读取当前帧的真实参数，生成默认值不冒充作者执行位置。
+Pin 查询只观察已有求值输入、当前缓存阶段、已执行副作用结果与入口输入/输出，
+不会求值上游或调用 Host。`Cached` 的 `Some(Value::None)` 表示真实空值；
+`NotEvaluated`、`Unavailable` 与 `Truncated` 分别表示尚无求值、上下文不能提供值与预算省略。
+栈快照包含参数、帧私有 locals/epoch、输出和已有临时值，父帧来源保留实际待返回调用位置。
+
+`DebugCapturePolicy::default()` 完全关闭 trace 与故障捕获。`editor()` 启用最多 128 条、
+32 KiB trace 和最多 16 帧、64 值、16 KiB 故障快照；`debug_capture_policy_growth`
+供 Runtime 预检新增 reservation，`set_debug_capture_policy` 在启用前计入 Invocation
+累计预算，各类容量按高水位预留，重复切换不重复收费。Trace 观察真实可见检查点，
+无需断点策略；同一帧/访问/阶段去重，生成绑定不作为可见执行节点。`debug_trace`
+按行数与字节返回最近记录，保留累计 sequence/total/dropped；`clear_debug_trace`
+不执行 VM，不重置累计序号。容量或查询省略由 `truncated` 标识。
+
+`debug_failure_snapshot(message, limits)` 在预留容量内只读导出真实调用帧、故障位置
+Pin 和受限消息，支持 Faulted 或 Runtime 清理前仍处于暂停/等待的失败上下文。
+执行预算耗尽不会阻止已预留的诊断；查询不会新增 VM 步数或预算扣款。
+Runtime 必须在取消/清理调用帧之前捕获，并负责保留终止后的不可变历史；Core 不另建
+执行器、故障正文存储或 UI/Editor/Project 依赖。快照和 trace 的值/消息属于实际调试
+数据，上层仍须按会话权限显示，不能作为默认日志正文。
 
 `program.rs` 是编译器、Runtime 与应用 Resolver 共用的窄协议：
 `CompiledProgram` 保存 SourceOwner、Graph/Node/Pin/Port 来源、Handler/Function/Task 入口、
@@ -144,3 +173,112 @@ local_epoch、清本 Frame数据缓存；返回/取消回收局部map，累计�
 Core 不同步回调 GUI，也不把整 Run resume 作为一次单步。旧 Debugger 保留兼容语义。
 
 验证仍使用 locked/offline 的 blueprint 包测试与 wasm 检查；Core 编译/回归不能代替 GUI 验收。
+
+## 作者节点调试边界
+
+`CompiledProgram::debug_sites()` 从编译来源生成确定顺序的作者节点目录，并携带
+`definition_source`。`DebugPolicy.source` 可约束确切冻结代码版本；不存在的节点、
+辅助绑定、合成默认值、外来版本和重复断点在安装策略前拒绝。
+函数／事件入口展开出的参数 Input 标记为 `ParameterBinding`，仍保留 Pin 来源，
+但不作为独立可见停止位置。
+
+`DebugGranularity::Node` 以作者节点访问为单步单位，步过会跳过当前节点的依赖和调用内部，
+内部已有断点仍可中断；步入直接进入真实子帧，步出停在调用者返回位置。
+`Checkpoint` 保留底层效果阶段协议，仍为低层策略默认值；画布调试入口显式选用 Node。
+`AwaitInstall` 和真实等待不能被节点粒度跳过，继续仍服从原安装许可与票据协议。
+同帧、同节点、同 ordinal 的断点只命中一次，循环新访问和递归新 Frame 可再次命中。
+访问记录随帧退出清理；断点索引按容量高水位计入调用预算，反复启停不重复计费。
+
+`debug_resume_with_granularity(expected_pause, command, granularity)` 为一次恢复请求明确指定
+粒度。旧 `debug_resume` 在接受请求时捕获当前策略粒度；已接受请求跨 CPU slice 和策略更新
+保持自己的粒度，下一请求重新选择。清除断点不改变正在执行的 Node 单步，GUI 请求也不把
+后续 Agent 请求永久变为 Node。源码视图与个人配置接入见
+[个人断点契约](../docs/architecture/blueprint-personal-breakpoints.md)。
+
+## P5 公开同步函数与生命周期隔离
+
+`ProgramInvocation::new_public_synchronous` 保留原 VM、真实调用帧及累计预算，
+允许断点、单步与 CPU 时间片，但在所有帧中禁止显式 Yield、Delay、WaitEvent、
+HostTask、CallTask 和跨实例 Signal 订阅。`new_synchronous` 仍是严格生命周期模式，
+不能取得调试暂停，也不能跨实例调用。
+
+PublicCall 在 begin 前通过 Host 查询确切同步种类；同步 Function 只可调用同步 Function，
+异步目标在任何 begin 副作用之前拒绝。同步调用只保留原 suspension、ticket、缓存与
+待完成单步请求，不把等待变成已执行返回，也不创建外来实例的假帧。
+`debug_pending_command` 与 `debug_clear_step_request` 服务 Runtime 的跨 VM 调试收口；
+清请求不推进 VM、不恢复 suspension、不重放效果。真实作者实参依赖仍是单步位置，
+不能为直接进入 callee 而隐藏作者节点或强制求值。
+
+详细身份、FIFO、异步来源及 Host 边界见
+[跨实例调试契约](../docs/architecture/blueprint-debug-calls.md)。
+
+## P6：不可变执行准备与热点目录
+
+正式 `ProgramInvocation` 不再使用 `Executor` 或 `ExecutionContext`。
+值计算、时长转换、累计预算、取消和消息生成在窄内部模块共享；旧图执行接口
+仍保留给已有调用方，递归求值、旧调试器和 stdout 只是旧适配器的职责。
+正式 VM 的 Frame 不持有旧控制器的断点、日志、run_id 或流执行状态。
+
+`CompiledProgram` 是可变的公开编译 payload，不包含 OnceLock 或需要猜测失效的缓存。
+`PreparedProgram::prepare(Arc<CompiledProgram>)` 校验一次并返回不可变共享 Plan。
+Plan 私有持有原 Arc，禁止原地改变仍在执行的代码；调用方可通过
+`Arc::make_mut` 修改自己的 payload 分支，再重新 prepare。新旧版本的完整冻结来源、
+入口、Node/Pin 和 Host 目录互不混用，不能按 DefinitionId 或程序地址替代版本身份。
+
+正式 Runtime 应在程序注册时准备，并让实际实例共享 `Arc<PreparedProgram>`，使用
+`new_prepared`、`new_synchronous_prepared` 或 `new_public_synchronous_prepared`。
+旧 `new*` 保留为直接 Core 调用方的 prepare 包装，不宣称它们跨 Invocation 自动共享。
+`program()` 返回原程序 Arc 的只读引用；`debug_sites()`、`debug_pin_sites()` 返回
+已准备的只读切片，`validate_debug_policy` 使用完整来源目录。
+
+Plan 一次准备正式及嵌套图的节点输入顺序、节点保留成本、入口稳定 PortId/别名目录、
+公开调用实参目录、Host 操作/冻结规格与节点签名目录、可执行作者节点、规范 Pin 及
+按作者节点分组的故障 Pin 目录。Frame 直接共享目录；不为每次求值排序输入、不为
+每个 Frame 构建纯性拓扑、不为断点或 Watch 重建整个目录，故障 Pin 不再扫描全表去重。
+这些索引可从冻结 payload 重建，既不是第二连接权威，也不是第二作品事实来源。
+
+索引在每次分配目录之前预检保守 reservation，包含容器余量、Arc、字符串和构建临时
+空间，上限 16 MiB；`prepare_with_index_budget` 可提供更小上限，超限明确失败。
+`index_bytes()` 是保守共享 reservation，不是实际分配器内存测量。
+Runtime 应按共享 Plan 的确切身份计一次；冻结代码仍沿原规则计费。
+`ProgramInvocation::retained_bytes()` 仅计私有累计预算，不包含共享索引，暂停、
+恢复或重新选择不会重置该预算。100,000 步、64 帧深度、16 MiB 私有预算、单值上限、
+取消、消息先验证后发布、真实 Into/Over/Out 与既有缓存阶段均保持。
+
+Core 回归覆盖公开 payload 修改后重新 prepare、两份冻结版本隔离、共享 Arc 的不可
+原地修改与实例私有状态、目录直接复用、确定性规模增长、预分配预算失败、规范 Pin、
+只读 Watch、Host 冻结版本与节点签名及两类同步模式。Core 测试和 wasm 编译不替代
+Runtime FIFO 或实际应用保存、重开、调试及视觉验收。
+
+### P6 审计补充：命名空间与全部准备／私有控制预算
+
+入口输入的规范 PortId 字符串与名称别名使用不同目录；`NodeKind::Input` 先查规范
+目录再查别名。规范身份不因另一个端口的名称等于该 ID 而被覆盖，也不依赖端口声明
+顺序。正常规范 ID 和名称仍可读取；名称与别的规范 ID 冲突时，规范 ID 明确优先。
+真实函数返回的规范输出同样优先于显示名称别名。本轮用相同输入先复现读到 22，
+修复后两种声明顺序均读到正确的 11；不将该缺陷归因为一定由 P6 新引入。
+
+`prepare_with_index_budget` 在任何语义验证器前先建立索引预算并预检基础 reservation。
+随后以无堆分配的借用扫描检查图／节点／连接／端口／类型／签名／值与文本上界，
+使用 checked arithmetic 和明确的扫描工作量、嵌套深度限制。只有全部验证 scratch
+保守上界通过后才运行程序、端口、类型及 Kahn 图验证，不先 collect 再收费。
+
+验证 scratch 与保留索引分开：索引默认上限仍为 16 MiB；验证 scratch 默认上限
+为 32 MiB，`prepare_with_budgets(program, index_limit, scratch_limit)` 可分别收紧。
+`scratch_bytes()` 报告本次验证的保守瞬时 reservation，不是实际分配器观测值，也不
+计入完成后 Plan 或 VM 的保留费用；`index_bytes()` 继续包含索引容器、字符串、
+Arc、容量余量及索引构建临时空间。无分配扫描对重复 legacy 子图按展开工作量有界
+检查，复杂共享 DAG 不能使扫描变成无界工作。
+
+`ProgramInvocation::base_control_bytes()` 提供根控制结构 minimum。创建三个
+RunBudget Arc 前先比较私有上限；通过后预扣 VM 本体与控制分配，根 Frame 与
+帧容器也在构造前预扣。每个子 Frame、帧容器增长及动态 legacy 入口的
+CompiledEntry、端口、参数目录、字符串、HashSet／Vec／Arc 都在对应分配或克隆前
+预留。费用属于同一私有累计 reservation，弹栈、返回、等待和取消均不重置或返还；
+共享 prepared 目录不按 Frame 重收。因此空参数／空局部变量调用也有非零
+`retained_bytes()`，Runtime 的任务费用沿该值消费，不另收同一 VM 基础费用。
+该预算是逻辑数据与显式结构的保守 reservation，不是精确堆内存或进程 RSS。
+
+审计回归保留两项修前失败，并用线程内确定性探针证明零准备／scratch 预算不会进入
+验证器，控制 minimum 不足不会创建预算 Arc，legacy 目录预算不足不会进入目录构造。
+另覆盖 128 图的验证前拒绝、规范输入／返回、子帧及动态目录累计费用不退回。

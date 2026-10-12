@@ -7,6 +7,19 @@ use cell_id::IdGeneratorExt;
 use cell_project::{ProjectAuthorDocumentRequest, ProjectRevision};
 use cell_semantics::{SemanticActionRequest, SemanticChange, SemanticName, SemanticValue};
 use std::collections::BTreeMap;
+
+fn definite_blueprint_rejection(code: ProjectSessionErrorCode) -> bool {
+    matches!(
+        code,
+        ProjectSessionErrorCode::InvalidRequest
+            | ProjectSessionErrorCode::InvalidTarget
+            | ProjectSessionErrorCode::RevisionConflict
+            | ProjectSessionErrorCode::PermissionDenied
+            | ProjectSessionErrorCode::ReadOnly
+            | ProjectSessionErrorCode::Unsupported
+            | ProjectSessionErrorCode::BudgetExceeded
+    )
+}
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
 
@@ -92,6 +105,8 @@ pub(super) struct BlueprintControllerState {
     generation: Arc<AtomicU64>,
     pending_edit: bool,
     applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
+    #[cfg(test)]
+    fail_next_submission_delivery: bool,
     #[cfg(feature = "memory-authoring-test")]
     pub(super) session_edits: bool,
     #[cfg(feature = "memory-authoring-test")]
@@ -112,6 +127,7 @@ pub(super) enum BlueprintTaskEvent {
         label: String,
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
         delivery: Option<Result<BlueprintEditDelivery, ProjectSessionPortError>>,
+        submission: Option<BlueprintSubmissionReceipt>,
     },
     #[cfg(feature = "memory-authoring-test")]
     SessionEdited {
@@ -122,6 +138,7 @@ pub(super) enum BlueprintTaskEvent {
         result: Result<cell_project::ProjectSessionEditResult, ProjectSessionPortError>,
         delivery: Option<Result<Arc<BlueprintAuthorSnapshot>, ProjectSessionPortError>>,
         incremental: bool,
+        submission: Option<BlueprintSubmissionReceipt>,
     },
     #[cfg(feature = "memory-authoring-test")]
     SessionSaved {
@@ -1324,6 +1341,46 @@ impl ProjectController {
     }
     pub(super) fn apply_blueprint_event(
         &mut self,
+        mut event: BlueprintTaskEvent,
+    ) -> ProjectControllerOutcome {
+        #[cfg(all(test, feature = "memory-authoring-test"))]
+        if self.blueprint_author.fail_next_submission_delivery {
+            if let BlueprintTaskEvent::SessionEdited {
+                delivery, result, ..
+            } = &mut event
+            {
+                if result.as_ref().is_ok_and(|result| {
+                    result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession
+                }) {
+                    *delivery = Some(Err(blueprint_failure(
+                        ProjectSessionErrorCode::Busy,
+                        "deterministic first presentation read failure",
+                    )));
+                    self.blueprint_author.fail_next_submission_delivery = false;
+                }
+            }
+        }
+        let submission = match &mut event {
+            BlueprintTaskEvent::Edited { submission, .. } => submission.take(),
+            #[cfg(feature = "memory-authoring-test")]
+            BlueprintTaskEvent::SessionEdited { submission, .. } => submission.take(),
+            _ => None,
+        };
+        let mut outcome = self.apply_blueprint_event_inner(event);
+        if let Some(receipt) = submission {
+            outcome.discard_submitted_edit |= receipt.result == BlueprintSubmissionResult::Rejected;
+            outcome.blueprint_submission = Some(receipt);
+        }
+        outcome
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_next_blueprint_submission_delivery_for_test(&mut self) {
+        self.blueprint_author.fail_next_submission_delivery = true;
+    }
+
+    fn apply_blueprint_event_inner(
+        &mut self,
         event: BlueprintTaskEvent,
     ) -> ProjectControllerOutcome {
         let (mut key, result) = match event {
@@ -1416,6 +1473,7 @@ impl ProjectController {
                 result,
                 delivery,
                 incremental,
+                submission: _,
             } => {
                 self.blueprint_author.pending_edit = false;
                 self.blueprint_author.attempted = None;
@@ -1540,6 +1598,7 @@ impl ProjectController {
                 label,
                 result,
                 delivery,
+                submission: _,
             } => {
                 let current = self.blueprint_key() == Some(key)
                     && self.blueprint_author.generation.load(Ordering::Acquire) == generation;
@@ -2874,6 +2933,25 @@ impl ProjectController {
         request: SemanticActionRequest,
         label: &str,
     ) -> ProjectControllerOutcome {
+        let request_id = request.request_id;
+        let mut outcome = self.apply_behavior_author_request_inner(context, request, label);
+        if matches!(outcome.error_code, Some(ProjectControllerErrorCode::Session(code)) if definite_blueprint_rejection(code))
+        {
+            outcome.blueprint_submission = Some(BlueprintSubmissionReceipt {
+                request: request_id,
+                result: BlueprintSubmissionResult::Rejected,
+            });
+            outcome.discard_submitted_edit = true;
+        }
+        outcome
+    }
+
+    fn apply_behavior_author_request_inner(
+        &mut self,
+        context: BlueprintEditContext,
+        request: SemanticActionRequest,
+        label: &str,
+    ) -> ProjectControllerOutcome {
         if self.blueprint_edit_context() != Some(context)
             || request.expected_revision != Some(context.document_revision)
             || request.dry_run
@@ -3112,6 +3190,17 @@ impl ProjectController {
             Some(snapshot.graph),
         );
         let revision = snapshot.project_revision;
+        let submission_before = BlueprintEditContext {
+            project: snapshot.project,
+            asset: snapshot.asset,
+            graph: snapshot.graph,
+            project_revision: snapshot.project_revision,
+            document_revision: snapshot.document_revision,
+        };
+        let submission_request = match &command {
+            ProjectCommand::ApplySemanticAction { request, .. } => Some(request.request_id),
+            _ => None,
+        };
         let generation = self.blueprint_author.generation.load(Ordering::Acquire);
         let guard = self.blueprint_author.generation.clone();
         let session = self.session.as_ref().unwrap().clone();
@@ -3207,6 +3296,24 @@ impl ProjectController {
                     key,
                     generation,
                     label,
+                    submission: submission_request.and_then(|request| {
+                        let terminal = match &result {
+                            Ok(result) if result.status == ProjectCommandStatus::Applied => {
+                                BlueprintSubmissionResult::Accepted {
+                                    before: submission_before,
+                                    cursor: None,
+                                }
+                            }
+                            Err(error) if definite_blueprint_rejection(error.code()) => {
+                                BlueprintSubmissionResult::Rejected
+                            }
+                            _ => return None,
+                        };
+                        Some(BlueprintSubmissionReceipt {
+                            request,
+                            result: terminal,
+                        })
+                    }),
                     result,
                     delivery,
                 })
@@ -3243,6 +3350,17 @@ impl ProjectController {
         );
         let generation = self.blueprint_author.generation.load(Ordering::Acquire);
         let baseline = snapshot.clone();
+        let submission_before = BlueprintEditContext {
+            project: snapshot.project,
+            asset: snapshot.asset,
+            graph: snapshot.graph,
+            project_revision: snapshot.project_revision,
+            document_revision: snapshot.document_revision,
+        };
+        let submission_request = match &command {
+            ProjectCommand::ApplySemanticAction { request, .. } => Some(request.request_id),
+            _ => None,
+        };
         let guard = self.blueprint_author.generation.clone();
         let session = self.session.as_ref().unwrap().clone();
         let label = label.to_owned();
@@ -3283,6 +3401,15 @@ impl ProjectController {
                     session: session.clone(),
                     generation,
                     label,
+                    submission: submission_request.and_then(|request| {
+                        let terminal = match &result {
+                            Ok(result) if result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession => BlueprintSubmissionResult::Accepted { before: submission_before, cursor: Some(result.to) },
+                            Ok(_) => BlueprintSubmissionResult::Rejected,
+                            Err(error) if definite_blueprint_rejection(error.code()) => BlueprintSubmissionResult::Rejected,
+                            _ => return None,
+                        };
+                        Some(BlueprintSubmissionReceipt { request, result: terminal })
+                    }),
                     result,
                     delivery,
                     incremental,

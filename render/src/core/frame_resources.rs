@@ -2,7 +2,18 @@
 //! These counters cover cooperating producers only. UI atlas/mesh uploads are reported by the
 //! UI renderer separately; driver allocations and unported upload paths are not rate limited here.
 
+use super::resource_budget::ResourceBudgetError;
 use std::sync::{Arc, Mutex};
+
+/// An offscreen UI producer may consume its CPU paint while GPU preparation is
+/// rejected by existing submissions. Preserve that demand independently of animation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RendererPreparationOutcome {
+    #[default]
+    Ready,
+    /// Only transient admission pressure backed by actual pending submissions.
+    Deferred(ResourceBudgetError),
+}
 #[cfg(not(target_arch = "wasm32"))]
 type ReadbackWake = dyn FnOnce() + Send + 'static;
 #[cfg(target_arch = "wasm32")]
@@ -144,6 +155,7 @@ pub struct FrameResourceBudget {
     pump_recorded: bool,
     scheduler_upload_reserve: u64,
     readbacks: Vec<Arc<GpuReadbackSignal>>,
+    renderer_preparation: RendererPreparationOutcome,
 }
 impl FrameResourceBudget {
     pub fn new(limits: FrameResourceLimits) -> Self {
@@ -153,6 +165,7 @@ impl FrameResourceBudget {
             pump_recorded: false,
             scheduler_upload_reserve: 0,
             readbacks: Vec::new(),
+            renderer_preparation: RendererPreparationOutcome::Ready,
         }
     }
     pub fn limits(&self) -> FrameResourceLimits {
@@ -160,6 +173,15 @@ impl FrameResourceBudget {
     }
     pub fn stats(&self) -> FrameResourceStats {
         self.stats
+    }
+    pub fn report_renderer_preparation(&mut self, outcome: RendererPreparationOutcome) {
+        // A later successful producer cannot erase another producer's rejection.
+        if matches!(outcome, RendererPreparationOutcome::Deferred(_)) {
+            self.renderer_preparation = outcome;
+        }
+    }
+    pub fn renderer_preparation_outcome(&self) -> RendererPreparationOutcome {
+        self.renderer_preparation
     }
     /// Register only a map encoded in this frame; a failed command-buffer submission must let
     /// the producer's callback guard mark it abandoned. No subscription is made before success.
@@ -293,6 +315,19 @@ impl Default for FrameResourceBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn renderer_deferred_demand_survives_later_ready_producer() {
+        let mut frame = FrameResourceBudget::default();
+        let deferred = RendererPreparationOutcome::Deferred(ResourceBudgetError::Busy);
+        frame.report_renderer_preparation(deferred);
+        frame.report_renderer_preparation(RendererPreparationOutcome::Ready);
+        assert_eq!(frame.renderer_preparation_outcome(), deferred);
+        assert_eq!(
+            FrameResourceBudget::default().renderer_preparation_outcome(),
+            RendererPreparationOutcome::Ready
+        );
+        assert!(!frame.should_continue(FrameDemand::default(), false));
+    }
     #[test]
     fn readback_signal_wakes_once_before_or_after_subscription() {
         use std::sync::atomic::{AtomicUsize, Ordering};

@@ -23,6 +23,7 @@ pub(super) fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutc
         app.project_controller.has_pending_operation()
             || app.project_controller.has_pending_publication()
             || app.project_controller.has_pending_author_operation()
+            || app.project_controller.background_read_in_flight_for_test()
     };
     let author_ready = |app: &CellEditor| {
         !(app.author_surface_is_blueprint()
@@ -49,7 +50,8 @@ pub(super) fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutc
                 && app.project_controller.has_pending_author_operation();
             assert!(
                 outcome.error_code.is_none() || retrying_cursor_read,
-                "{outcome:?}"
+                "{outcome:?}; {}",
+                app.project_controller.source_busy_observation_for_test()
             );
             app.apply_project_outcome(outcome);
         }
@@ -386,7 +388,10 @@ fn click(app: &mut CellEditor, label: &str) {
 
 fn wait_application_trial(app: &mut CellEditor) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while app.application_run_ui.tasks.is_pending() {
+    // Preparation may be deferred behind a real editor reader before the
+    // Application TaskHost has dispatched anything. Await the formal operation,
+    // not just one worker slot; keep the existing deadline unchanged.
+    while app.application_run_ui.preparing.is_some() || app.application_run_ui.tasks.is_pending() {
         let frame = app.update(&Default::default(), SIZE);
         app.process_frame(frame, SIZE);
         assert!(

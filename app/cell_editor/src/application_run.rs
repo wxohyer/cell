@@ -224,11 +224,28 @@ impl ApplicationRun {
         input: Arc<PreparedRunInput>,
         host: &mut impl ApplicationHost,
     ) -> Result<Self, String> {
+        Self::start_with_debug_policies(input, host, Vec::new())
+    }
+    /// Install the complete exact-code policy batch before any instance or startup task.
+    pub fn start_with_debug_policies(
+        input: Arc<PreparedRunInput>,
+        host: &mut impl ApplicationHost,
+        policies: Vec<(blueprint::DefinitionSourceKey, blueprint::DebugPolicy)>,
+    ) -> Result<Self, String> {
         let mut session =
             RunSession::new(Default::default(), Default::default()).map_err(|e| e.to_string())?;
         session
             .freeze_resources(input.resources.clone())
             .map_err(|e| e.to_string())?;
+        session
+            .set_debug_source_policies(policies)
+            .map_err(|error| error.to_string())?;
+        session
+            .set_debug_capture_policy(
+                blueprint::DebugCapturePolicy::editor(),
+                cell_runtime::DebugHistoryLimits::default(),
+            )
+            .map_err(|error| error.to_string())?;
         let application = session
             .create_owner(OwnerKind::Application, None)
             .map_err(|e| e.to_string())?;
@@ -291,6 +308,9 @@ impl ApplicationRun {
             }
         }
     }
+    pub fn prepared_input(&self) -> &PreparedRunInput {
+        &self.input
+    }
     pub fn frozen_input(&self) -> &crate::run_input::FrozenRunInput {
         &self.input.frozen
     }
@@ -317,19 +337,9 @@ impl ApplicationRun {
         if self.normal_tick_started {
             return Err("启动调试必须在首次运行时间片之前请求".into());
         }
-        for owner in self.session.observe_owners() {
-            for instance in owner.instances {
-                self.session
-                    .set_debug_policy(
-                        instance,
-                        blueprint::DebugPolicy {
-                            stop_on_entry: true,
-                            ..Default::default()
-                        },
-                    )
-                    .map_err(|error| error.to_string())?;
-            }
-        }
+        self.session
+            .arm_debug_startup()
+            .map_err(|error| error.to_string())?;
         let targets = self
             .session
             .debug_targets(self.session.limits().tasks)

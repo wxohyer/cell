@@ -1,6 +1,6 @@
 use crate::{
     events::{EventQueue, value_bytes},
-    instance::{BehaviorInstance, checked_value},
+    instance::{BehaviorInstance, PreparedProgramRecord, checked_value},
     registry::OwnerRegistry,
     *,
 };
@@ -64,6 +64,8 @@ pub struct RunSession {
     pub(crate) execution_limits: ExecutionLimits,
     pub(crate) owners: OwnerRegistry,
     pub(crate) instances: BTreeMap<BehaviorInstanceId, BehaviorInstance>,
+    pub(crate) prepared_programs: BTreeMap<usize, PreparedProgramRecord>,
+    pub(crate) prepared_index_bytes: usize,
     pub(crate) objects: BTreeMap<CellId, ObjectRecord>,
     pub(crate) events: EventQueue,
     pub(crate) active_time: Duration,
@@ -111,6 +113,8 @@ impl RunSession {
             execution_limits,
             owners: Default::default(),
             instances: Default::default(),
+            prepared_programs: Default::default(),
+            prepared_index_bytes: 0,
             objects: Default::default(),
             events: Default::default(),
             active_time: Duration::ZERO,
@@ -328,9 +332,7 @@ impl RunSession {
         host: &dyn HostDispatcher,
     ) -> RuntimeResult<InstanceHandle> {
         self.ensure_open()?;
-        program
-            .validate()
-            .map_err(|message| RuntimeError::new(RuntimeErrorKind::Protocol, message))?;
+        let prepared = self.prepare_program_candidate(program.clone())?;
         self.owners.get(self.run, owner)?;
         if self.instances.len() >= self.limits.instances {
             return Err(RuntimeError::new(
@@ -416,7 +418,7 @@ impl RunSession {
         };
         let instance = BehaviorInstance::new(
             handle,
-            program,
+            prepared,
             overrides,
             bindings,
             self.limits.variables_per_instance,
@@ -425,18 +427,8 @@ impl RunSession {
         for value in instance.variables.values() {
             self.validate_value_references(value)?;
         }
-        if self
-            .live_bytes()
-            .checked_add(instance.variable_bytes)
-            .is_none_or(|n| n > self.limits.live_bytes)
-        {
-            return Err(RuntimeError::new(
-                RuntimeErrorKind::Budget,
-                "session variable storage exceeded",
-            ));
-        }
-        self.instances.insert(handle.instance, instance);
-        Ok(handle)
+        self.preflight_inherited_debug_policy(&instance.prepared)?;
+        self.publish_prepared_instance(instance)
     }
     pub fn variable(&self, instance: InstanceHandle, id: VariableId) -> RuntimeResult<Value> {
         self.instance(instance)?.get(id)
@@ -559,15 +551,7 @@ impl RunSession {
                 "exact debug installation is pending",
             ));
         }
-        if let Some(selected) = &self.debug.selected {
-            if let Some(task) = self.scheduler.tasks.get_mut(&selected.scope.task) {
-                if let Some(pause) = task.vm.debug_pause() {
-                    task.vm
-                        .debug_resume(pause.generation, DebugCommand::Continue)
-                        .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
-                }
-            }
-        }
+        self.resume_parked_debug_calls()?;
         self.clear_debug_selection();
         self.state = RunState::Running;
         Ok(())
@@ -642,6 +626,7 @@ impl RunSession {
             .fold(0usize, usize::saturating_add);
         self.events
             .bytes
+            .saturating_add(self.prepared_index_bytes)
             .saturating_add(self.public_bytes())
             .saturating_add(self.service_bytes())
             .saturating_add(self.debug_bytes())

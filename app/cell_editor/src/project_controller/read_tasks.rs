@@ -73,6 +73,17 @@ impl super::ProjectController {
             || self.blueprint_refresh_needed()
     }
     pub(super) fn background_read_in_flight(&self) -> bool {
+        // Recovery freezes/acks the same resource Session as author observations.
+        // Wait for actual exact-source work, not a dirty state or future timer,
+        // before spending the existing cursor-read retry budget.
+        #[cfg(feature = "memory-authoring-test")]
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|source| self.session_recovery.source_operation_in_flight(source))
+        {
+            return true;
+        }
         self.model_previews.read_in_flight()
             || self.material_previews.read_in_flight()
             || self.images.read_in_flight()
@@ -87,6 +98,14 @@ impl super::ProjectController {
     /// Queries may run after their own worker completes, even while the completion's key
     /// remains held against duplicate dispatch (notably Image). Other lanes remain excluded.
     pub(super) fn read_metadata_admitted(&self, lane: ReadLane) -> bool {
+        #[cfg(feature = "memory-authoring-test")]
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|source| self.session_recovery.source_operation_in_flight(source))
+        {
+            return false;
+        }
         if self.has_pending_operation() {
             return false;
         }

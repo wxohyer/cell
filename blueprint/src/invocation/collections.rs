@@ -106,30 +106,31 @@ impl ProgramInvocation {
         let index = self.frames.len() - 1;
         let (body, item, ordinal) = {
             let iteration = self.frames[index].iteration.as_ref().unwrap();
-            (
-                iteration.body,
-                iteration.array.items().get(iteration.index).cloned(),
-                iteration.index,
-            )
+            let item = iteration.array.items().get(iteration.index);
+            if let Some(value) = item {
+                self.budget.retain(value_bytes(value))?;
+            }
+            (iteration.body, item.cloned(), iteration.index)
         };
         if let Some(item) = item {
             if self.frames.len() >= self.limits.depth {
                 return Err("ForEach call depth exhausted".into());
             }
-            let entry = self
-                .program
-                .entries
-                .get(&body)
-                .ok_or("ForEach body missing")?
-                .clone();
+            let entry = self.prepared.entry_directory(body)?.entry.clone();
             let graph = self
                 .program
                 .graphs
                 .get(&entry.graph)
                 .ok_or("ForEach body graph missing")?
                 .clone();
+            self.budget
+                .retain(crate::run_support::private_rows_bytes::<(PortId, Value)>(
+                    entry.inputs.len(),
+                    0,
+                )?)?;
             let mut args = NamedValues::new();
             for port in &entry.inputs {
+                self.budget.retain(value_bytes(&item))?;
                 args.insert(
                     port.id,
                     match port.name.as_str() {
@@ -150,6 +151,7 @@ impl ProgramInvocation {
                 self.budget.clone(),
                 None,
                 local_declarations,
+                &self.prepared,
             )?;
             child.iteration_return = true;
             self.frames.push(child);

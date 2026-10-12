@@ -510,3 +510,83 @@ Text／Name／Object 和复合值正文默认隐藏，复合值不展开，因�
 Host 安全点复核 write grant、Run、Session 与 Host 代际。它只授权交付原结果，
 不重新运行控制或求值。撤权／忙碌时保留已接受结果并拒绝载荷；ack／TTL 会清理私有标签。
 内部授权探针不可由 Wire 反序列化，也不是额外公开 Host RPC。
+
+### P4：Pin、轨迹、故障和终态历史的私有桥接
+
+P4 工具沿用 `Request::Runtime → RuntimeIntent::Debug → DebugIntent`，在 Host 安全点
+调用当前 GUI 所用的同一 `RunSession` / Kernel 服务，不创建新的执行器、作者状态或
+`ProjectCommand`。所有工具仍要求 Host 显式 opt-in、项目 write access、原 attach grant，
+以及当前项目、Run、Session、Host 和完整冻结来源闭包的授权。`run.observe` 的公开形状不变。
+
+MCP 与 capabilities 使用同一严格工具声明。Native 可通过既有通用 `request` 发送相同
+versioned Envelope，其中 request 为 `{"method":"runtime","intent":{"intent":"debug",
+"control":{"action":"history","run":"bprun:<实际 UUID>","limit":32}}}`。
+P4 本身不新增 Native CLI 命令行简写；现有 `run-debug-*` 简写保持原集合。
+`format_generation`、`schema_id`、`version`、实例和 grant 仍需来自当前正式连接。
+
+| 工具 | 必需参数 | 私有结果与预算 |
+| --- | --- | --- |
+| `run.debug.pins` | `instance, limit, bytes` | 实际实例的完整 Pin catalog：`source, runtime_node, pin, input, type`；limit 1–4096，bytes 1–1 MiB。目录放不下明确拒绝，不隐式遗漏来源。 |
+| `run.debug.watch` | `lease, pin_source, limits` | lease 是完整 Frame lease；只读已缓存值，返回 `cached / not_evaluated / unavailable / truncated`，不强制求值。 |
+| `run.debug.trace` | `lease, limit, bytes` | 当前完整 Task lease 的捕获轨迹，事件只含 `sequence, steps_used, cursor`；limit 1–4096，bytes 1–1 MiB。 |
+| `run.debug.capture` | `run, trace_events, trace_bytes, fault_limits, capture_faults` | 可选 `history_limits`，缺省 32 records / 2 MiB；原子 preflight 后返回 `accepted, policy, history_limits, lease`。trace 上限 4096 events / 1 MiB；两个 trace 容量同时为 0 才关闭轨迹。 |
+| `run.debug.history` | `run, limit` | limit 1–32；返回完整的有界终态目录、count、完整 history lease、state、code_source 与 endpoint_source；消息正文隐藏。整个响应至多 64 KiB。 |
+| `run.debug.history_fault` | `lease, limits` | 原 history lease 对应的不可变故障帧和 Pin；故障正文隐藏。`variables_tool` 指向同一历史上下文的 `run.debug.history_variables`。 |
+| `run.debug.history_trace` | `lease, limit, bytes` | 同一 history lease 的不可变终态轨迹；limit 1–4096，bytes 1–1 MiB。 |
+| `run.debug.history_variables` | `lease, offset, limit, bytes` | fault 时保存的实例变量，limit 1–256，bytes 1–1 MiB；返回 `values, next_offset, bytes, captured:true, truncated, total`，绝不改读 live 变量。 |
+
+`limits` / `fault_limits` 是严格对象 `{frames, values, bytes}`，上限分别为 64 / 4096 /
+1 MiB。查询 budgets 全部为正；关闭故障捕获时配置可为 0，开启时三者必须为正。
+`history_limits` 是 `{records, bytes}`，上限 32 / 2 MiB；两个字段同时为 0 可关闭历史保留。
+Runtime 缺省 capture disabled；Editor 默认 policy 为 trace 128 events / 32 KiB，fault
+16 frames / 64 values / 16 KiB，`capture_faults:true`。实际安装默认策略由 App 运行组合入口负责。
+改变 capture policy 不推进 VM，不改作者历史；返回新 Task lease 或无当前选择时 null，旧
+Task/Frame lease 不能沿用。历史 lease 是终态记录的独立身份，由 Kernel 精确校验。
+
+Frame lease 的 wire 形状为：
+
+```json
+{
+  "task": {
+    "task": {
+      "instance": {
+        "owner": {"run":"bprun:<UUID>","owner":"bpowner:<UUID>","generation":1},
+        "instance":"<工具返回的完整 typed InstanceId>",
+        "generation":1
+      },
+      "task":"<工具返回的完整 typed TaskId>",
+      "generation":1
+    },
+    "invocation":"<工具返回的完整 typed InvocationId>",
+    "pause_generation":1,
+    "query_epoch":0,
+    "host_generation":1,
+    "core_pause_generation":1
+  },
+  "frame":"<工具返回的完整 typed FrameId>"
+}
+```
+
+上述 UUID 与类型前缀必须使用真实工具返回值；示例不可直接提交。完整 `pin_source` 沿用
+`DebugSource` 的 project / asset / definition / graph / node / pin / port，三个可空字段也必须
+显式出现，不能从当前选择补齐。code source 指向冻结代码版本，endpoint source 指向实际宿主。
+
+History lease 的 wire 形状为 `{scope, generation}`。scope 必须保留完整 InvocationScope：
+`{run, owner:{run,owner,generation}, instance:{owner:{run,owner,generation},instance,generation},
+invocation, task}`。顶层 run、owner.run 与 instance.owner 必须一致；Kernel 继续核验实际
+Run/Owner/Instance 生命周期、记录 generation 和淘汰状态。读取终态故障不要求 Scheduler
+仍保留 live Task，但仍要求真实存活的 Run 和当前授权 proof。停止、关闭 Owner 或淘汰记录
+后不能用旧历史身份读取另一记录。`history_variables` 使用同一个 lease，只分页已保存的行；
+`total` 和 `truncated` 表示捕获是否完整，`next_offset` 不承诺恢复从未捕获的值。
+
+所有结果包含 `author_history_changed:false`。最终 JSON 在附加 `private_debug_context` 后
+经 `encode_bounded` 检查：Pin / trace / history variable 用 bytes，watch / history fault 用
+limits.bytes，history / capture 用 64 KiB；不能把内部 snapshot 预算当作无限 Wire 预算。
+JSON 编码及身份元数据放不下时明确 `budget_exceeded`，调用者可提高显式预算后重新只读查询。
+Text / Name / Object / Handle / Resource 和复合值正文复用原 `redacted` 策略；自由格式故障
+message / fault_message 只返回 `{redacted:true}`，不通过 Debug 或错误 Display 回显私有正文。
+数值、布尔及有限 vector/color 沿用原观察策略。
+
+本切片包含严格字段、预算、Frame/history lease、版本、当前项目身份、grant 目录与输出
+脱敏回归用例。按本次分工未运行构建、测试、格式化、Native GUI 验收或 Git 提交；这些由主代理
+整合后执行，不能将新增用例或桥接实现视为已通过运行验收。

@@ -57,6 +57,11 @@ pub(crate) struct PublicRequest {
     pub caller_effect: Option<EffectCallId>,
     pub work: PublicWork,
 }
+impl PublicRequest {
+    pub(crate) fn is_synchronous(&self) -> bool {
+        matches!(self.work, PublicWork::Vm) && self.lease.kind() != InterfaceKind::Task
+    }
+}
 #[derive(Clone)]
 pub(crate) struct Subscription {
     lease: PublicEndpointLease,
@@ -69,7 +74,10 @@ pub(crate) struct PublicRegistry {
     subscriptions: Vec<Subscription>,
     immediate: BTreeMap<HostTaskHandle, PublicEndpointLease>,
     replies: BTreeMap<HostTaskHandle, Result<HostValues, String>>,
-    tickets: BTreeSet<HostTaskHandle>,
+    // false reserves a pending receipt; true means the original return is already
+    // enqueued. Ownership survives delivery until the caller consumes or cancels it.
+    tickets: BTreeMap<HostTaskHandle, bool>,
+    pub(crate) sync_receipts: BTreeMap<HostTaskHandle, InvocationScope>,
 }
 fn invalid(message: &str) -> RuntimeError {
     RuntimeError::new(RuntimeErrorKind::InvalidHandle, message)
@@ -166,6 +174,9 @@ impl RunSession {
             })
             .fold(0usize, usize::saturating_add);
         requests
+            .saturating_add(self.public.sync_receipts.len().saturating_mul(
+                std::mem::size_of::<HostTaskHandle>() + std::mem::size_of::<InvocationScope>(),
+            ))
             .saturating_add(subscriptions)
             .saturating_add(
                 self.public
@@ -177,8 +188,13 @@ impl RunSession {
             .saturating_add(
                 self.public
                     .tickets
-                    .len()
-                    .saturating_mul(RECEIPT_RESERVE + std::mem::size_of::<HostTaskHandle>()),
+                    .values()
+                    .map(|enqueued| {
+                        std::mem::size_of::<HostTaskHandle>()
+                            + std::mem::size_of::<bool>()
+                            + if *enqueued { 0 } else { RECEIPT_RESERVE }
+                    })
+                    .sum::<usize>(),
             )
             .saturating_add(
                 self.public
@@ -574,10 +590,25 @@ impl RunSession {
             &lease.signature.inputs,
             &values,
         )?;
+        let synchronous = matches!(
+            export.implementation,
+            CompiledPublicImplementation::Entry { .. }
+        ) && export.signature.kind != InterfaceKind::Task;
         let overhead = lease_bytes(&lease)
             .saturating_add(std::mem::size_of::<PublicRequest>())
-            .saturating_add(RECEIPT_RESERVE + std::mem::size_of::<HostTaskHandle>())
+            .saturating_add(
+                RECEIPT_RESERVE
+                    + std::mem::size_of::<HostTaskHandle>()
+                    + std::mem::size_of::<bool>(),
+            )
             .saturating_add(crate::events::values_bytes(&values)?);
+        let overhead = overhead.saturating_add(if synchronous {
+            std::mem::size_of::<HostTaskHandle>()
+                + std::mem::size_of::<InvocationScope>()
+                + std::mem::size_of::<crate::debug_calls::SyncDebugReturn>()
+        } else {
+            0
+        });
         if self.public.tickets.len() >= self.limits.tasks
             || self
                 .live_bytes()
@@ -614,7 +645,7 @@ impl RunSession {
             };
             self.set_variable(lease.target, variable, value)?;
             self.public.immediate.insert(ticket, lease);
-            self.public.tickets.insert(ticket);
+            self.public.tickets.insert(ticket, false);
             return Ok(ticket);
         }
         let missing_caller = usize::from(!self.scheduler.tasks.contains_key(&scope.task));
@@ -666,25 +697,26 @@ impl RunSession {
                 PublicWork::Event(mapped)
             }
             CompiledPublicImplementation::Entry { entry } => {
-                let program = self.instance(lease.target)?.program.clone();
-                let vm = if export.signature.kind == InterfaceKind::Task {
-                    ProgramInvocation::new(
-                        program,
+                let prepared = self.instance(lease.target)?.prepared.clone();
+                let mut vm = if export.signature.kind == InterfaceKind::Task {
+                    ProgramInvocation::new_prepared(
+                        prepared,
                         entry,
                         target_scope,
                         values,
                         self.execution_limits,
                     )
                 } else {
-                    ProgramInvocation::new_synchronous(
-                        program,
+                    ProgramInvocation::new_public_synchronous_prepared(
+                        prepared,
                         entry,
                         target_scope,
                         values,
                         self.execution_limits,
                     )
                 }
-                .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
+                .map_err(crate::instance::invocation_constructor_error)?;
+                self.configure_task_debug(lease.target, &mut vm)?;
                 if self
                     .live_bytes()
                     .saturating_add(self.inflight_bytes(&scope))
@@ -718,7 +750,29 @@ impl RunSession {
                 work,
             },
         );
-        self.public.tickets.insert(ticket);
+        self.public.tickets.insert(ticket, false);
+        if synchronous {
+            self.public.sync_receipts.insert(ticket, scope);
+            if self.debug.stepping == Some(scope) {
+                let (command, granularity) = self
+                    .debug
+                    .command
+                    .filter(|(caller, _, _)| *caller == scope)
+                    .map_or(
+                        (DebugCommand::StepInto, None),
+                        |(_, command, granularity)| (command, granularity),
+                    );
+                self.debug.cross_steps.insert(
+                    task,
+                    crate::debug_calls::SyncDebugReturn {
+                        caller: scope,
+                        ticket,
+                        command,
+                        granularity,
+                    },
+                );
+            }
+        }
         self.scheduler
             .enqueue(target_scope.owner.owner, ReadyWork { task, resume: None });
         Ok(ticket)
@@ -790,9 +844,10 @@ impl RunSession {
         ticket: HostTaskHandle,
         host: &mut dyn HostDispatcher,
     ) -> bool {
-        let public = self.public.tickets.remove(&ticket);
+        let public = self.public.tickets.remove(&ticket).is_some();
         self.public.replies.remove(&ticket);
         self.public.immediate.remove(&ticket);
+        self.public.sync_receipts.remove(&ticket);
         let tasks = self
             .public
             .requests
@@ -801,6 +856,7 @@ impl RunSession {
             .map(|(task, _)| *task)
             .collect::<Vec<_>>();
         for task in tasks {
+            self.retain_debug_task_cancellation(task);
             self.public.requests.remove(&task);
             self.cancel_runtime_task(task, host);
         }
@@ -975,9 +1031,19 @@ impl RunSession {
         self.public
             .replies
             .retain(|ticket, _| !owners.contains(&ticket.instance.owner.owner));
+        self.debug
+            .cross_steps
+            .retain(|_, step| !owners.contains(&step.caller.owner.owner));
+    }
+    pub(crate) fn retire_public_receipts(&mut self, owners: &BTreeSet<OwnerId>) {
+        // Caller VMs cancel their accepted public receipts before this final sweep.
+        // Dropping ownership earlier would misroute an enqueued return to the platform.
         self.public
             .tickets
-            .retain(|ticket| !owners.contains(&ticket.instance.owner.owner));
+            .retain(|ticket, _| !owners.contains(&ticket.instance.owner.owner));
+        self.public
+            .sync_receipts
+            .retain(|_, scope| !owners.contains(&scope.owner.owner));
     }
     pub(crate) fn finish_preparing_public_receipt(&mut self, ticket: HostTaskHandle) {
         if let Some(lease) = self.public.immediate.remove(&ticket) {
@@ -1001,7 +1067,9 @@ impl RunSession {
                 continue;
             }
             let mut result = self.public.replies.remove(&ticket).unwrap();
-            self.public.tickets.remove(&ticket);
+            // Transfer the reserved receipt budget into the ready payload, keeping
+            // only the exact public-ticket identity until actual VM consumption.
+            self.public.tickets.insert(ticket, true);
             // A returned Owner/Instance can retire while its completion waits for capacity.
             // Convert that result to an error rather than abandoning a live caller ticket.
             if let Ok(values) = &result {
@@ -1015,11 +1083,27 @@ impl RunSession {
             match self.complete_host_task(ticket, result.clone()) {
                 Ok(()) => {}
                 Err(error) if error.kind == RuntimeErrorKind::Budget => {
-                    self.public.tickets.insert(ticket);
+                    self.public.tickets.insert(ticket, false);
                     self.public.replies.insert(ticket, result);
                     break;
                 }
-                Err(error) => self.diagnose(error),
+                Err(error) => {
+                    self.public.tickets.remove(&ticket);
+                    self.public.sync_receipts.remove(&ticket);
+                    self.diagnose(error);
+                }
+            }
+        }
+    }
+    pub(crate) fn consume_public_receipt(
+        &mut self,
+        scope: InvocationScope,
+        ticket: HostTaskHandle,
+    ) {
+        if ticket.instance == scope.instance {
+            self.public.tickets.remove(&ticket);
+            if self.public.sync_receipts.get(&ticket) == Some(&scope) {
+                self.public.sync_receipts.remove(&ticket);
             }
         }
     }
@@ -1067,7 +1151,7 @@ mod tests {
             generation: 1,
         };
         session.scheduler.host_tickets.insert(ticket, task);
-        session.public.tickets.insert(ticket);
+        session.public.tickets.insert(ticket, false);
         (session, instance, ticket, task)
     }
 
@@ -1099,8 +1183,16 @@ mod tests {
         session.scheduler.scheduled.clear();
         session.flush_public_replies();
         assert!(session.public.replies.is_empty());
-        assert!(session.public.tickets.is_empty());
+        assert_eq!(session.public.tickets.get(&ticket), Some(&true));
+        assert!(!session.scheduler.host_tickets.contains_key(&ticket));
         assert_eq!(session.scheduler.ready[&instance.owner.owner][0].task, task);
+        assert!(matches!(
+            session.scheduler.ready[&instance.owner.owner][0].resume,
+            Some(ResumePayload::HostTask { result: Ok(_), .. })
+        ));
+        let scope = session.scheduler.tasks[&task].scope;
+        session.consume_public_receipt(scope, ticket);
+        assert!(session.public.tickets.is_empty());
     }
 
     #[test]
@@ -1117,10 +1209,19 @@ mod tests {
         assert!(session.public.replies[&ticket].is_err());
         session.flush_public_replies();
         assert!(session.public.replies.is_empty());
-        assert!(session.public.tickets.is_empty());
-        // Retained replies are also removed by closing, without requiring another tick.
-        session.public.tickets.insert(ticket);
-        session.queue_public_reply(ticket, Err("failed".into()));
+        assert_eq!(session.public.tickets.get(&ticket), Some(&true));
+        assert!(matches!(
+            session.scheduler.ready[&instance.owner.owner][0].resume,
+            Some(ResumePayload::HostTask { result: Err(_), .. })
+        ));
+        // Closing reclaims both an enqueued original return and a distinct retained
+        // reply, without requiring a caller resume or another scheduler tick.
+        let retained = HostTaskHandle {
+            task: SystemIdGenerator.generate(),
+            ..ticket
+        };
+        session.public.tickets.insert(retained, false);
+        session.queue_public_reply(retained, Err("failed".into()));
         session
             .destroy_owner(instance.owner, &mut NullHost)
             .unwrap();
@@ -1142,10 +1243,21 @@ mod tests {
         session.destroy_owner(target, &mut NullHost).unwrap();
         session.flush_public_replies();
         assert!(session.public.replies.is_empty());
-        assert!(session.public.tickets.is_empty());
+        assert_eq!(session.public.tickets.get(&ticket), Some(&true));
         assert!(matches!(
             session.scheduler.ready[&instance.owner.owner][0].resume,
             Some(ResumePayload::HostTask { result: Err(_), .. })
         ));
+        session
+            .destroy_owner(instance.owner, &mut NullHost)
+            .unwrap();
+        assert!(session.public.tickets.is_empty());
+        assert!(
+            session
+                .scheduler
+                .ready
+                .values()
+                .all(|queue| queue.is_empty())
+        );
     }
 }

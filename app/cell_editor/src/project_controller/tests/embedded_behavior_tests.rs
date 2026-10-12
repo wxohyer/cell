@@ -172,8 +172,11 @@ fn ui_and_scene_graph_controller_commit_the_owner_and_reopen_with_the_same_ident
         assert!(!persisted.document.dirty);
         let data: serde_json::Value = serde_json::from_slice(&persisted.document.bytes).unwrap();
         assert_eq!(data["schema_version"], schema);
+        let source = controller.session.as_ref().unwrap().clone();
         let closed = controller.close_project();
         assert!(closed.error_code.is_none());
+        settle(&mut controller, closed);
+        retire_controller_for_reopen(controller, source);
         let path = temp.path().join(format!("{name}.cell"));
         let mut reopened = ProjectController::new();
         let opened = reopened.open_project(ProjectSelection::NativePath(

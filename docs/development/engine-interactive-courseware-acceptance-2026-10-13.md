@@ -1,0 +1,185 @@
+# 内燃机交互课件阶段交付与验收
+
+本文记录 2026-10-13 的实际实现、项目发布与验收边界。设计依据是
+[已批准实施方案](engine-interactive-courseware-plan-2026-10-13.md)。编译、命令回归、
+无窗口运行、GPU 画面和真实窗口交互分别记录，不相互代替。
+收尾继续推进至 2026-10-14；为保留引用，原任务生成物目录与文件日期不改名。
+
+## 正式作品与作者边界
+
+正式作品位于 `/Volumes/App/Cell Projects/EngineLesson.cell`，作者工具及独立 Git 仓库位于
+`/Volumes/App/Cell Projects/EngineLesson.source`。运行作品不需要 Unity、作者工具或 FFmpeg。
+模型来源是 `Petrol_Engine_512_Repeat_Animated.glb`，气体依据用户选择的 Unity
+`EngineGasLabVisual1/Assets/EngineGasVisual.unity` 体积版。
+
+项目 main 为 `Main.eui`。其 `ui.mount` 蓝图加载 `Main.scene`，保存 Scene Owner handle，
+调用 Reset 后启用控件并开始私有 RefreshTick。Scene 的六个公开接口为
+Reset、Play、Pause、Locate、SetSpeed、GetPhase；Animator 和音源句柄留在 Scene。
+运行时合成底层 3D 与透明 HUD，当前不是 UI 布局容器中的独立 SceneView 子控件。
+
+教学文字、四冲程时序、模型锚点、燃烧配方、灯组、相机和音频控制均属于项目。
+Cell 核心只提供通用 Scene、Effect、AudioSource、蓝图、授权读取、Command 和渲染。
+旧机械参考已退出 `cell_3d` 生产 API，仅保留在明确的验收模块。
+
+单个 Scene Animator 驱动机械和 Effect clock，Prefab 没有第二个 Animator。周期为 8 秒、
+720°；阶段定位为 0 / 2 / 4 / 6 秒并暂停。单步按 1/60 秒步长移动，不把连续暂停的
+分数时刻吸附到帧栅格。0.5 / 1 / 2 倍速由项目蓝图控制。
+
+## 独立阶段提交
+
+Cell 核心分支为 `codex/engine-interactive-courseware`；下表均为本地独立提交，没有推送。
+
+| 阶段 | 提交 | 完整行为边界 |
+| --- | --- | --- |
+| V0 | `63955868` | 完整 ImportRecord 的缩进空白超限时使用紧凑编码，保留原内容与预算 |
+| V1 | `f275d588` | 课件专属机构数据退出生产内核，保留 QA 参考 |
+| V1b | `0cdf019b` | 动画菜单按通用名称与完整稳定身份排序 |
+| V2 | `4e463f71` | 通用剖切、有限气体体积与全部渲染调用方 |
+| V3 | `26e29e95` | Effect / 剖切 Inspector、Draft、一次确认与保存重开 |
+| V4 | `7be37ede` | 严格验证 Published pin 与冻结 Author 投影之间的来源证明 |
+| V3b | `43a175cb` | 配方临时交互进入自动保存静默门禁，恢复日志继续同步 |
+| V5 | `1587f1a9` | Scene 描述与载荷阶段保留进度，暂时 Busy 等待后继续原请求 |
+| V5b | `c738b24d` | 测试 fixture 显式发布初始化并等待恢复日志；保留原交互、版本与保存重开断言 |
+| V5c | `b5312360` | Recipe 测试准备走完整 GUI 帧，等待请求文档的活动 Grid 与原语义模式按钮 |
+| V5d | `c82779ca` | Gizmo 测试用现有 writer 屏障固定待写阶段，恢复后验证真实作者交接 |
+
+V5 精确源码 tree 为 `1f41002179af62035eb5567e5966cd4d0efd2260`。每阶段使用独立
+index tree 导出验证；不能以仍含后续改动的工作树测试代替中间提交的编译。
+V5b 精确 tree 为 `bb3cc66e3ee3726ce8c84c4097d8ef471a929973`，只修改三个
+`cfg(test)` 文件；V5c 也只修改 `cfg(test)` 准备 helper，保留原 15 秒 deadline 和真实
+语义激活路径。已部署的 Native 与 Web 生产代码仍对应 V5。
+
+课件作者工程另有独立分支 `codex/engine-lesson-authoring`：
+
+| 阶段 | 提交 | 内容 |
+| --- | --- | --- |
+| 课件 V1 | `43d1e8e` | UI 入口、公开 Scene 控制蓝图及项目资源 |
+| 课件 V2 | `8c2570f` | AudioSource 组件、循环运转音效与蓝图联动 |
+| 课件 V3 | `8d84c5e` | 默认透视 / Orbit 相机及工作室面光源 |
+| 课件 V4 | `537a04f` | 记录正式音频和相机阶段的发布、重开与保留范围 |
+| 课件 V5 | `0494011` | 操作说明同步最终 Web 点击、相机验收及 GUI 保存重开边界 |
+
+`.cell` 作品使用自身 ProjectRevision 和发布历史，没有把整个二进制作品放入核心 Git。
+PR32–34 的用户设置历史保留：图标改为 simulation，main 先改 Scene 再改回 UI。
+
+## 音频与观察配置
+
+运转声音使用 Joseph SARDIN 的 [Small gasoline engine 0966](https://bigsoundbank.com/small-gasoline-engine-s0966.html)，
+其来源页标注 CC0；[许可页](https://bigsoundbank.com/licenses.html)允许加工与再分发。
+项目保存的成品为 8 秒、48 kHz、单声道 PCM16 WAV，摘要为
+`85a92545a531b181090e78c1aaf1fd1e7a8a8bdb13ec43e2071decb26d11e316`。
+稳定运转段经过滤波、循环交叉渐变及电平处理；没有检测到削波样本。
+
+普通 AudioSource 挂在发动机宿主实体，2D、循环、关闭自动播放、单声部、音量 0.35。
+Play 恢复并启动声音，Pause 暂停，Reset / Locate 停止声音。SetSpeed 在两项副作用前
+检查 0.125–8 范围，有效值同送机械速度与音高，越界不调用任何 Host 命令。
+没有 AudioSeek，定位后下次播放从音频循环起点开始；不宣称单次点火的采样级声学同步。
+
+默认相机是 Perspective 40°，near / far 为 0.01 / 3 米；eye 为
+`[0.085, 0.18, 0.60]`，target 为 `[0.03, 0.15, 0]`。
+Orbit 距离 0.25–1.8 米，无惯性：视口空白处左拖旋转、Shift + 右拖平移、滚轮缩放。
+相机导航只改变临时观察状态；修改默认 Camera / Orbit 字段需确认 Command 并保存。
+工作室采用三个普通 Area Light：暖色主柔光、冷色补光与暖色轮廓光。
+
+## 项目发布与当前证据
+
+正式音频阶段从 PR34 保存到 PR37，新增一个音频资产。85 条作者命令完成后只读重开，
+UI 字节、六个接口、原节点与组件、非 Scene 资产版本保持；原 573 个发布对象和历史文件
+未变。重开后的真实 SetSpeed 图以十个输入编译并执行，三档、边界及越界检查均通过。
+
+正式相机灯光阶段从 PR37 保存到 PR38，接受 11 条 Scene Command 并只读重开。
+重复应用为 PR38 → PR38、零 Command、零保存。主 Camera、Orbit、AudioSource、
+Animator、Effect、UI、蓝图及原资源 pin 身份按阶段约定保持。
+
+其后的正式工程出现新的模型导入并推进到 PR39，原课件 UI、Scene、Effect 和 WAV 正文
+未变；新增资源保留，没有用 PR38 覆盖。独立 Native 作者副本也出现新的导入和 Scene
+编辑，推进到 PR40，来源未确认，保留原始记录并停止该窗口的验收写入。
+后续只读复核该 Native 副本已经推进到 PR43，正式工程仍为 PR39；旧副本和写入租约保留，
+新的 Native 验收从已核实的 PR38 冻结来源另建副本。
+
+| 证据范围 | 已确认内容 | 边界 |
+| --- | --- | --- |
+| 领域与 Command | 导入预算、剖切语义 / Diff、撤销、保存重开、参数 Draft 与严格 pin | 不等于窗口点击 |
+| 分阶段 GPU | 体积、线性深度、剖切与阴影回归使用实际 Metal | 单帧完成耗时不是持续 FPS |
+| 正式 PR34 只读采样 | Animator 与 Effect 同时刻，活塞 / 两阀后代 draw 矩阵误差 0 | 0 与 4.05 秒本来均接近上止点 |
+| Native PR34 | 四类 Owner Ready，诊断空，Run Stop 完成且无作者历史变化 | 电脑操作超时、输入门禁阻止后续点击，不计通过 |
+| 最终 Native / 当时正式 PR38 | Focus → 重观察 → Activate 做功 360°，原图显示上止点与橙色燃烧；压缩 180° 输入和状态成功 | 180°没有新图，其他控制、声音播放、相机手势与作者 GUI 重开未验证 |
+| Web 既有构建 / PR31 副本 | 四阶段实际点击、正反定位、播放暂停、参数 Draft 取消与 Apply | 19 张图保留；新接管独立重开及最终新项目另验 |
+| 最终 Web / PR38 只读来源 | 实际点击四阶段，文字、角度、机构姿态与气体颜色对应；播放推进、暂停 537° 的两图相隔 41.578 秒字节相同；视口拖拽旋转及滚动缩放成功；新重开后 ±1 帧前后定位成功；反向进度定位最终为 90° / 进气 / 蓝色混合气，旧橙色点火清除 | 进度定位保留 UI RefreshTick 过渡帧，不宣称每帧零延迟同步；蓝图参数的 GUI 修改重开另验 |
+| 最终 Web Effect 作者 | 真实保存值 180；160 Draft 取消恢复 180，再明确 160 并 Apply；关闭旧标签页、从同 origin / ProjectId 新标签页重开后作者字段仍为 160，新的 Main.eui Run 做功橙色燃烧可见 | 修改的是消光系数。手动 Save 回执 NoChanges，表示此前已保存，不把该点击计为新的发布；没有猜测浏览器 ProjectRevision |
+| 最终 Web UI 作者 | Inspector 主标题加“ · 验收”，Enter 确认，“保存 UI”回执成功；关闭标签页、从同项目新标签页重开后作者画布保留文案，新 Run 也显示验收后缀 | 显示的 UI Revision41 / 已保存只按 UI 范围记录，不推断为 ProjectRevision；蓝图参数继续验收 |
+| 课件音频与相机副本 | Command、保存重开、真实图 VM、Perspective / Studio Metal 两帧 | 设备可听声音和鼠标导航另验 |
+
+最终 Core 的默认七包严格 clippy 通过。完整 App / pathtrace 的首次运行是
+1166 通过、23 失败、33 ignored，原始报告保留。SceneDrop / SceneMaterial 初始化未发布、
+Blueprint 测试更换读取提供方前恢复日志未完成的问题以测试前提修正处理，没有修改生产
+逻辑；V5b 精确 tree 的 Blueprint 10 项、SceneDrop 10 项及 SceneMaterial 3 项全部通过。
+其它原失败已各自定向串行验证，最终完整 1222 项以同一隔离 tree、两线程复跑得到
+1188 通过、1 失败、33 ignored，耗时 1326.68 秒。唯一未关闭项是 RecipeTrace 工作台
+测试的 `mounted trace mode button`，完整运行与独立串行结果存在差异，继续定位实际
+按钮准备阶段；不能以定向通过替代完整 suite 的失败，也不能宣称完整门禁已通过。
+随后原例精确单独运行也复现失败；只读源码证明 helper 丢弃了 `UiFrame`，没有经过
+正式 `process_frame` / 文档 reflow，也没有验证所请求的可见文档。V5c 修正测试准备后，
+精确 tree 的 Recipe UI 4 项、自动保存静默 3 项、文档生命周期 15 项通过。最终完整
+1222 项同树两线程复跑为 1188 通过、1 失败、33 ignored，耗时 1138.73 秒；RecipeTrace
+已在该完整运行通过，唯一剩余失败改为
+`released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff` 的
+`released pose remains visible`，继续定向检查实际 Draft / 作者 handoff 状态。两个完整
+结果属于不同源码，分别保留，不能互相覆盖或将定向通过合并成完整绿色。
+V5d 的实际诊断显示三次完整 GUI 帧后，作者 revision 已由 4 到 5，真实位置为
+`[1.4220334605186231, 0, 0]`，所有在途状态均为空：合法交接已经完成，临时姿态应当
+清除，原测试却仍假定 writer 待完成。使用现有 test writer 屏障后，精确
+`59495003133895ce0af138ec5a4ad6ba6df2f408` tree 的 Gizmo 14、released pose 2、
+submitted pose 1、transform lifecycle 7 项全部通过；同树最后完整 1222 项为
+**1189 通过、0 失败、33 ignored**，794.81 秒。现有核心完整门禁在 c827 上关闭；
+后续真实 GUI 暴露的 UI 投影 / 保存修复为新的独立阶段，不套用这一绿色结论。
+
+最终 Web 已完成上述运行与相机交互；Native 仅完成已列出的阶段定位。Web 播放手势后
+观察到 WebAudio 回调时间推进且无运行错误，Native 音频设备与组件已绑定，但这些不是
+耳听录音、暂停静音或三个速度音高的证明。最终 GUI 作者验收仍有蓝图参数待完成：
+电脑操作工具曾报告 Mac 已锁定，中断的字段输入未重放。
+用户随后选择立即解锁；Chrome 正常连接恢复时旧验收标签页已不存在，使用同一 origin
+中的既有 IndexedDB 项目重新打开，先读取保存状态，不重导入或重放未知输入。
+其后完成以上 Effect 编辑、取消与新窗口重开；观察到逐字输入只到 1 时没有 Apply，
+改用正常粘贴一次完整 160 后再确认，并保留原始输入记录，不把该现象直接归因为生产缺陷。
+
+蓝图作者通过 Layout 选择 0.5× 按钮的原 Click 事件导航到对应速度常量，确认原 0.5 后
+正常 Inspector 改为 0.75。唯一 Save 请求后 Logic 的 dirty 标记消失，但 Layout 持续
+“正在读取 UI…”，没有明确完成回执；695 秒观察记录保留，未重 Save / close / reload。
+当前生产代码的增量 Accepted 路径会延后完整 UI host 投影，先 invalidate 再清
+`refresh_requested`；Layout 导航没有恢复读取。已批准以独立通用 UI 投影阶段处理，
+保留每个 scalar 不重读整 UI 的边界，在 Layout 需求时正规恢复一次读取，并验证保存
+和跨表面晚到完成继续消费。尚未以此源码线索替代实际持久保存或修改重开证明。
+进一步确认实际 UI Logic 的 TitleBar Save 仍是 `PrimaryAction::UiSave`，会因旧 UI
+投影 error 在 `current_ui_snapshot` 返回 RevisionConflict，可能没有进入保存 lane；
+保存修复因此必须覆盖真实 UiSave 入口，不能以另一个 BlueprintSave 调用代替。
+独立观察标签页因 writer lease 被产品拒绝，且 GUI 无只读选项，立即停止并只关闭失败的
+观察页；原 4222 和 0.75 保留，不抢 lease 或重导入。
+Unity Bloom、体积投影、整体透明排序、CFD、温度或缸压测量没有宣称等同；灰烬 / 火星是
+原方案可选项，本课件未制作该教学增强。
+
+## 证据位置与复查
+
+所有本机运行生成物位于 `/Volumes/App/codex/Cell-engine-courseware-20261013`：
+
+- `stage-checks/core-stage-closeout.json`：精确阶段 tree、提交与原始验证日志。
+- `stage-checks/v5b/commit.json`：测试前提修正的精确 tree 与 23 项定向验证。
+- `evidence/final-core-app-lib-full-isolated.json`：最终完整 App / pathtrace 复跑。
+- `evidence/final-core-app-lib-b5312360-full.json`：完整 GUI 帧准备修正后的最终 App 复跑。
+- `evidence/final-core-app-lib-c82779ca-full.json`：已通过的完整 1189 / 0 / 33 门禁。
+- `evidence/ui-blueprint-save-deferred-audit/`：真实 UiSave 与 Deferred 投影的独立源码审计。
+- `evidence/final-core-native-build.json`、`final-core-native-bundle.json`：最终应用身份。
+- `evidence/audio-stage/formal/`：正式 PR34 → PR37 音频回执与历史保留。
+- `evidence/camera-studio/formal/`：正式 PR37 → PR38 相机与灯光回执。
+- `evidence/native-gui-audit/`：Native 原图、公开 Run 状态及原始工具错误。
+- `evidence/native-final-pr38/verified-native-partial-results.json`：最终 Native 的已核实部分。
+- `evidence/native-isolated-final-pr38/isolated-qa-stop-evidence.json`：外部变更与停止边界。
+- `web/current-tree-qa/`：构建身份、19 张既有 Web 图及移交边界。
+- `web/final-core-qa/`：最终 Core Web 构建与新项目验收。
+  其中 `verification.json` 记录 11 张原图摘要与未验证项，
+  `evidence/pause-comparison.json` 记录暂停画面的 41.578 秒一致性。
+
+参数作者合同见 [Effect 作者编辑](../../frontend/asset_preview/docs/effect-authoring.md)、
+[剖切平面](../../three_d/docs/scene-section-plane.md)、
+[体积格式与预算](../../three_d/docs/procedural-gas-volume.md)；项目写入与临时交互遵循
+[输入 / Command / 作品权威契约](../architecture/editor-interaction-command-contract.md)。

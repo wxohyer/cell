@@ -138,6 +138,7 @@
 - [Cell 3D / 3D Tools / 课件特效实施步骤（提案）](development/three-d-implementation-plan.md)
 - [内燃机课件准备：3D 实施与 Mac 验收计划（已批准，8 步）](development/engine-courseware-3d-plan.md)
 - [内燃机交互课件与体积效果接入（2026-10-13，已批准）](development/engine-interactive-courseware-plan-2026-10-13.md)
+- [内燃机交互课件阶段交付与验收（2026-10-13）](development/engine-interactive-courseware-acceptance-2026-10-13.md)
 - [课件特效施工与验证记录](development/courseware-effects-implementation.md)
 - [课件特效验收项目生成及播放说明](development/courseware-effects-acceptance.md)
 - [内燃机课件 3D 实施与验收记录](development/engine-courseware-3d-progress.md)

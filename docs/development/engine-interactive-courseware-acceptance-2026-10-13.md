@@ -67,6 +67,7 @@ V5b 精确 tree 为 `bb3cc66e3ee3726ce8c84c4097d8ef471a929973`，只修改三个
 | 课件 V7 | `5a7afed` | 记录新 V6 Web 蓝图保存重开与旧 Native 完整运行基线 |
 | 课件 V8 | `65a9ec1` | 记录新 Native 标题正常保存与再次锁屏前的明确检查点 |
 | 课件 V9 | `7931b1b` | 同步材质测试局部准备验证与最新完整门禁边界 |
+| 课件 V10 | `d6bdfba` | 记录 d6db 精确代码完整 1196 / 0 / 33 门禁通过 |
 
 `.cell` 作品使用自身 ProjectRevision 和发布历史，没有把整个二进制作品放入核心 Git。
 PR32–34 的用户设置历史保留：图标改为 simulation，main 先改 Scene 再改回 UI。
@@ -202,7 +203,14 @@ V6c 精确 tree 的完整 1229 项随后为 **1195 通过、1 失败、33 ignore
 取消后恢复合格来源的断言全部保留；另外四例、通用 fixture / frames 和生产逻辑不变。
 精确 `e19ff95a3289ca2484f06bcab4b93e71b8d88164` tree 的 MaterialOverlay 5 项、
 MaterialDraft 8 项、ScopedSave 7 项通过，环境 / 文档 / fmt / all-targets / 严格 Clippy /
-diff 通过。最新阶段没有再跑完整 1229 项，最后完整结果仍归属 334bb 的 1195 / 1 / 33。
+diff 通过。该定向阶段结束时未再跑完整 1229 项，当时完整结果归属 334bb 的 1195 / 1 / 33。
+用户随后解锁继续最终验收，以 d6db 精确 tree 和固定测试二进制再跑同一全套两线程，
+最终为 **1196 通过、0 失败、33 ignored，共 1229 项**，710.09 秒，exit 0。
+二进制运行前后 SHA256 均为
+`d2bdbee5a843e5f7d387524d58e6e3fe80fb5844ca7470975ee84e22614a1ed1`。
+材质范围、缩略图、资源表单、RecipeTrace、Gizmo 与 V6 新增七项均在本轮完整运行通过；
+此前 b208 / 5f / 334bb 的原始失败日志独立保留。完整绿色只归属 d6db 精确代码树，
+不将后续文档 HEAD 误记为该测试代码；所需代码门禁完成，停止扩大和重复测试。
 
 V6 Native 已按 b208 的干净源码重建，源可执行文件 SHA256 为
 `24133c686c8d1a360bf34a551519367f80285591f6c3ead9bd1955522242e272`；新 QA 包签名后为
@@ -242,6 +250,7 @@ Unity Bloom、体积投影、整体透明排序、CFD、温度或缸压测量没
 - `evidence/final-core-app-lib-b2085cf9-full.json`、`final-core-app-lib-5f7412b0-full.json`：两轮完整 1229 项的独立原始结果。
 - `stage-checks/v6b/commit.json`、`v6c/commit.json`：两个纯测试准备阶段的精确提交与门禁。
 - `stage-checks/v6d/commit.json`：材质范围测试局部准备修正的精确提交与 20 项相关验证。
+- `evidence/final-core-app-lib-d6db9db2-full.json`：最终完整 1196 / 0 / 33 门禁与固定二进制身份。
 - `evidence/final-core-v6c-thumbnail-test-stage.json`：缩略图准备缺口、原始失败与 23 项相关验证。
 - `evidence/v6-native-build.json`、`native-v6-save-reopen-preparation.json`：V6 新可执行文件和签名身份。
 - `evidence/native-runtime-save-reopen-pr38/runtime-acceptance-summary.json`：旧生产 Native 完整运行基线。

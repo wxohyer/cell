@@ -481,6 +481,7 @@ pub(super) struct CodeKey {
 pub(super) struct AttachmentCompileContext<'a> {
     pub input: &'a FrozenRunInput,
     pub specs: &'a [HostOperationSpec],
+    pub library_catalog: &'a [blueprint_editor::LibraryCatalogEntry],
     pub table: &'a TypeTable,
     pub cache: &'a mut BTreeMap<CodeKey, Arc<CompiledProgram>>,
     pub trial: Option<(blueprint_editor::GraphId, Option<blueprint_editor::NodeId>)>,
@@ -498,6 +499,7 @@ pub(super) fn compile_attachment<R, L>(
     let AttachmentCompileContext {
         input,
         specs,
+        library_catalog,
         table,
         cache,
         trial,
@@ -657,6 +659,7 @@ pub(super) fn compile_attachment<R, L>(
                     definition: &record.definition,
                     required_bindings: &required,
                     host_specs: specs,
+                    library_catalog,
                     imports: &imports,
                     module,
                 },

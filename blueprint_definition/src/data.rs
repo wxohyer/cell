@@ -125,6 +125,7 @@ impl NodeData {
                     })
                     && self.dynamic_pins.iter().all(|pin| pin.port.is_none())
             }
+            NodeProperty::LibraryCall(call) => call.validate_local().is_ok(),
             _ => true,
         };
         if !finite {
@@ -146,6 +147,7 @@ impl NodeData {
                 NodeProperty::PrintString(value) => {
                     value.text.len().saturating_add(value.key.len())
                 }
+                NodeProperty::LibraryCall(call) => call.text_bytes(),
                 _ => 0,
             })
     }
@@ -308,6 +310,8 @@ pub struct BlueprintDefinition {
     pub bindings: Vec<BindingDeclaration>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub imports: Vec<InterfaceImport>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_imports: Vec<LibraryImport>,
 }
 impl BlueprintDefinition {
     pub fn new(id: DefinitionId) -> Self {
@@ -322,6 +326,7 @@ impl BlueprintDefinition {
             handlers: Vec::new(),
             bindings: Vec::new(),
             imports: Vec::new(),
+            library_imports: Vec::new(),
         }
     }
 
@@ -397,6 +402,7 @@ impl BlueprintDefinition {
         validate_type_table(&self.types, limits)?;
         self.validate_declarations(limits, bytes)?;
         self.validate_imports(limits)?;
+        self.validate_library_imports(limits)?;
         self.validate_all_type_references()?;
         for graph in &self.graphs {
             for node in &graph.data.nodes {

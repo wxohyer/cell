@@ -32,6 +32,13 @@ Scene/Prefab Library 可声明 targeted `audio.ended`；抽象绑定必须要求
 正常新建使用新身份；确定性映射用于一次完整复制及其镜像。外部资源和精确版本由 owning Adapter 映射。
 `NodeTemplate::BASIC_ALL` 保存当前 17 个基础模板；`ALL` 同时包含声明依赖与运行模板。
 
+函数库调用使用单一 `LibraryCall` 模板。`BlueprintDefinition.library_imports` 保存受预算的
+静态库合同与精确实现引用；缺少已安装实现仍能保留、复制和保存节点。节点端口只由
+`NodeData.pins/dynamic_pins` 保存，数据 PortId 属于库的稳定命名空间，属性覆盖使用 FieldId。
+`node_semantics` 按实际合同判断副作用与等待，未选择节点没有可执行语义；模板级检查保持保守。
+Definition 校验引用身份、签名、覆盖值和总预算，实际摘要、平台与授权由冻结编译目录再次核验。
+整定义复制重映射作者 ImportId/NodeId/PinId，保留外部函数 PortId/FieldId 和精确合同。
+
 验证：`cargo test --locked -p blueprint_definition`。Native 与 wasm32 共用数据与纯验证规则。
 
 ## 公开同步调用声明
@@ -45,7 +52,7 @@ Task、公开 setter、Signal 订阅及其他等待仍被拒绝，UI/Scene/Prefa
 
 `function_library` 提供内置 Rust 与外部 WASM 函数共用的标量描述、精确实现引用、
 稳定 PortId/FieldId 派生和预算校验。独立描述使用
-`cell.blueprint_function_library` schema 1 与显式 `cell-baseline-1`；现有作者信封不因此升版。
+`cell.blueprint_function_library` schema 1；沿用当前格式规则，不写入格式代际标记。
 反序列化后必须调用 `LibrarySpec::validate`，调用者还须在解析前限制字节量。
 验证精确引用的形状不等于验证内容摘要或授予执行权限。
 

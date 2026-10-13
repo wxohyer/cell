@@ -204,6 +204,17 @@ pub struct BlueprintInspectorChoice {
     pub value: cell_semantics::SemanticValue,
 }
 
+fn library_field_has_override(node: &BlueprintNode, field: Field) -> bool {
+    let blueprint_editor::NodeProperty::LibraryCall(call) = &node.property else {
+        return false;
+    };
+    match field {
+        Field::LibraryInput(port) => call.input_overrides.contains_key(&port),
+        Field::LibraryParameter(parameter) => call.parameter_overrides.contains_key(&parameter),
+        _ => false,
+    }
+}
+
 /// Frozen presentation only. The gesture/capture and author graph are independent.
 #[derive(Clone)]
 struct PendingMove {
@@ -1025,11 +1036,35 @@ impl BlueprintViews {
             .as_ref()
             .and_then(|document| document.node(node))
             .ok_or_else(|| "节点已失效".to_owned())?;
-        if !fields(author).iter().any(|spec| spec.field == field) {
+        let specifications = s.inspector_fields(author);
+        let Some(specification) = specifications.iter().find(|spec| spec.field == field) else {
+            return Ok(false);
+        };
+        if matches!(
+            specification.editor,
+            FieldEditorKind::ReadOnly | FieldEditorKind::Reference
+        ) {
             return Ok(false);
         }
-        let kind = parse_field(author, field, &value)?;
-        if !field_feedback::unchanged(author, field, &kind) {
+        let declaration_context = s
+            .inspector_metadata
+            .as_ref()
+            .filter(|metadata| metadata.context == context)
+            .map(|metadata| metadata.declaration_context());
+        let parse = |text: &str| match declaration_context.as_ref() {
+            Some(declarations) => blueprint_editor::inspector_schema::parse_field_with_context(
+                author,
+                field,
+                text,
+                declarations,
+            ),
+            None => parse_field(author, field, text),
+        };
+        let kind = parse(&value)?;
+        let unchanged = parse(&specification.value)
+            .ok()
+            .is_some_and(|current| current == kind);
+        if !unchanged {
             s.queue_field(
                 FieldLease {
                     context,
@@ -1040,6 +1075,82 @@ impl BlueprintViews {
                 kind,
             );
         }
+        Ok(true)
+    }
+
+    /// Read-only author projection used to enable a library field's reset control.
+    pub fn inspector_field_has_override(
+        &self,
+        context: BlueprintEditContext,
+        node: NodeId,
+        field: Field,
+    ) -> bool {
+        let state = self.state.borrow();
+        if state.context != Some(context) || state.author_context != Some(context) {
+            return false;
+        }
+        state
+            .document
+            .as_ref()
+            .and_then(|document| document.node(node))
+            .is_some_and(|node| library_field_has_override(node, field))
+    }
+
+    /// Reset enters the same semantic SetProperty queue as a confirmed text edit.
+    /// No document or local history is mutated by the Inspector button.
+    pub fn reset_inspector_library_field(
+        &self,
+        context: BlueprintEditContext,
+        node: NodeId,
+        field: Field,
+    ) -> Result<bool, String> {
+        let mut state = self.state.borrow_mut();
+        if state.context != Some(context)
+            || state.author_context != Some(context)
+            || state.selected != Some(node)
+            || state.read_only
+            || state.busy
+            || state.pending_field.is_some()
+            || state.pending_wire.is_some()
+            || state.pending_move.is_some()
+        {
+            return Ok(false);
+        }
+        let author = state
+            .document
+            .as_ref()
+            .and_then(|document| document.node(node))
+            .ok_or_else(|| "节点已失效".to_owned())?;
+        if !library_field_has_override(author, field) {
+            return Ok(false);
+        }
+        let fields = state.inspector_fields(author);
+        let Some(spec) = fields
+            .iter()
+            .find(|spec| spec.field == field && spec.editor != FieldEditorKind::ReadOnly)
+        else {
+            return Ok(false);
+        };
+        let metadata = state
+            .inspector_metadata
+            .as_ref()
+            .filter(|metadata| metadata.context == context)
+            .ok_or_else(|| "函数库声明已失效".to_owned())?;
+        let kind = blueprint_editor::inspector_schema::reset_field_with_context(
+            author,
+            field,
+            &metadata.declaration_context(),
+        )?;
+        let pending = spec.value.clone();
+        state.queue_field(
+            FieldLease {
+                context,
+                node,
+                field,
+            },
+            pending,
+            kind,
+        );
         Ok(true)
     }
 

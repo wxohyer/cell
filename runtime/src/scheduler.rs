@@ -726,8 +726,9 @@ impl RunSession {
                                     RuntimeError::new(RuntimeErrorKind::Protocol, message.clone());
                                 error.scope = Some(Box::new(task.scope));
                                 error.source = task.vm.source_location().map(Box::new);
+                                error.library_error =
+                                    task.vm.library_error().cloned().map(Box::new);
                                 self.retain_debug_task_failure(work.task, &message);
-                                error.library_error = task.vm.library_error().cloned().map(Box::new);
                                 if error.library_error.is_some() {
                                     error.kind = RuntimeErrorKind::Host;
                                 }

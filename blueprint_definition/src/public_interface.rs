@@ -463,6 +463,14 @@ fn validate_public_sync_graph(
             && matches!(&node.property, NodeProperty::PublicInterface(property)
                 if property.import.and_then(|id| definition.imports.iter().find(|import| import.id == id))
                     .is_some_and(|import| import.signature.kind == InterfaceKind::Function));
+
+        if node.template == NodeTemplate::LibraryCall
+            && node_semantics(definition, node)?.may_suspend
+        {
+            return Err(invalid(
+                "public synchronous entry cannot call a library Task",
+            ));
+        }
         if matches!(
             node.template,
             NodeTemplate::Delay

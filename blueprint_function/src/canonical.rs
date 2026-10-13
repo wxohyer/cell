@@ -73,7 +73,7 @@ pub fn canonical_contract_bytes(library: &LibrarySpec, function_id: &str) -> Nod
         .map(|error| json!({"code":error.code,"retryable":error.retryable}))
         .collect();
     let projection = json!({
-        "format_generation": library.format_generation, "schema_id": library.schema_id,
+        "schema_id": library.schema_id,
         "schema_version": library.schema_version, "library": library.identity(),
         "function": { "id":function.id,"version":function.version,"effect":function.effect,
             "call_kind":function.call_kind,"determinism":function.determinism,"query_epoch":function.query_epoch,

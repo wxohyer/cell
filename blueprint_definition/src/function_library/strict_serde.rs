@@ -29,6 +29,7 @@ macro_rules! strict_map_struct {
         }
     };
 }
+pub(crate) use strict_map_struct;
 
 macro_rules! strict_string_enum {
     ($(#[$meta:meta])* pub enum $name:ident {
@@ -78,7 +79,7 @@ macro_rules! strict_tagged_enum {
     };
 }
 
-pub(super) fn map_only<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(crate) fn map_only<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<T, D::Error> {
     struct ObjectVisitor<T>(PhantomData<T>);

@@ -848,9 +848,10 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         NodeTemplate::HostQuery | NodeTemplate::HostCommand | NodeTemplate::HostTask => {
             Color32::from_rgb(53, 103, 138)
         }
-        NodeTemplate::CallFunction | NodeTemplate::CallTask | NodeTemplate::PublicCall => {
-            Color32::from_rgb(98, 61, 124)
-        }
+        NodeTemplate::LibraryCall
+        | NodeTemplate::CallFunction
+        | NodeTemplate::CallTask
+        | NodeTemplate::PublicCall => Color32::from_rgb(98, 61, 124),
         NodeTemplate::GetPublicProperty | NodeTemplate::SetPublicProperty => {
             Color32::from_rgb(74, 100, 65)
         }

@@ -317,7 +317,16 @@ impl<R> BlueprintLibraryDocument<R> {
                             | NodeTemplate::HostTask
                             | NodeTemplate::SelfValue
                             | NodeTemplate::OwnerValue
-                    )
+                    ) || match &node.property {
+                        NodeProperty::LibraryCall(property) => self
+                            .definition
+                            .library_callable(property)
+                            .is_ok_and(|(_, spec, _)| {
+                                spec.effect != function_library::CallableEffect::Compute
+                                    || !spec.capabilities.is_empty()
+                            }),
+                        _ => false,
+                    }
                 })
         {
             return Err(DefinitionError::InvalidDeclaration("Utility Library is host-free; choose an explicit host family for host operations or Self/Owner".into()));

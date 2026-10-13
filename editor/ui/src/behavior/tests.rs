@@ -385,6 +385,7 @@ fn attached_fixture() -> (crate::UiProjectAdapter, AssetId, LayoutDocument, UiNo
     let variable: VariableId = ids.generate();
     let behavior = UiEmbeddedBehavior {
         definition: BlueprintDefinition {
+            library_imports: Vec::new(),
             main_event_graph: None,
             types: Vec::new(),
             id: ids.generate(),

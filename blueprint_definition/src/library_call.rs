@@ -1,0 +1,425 @@
+//! Persistent, bounded library snapshots. They preserve an author graph without
+//! an installed implementation; a compiler must resolve the exact real contract.
+use crate::function_library::{
+    strict_serde::{self, strict_map_struct},
+    *,
+};
+use crate::*;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+strict_map_struct! {
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryImport {
+    pub id: LibraryImportId,
+    pub library: LibrarySpec,
+    pub callables: Vec<ExactCallableRef>,
+}
+}
+
+strict_map_struct! {
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryCallProperty {
+    pub import: Option<LibraryImportId>,
+    pub function_id: String,
+    #[serde(default, deserialize_with = "crate::data::deserialize_unique_map")]
+    pub input_overrides: BTreeMap<PortId, ScalarValue>,
+    #[serde(default, deserialize_with = "crate::data::deserialize_unique_map")]
+    pub parameter_overrides: BTreeMap<FieldId, ScalarValue>,
+}
+}
+
+fn invalid(message: impl Into<String>) -> DefinitionError {
+    DefinitionError::InvalidDeclaration(message.into())
+}
+fn contract_error(error: LibraryValidationError) -> DefinitionError {
+    if error.code == LibraryErrorCode::BudgetExceeded {
+        DefinitionError::Budget
+    } else {
+        invalid(error.to_string())
+    }
+}
+
+impl LibraryImport {
+    pub fn callable(
+        &self,
+        function_id: &str,
+    ) -> Result<(&CallableSpec, &ExactCallableRef), DefinitionError> {
+        let spec = self
+            .library
+            .functions
+            .iter()
+            .find(|function| function.id == function_id)
+            .ok_or_else(|| invalid("library function is absent from retained contract"))?;
+        let reference = self
+            .callables
+            .iter()
+            .find(|reference| reference.identity.function_id == function_id)
+            .ok_or_else(|| invalid("library function has no exact implementation reference"))?;
+        Ok((spec, reference))
+    }
+
+    /// No hashing or platform lookup occurs here. A valid digest spelling is not
+    /// evidence that the retained signature matches an installed implementation.
+    pub fn validate(&self, limits: DefinitionLimits) -> Result<(), DefinitionError> {
+        let contract_limits = LibraryValidationLimits {
+            functions: limits.declarations.min(256),
+            fields_per_group: limits.ports.min(256),
+            total_fields: limits.ports.min(4096),
+            text_bytes: limits.text_bytes.min(1024 * 1024),
+            ..Default::default()
+        };
+        self.library
+            .validate(contract_limits)
+            .map_err(contract_error)?;
+        if self.callables.is_empty() || self.callables.len() > self.library.functions.len() {
+            return Err(invalid(
+                "library import requires a bounded nonempty exact callable set",
+            ));
+        }
+        let mut functions = BTreeSet::new();
+        for reference in &self.callables {
+            reference.validate().map_err(contract_error)?;
+            if !functions.insert(&reference.identity.function_id) {
+                return Err(DefinitionError::DuplicateIdentity);
+            }
+            let (spec, _) = self.callable(&reference.identity.function_id)?;
+            if reference.identity.library != self.library.identity()
+                || reference.identity.contract_version != spec.version
+            {
+                return Err(invalid(
+                    "library reference differs from retained library/function identity",
+                ));
+            }
+            if matches!(reference.implementation, ImplementationRef::Wasm { .. })
+                && (spec.call_kind != CallableKind::Task
+                    || spec.effect != CallableEffect::Compute
+                    || !spec.capabilities.is_empty())
+            {
+                return Err(invalid(
+                    "scalar WASM reference requires a host-free compute Task",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn text_bytes(&self) -> usize {
+        let library = &self.library;
+        let mut bytes = [
+            &library.schema_id,
+            &library.id,
+            &library.version,
+            &library.name,
+            &library.description,
+        ]
+        .iter()
+        .fold(0usize, |n, s| n.saturating_add(s.len()));
+        for function in &library.functions {
+            for text in [
+                &function.id,
+                &function.version,
+                &function.name,
+                &function.category,
+                &function.description,
+            ] {
+                bytes = bytes.saturating_add(text.len());
+            }
+            for field in function.inputs.iter().chain(&function.outputs) {
+                bytes = bytes
+                    .saturating_add(field.key.len())
+                    .saturating_add(field.name.len());
+                if let Some(ScalarValue::String(value)) = &field.default {
+                    bytes = bytes.saturating_add(value.len());
+                }
+            }
+            for field in &function.parameters {
+                bytes = bytes
+                    .saturating_add(field.key.len())
+                    .saturating_add(field.name.len());
+                if let Some(ScalarValue::String(value)) = &field.default {
+                    bytes = bytes.saturating_add(value.len());
+                }
+            }
+            for capability in &function.capabilities {
+                bytes = bytes.saturating_add(capability.len());
+            }
+            for error in &function.errors {
+                for text in [&error.code, &error.name, &error.description] {
+                    bytes = bytes.saturating_add(text.len());
+                }
+            }
+        }
+        for reference in &self.callables {
+            for text in [
+                &reference.identity.library.id,
+                &reference.identity.library.version,
+                &reference.identity.function_id,
+                &reference.identity.contract_version,
+                &reference.identity.contract_digest,
+            ] {
+                bytes = bytes.saturating_add(text.len());
+            }
+            match &reference.implementation {
+                ImplementationRef::Builtin {
+                    implementation_release,
+                    ..
+                } => bytes = bytes.saturating_add(implementation_release.len()),
+                ImplementationRef::Wasm {
+                    package_digest,
+                    module_digest,
+                    profile,
+                    ..
+                } => {
+                    for text in [package_digest, module_digest, profile] {
+                        bytes = bytes.saturating_add(text.len());
+                    }
+                }
+            }
+        }
+        bytes
+    }
+
+    pub(crate) fn field_count(&self) -> usize {
+        self.library.functions.iter().fold(0usize, |n, f| {
+            n.saturating_add(f.inputs.len())
+                .saturating_add(f.parameters.len())
+                .saturating_add(f.outputs.len())
+        })
+    }
+}
+
+impl LibraryCallProperty {
+    pub fn is_unselected(&self) -> bool {
+        self.import.is_none()
+            && self.function_id.is_empty()
+            && self.input_overrides.is_empty()
+            && self.parameter_overrides.is_empty()
+    }
+    pub(crate) fn validate_local(&self) -> Result<(), DefinitionError> {
+        if self.is_unselected() {
+            return Ok(());
+        }
+        if self.import.is_none() {
+            return Err(invalid("a selected library function requires an import"));
+        }
+        validate_key(&self.function_id, "function_id").map_err(contract_error)?;
+        if self.input_overrides.len() > 256 || self.parameter_overrides.len() > 256 {
+            return Err(DefinitionError::Budget);
+        }
+        for value in self
+            .input_overrides
+            .values()
+            .chain(self.parameter_overrides.values())
+        {
+            if matches!(value,ScalarValue::String(text) if text.len()>64*1024) {
+                return Err(DefinitionError::Budget);
+            }
+            if matches!(value,ScalarValue::Number(number) if !number.is_finite()) {
+                return Err(DefinitionError::InvalidValue);
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn text_bytes(&self) -> usize {
+        self.input_overrides
+            .values()
+            .chain(self.parameter_overrides.values())
+            .fold(self.function_id.len(), |n, value| {
+                n.saturating_add(match value {
+                    ScalarValue::String(s) => s.len(),
+                    _ => 0,
+                })
+            })
+    }
+}
+
+impl BlueprintDefinition {
+    pub fn library_callable(
+        &self,
+        property: &LibraryCallProperty,
+    ) -> Result<(&LibraryImport, &CallableSpec, &ExactCallableRef), DefinitionError> {
+        let import = property
+            .import
+            .and_then(|id| self.library_imports.iter().find(|import| import.id == id))
+            .ok_or_else(|| invalid("library call is unselected or references a missing import"))?;
+        let (spec, reference) = import.callable(&property.function_id)?;
+        Ok((import, spec, reference))
+    }
+
+    pub(crate) fn validate_library_imports(
+        &self,
+        limits: DefinitionLimits,
+    ) -> Result<(), DefinitionError> {
+        let mut ids = BTreeMap::new();
+        let mut namespaces = BTreeMap::new();
+        let mut versions = BTreeSet::new();
+        let mut fields = 0usize;
+        for import in &self.library_imports {
+            import.validate(limits)?;
+            let identity = import.library.identity();
+            if ids
+                .insert(identity.id.clone(), identity.namespace)
+                .is_some_and(|old| old != identity.namespace)
+                || namespaces
+                    .insert(identity.namespace, identity.id.clone())
+                    .is_some_and(|old| old != identity.id)
+            {
+                return Err(invalid("library identity/namespace relationship changed"));
+            }
+            if !versions.insert((identity.id, identity.version)) {
+                return Err(invalid("duplicate library release import"));
+            }
+            fields = fields.saturating_add(import.field_count());
+        }
+        let authored_ports = self
+            .graphs
+            .iter()
+            .flat_map(|g| &g.data.nodes)
+            .map(|n| n.pins.len())
+            .sum::<usize>()
+            .saturating_add(
+                self.events
+                    .iter()
+                    .map(|event| event.parameters.len())
+                    .sum::<usize>(),
+            )
+            .saturating_add(
+                self.interfaces
+                    .iter()
+                    .map(|interface| interface.inputs.len() + interface.outputs.len())
+                    .sum::<usize>(),
+            );
+        if fields.saturating_add(authored_ports) > limits.ports
+            || self.total_text_bytes() > limits.text_bytes
+        {
+            return Err(DefinitionError::Budget);
+        }
+        for node in self.graphs.iter().flat_map(|graph| &graph.data.nodes) {
+            let NodeProperty::LibraryCall(property) = &node.property else {
+                continue;
+            };
+            property.validate_local()?;
+            if property.is_unselected() {
+                continue;
+            }
+            let (import, spec, _) = self.library_callable(property)?;
+            for (port, value) in &property.input_overrides {
+                let field = spec
+                    .inputs
+                    .iter()
+                    .find(|field| {
+                        derive_port_id(
+                            import.library.namespace,
+                            &spec.id,
+                            CallablePortRole::Input,
+                            &field.key,
+                        )
+                        .ok()
+                            == Some(*port)
+                    })
+                    .ok_or_else(|| invalid("library input override belongs to no input port"))?;
+                field
+                    .constraints
+                    .validate_value(field.value_type, value)
+                    .map_err(contract_error)?;
+            }
+            for (id, value) in &property.parameter_overrides {
+                let field = spec
+                    .parameters
+                    .iter()
+                    .find(|field| {
+                        derive_parameter_id(import.library.namespace, &spec.id, &field.key).ok()
+                            == Some(*id)
+                    })
+                    .ok_or_else(|| invalid("library parameter override belongs to no parameter"))?;
+                field
+                    .constraints
+                    .validate_value(field.value_type, value)
+                    .map_err(contract_error)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn library_scalar_pin_type(ty: ScalarType) -> PinType {
+    match ty {
+        ScalarType::Boolean => PinType::Boolean,
+        ScalarType::Integer => PinType::Integer,
+        ScalarType::Number => PinType::Number,
+        ScalarType::String => PinType::String,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NodeSemantics {
+    pub has_external_effect: bool,
+    pub may_suspend: bool,
+}
+
+/// Uses declaration facts rather than treating every LibraryCall as pure or
+/// effectful. An unresolved declaration is an error, never implicit purity.
+pub fn node_semantics(
+    definition: &BlueprintDefinition,
+    node: &NodeData,
+) -> Result<NodeSemantics, DefinitionError> {
+    if let NodeProperty::LibraryCall(property) = &node.property {
+        let (_, spec, _) = definition.library_callable(property)?;
+        return Ok(NodeSemantics {
+            has_external_effect: spec.effect == CallableEffect::Write,
+            may_suspend: spec.call_kind == CallableKind::Task,
+        });
+    }
+    let export = match &node.property {
+        NodeProperty::Export(Some(id))
+            if matches!(
+                node.template,
+                NodeTemplate::CallFunction | NodeTemplate::CallTask
+            ) =>
+        {
+            Some(*id)
+        }
+        NodeProperty::Collection(property) if node.template == NodeTemplate::ForEach => {
+            property.body
+        }
+        _ => None,
+    };
+    if let Some(export) = export {
+        let export = definition
+            .interfaces
+            .iter()
+            .find(|e| e.id == export)
+            .ok_or_else(|| invalid("call semantics require an existing declaration"))?;
+        return Ok(NodeSemantics {
+            has_external_effect: export.purity != FunctionPurity::Pure,
+            may_suspend: export.kind == InterfaceKind::Task,
+        });
+    }
+    if matches!(
+        node.template,
+        NodeTemplate::CallFunction | NodeTemplate::CallTask | NodeTemplate::ForEach
+    ) {
+        return Err(invalid("call semantics require a selected declaration"));
+    }
+    let may_suspend = matches!(
+        node.template,
+        NodeTemplate::Delay | NodeTemplate::WaitEvent | NodeTemplate::HostTask
+    ) || (node.template == NodeTemplate::PublicCall
+        && match &node.property {
+            NodeProperty::PublicInterface(p) => p
+                .import
+                .and_then(|id| definition.imports.iter().find(|i| i.id == id))
+                .is_none_or(|i| i.signature.kind == InterfaceKind::Task),
+            _ => true,
+        });
+    Ok(NodeSemantics {
+        has_external_effect: node.template.has_external_effect(),
+        may_suspend,
+    })
+}
+
+#[cfg(test)]
+mod tests;

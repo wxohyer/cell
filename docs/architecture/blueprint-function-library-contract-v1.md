@@ -10,7 +10,7 @@ Bytes、复合类型、外部同步 Function、外部 Host 效果均不在 `cell
 
 ## 1 版本、身份与最小描述
 
-静态目录信封使用 `format_generation = cell-baseline-1`、
+静态目录信封不写入格式代际标记，使用
 `schema_id = cell.blueprint_function_library`、`schema_version = 1`。
 未知信封版本、未知字段和未知枚举值拒绝。当前 Rust 类型位于
 [`blueprint_definition::function_library`](../../blueprint_definition/src/function_library.rs)。
@@ -35,7 +35,6 @@ validator 拥有；[标量目录 fixture](../../blueprint_definition/fixtures/fu
 
 ```json
 {
-  "format_generation": "cell-baseline-1",
   "schema_id": "cell.blueprint_function_library",
   "schema_version": 1,
   "id": "org.example.math",
@@ -200,7 +199,7 @@ Unicode normalization。Rust serde_json 默认对象序列化不应被当作完�
 
 ```text
 projection = {
-  format_generation, schema_id, schema_version,
+  schema_id, schema_version,
   library: {id, namespace, version},
   function: {id, version, effect, call_kind, determinism, query_epoch, state_model,
              inputs, parameters, outputs, capabilities, errors}
@@ -324,7 +323,6 @@ manifest 的 v1 字段固定如下；该包信封在 M2 实现，不等于 M0 �
 
 ```json
 {
-  "format_generation": "cell-baseline-1",
   "schema_id": "cell.blueprint_function_package",
   "schema_version": 1,
   "library": {

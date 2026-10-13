@@ -11,9 +11,10 @@ use serde::{Deserialize, Serialize};
 
 mod integer_serde;
 #[macro_use]
-mod strict_serde;
+pub(crate) mod strict_serde;
 mod validation;
 pub use validation::validate_catalog_identities;
+pub(crate) use validation::validate_key;
 
 pub const FUNCTION_LIBRARY_SCHEMA_ID: &str = "cell.blueprint_function_library";
 pub const FUNCTION_LIBRARY_SCHEMA_VERSION: u32 = 1;
@@ -23,7 +24,6 @@ strict_map_struct! {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LibrarySpec {
-    pub format_generation: String,
     pub schema_id: String,
     pub schema_version: u32,
     pub id: String,

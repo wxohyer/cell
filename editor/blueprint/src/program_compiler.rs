@@ -533,6 +533,7 @@ pub struct CompileDefinitionInput<'a> {
     pub definition: &'a BlueprintDefinition,
     pub required_bindings: &'a BTreeMap<BindingId, blueprint::CompiledBindingRequirement>,
     pub host_specs: &'a [HostOperationSpec],
+    pub library_catalog: &'a [crate::LibraryCatalogEntry],
     pub imports: &'a BTreeMap<ImportId, blueprint::CompiledPublicSignature>,
     pub module: CompileModuleKind,
 }
@@ -549,6 +550,7 @@ pub fn compile_definition_with_types(
         owner,
         definition,
         host_specs,
+        library_catalog,
         module,
         ..
     } = input;
@@ -790,7 +792,29 @@ pub fn compile_definition_with_types(
                     return Err(error("node signature NeedsRebind"));
                 }
             }
-            let kind = lower(graph.id, node, definition, &resolver).map_err(|mut e| {
+            let library_call = if node.template == NodeTemplate::LibraryCall {
+                Some(
+                    crate::function_library::resolve_call(definition, node, library_catalog)
+                        .map_err(|message| ProgramCompileError {
+                            graph: Some(graph.id),
+                            node: Some(node.id),
+                            message,
+                        })?,
+                )
+            } else {
+                None
+            };
+            let kind = if let Some(call) = &library_call {
+                program.required_library_calls.push(call.clone());
+                Ok(if call.is_task() {
+                    NodeKind::LibraryTask { call: call.clone() }
+                } else {
+                    NodeKind::LibraryFunction { call: call.clone() }
+                })
+            } else {
+                lower(graph.id, node, definition, &resolver)
+            }
+            .map_err(|mut e| {
                 e.graph = Some(graph.id);
                 e.node = Some(node.id);
                 e
@@ -881,6 +905,21 @@ pub fn compile_definition_with_types(
                 }
             }
             let mut defaults: Vec<(String, Value)> = match (&node.template, &node.property) {
+                (NodeTemplate::LibraryCall, NodeProperty::LibraryCall(property)) => {
+                    let call = library_call.as_ref().expect("library binding resolved");
+                    call.inputs()
+                        .iter()
+                        .filter_map(|(id, field)| {
+                            property
+                                .input_overrides
+                                .get(id)
+                                .or(field.default.as_ref())
+                                .map(|value| {
+                                    (id.to_string(), blueprint::value_from_scalar(value.clone()))
+                                })
+                        })
+                        .collect()
+                }
                 (NodeTemplate::Branch, NodeProperty::Boolean(v)) => {
                     vec![("condition".into(), Value::Bool(*v))]
                 }
@@ -1307,7 +1346,10 @@ fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Program
             .ok_or_else(|| error("function graph missing"))?;
         for node in graph.nodes.iter().filter(|n| n.enabled) {
             if export.purity == FunctionPurity::Pure {
-                if node.template.has_external_effect() {
+                if blueprint_definition::node_semantics(def, node)
+                    .map_err(|e| error(e.to_string()))?
+                    .has_external_effect
+                {
                     return Err(ProgramCompileError {
                         graph: export.graph,
                         node: Some(node.id),

@@ -17,6 +17,7 @@ mod audio_device;
 mod audio_preview;
 pub mod automation;
 mod blueprint_navigation_view;
+mod builtin_function_libraries;
 mod command;
 mod debug_breakpoints;
 mod editor_documents;

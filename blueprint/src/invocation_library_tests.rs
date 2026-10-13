@@ -18,7 +18,6 @@ fn binding_with_input_key(
         constraints: ScalarConstraints::None,
     };
     let lib = LibrarySpec {
-        format_generation: blueprint_definition::FORMAT_GENERATION.into(),
         schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
         schema_version: 1,
         id: "test.library".into(),

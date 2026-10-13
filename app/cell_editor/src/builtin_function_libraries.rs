@@ -1,0 +1,417 @@
+//! Application-owned, immutable Rust function registration. No author document writes.
+use blueprint::{CompiledLibraryCall, LibraryCallError, LibraryCallErrorKind, NamedValues};
+use cell_blueprint_function::*;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
+};
+
+#[blueprint_function(
+    id = "lerp",
+    version = "1.0.0",
+    name = "线性插值",
+    category = "数学/插值",
+    pure,
+    call = "function",
+    deterministic,
+    inputs(
+        a(id = "a", default = 0.0),
+        b(id = "b", default = 1.0),
+        t(id = "t", default = 0.5)
+    ),
+    outputs(result(id = "result"))
+)]
+/// 在 a、b 之间按 t 插值。t 可以超出 0～1；非有限结果由函数边界拒绝。
+fn lerp(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+#[blueprint_function(
+    id = "clamp",
+    version = "1.0.0",
+    name = "限制范围",
+    category = "数学/范围",
+    pure,
+    call = "function",
+    deterministic,
+    inputs(
+        value(id = "value", default = 0.0),
+        min(id = "min", default = 0.0),
+        max(id = "max", default = 1.0)
+    ),
+    outputs(result(id = "result")),
+    errors(invalid_range(
+        id = "invalid_range",
+        name = "范围无效",
+        description = "最小值不得大于最大值"
+    ))
+)]
+fn clamp(value: f64, min: f64, max: f64) -> NodeResult<f64> {
+    if min > max {
+        return Err(
+            NodeError::business("org.cell.standard.invalid_range", "最小值不得大于最大值")
+                .with_field("min"),
+        );
+    }
+    Ok(value.max(min).min(max))
+}
+
+#[blueprint_function(
+    id = "remap",
+    version = "1.0.0",
+    name = "映射范围",
+    category = "数学/范围",
+    pure,
+    call = "function",
+    deterministic,
+    inputs(
+        value(id = "value", default = 0.0),
+        source_min(id = "source_min", default = 0.0),
+        source_max(id = "source_max", default = 1.0),
+        target_min(id = "target_min", default = 0.0),
+        target_max(id = "target_max", default = 100.0)
+    ),
+    outputs(result(id = "result")),
+    errors(degenerate_range(
+        id = "degenerate_range",
+        name = "源范围长度为零",
+        description = "源范围两端必须不同"
+    ))
+)]
+/// 线性映射，允许反向范围与超范围外推。
+fn remap(
+    value: f64,
+    source_min: f64,
+    source_max: f64,
+    target_min: f64,
+    target_max: f64,
+) -> NodeResult<f64> {
+    if source_min == source_max {
+        return Err(NodeError::business(
+            "org.cell.standard.degenerate_range",
+            "源范围两端必须不同",
+        )
+        .with_field("source_max"));
+    }
+    Ok(target_min + (value - source_min) / (source_max - source_min) * (target_max - target_min))
+}
+
+#[blueprint_function(
+    id = "string_length",
+    version = "1.0.0",
+    name = "字符串字符数",
+    category = "文本",
+    pure,
+    call = "function",
+    deterministic,
+    inputs(text(id = "text", default = "", max_bytes = 4096)),
+    outputs(count(id = "count"))
+)]
+/// 计算 Unicode scalar 字符数，不是字节数或视觉字形数。
+fn string_length(text: String) -> i64 {
+    text.chars().count() as i64
+}
+
+#[blueprint_function(
+    id = "concat",
+    version = "1.0.0",
+    name = "拼接字符串",
+    category = "文本",
+    pure,
+    call = "function",
+    deterministic,
+    inputs(
+        left(id = "left", default = "", max_bytes = 4096),
+        right(id = "right", default = "", max_bytes = 4096)
+    ),
+    outputs(result(id = "result", max_bytes = 8192))
+)]
+fn concat(left: String, right: String) -> String {
+    left + &right
+}
+
+#[blueprint_function(
+    id = "min_max",
+    version = "1.0.0",
+    name = "最小值与最大值",
+    category = "数学/范围",
+    pure,
+    call = "function",
+    deterministic,
+    inputs(a(id = "a", default = 0.0), b(id = "b", default = 1.0)),
+    outputs(min(id = "min"), max(id = "max"))
+)]
+/// 同一次计算提供两个输出。
+fn min_max(a: f64, b: f64) -> (f64, f64) {
+    (a.min(b), a.max(b))
+}
+
+blueprint_library! {
+ id:"org.cell.standard",namespace:"672c256f-d7e3-4eb7-9934-b38aa063dd25",version:"1.0.0",
+ name:"Cell 标准函数库",functions:[lerp,clamp,remap,string_length,concat,min_max],
+}
+
+pub(crate) fn registered() -> &'static NativeLibrary {
+    static LIBRARY: OnceLock<NativeLibrary> = OnceLock::new();
+    LIBRARY.get_or_init(|| {
+        blueprint_library(
+            "cell-standard-1",
+            vec![LibraryTarget::Native, LibraryTarget::Web],
+        )
+        .expect("built-in function contract must validate")
+    })
+}
+pub(crate) fn catalog() -> &'static [blueprint_editor::LibraryCatalogEntry] {
+    static CATALOG: OnceLock<Vec<blueprint_editor::LibraryCatalogEntry>> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let registered = registered();
+        let library = Arc::new(registered.spec().clone());
+        library
+            .functions
+            .iter()
+            .map(|function| blueprint_editor::LibraryCatalogEntry {
+                library: library.clone(),
+                reference: registered
+                    .exact_ref(&function.id)
+                    .expect("registered function reference"),
+            })
+            .collect()
+    })
+}
+fn unavailable(message: &str) -> LibraryCallError {
+    LibraryCallError::new(
+        LibraryCallErrorKind::Unavailable,
+        "cell.library.unavailable",
+        message,
+    )
+}
+pub(crate) fn authorize(
+    frozen: &[blueprint_editor::LibraryCatalogEntry],
+    binding: &CompiledLibraryCall,
+) -> Result<(), LibraryCallError> {
+    if binding.spec().effect != CallableEffect::Compute
+        || binding.is_task()
+        || !binding.spec().capabilities.is_empty()
+    {
+        return Err(unavailable(
+            "production scalar library supports compute Function only",
+        ));
+    }
+    let entry = frozen
+        .iter()
+        .find(|entry| &entry.reference == binding.reference())
+        .ok_or_else(|| unavailable("function implementation is absent from frozen run"))?;
+    if entry
+        .library
+        .functions
+        .iter()
+        .find(|f| f.id == binding.spec().id)
+        != Some(binding.spec())
+        || registered()
+            .exact_ref(&binding.spec().id)
+            .map_err(sdk_error)?
+            != *binding.reference()
+    {
+        return Err(unavailable(
+            "function contract or implementation does not match registered code",
+        ));
+    }
+    Ok(())
+}
+pub(crate) fn invoke(
+    frozen: &[blueprint_editor::LibraryCatalogEntry],
+    binding: &CompiledLibraryCall,
+    arguments: NamedValues,
+) -> Result<NamedValues, LibraryCallError> {
+    authorize(frozen, binding)?;
+    let mut inputs = BTreeMap::new();
+    for (id, value) in arguments {
+        let port = binding
+            .inputs()
+            .get(&id)
+            .ok_or_else(|| unavailable("unknown input port"))?;
+        inputs.insert(port.key.clone(), blueprint::scalar_from_value(value)?);
+    }
+    let mut parameters = BTreeMap::new();
+    for parameter in &binding.spec().parameters {
+        let id = derive_parameter_id(
+            binding.reference().identity.library.namespace,
+            &binding.spec().id,
+            &parameter.key,
+        )
+        .map_err(|e| unavailable(&e.to_string()))?;
+        parameters.insert(
+            parameter.key.clone(),
+            binding
+                .parameters()
+                .get(&id)
+                .ok_or_else(|| unavailable("missing parameter"))?
+                .clone(),
+        );
+    }
+    let output = registered()
+        .invoke_exact(
+            binding.reference(),
+            CallArguments { inputs, parameters },
+            NativeCallContext::None,
+            Default::default(),
+        )
+        .map_err(sdk_error)?
+        .into_values();
+    binding
+        .outputs()
+        .iter()
+        .map(|(id, port)| {
+            Ok((
+                *id,
+                blueprint::value_from_scalar(
+                    output
+                        .get(&port.key)
+                        .ok_or_else(|| unavailable("registered output missing"))?
+                        .clone(),
+                ),
+            ))
+        })
+        .collect()
+}
+pub(crate) fn sdk_error(error: NodeError) -> LibraryCallError {
+    let kind = match error.kind() {
+        NodeErrorKind::Business => LibraryCallErrorKind::Business,
+        NodeErrorKind::InvalidInput => LibraryCallErrorKind::Input,
+        NodeErrorKind::InvalidOutput => LibraryCallErrorKind::Output,
+        NodeErrorKind::BudgetExceeded => LibraryCallErrorKind::Budget,
+        NodeErrorKind::PermissionDenied => LibraryCallErrorKind::Permission,
+        NodeErrorKind::UnsupportedCall | NodeErrorKind::ContextUnavailable => {
+            LibraryCallErrorKind::Unavailable
+        }
+        _ => LibraryCallErrorKind::Protocol,
+    };
+    let mut mapped = LibraryCallError::new(kind, error.code(), error.message());
+    mapped.field = error.field().map(str::to_owned);
+    mapped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn run(id: &str, inputs: BTreeMap<String, ScalarValue>) -> NodeResult<OwnedOutputs> {
+        registered().invoke_exact(
+            &registered().exact_ref(id)?,
+            CallArguments {
+                inputs,
+                parameters: Default::default(),
+            },
+            NativeCallContext::None,
+            Default::default(),
+        )
+    }
+    #[test]
+    fn tagged_standard_functions_compute_actual_scalar_algorithms() {
+        assert_eq!(catalog().len(), 6);
+        assert_eq!(
+            run(
+                "lerp",
+                BTreeMap::from([
+                    ("a".into(), ScalarValue::Number(10.0)),
+                    ("b".into(), ScalarValue::Number(30.0)),
+                    ("t".into(), ScalarValue::Number(0.25))
+                ])
+            )
+            .unwrap()
+            .values()["result"],
+            ScalarValue::Number(15.0)
+        );
+        assert_eq!(
+            run(
+                "clamp",
+                BTreeMap::from([("value".into(), ScalarValue::Number(4.0))])
+            )
+            .unwrap()
+            .values()["result"],
+            ScalarValue::Number(1.0)
+        );
+        assert_eq!(
+            run(
+                "remap",
+                BTreeMap::from([("value".into(), ScalarValue::Number(0.25))])
+            )
+            .unwrap()
+            .values()["result"],
+            ScalarValue::Number(25.0)
+        );
+        assert_eq!(
+            run(
+                "string_length",
+                BTreeMap::from([("text".into(), ScalarValue::String("你好🙂".into()))])
+            )
+            .unwrap()
+            .values()["count"],
+            ScalarValue::Integer(3)
+        );
+        assert_eq!(
+            run(
+                "concat",
+                BTreeMap::from([
+                    ("left".into(), ScalarValue::String("你好".into())),
+                    ("right".into(), ScalarValue::String("Cell".into()))
+                ])
+            )
+            .unwrap()
+            .values()["result"],
+            ScalarValue::String("你好Cell".into())
+        );
+        let outputs = run(
+            "min_max",
+            BTreeMap::from([
+                ("a".into(), ScalarValue::Number(5.0)),
+                ("b".into(), ScalarValue::Number(-2.0)),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(outputs.values()["min"], ScalarValue::Number(-2.0));
+        assert_eq!(outputs.values()["max"], ScalarValue::Number(5.0));
+    }
+    #[test]
+    fn standard_functions_report_declared_failure_and_exact_release() {
+        let error = run(
+            "remap",
+            BTreeMap::from([("source_max".into(), ScalarValue::Number(0.0))]),
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "org.cell.standard.degenerate_range");
+        assert_eq!(error.field(), Some("source_max"));
+        let mut reference = registered().exact_ref("lerp").unwrap();
+        reference.identity.contract_digest = format!("sha256:{}", "0".repeat(64));
+        assert!(
+            registered()
+                .invoke_exact(
+                    &reference,
+                    Default::default(),
+                    NativeCallContext::None,
+                    Default::default()
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn automation_catalog_publishes_the_same_exact_contracts_as_palette_and_runtime() {
+        let inventory = crate::automation::schema::bundle();
+        let entries = inventory["blueprint_program"]["builtin_function_libraries"]
+            .as_array()
+            .unwrap();
+        assert_eq!(entries.len(), catalog().len());
+        for (published, actual) in entries.iter().zip(catalog()) {
+            let library: LibrarySpec =
+                serde_json::from_value(published["library"].clone()).unwrap();
+            let reference: ExactCallableRef =
+                serde_json::from_value(published["reference"].clone()).unwrap();
+            assert_eq!(&library, actual.library.as_ref());
+            assert_eq!(reference, actual.reference);
+            assert_eq!(
+                contract_digest(&library, &reference.identity.function_id).unwrap(),
+                reference.identity.contract_digest
+            );
+        }
+    }
+}

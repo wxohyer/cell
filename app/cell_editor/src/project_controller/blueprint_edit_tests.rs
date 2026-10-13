@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "function_library_tests.rs"]
+mod function_library_tests;
+
 fn settle(controller: &mut ProjectController) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {

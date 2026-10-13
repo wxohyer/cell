@@ -20,6 +20,7 @@ pub enum RunEntryKind {
     Prefab,
 }
 pub struct PreparedRunInput {
+    pub library_catalog: Arc<Vec<blueprint_editor::LibraryCatalogEntry>>,
     pub frozen: Arc<FrozenRunInput>,
     pub entry: RunEntryKind,
     pub programs: BTreeMap<FrozenAssetKey, Arc<CompiledProgram>>,
@@ -255,6 +256,7 @@ fn prepare_run_internal(
         AssetKind::Custom(ref name) if name == "ui" => RunEntryKind::Ui,
         _ => return Err("运行入口类型不支持".into()),
     };
+    let library_catalog = Arc::new(crate::builtin_function_libraries::catalog().to_vec());
     let mut programs = BTreeMap::new();
     let mut binding_plans = BTreeMap::new();
     let mut code_cache = BTreeMap::new();
@@ -276,6 +278,7 @@ fn prepare_run_internal(
                     shared::AttachmentCompileContext {
                         input: &input,
                         specs,
+                        library_catalog: &library_catalog,
                         table: &frozen_types,
                         cache: &mut code_cache,
                         trial: trial_entry,
@@ -302,6 +305,7 @@ fn prepare_run_internal(
                         shared::AttachmentCompileContext {
                             input: &input,
                             specs,
+                            library_catalog: &library_catalog,
                             table: &frozen_types,
                             cache: &mut code_cache,
                             trial: trial_entry,
@@ -337,6 +341,7 @@ fn prepare_run_internal(
                         shared::AttachmentCompileContext {
                             input: &input,
                             specs,
+                            library_catalog: &library_catalog,
                             table: &frozen_types,
                             cache: &mut code_cache,
                             trial: trial_entry,
@@ -410,9 +415,10 @@ fn prepare_run_internal(
         .map(|(key, _)| frozen_reference(&input, key.asset, key.pinned))
         .collect::<Result<Vec<_>, _>>()?;
     let compiler_fingerprint=db::BlobId::for_bytes(&serde_json::to_vec(&serde_json::json!({
-        "input":input.fingerprint,"project_revision":input.project_revision.value(),"compiler":"cell-program-v4","trial":format!("{trial:?}"),"host_specs":format!("{specs:?}"),"resources":format!("{resources:?}"),
+        "input":input.fingerprint,"project_revision":input.project_revision.value(),"compiler":"cell-program-v5","library_refs":library_catalog.iter().map(|entry|&entry.reference).collect::<Vec<_>>(),"trial":format!("{trial:?}"),"host_specs":format!("{specs:?}"),"resources":format!("{resources:?}"),
     })).map_err(|e|e.to_string())?);
     Ok(PreparedRunInput {
+        library_catalog,
         frozen: input,
         entry,
         programs,

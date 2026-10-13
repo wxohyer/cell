@@ -7,7 +7,7 @@ fn reject(code: LibraryErrorCode, path: &str, message: &str) -> LibraryValidatio
     LibraryValidationError::new(code, path, message)
 }
 
-pub(super) fn validate_key(key: &str, path: &str) -> Result {
+pub(crate) fn validate_key(key: &str, path: &str) -> Result {
     if key.len() > 64
         || !key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         || !key
@@ -432,8 +432,7 @@ impl LibrarySpec {
     }
 
     pub fn validate(&self, limits: LibraryValidationLimits) -> Result {
-        if self.format_generation != crate::FORMAT_GENERATION
-            || self.schema_id != FUNCTION_LIBRARY_SCHEMA_ID
+        if self.schema_id != FUNCTION_LIBRARY_SCHEMA_ID
             || self.schema_version != FUNCTION_LIBRARY_SCHEMA_VERSION
         {
             return Err(reject(
@@ -458,7 +457,6 @@ impl LibrarySpec {
             limits,
         };
         for text in [
-            &self.format_generation,
             &self.schema_id,
             &self.id,
             &self.version,

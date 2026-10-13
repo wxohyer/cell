@@ -214,6 +214,13 @@ impl BlueprintDefinition {
             .saturating_add(self.handlers.len())
             .saturating_add(self.bindings.len())
             .saturating_add(self.imports.len())
+            .saturating_add(self.library_imports.len())
+            .saturating_add(
+                self.library_imports
+                    .iter()
+                    .map(|import| import.library.functions.len())
+                    .sum::<usize>(),
+            )
             .saturating_add(self.types.len())
             .saturating_add(self.graphs.iter().map(|g| g.locals.len()).sum::<usize>());
         if total > limits.declarations {
@@ -372,6 +379,9 @@ impl BlueprintDefinition {
         for import in &self.imports {
             identity!(import.id);
         }
+        for import in &self.library_imports {
+            identity!(import.id);
+        }
         for event in &self.events {
             if event.host_event.as_ref().is_some_and(|host| {
                 host.trim().is_empty() || host.len() > 128 || host == "behavior.custom"
@@ -477,6 +487,12 @@ impl BlueprintDefinition {
             .iter()
             .map(|i| i.name.len().saturating_add(i.signature.text_bytes()))
             .fold(0usize, usize::saturating_add);
+        bytes = bytes.saturating_add(
+            self.library_imports
+                .iter()
+                .map(LibraryImport::text_bytes)
+                .fold(0usize, usize::saturating_add),
+        );
         for declaration in &self.types {
             bytes = bytes.saturating_add(declaration.name.len());
             match &declaration.body {

@@ -63,7 +63,7 @@ M1 的 Query 必须有完整 Host epoch。若读取来源无法按 epoch 表达�
 - [blueprint_palette.rs](../../frontend/blueprint/src/blueprint_palette.rs)：groups、matches、icon、选择/拖入条目身份及 ALL 测试；
   一个选择项必须携带 CallableRef，不能只携带 NodeTemplate。
 - [blueprint_surface.rs](../../frontend/blueprint/src/blueprint_surface.rs)、[blueprint_paint.rs](../../frontend/blueprint/src/blueprint_paint.rs)、
-  [blueprint_runtime.rs](../../frontend/blueprint/src/blueprint_runtime.rs)：签名投影、执行/数据 Pin、多输出和诊断。
+  [runtime_projection_tests.rs](../../frontend/blueprint/src/runtime_projection_tests.rs)：签名投影、执行/数据 Pin、多输出和诊断。
 - [hierarchy.rs](../../frontend/blueprint/src/hierarchy.rs)、[inspector_metadata.rs](../../frontend/blueprint/src/inspector_metadata.rs)、
   [inspector_rows.rs](../../frontend/blueprint/src/inspector_rows.rs)、[blueprint_field_feedback.rs](../../frontend/blueprint/src/blueprint_field_feedback.rs)：
   库显示来源、参数/属性控件、字段反馈；颜色等专用模板分支只保留原意义。
@@ -106,24 +106,23 @@ M3 Bytes 对 [value.rs](../../blueprint/src/value.rs)、[controlled_value.rs](..
 
 ## 4 格式与身份映射
 
-权威表是 [format-baseline-registry.json](../architecture/format-baseline-registry.json)，当前 generation 为
-`cell-baseline-1`。下表的“计划”不是本次变更；未来落地时根据届时机器登记选下一版本。
+权威表是 [format-baseline-registry.json](../architecture/format-baseline-registry.json)，2026-10-13 合并后所有登记格式均为版本 1，移除格式代际字段。下表按当前基线调整，不恢复旧版迁移。
 
 | 格式 | 当前 schema | codec/常量归属 | M1A 计划 |
 | --- | --- | --- | --- |
-| cell.blueprint_program | 2 | [program_document.rs](../../editor/blueprint/src/program_document.rs)，BLUEPRINT_PROGRAM_SCHEMA_VERSION；decode_program/encode_program | 3：完整库 imports、LibraryCall、覆盖、pin map |
-| cell.blueprint_library | 2 | [attachment.rs](../../blueprint_definition/src/attachment.rs)，BLUEPRINT_LIBRARY_SCHEMA_VERSION | 3：蓝图 Library 本身可调用 Rust 库，不能只升级 standalone |
-| cell.ui | 2 | [layout_document.rs](../../editor/ui/src/layout_document.rs)，LAYOUT_DOCUMENT_SCHEMA_VERSION；[composition.rs](../../editor/ui/src/layout_document/composition.rs) | 3：ResourceDocument.attachment 内嵌同一 BlueprintDefinition |
-| cell.scene | 2 | [scene.rs](../../three_d/src/document/scene.rs)，SCENE_DOCUMENT_SCHEMA_VERSION；[scene_codec.rs](../../three_d/src/document/scene_codec.rs) | 3：嵌入 attachment 的结构与引用验证 |
-| cell.prefab | 2 | [prefab.rs](../../three_d/src/document/prefab.rs)，共享 SCENE_DOCUMENT_SCHEMA_VERSION | 3：与 Scene 同批，不能遗漏 Shared/Inline |
-| cell.blueprint_fragment | 1 | [fragment.rs](../../editor/blueprint/src/fragment.rs)，FRAGMENT_SCHEMA_VERSION | 2：明确携带库依赖或拒绝不完整复制；不能只复制节点文本 |
+| cell.blueprint_program | 1 | [program_document.rs](../../editor/blueprint/src/program_document.rs)，BLUEPRINT_PROGRAM_SCHEMA_VERSION；decode_program/encode_program | 当前版本 1：完整库 imports、LibraryCall、覆盖、pin map |
+| cell.blueprint_library | 1 | [attachment.rs](../../blueprint_definition/src/attachment.rs)，BLUEPRINT_LIBRARY_SCHEMA_VERSION | 当前版本 1：蓝图 Library 本身可调用 Rust 库，不能只升级 standalone |
+| cell.ui | 1 | [layout_document.rs](../../editor/ui/src/layout_document.rs)，LAYOUT_DOCUMENT_SCHEMA_VERSION；[composition.rs](../../editor/ui/src/layout_document/composition.rs) | 当前版本 1：ResourceDocument.attachment 内嵌同一 BlueprintDefinition |
+| cell.scene | 1 | [scene.rs](../../three_d/src/document/scene.rs)，SCENE_DOCUMENT_SCHEMA_VERSION；[scene_codec.rs](../../three_d/src/document/scene_codec.rs) | 当前版本 1：嵌入 attachment 的结构与引用验证 |
+| cell.prefab | 1 | [prefab.rs](../../three_d/src/document/prefab.rs)，共享 SCENE_DOCUMENT_SCHEMA_VERSION | 当前版本 1：与 Scene 同批，不能遗漏 Shared/Inline |
+| cell.blueprint_fragment | 1 | [fragment.rs](../../editor/blueprint/src/fragment.rs)，FRAGMENT_SCHEMA_VERSION | 当前版本 1：明确携带库依赖或拒绝不完整复制；不能只复制节点文本 |
 | cell.ui.fragment | 1 | [fragment.rs](../../editor/ui/src/layout_document/fragment.rs)，版本 literal 1 | 当前仅 nodes/stylesheet/public_slots，不含文档级 attachment；无新增载荷则保持 1，并回归不夹带库依赖 |
 | cell.scene_fragment | 1 | [fragment.rs](../../editor/scene/src/fragment.rs)，版本 literal 1 | 嵌套 SceneDocument 需跟随新 scene codec；目前显式拒绝 owner-level behavior，外壳无新语义则保持 1 |
-| cell.session / cell.delta_journal / cell.recovery | 各 1 | [session_refs.rs](../../project/src/session_refs.rs)、[delta_journal.rs](../../project/src/delta_journal.rs)、[session_recovery.rs](../../project/src/session_recovery.rs) | 重建/重放/验证新领域正文；外壳没有新字段不机械升级，领域工作状态 schema 另核对 |
+| cell.session / cell.publication_journal / cell.recovery | 各 1 | [session_refs.rs](../../project/src/session_refs.rs)、[publication.rs](../../project/src/publication.rs)、[session_recovery.rs](../../project/src/session_recovery.rs) | 重建/重放/验证新领域正文；外壳没有新字段不机械升级，领域工作状态 schema 另核对 |
 | 外部函数库包及 Wire/profile | 尚未登记 | M0 fixture/契约，未来新增正式 owner | M2/M2A 独立版本；不把蓝图 Library 的 schema_id 复用于 WASM 包 |
 
-格式升级同批更新机器登记的 formats、related_types、codec_sources、serde call inventory 和公开自动化 inventory。
-不修改无关 model/material/texture 等版本。旧作者版本明确拒绝、保留原字节，不新增平行兼容 decoder；
+当前完整模型同批更新机器登记的 formats、related_types、codec_sources、serde call inventory 和公开自动化 inventory。
+不修改无关 model/material/texture 等版本。旧作者正文不受支持、失败保留原字节，不提供转换或迁移入口；
 旧版本拒绝、正确版本往返和错误类型拒绝需要真实 codec 测试，不能只让静态检查表通过。
 
 身份重映射具体入口：

@@ -695,6 +695,7 @@ dependencies = [
  "cell_3d",
  "cell_3d_tools",
  "cell_audio",
+ "cell_blueprint_function",
  "cell_graphics",
  "cell_icons",
  "cell_id",

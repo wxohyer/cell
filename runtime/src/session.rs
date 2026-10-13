@@ -661,7 +661,7 @@ impl RunSession {
                         error.message.len().saturating_add(
                             error
                                 .library_error
-                                .as_ref()
+                                .as_deref()
                                 .map_or(0, LibraryCallError::retained_bytes),
                         )
                     })

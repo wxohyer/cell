@@ -21,6 +21,29 @@ Blueprint Program/Library、UI、Scene/Prefab 使用当前完整作者模型，�
 [格式与相机实施记录](../../docs/development/evidence/format-baseline-camera-2026-10-04/README.md)。
 2026-09-27 的审查阶段见[历史修复计划](../../docs/development/cell-editor-review-remediation-2026-09-27.md)。
 
+## 内置蓝图函数库
+
+组合根在 `builtin_function_libraries.rs` 使用函数标签注册 `org.cell.standard`，实现发布为
+`cell-standard-1`。第一组包含线性插值、限制范围、映射范围、字符串字符数、字符串拼接、
+最小值与最大值；最后一个函数一次计算提供两个输出。字符串字符数按 Unicode scalar 计数，
+并非 UTF-8 字节数或视觉字形数。范围错误使用已声明业务错误，非有限结果由共同函数边界拒绝。
+
+Palette 的函数条目与自动化能力查询中的 `builtin_function_libraries` 来自同一只读目录。
+点击/拖入条目转为 `CreateLibraryCall` 作者意图，再经 `blueprint.library_call_create` Project Command；
+Agent/CLI 使用相同操作和当前图完整 SemanticRef。作者保存精确发布引用、签名、引脚及参数，
+编译器从组合根冻结目录核验真实实现；运行使用实际 SDK wrapper，不执行节点保存的描述文本。
+`PreparedRunInput` 保存此次运行的函数目录，编译 fingerprint 纳入精确引用，活动运行不追随作者升级。
+
+当前生产目录只提供 compute Function。SDK/Runtime 的 Query/Effect 能力不等于 UI 上下文目标已经
+接入函数库；蓝图 Self 是行为 Instance handle，而 UI 值操作要求真实 UiWidget object handle。
+因此 UI/Scene 查询和修改继续使用现有类型化 Host 节点，不把名字、整数或 Self 伪装成控件对象。
+生产库的受控 Handle/Binding 上下文、外部函数包和 WASM Task 按后续阶段接入。
+
+无窗口回归从正式 Command 创建节点，检查 Undo/Redo、冻结运行输出和保存重开；它不能代替
+真实 Native/Web 窗口的节点面板、连线与视觉验收。当前阶段证据见
+[函数库实施进度](../../docs/development/blueprint-function-library-progress.md)，完整边界见
+[函数库设计](../../docs/architecture/blueprint-function-library-design.md)。
+
 ## 项目入口与运行目标
 
 “文件 → 项目设置”在工作区打开可复用的设置页签，左侧仅含基本信息与项目入口。

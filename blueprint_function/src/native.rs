@@ -184,7 +184,6 @@ impl NativeLibrary {
         targets: Vec<LibraryTarget>,
     ) -> NodeResult<Self> {
         let spec = LibrarySpec {
-            format_generation: blueprint_definition::FORMAT_GENERATION.into(),
             schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
             schema_version: FUNCTION_LIBRARY_SCHEMA_VERSION,
             id: identity.id,

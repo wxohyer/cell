@@ -6,9 +6,6 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "format_generation": {
-      "const": "cell-baseline-1"
-    },
     "schema_id": {
       "const": "cell.blueprint_function_library"
     },
@@ -47,7 +44,6 @@
     }
   },
   "required": [
-    "format_generation",
     "schema_id",
     "schema_version",
     "id",

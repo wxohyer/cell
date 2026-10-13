@@ -19,6 +19,16 @@ use crate::blueprint_surface::BlueprintViews;
 mod color;
 
 thread_local! {
+    static LIBRARY_TEXT_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-library-text", 1,
+        include_str!("../ui/inspector_library_text_row.eui.xml"),
+        include_str!("../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint library text field");
+    static LIBRARY_BOOLEAN_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-library-boolean", 1,
+        include_str!("../ui/inspector_library_boolean_row.eui.xml"),
+        include_str!("../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint library boolean field");
     static COLOR_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-color", 1,
         include_str!("../ui/inspector_color_row.eui.xml"),
@@ -140,8 +150,8 @@ impl BlueprintInspectorRows {
                             snapshot.context.graph,
                             snapshot.node,
                         )],
-                        spec.key,
-                        variant(spec.editor),
+                        spec.key.clone(),
+                        field_variant(spec.field, spec.editor),
                     )
                 })
                 .collect::<Vec<_>>()
@@ -151,6 +161,12 @@ impl BlueprintInspectorRows {
             .reconcile(ui.runtime_mut().scene_mut(), &desired, |key| {
                 let factories = eui::WidgetFactoryRegistry::new();
                 match key.variant.as_str() {
+                    "library-text-v1" => {
+                        LIBRARY_TEXT_ROW.with(|row| row.instantiate(&factories, &theme))
+                    }
+                    "library-boolean-v1" => {
+                        LIBRARY_BOOLEAN_ROW.with(|row| row.instantiate(&factories, &theme))
+                    }
                     "color-v1" => COLOR_ROW.with(|row| row.instantiate(&factories, &theme)),
                     "boolean-v1" => BOOLEAN_ROW.with(|row| row.instantiate(&factories, &theme)),
                     "choice-v1" | "reference-v1" => {
@@ -183,7 +199,7 @@ impl BlueprintInspectorRows {
                             .as_any_mut()
                             .downcast_mut::<eui::Label>()
                             .unwrap()
-                            .set_text(spec.label);
+                            .set_text(spec.label.to_string());
                     });
                 let pending = snapshot
                     .pending
@@ -193,6 +209,24 @@ impl BlueprintInspectorRows {
                 let value = pending.unwrap_or(&spec.value);
                 self.baseline_values.insert(key.clone(), value.to_owned());
                 let submitted = self.submitted.as_ref() == Some(key);
+                if let Some(reset) = row.id("blueprint-row-reset") {
+                    let enabled = snapshot.editable
+                        && spec.editor != FieldEditorKind::ReadOnly
+                        && views.inspector_field_has_override(
+                            snapshot.context,
+                            snapshot.node,
+                            spec.field,
+                        );
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(reset, |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui::Button>()
+                                .unwrap()
+                                .set_enabled(enabled);
+                        });
+                }
                 match spec.editor {
                     FieldEditorKind::Boolean => {
                         let id = row.id("blueprint-row-boolean").expect("boolean field");
@@ -303,7 +337,11 @@ impl BlueprintInspectorRows {
         let Some(key) = self.rows.owner_for_widget(source).cloned() else {
             return false;
         };
-        if !matches!(key.variant.as_str(), "text-v1" | "color-v1") || !self.current.contains(&key) {
+        if !matches!(
+            key.variant.as_str(),
+            "text-v1" | "library-text-v1" | "color-v1"
+        ) || !self.current.contains(&key)
+        {
             return false;
         }
         let Some(snapshot) = views.inspector_snapshot() else {
@@ -381,8 +419,10 @@ impl BlueprintInspectorRows {
         let Some(key) = self.rows.owner_for_widget(source) else {
             return false;
         };
-        if !matches!(key.variant.as_str(), "text-v1" | "color-v1")
-            || !self.current.contains(key)
+        if !matches!(
+            key.variant.as_str(),
+            "text-v1" | "library-text-v1" | "color-v1"
+        ) || !self.current.contains(key)
             || self.submitted.as_ref() == Some(key)
         {
             return false;
@@ -438,6 +478,44 @@ impl BlueprintInspectorRows {
         let Some(spec) = snapshot.fields.iter().find(|spec| spec.key == key.field) else {
             return true;
         };
+        let reset = self
+            .rows
+            .row(&key)
+            .and_then(|row| row.id("blueprint-row-reset"));
+        if reset == Some(action.source) {
+            if action.kind == UiActionKind::Pressed && snapshot.editable {
+                let context = self
+                    .draft_leases
+                    .get(&key)
+                    .copied()
+                    .unwrap_or(snapshot.context);
+                if views
+                    .reset_inspector_library_field(context, snapshot.node, spec.field)
+                    .unwrap_or(false)
+                {
+                    self.draft_leases.remove(&key);
+                    self.submitted = Some(key.clone());
+                    if let Some(input) = self
+                        .rows
+                        .row(&key)
+                        .and_then(|row| row.id("blueprint-row-text"))
+                    {
+                        ui.runtime_mut()
+                            .scene_mut()
+                            .with_widget_mut_preserving_structure(input, |widget| {
+                                let input = widget
+                                    .as_any_mut()
+                                    .downcast_mut::<eui::TextInput>()
+                                    .unwrap();
+                                input.set_text_silent(&spec.value);
+                                input.retire_edit_session(true);
+                                input.clear_error();
+                            });
+                    }
+                }
+            }
+            return true;
+        }
         if let Some(handled) = self.handle_color_action(action, &key, spec, &snapshot, views, ui) {
             return handled;
         }
@@ -576,6 +654,18 @@ fn variant(kind: FieldEditorKind) -> &'static str {
         FieldEditorKind::Reference => "reference-v1",
         FieldEditorKind::ReadOnly => "readonly-v1",
         _ => "text-v1",
+    }
+}
+
+fn field_variant(field: Field, kind: FieldEditorKind) -> &'static str {
+    if matches!(field, Field::LibraryInput(_) | Field::LibraryParameter(_)) {
+        if kind == FieldEditorKind::Boolean {
+            "library-boolean-v1"
+        } else {
+            "library-text-v1"
+        }
+    } else {
+        variant(kind)
     }
 }
 

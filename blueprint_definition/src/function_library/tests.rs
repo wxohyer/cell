@@ -42,13 +42,13 @@ fn exact(library: &LibrarySpec, wasm: bool) -> ExactCallableRef {
 }
 
 #[test]
-fn fixture_round_trips_without_changing_author_program_format() {
+fn fixture_round_trips_with_its_independent_schema_version() {
     let library = fixture();
     check(&library).unwrap();
     let encoded = serde_json::to_string(&library).unwrap();
     let parsed: LibrarySpec = serde_json::from_str(&encoded).unwrap();
     assert_eq!(parsed, library);
-    assert_eq!(crate::BLUEPRINT_LIBRARY_SCHEMA_VERSION, 2);
+    assert_eq!(FUNCTION_LIBRARY_SCHEMA_VERSION, 1);
     assert_eq!(library.identity().namespace, library.namespace);
 }
 
@@ -62,7 +62,7 @@ fn rejects_raw<T: serde::de::DeserializeOwned>(source: &str) {
 #[test]
 fn every_object_dto_rejects_sequence_representation() {
     rejects_raw::<LibrarySpec>(
-        r#"["cell-baseline-1","cell.blueprint_function_library",1,"org.example.math","8e5b814c-0e90-47a2-ae2a-d0f4c40564c2","1.0.0","math","description",[]]"#,
+        r#"["cell.blueprint_function_library",1,"org.example.math","8e5b814c-0e90-47a2-ae2a-d0f4c40564c2","1.0.0","math","description",[]]"#,
     );
     rejects_raw::<CallableSpec>(
         r#"["lerp","1.0.0","lerp","math","description","compute","function","input_deterministic","none","invocation",[],[],[],[],[]]"#,
@@ -211,12 +211,7 @@ fn primitive_enum_fields_require_strings_not_external_tag_objects() {
 
 #[test]
 fn schema_identity_and_required_fields_are_strict() {
-    for field in [
-        "format_generation",
-        "schema_id",
-        "schema_version",
-        "namespace",
-    ] {
+    for field in ["schema_id", "schema_version", "namespace"] {
         let mut value = serde_json::to_value(fixture()).unwrap();
         value.as_object_mut().unwrap().remove(field);
         assert!(
@@ -225,7 +220,6 @@ fn schema_identity_and_required_fields_are_strict() {
         );
     }
     for (field, bad) in [
-        ("format_generation", json!("cell-baseline-0")),
         ("schema_id", json!("cell.blueprint_library")),
         ("schema_version", json!(2)),
     ] {
@@ -674,4 +668,11 @@ fn aggregate_and_per_item_budgets_are_enforced() {
         library.version = version.into();
         error(&library, LibraryErrorCode::InvalidIdentity);
     }
+}
+
+#[test]
+fn removed_generation_field_is_rejected_as_unknown_metadata() {
+    let mut value = serde_json::to_value(fixture()).unwrap();
+    value["format_generation"] = json!("cell-baseline-1");
+    assert!(serde_json::from_value::<LibrarySpec>(value).is_err());
 }

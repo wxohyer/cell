@@ -1330,6 +1330,39 @@ impl ApplicationHost for RuntimeUiHost {
     }
 }
 impl HostDispatcher for RuntimeUiHost {
+    fn authorize_library_call(
+        &self,
+        scope: &InvocationScope,
+        binding: &blueprint::CompiledLibraryCall,
+    ) -> std::result::Result<(), blueprint::LibraryCallError> {
+        self.caller(scope).map_err(|e| {
+            blueprint::LibraryCallError::new(
+                blueprint::LibraryCallErrorKind::Permission,
+                "cell.library.scope",
+                e.to_string(),
+            )
+        })?;
+        crate::builtin_function_libraries::authorize(&self.input.library_catalog, binding)
+    }
+    fn library_function(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &blueprint::CompiledLibraryCall,
+        arguments: blueprint::NamedValues,
+        _policy: cell_runtime::LibraryHostPolicy,
+    ) -> std::result::Result<blueprint::NamedValues, blueprint::LibraryCallError> {
+        self.authorize_library_call(scope, binding)?;
+        if call.invocation != scope.invocation {
+            return Err(blueprint::LibraryCallError::new(
+                blueprint::LibraryCallErrorKind::Protocol,
+                "cell.library.scope",
+                "library effect identity differs from caller",
+            ));
+        }
+        crate::builtin_function_libraries::invoke(&self.input.library_catalog, binding, arguments)
+    }
+
     fn debug_step_enter(&mut self, scope: &InvocationScope) -> std::result::Result<(), String> {
         if self.debug_scope.is_some()
             || scope.validate().is_err()

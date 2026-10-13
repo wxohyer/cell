@@ -418,6 +418,8 @@ impl CellEditor {
             .expect("Blueprint message overlay");
         let blueprint_palette = crate::blueprint_palette::BlueprintPalette::new();
         blueprint_palette
+            .set_library_catalog(crate::builtin_function_libraries::catalog().to_vec());
+        blueprint_palette
             .register_factories(&mut factories)
             .expect("Blueprint node library factory");
         let blueprint_views = crate::blueprint_surface::BlueprintViews::new();
@@ -3959,9 +3961,17 @@ impl EuiApplication for CellEditor {
                 if let Some(position) = drop.geometry.screen_to_document(point) {
                     self.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
                         context: drop.context,
-                        kind: crate::blueprint_actions::BlueprintEditKind::Create {
-                            template: drop.template,
-                            position,
+                        kind: match drop.library {
+                            Some(entry) => {
+                                crate::blueprint_actions::BlueprintEditKind::CreateLibraryCall {
+                                    entry,
+                                    position,
+                                }
+                            }
+                            None => crate::blueprint_actions::BlueprintEditKind::Create {
+                                template: drop.template,
+                                position,
+                            },
                         },
                     });
                     changed = true;

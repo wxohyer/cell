@@ -113,6 +113,58 @@ pub fn node_signature(
     }
     let mut result = Vec::new();
     match &node.property {
+        NodeProperty::LibraryCall(property) => {
+            if property.is_unselected() {
+                return Ok(Vec::new());
+            }
+            let (import, spec, _) = definition.library_callable(property)?;
+            let has_flow = spec.effect == function_library::CallableEffect::Write
+                || spec.call_kind == function_library::CallableKind::Task;
+            if has_flow {
+                result.push(exec());
+            }
+            for input in &spec.inputs {
+                let id = function_library::derive_port_id(
+                    import.library.namespace,
+                    &spec.id,
+                    function_library::CallablePortRole::Input,
+                    &input.key,
+                )
+                .map_err(|error| DefinitionError::InvalidDeclaration(error.to_string()))?;
+                result.push(pin(
+                    id.to_string(),
+                    input.name.clone(),
+                    library_scalar_pin_type(input.value_type),
+                    PinDirection::Input,
+                    Some(id),
+                ));
+            }
+            if has_flow {
+                result.push(then(
+                    if spec.call_kind == function_library::CallableKind::Task {
+                        "completed"
+                    } else {
+                        "then"
+                    },
+                ));
+            }
+            for output in &spec.outputs {
+                let id = function_library::derive_port_id(
+                    import.library.namespace,
+                    &spec.id,
+                    function_library::CallablePortRole::Output,
+                    &output.key,
+                )
+                .map_err(|error| DefinitionError::InvalidDeclaration(error.to_string()))?;
+                result.push(pin(
+                    id.to_string(),
+                    output.name.clone(),
+                    library_scalar_pin_type(output.value_type),
+                    PinDirection::Output,
+                    Some(id),
+                ));
+            }
+        }
         NodeProperty::Collection(p) => {
             let Some(ty) = p.ty else {
                 return Ok(result);

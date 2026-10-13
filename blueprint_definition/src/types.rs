@@ -32,6 +32,9 @@ impl NodeTemplate {
                 | Self::PublicCall
                 | Self::SetPublicProperty
                 | Self::SubscribePublicSignal
+                // Template-only callers cannot resolve a library contract.
+                // Use node_semantics for the actual per-node classification.
+                | Self::LibraryCall
         )
     }
 }
@@ -252,6 +255,7 @@ pub enum NodeTemplate {
     HostQuery,
     HostCommand,
     HostTask,
+    LibraryCall,
     CallFunction,
     CallTask,
     Return,
@@ -282,7 +286,7 @@ impl NodeTemplate {
         Self::Append,
     ];
 
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 54] = [
         Self::BeginPlay,
         Self::FunctionEntry,
         Self::Branch,
@@ -329,6 +333,7 @@ impl NodeTemplate {
         Self::HostQuery,
         Self::HostCommand,
         Self::HostTask,
+        Self::LibraryCall,
         Self::CallFunction,
         Self::CallTask,
         Self::Return,
@@ -365,6 +370,7 @@ impl NodeTemplate {
                 | Self::HostQuery
                 | Self::HostCommand
                 | Self::HostTask
+                | Self::LibraryCall
                 | Self::CallFunction
                 | Self::CallTask
                 | Self::Return
@@ -423,6 +429,7 @@ impl NodeTemplate {
             Self::HostQuery => "宿主查询",
             Self::HostCommand => "宿主命令",
             Self::HostTask => "宿主任务",
+            Self::LibraryCall => "函数库调用",
             Self::CallFunction => "调用函数",
             Self::CallTask => "调用任务",
             Self::Return => "返回",
@@ -481,6 +488,7 @@ impl NodeTemplate {
             Self::HostQuery => "宿主查询；引用声明与注册的类型签名",
             Self::HostCommand => "宿主命令；引用声明与注册的类型签名",
             Self::HostTask => "宿主任务；引用声明与注册的类型签名",
+            Self::LibraryCall => "调用精确锁定的 Rust 或 WASM 函数；签名来自受控函数库",
             Self::CallFunction => "调用函数；引用声明与注册的类型签名",
             Self::CallTask => "调用任务；引用声明与注册的类型签名",
             Self::Return => "返回；引用声明与注册的类型签名",
@@ -545,6 +553,7 @@ impl NodeTemplate {
             | Self::Append
             | Self::HostQuery
             | Self::HostCommand
+            | Self::LibraryCall
             | Self::HostTask => NodeCategory::Utilities,
         }
     }
@@ -736,6 +745,7 @@ pub enum NodeProperty {
     Type(PinType),
     Comparison(CompareMode),
     HostCall(HostCallProperty),
+    LibraryCall(crate::LibraryCallProperty),
     PublicInterface(crate::PublicInterfaceProperty),
     None,
 }
@@ -873,6 +883,13 @@ impl NodeProperty {
                 .operation
                 .map(|op| format!("{} v{}", op.identifier(), call.version))
                 .unwrap_or_else(|| "未选择宿主操作".into()),
+            Self::LibraryCall(call) => {
+                if call.is_unselected() {
+                    "未选择函数库函数".into()
+                } else {
+                    call.function_id.clone()
+                }
+            }
             Self::PublicInterface(p) => p
                 .import
                 .map(|id| id.to_string())
@@ -923,6 +940,7 @@ impl NodeProperty {
             NodeTemplate::HostQuery | NodeTemplate::HostCommand | NodeTemplate::HostTask => {
                 Self::HostCall(HostCallProperty::default())
             }
+            NodeTemplate::LibraryCall => Self::LibraryCall(Default::default()),
             _ => Self::None,
         }
     }

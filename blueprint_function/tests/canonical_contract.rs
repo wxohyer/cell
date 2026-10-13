@@ -11,14 +11,14 @@ fn fixture() -> LibrarySpec {
 fn canonical_contract_has_an_independent_fixed_byte_and_sha256_vector() {
     // Independent construction uses only ASCII and exactly represented 0/1/0.5,
     // so the expected bytes do not depend on an implementation's float printer.
-    const EXPECTED: &str = r#"{"format_generation":"cell-baseline-1","function":{"call_kind":"function","capabilities":[],"determinism":"input_deterministic","effect":"compute","errors":[],"id":"lerp","inputs":[{"constraints":{"kind":"none"},"default":{"kind":"number","value":0},"key":"a","value_type":"number"},{"constraints":{"kind":"none"},"default":{"kind":"number","value":1},"key":"b","value_type":"number"},{"constraints":{"kind":"none"},"default":{"kind":"number","value":0.5},"key":"t","value_type":"number"}],"outputs":[{"constraints":{"kind":"none"},"key":"result","value_type":"number"}],"parameters":[],"query_epoch":"none","state_model":"invocation","version":"1.0.0"},"library":{"id":"org.example.math","namespace":"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2","version":"1.0.0"},"schema_id":"cell.blueprint_function_library","schema_version":1}"#;
+    const EXPECTED: &str = r#"{"function":{"call_kind":"function","capabilities":[],"determinism":"input_deterministic","effect":"compute","errors":[],"id":"lerp","inputs":[{"constraints":{"kind":"none"},"default":{"kind":"number","value":0},"key":"a","value_type":"number"},{"constraints":{"kind":"none"},"default":{"kind":"number","value":1},"key":"b","value_type":"number"},{"constraints":{"kind":"none"},"default":{"kind":"number","value":0.5},"key":"t","value_type":"number"}],"outputs":[{"constraints":{"kind":"none"},"key":"result","value_type":"number"}],"parameters":[],"query_epoch":"none","state_model":"invocation","version":"1.0.0"},"library":{"id":"org.example.math","namespace":"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2","version":"1.0.0"},"schema_id":"cell.blueprint_function_library","schema_version":1}"#;
     assert_eq!(
         canonical_contract_bytes(&fixture(), "lerp").unwrap(),
         EXPECTED.as_bytes()
     );
     assert_eq!(
         contract_digest(&fixture(), "lerp").unwrap(),
-        "sha256:d4a803c0bf91afbee47166d1f02571fefa4b58306183216c436432983e53996b"
+        "sha256:beff2f893460415b5f5f4e1f221d7fb249017d288a34e464ddb0626c6b40833b"
     );
 }
 

@@ -23,6 +23,10 @@ pub enum BlueprintEditKind {
         template: NodeTemplate,
         position: Vec2,
     },
+    CreateLibraryCall {
+        entry: crate::LibraryCatalogEntry,
+        position: Vec2,
+    },
     Move {
         node: NodeId,
         position: Vec2,
@@ -146,6 +150,37 @@ impl BlueprintAuthorPlan {
                 arguments.insert(name("behavior.task"), SemanticValue::Bool(task));
                 arguments.insert(name("behavior.pure"), SemanticValue::Bool(pure));
                 (graph_ref(), "behavior.function_extract", "提取蓝图函数")
+            }
+            BlueprintEditKind::CreateLibraryCall { entry, position } => {
+                if !position_valid(position) || document.nodes.len() >= 4096 {
+                    return Err(invalid("节点位置无效或已超过节点预算"));
+                }
+                entry.validate().map_err(|_| invalid("函数库契约无效"))?;
+                let library = serde_json::to_string(entry.library.as_ref())
+                    .map_err(|_| invalid("函数库描述无法编码"))?;
+                let reference = serde_json::to_string(&entry.reference)
+                    .map_err(|_| invalid("函数引用无法编码"))?;
+                if library.len() > 1024 * 1024 || reference.len() > 4096 {
+                    return Err(invalid("函数库描述超过预算"));
+                }
+                arguments.insert(name("blueprint.library_spec"), SemanticValue::Text(library));
+                arguments.insert(
+                    name("blueprint.callable_ref"),
+                    SemanticValue::Text(reference),
+                );
+                arguments.insert(
+                    name("blueprint.position_x"),
+                    SemanticValue::Number(position.x as f64),
+                );
+                arguments.insert(
+                    name("blueprint.position_y"),
+                    SemanticValue::Number(position.y as f64),
+                );
+                (
+                    graph_ref(),
+                    "blueprint.library_call_create",
+                    "创建函数库节点",
+                )
             }
             BlueprintEditKind::Create { template, position } => {
                 if !position_valid(position) || document.nodes.len() >= 4096 {

@@ -661,6 +661,46 @@ impl ApplicationHost for ApplicationRuntimeHost {
     }
 }
 impl HostDispatcher for ApplicationRuntimeHost {
+    fn authorize_library_call(
+        &self,
+        scope: &InvocationScope,
+        binding: &blueprint::CompiledLibraryCall,
+    ) -> std::result::Result<(), blueprint::LibraryCallError> {
+        scope.validate().map_err(|m| {
+            blueprint::LibraryCallError::new(
+                blueprint::LibraryCallErrorKind::Protocol,
+                "cell.library.scope",
+                m,
+            )
+        })?;
+        if !self.owners.contains_key(&scope.owner) {
+            return Err(blueprint::LibraryCallError::new(
+                blueprint::LibraryCallErrorKind::Permission,
+                "cell.library.scope",
+                "library caller is not live",
+            ));
+        }
+        crate::builtin_function_libraries::authorize(&self.input.library_catalog, binding)
+    }
+    fn library_function(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &blueprint::CompiledLibraryCall,
+        arguments: blueprint::NamedValues,
+        _policy: cell_runtime::LibraryHostPolicy,
+    ) -> std::result::Result<blueprint::NamedValues, blueprint::LibraryCallError> {
+        self.authorize_library_call(scope, binding)?;
+        if call.invocation != scope.invocation {
+            return Err(blueprint::LibraryCallError::new(
+                blueprint::LibraryCallErrorKind::Protocol,
+                "cell.library.scope",
+                "library effect identity differs from caller",
+            ));
+        }
+        crate::builtin_function_libraries::invoke(&self.input.library_catalog, binding, arguments)
+    }
+
     fn debug_step_enter(&mut self, scope: &InvocationScope) -> Result<(), String> {
         self.ui.debug_step_enter(scope)?;
         if let Err(error) = self.scene_host.debug_step_enter(scope) {

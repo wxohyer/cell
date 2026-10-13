@@ -2257,8 +2257,8 @@
       "owner": "editor/blueprint/src/author_commands.rs",
       "function": "from_kind_for_graph",
       "serde_call": "serde_json::to_string",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
+      "count": 3,
+      "review": "bounded_author_intent_dto_and_validated_function_library_selection_no_execution",
       "families": []
     },
     {
@@ -4229,6 +4229,16 @@
       "serde_call": "serde_json::to_value",
       "count": 1,
       "review": "validated_function_contract_projection",
+      "families": [
+        "cell.blueprint_function_library"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/function_library.rs",
+      "function": "create_from_request",
+      "serde_call": "serde_json::from_str",
+      "count": 2,
+      "review": "bounded_strict_static_library_and_exact_reference_decode_then_validate_no_execution",
       "families": [
         "cell.blueprint_function_library"
       ]

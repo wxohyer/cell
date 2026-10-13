@@ -22,6 +22,7 @@ pub struct BehaviorIdentityMap {
     pub ports: BTreeMap<PortId, PortId>,
     pub bindings: BTreeMap<BindingId, BindingId>,
     pub imports: BTreeMap<ImportId, ImportId>,
+    pub library_imports: BTreeMap<LibraryImportId, LibraryImportId>,
     pub handlers: BTreeMap<HandlerId, HandlerId>,
 }
 #[derive(Clone, Copy, Debug)]
@@ -137,6 +138,10 @@ impl BehaviorIdentityMap {
             ),
             bindings: map!(definition.bindings.iter().map(|value| value.id), "binding"),
             imports: map!(definition.imports.iter().map(|value| value.id), "import"),
+            library_imports: map!(
+                definition.library_imports.iter().map(|value| value.id),
+                "library_import"
+            ),
             handlers: map!(definition.handlers.iter().map(|value| value.id), "handler"),
         })
     }
@@ -158,6 +163,9 @@ impl BehaviorIdentityMap {
         for import in &mut target.definition.imports {
             import.id = mapped(&self.imports, import.id)?;
             import.binding = mapped(&self.bindings, import.binding)?;
+        }
+        for import in &mut target.definition.library_imports {
+            import.id = mapped(&self.library_imports, import.id)?;
         }
         for declaration in &mut target.definition.types {
             declaration.id = mapped(&self.types, declaration.id)?;
@@ -188,6 +196,11 @@ impl BehaviorIdentityMap {
             for node in &mut graph.data.nodes {
                 node.id = mapped(&self.nodes, node.id)?;
                 match &mut node.property {
+                    NodeProperty::LibraryCall(property) => {
+                        if let Some(id) = property.import {
+                            property.import = Some(mapped(&self.library_imports, id)?);
+                        }
+                    }
                     NodeProperty::PublicInterface(p) => {
                         if let Some(id) = p.import {
                             p.import = Some(mapped(&self.imports, id)?);
@@ -227,10 +240,12 @@ impl BehaviorIdentityMap {
                     {
                         pin.data_type = self.remap_type(pin.data_type)?;
                     }
-                    if let Some(id) = pin
-                        .port
-                        .filter(|_| !matches!(node.property, NodeProperty::PublicInterface(_)))
-                    {
+                    if let Some(id) = pin.port.filter(|_| {
+                        !matches!(
+                            node.property,
+                            NodeProperty::PublicInterface(_) | NodeProperty::LibraryCall(_)
+                        )
+                    }) {
                         let next = mapped(&self.ports, id)?;
                         if pin.id.as_ref() == id.to_string() {
                             pin.id = next.to_string().into();
@@ -456,6 +471,12 @@ impl BehaviorIdentityMap {
                 result.insert(
                     format!("behavior/{old}/imports/{id}"),
                     format!("behavior/{new}/imports/{mapped}"),
+                );
+            }
+            for (id, mapped) in &self.library_imports {
+                result.insert(
+                    format!("behavior/{old}/library_imports/{id}"),
+                    format!("behavior/{new}/library_imports/{mapped}"),
                 );
             }
             for (id, mapped) in &self.handlers {

@@ -209,6 +209,7 @@ fn node_definition(template: NodeTemplate) -> BlueprintNodeDefinition {
             &["开始", "程序启动"],
         ),
         NodeTemplate::FunctionEntry => ("blueprint.function.entry", NodeIntent::Trigger, &[]),
+        NodeTemplate::LibraryCall => ("blueprint.library.call", NodeIntent::Transform, &[]),
         NodeTemplate::Branch => (
             "blueprint.flow.branch",
             NodeIntent::Decide,
@@ -1593,7 +1594,8 @@ fn node_property_value(property: &NodeProperty) -> SemanticValue {
                 SemanticValue::Number(settings.duration),
             ),
         ])),
-        NodeProperty::Collection(_)
+        NodeProperty::LibraryCall(_)
+        | NodeProperty::Collection(_)
         | NodeProperty::Local(_)
         | NodeProperty::Variable(_)
         | NodeProperty::Event(_)

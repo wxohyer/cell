@@ -49,8 +49,12 @@ fn unsafe_semantic_declarations_in_external_fixtures_are_rejected() {
         ("\"input_deterministic\"", "\"unspecified\""),
         ("\"effect\": \"compute\"", "\"effect\": \"query\""),
         ("\"schema_version\": 1", "\"schema_version\": 2"),
-        ("\"cell-baseline-1\"", "\"unknown-baseline\""),
+        ("\"cell.blueprint_function_library\"", "\"cell.unknown\""),
     ] {
+        assert!(
+            VALID.contains(fixture),
+            "negative fixture replacement must match"
+        );
         let bytes = VALID.replacen(fixture, replacement, 1);
         let spec: LibrarySpec = serde_json::from_str(&bytes).unwrap();
         assert!(spec.validate(LibraryValidationLimits::default()).is_err());

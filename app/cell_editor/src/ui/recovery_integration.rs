@@ -428,6 +428,7 @@ impl CellEditor {
             || self.author_interaction_active(HierarchyKind::Ui)
             || self.author_interaction_active(HierarchyKind::Scene)
             || self.scene_parameter_draft.is_some()
+            || self.editor_documents.effect_author_interaction_active()
             || self
                 .scene_ui
                 .has_unconfirmed_author_draft(self.declarative.runtime().scene())

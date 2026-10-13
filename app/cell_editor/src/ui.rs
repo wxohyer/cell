@@ -63,6 +63,8 @@ mod debug_inspection;
 mod debugger;
 #[path = "ui/debugger_host.rs"]
 mod debugger_host;
+#[path = "ui/effects.rs"]
+mod effects;
 #[path = "ui/graph_navigation.rs"]
 mod graph_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -994,6 +996,7 @@ impl CellEditor {
             };
         if outcome.discard_submitted_edit {
             self.scene_ui.reject_submitted_transform();
+            self.scene_ui.reject_section(outcome.status.clone());
             self.editor_documents.discard_submitted_edits();
             if self.scene_parameter_draft.is_none() {
                 self.editor_documents.set_scene_parameter_preview(None);
@@ -4220,6 +4223,10 @@ impl EuiApplication for CellEditor {
             }
 
             if self.scene_transform_action(action) {
+                changed = true;
+                continue;
+            }
+            if self.handle_section_author_action(action) {
                 changed = true;
                 continue;
             }

@@ -6,6 +6,7 @@
 pub mod asset_document;
 pub mod asset_thumbnail;
 pub mod document;
+pub mod effect_author_inspector;
 pub mod effect_document;
 pub mod effect_preview;
 pub mod image_decode;

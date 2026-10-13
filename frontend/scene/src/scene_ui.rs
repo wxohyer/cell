@@ -18,6 +18,9 @@ use eui::{
 };
 use scene_editor::SceneResourceSnapshot;
 
+#[path = "inspector_section.rs"]
+pub mod section;
+
 type Version = SceneInspectorVersion;
 
 pub struct SceneUiFrame<'a> {
@@ -50,6 +53,7 @@ pub struct SceneUi {
     pub viewport: WidgetId,
     pub hierarchy: WidgetId,
     widgets: SceneInspectorWidgets,
+    section: section::SectionInspector,
     components: crate::inspector_components::ComponentInspectors,
     material: MaterialEditState,
     transform: TransformEditState,
@@ -74,6 +78,7 @@ impl SceneUi {
             viewport: WidgetId::new_v4(),
             hierarchy: id("scene-hierarchy")?,
             widgets: SceneInspectorWidgets::new(output)?,
+            section: section::SectionInspector::new(output)?,
             components: crate::inspector_components::ComponentInspectors::new(output)?,
             material: MaterialEditState::default(),
             transform: TransformEditState::default(),
@@ -202,6 +207,21 @@ impl SceneUi {
                     .preview_error
                     .map_or_else(|| frame.scene_status.clone(), preview_failure_status),
             },
+        );
+        self.section.sync(
+            ui,
+            snapshot
+                .zip(selected)
+                .filter(|_| active && frame.inspector_is_editor)
+                .and_then(|(s, entity)| {
+                    Some(section::SectionApplyRequest {
+                        version: version?,
+                        entity,
+                        plane: s.scene.entities.get(&entity)?.section_plane,
+                    })
+                }),
+            ready && frame.write_access && frame.inspector_is_editor,
+            frame.pending_author,
         );
         self.sync_materials(ui, snapshot, version, frame, ready, options);
     }
@@ -407,12 +427,25 @@ impl SceneUi {
         self.transform.submitted = None;
     }
 
+    pub fn section_action(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        action: &UiAction,
+    ) -> Option<section::SectionDecision> {
+        self.section.action(ui, action)
+    }
+    pub fn reject_section(&mut self, message: String) {
+        self.section.reject(message);
+    }
+
     pub fn cancel_for_execution(&mut self) {
+        self.section.cancel_draft();
         self.transform.cancel_for_execution();
         self.components.cancel_for_execution();
         self.cancelled = true;
     }
     pub fn cancel_author_drafts(&mut self, ui: &mut DeclarativeUi) {
+        self.section.cancel_draft();
         self.transform.cancel_author_drafts();
         self.material.cancel_for_execution();
         self.components.cancel_for_execution();
@@ -421,9 +454,11 @@ impl SceneUi {
         self.cancelled = true;
     }
     pub fn has_unconfirmed_author_draft(&self, scene: &eui::UiScene) -> bool {
-        self.transform
-            .draft
-            .is_some_and(|draft| draft.transform != draft.original)
+        self.section.has_draft()
+            || self
+                .transform
+                .draft
+                .is_some_and(|draft| draft.transform != draft.original)
             || self.widgets.has_unconfirmed_author_draft(scene)
             || self.components.has_unconfirmed_parameter_edit(scene)
     }

@@ -221,3 +221,14 @@ read-only behavior reuse the existing parameter Draft flow. Preview/Stop buttons
 playback intents and never publish author state. Four shared creation presets are spatial
 effect, ambience, music and narration. Hierarchy and Inspector use the existing Audio icon;
 3D range overlays and native playback remain Host responsibilities.
+
+## Entity section-plane Inspector
+
+The Scene Inspector includes a local section-plane group for the selected entity and subtree.
+It provides inherited, enabled and explicitly disabled modes, local normal, offset and kept side.
+Fields remain a disposable Draft until **应用剖切**; normal direction is normalized on confirmation
+and zero direction is rejected. Confirmation carries the original full Scene author version to
+`scene.section_plane_set`; the shared Domain Adapter owns validation, transaction and history.
+Cancellation, selection/version changes and permission downgrade discard unconfirmed values.
+The renderer applies the inherited plane to geometry/depth/shadow passes; section caps are not
+created. `scene_ui::section::tests` covers Draft isolation, one confirmation and stale-source reset.

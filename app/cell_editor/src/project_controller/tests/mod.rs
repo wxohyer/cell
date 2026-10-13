@@ -646,6 +646,7 @@ fn browser_state_controller(
         material_draft_previews: Default::default(),
         material_author: Default::default(),
         render_recipe_author: Default::default(),
+        effect_author: Default::default(),
         recipe_previews: Default::default(),
         #[cfg(feature = "pathtrace")]
         recipe_traces: Default::default(),
@@ -1253,6 +1254,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         material_draft_previews: Default::default(),
         material_author: Default::default(),
         render_recipe_author: Default::default(),
+        effect_author: Default::default(),
         recipe_previews: Default::default(),
         #[cfg(feature = "pathtrace")]
         recipe_traces: Default::default(),

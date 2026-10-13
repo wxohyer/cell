@@ -591,6 +591,7 @@ impl ProjectController {
         // Retain wanted intent; the existing author lanes reload on the next poll.
         self.invalidate_material_author_projection();
         self.invalidate_render_recipe_author_projection();
+        self.invalidate_effect_author_projection();
         self.invalidate_saved_material_preview_key();
         if let Some(key) = scene_selection
             && self.scene_request_is_current(key)
@@ -805,6 +806,7 @@ impl ProjectController {
         // relabel their previous author bytes as a freshly published source.
         self.invalidate_material_author_projection();
         self.invalidate_render_recipe_author_projection();
+        self.invalidate_effect_author_projection();
         self.invalidate_saved_material_preview_key();
         // Refresh Catalog/browser metadata without synchronously reading bodies.
         self.refresh();

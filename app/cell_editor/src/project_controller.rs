@@ -89,6 +89,7 @@ const PROJECT_BROWSER_SOURCE_ID: &str = "project";
 const PROJECT_BROWSER_STATE_DEBOUNCE: Duration = Duration::from_millis(150);
 mod asset_thumbnails;
 mod audio;
+mod effect_author;
 mod effects;
 mod hdr_imports;
 mod images;
@@ -149,6 +150,7 @@ pub struct ProjectController {
     material_draft_previews: material_draft_preview::MaterialDraftPreviewState,
     material_author: material_author::MaterialAuthorState,
     render_recipe_author: render_recipe_author::RecipeAuthorState,
+    effect_author: effect_author::EffectAuthorState,
     recipe_previews: render_recipe_preview::RecipePreviewState,
     #[cfg(feature = "pathtrace")]
     recipe_traces: trace_recipe_preview::TraceRecipeState,
@@ -414,6 +416,20 @@ enum ProjectTaskEvent {
         session: ProjectSessionHandle,
         result: render_recipe_author::RecipeWriteResult,
     },
+    EffectOutcomeVerified {
+        owner: Arc<effect_author::UnknownEffectWrite>,
+        result: Result<cell_project::ProjectPreparedCommandOutcome, ProjectSessionPortError>,
+    },
+    EffectAuthorRead {
+        key: effect_author::EffectReadKey,
+        result: Result<effect_author::EffectAuthorProjection, ProjectSessionPortError>,
+    },
+    EffectAuthorApplied {
+        version: asset_preview::effect_author_inspector::EffectAuthorVersion,
+        lease: asset_preview::effect_author_inspector::EffectViewLease,
+        session: ProjectSessionHandle,
+        result: effect_author::EffectWriteResult,
+    },
     MaterialOutcomeVerified {
         owner: Arc<material_author::UnknownMaterialWrite>,
         result: Result<cell_project::ProjectPreparedCommandOutcome, ProjectSessionPortError>,
@@ -554,6 +570,7 @@ impl ProjectController {
                 material_draft_previews: Default::default(),
                 material_author: Default::default(),
                 render_recipe_author: Default::default(),
+                effect_author: Default::default(),
                 recipe_previews: Default::default(),
                 #[cfg(feature = "pathtrace")]
                 recipe_traces: Default::default(),
@@ -615,6 +632,7 @@ impl ProjectController {
                 material_draft_previews: Default::default(),
                 material_author: Default::default(),
                 render_recipe_author: Default::default(),
+                effect_author: Default::default(),
                 recipe_previews: Default::default(),
                 #[cfg(feature = "pathtrace")]
                 recipe_traces: Default::default(),
@@ -931,6 +949,7 @@ impl ProjectController {
             || self.author_read_requested()
             || self.material_author_queued()
             || self.render_recipe_author_queued()
+            || self.effect_author_queued()
             || self.scene.queued_edit.is_some()
             || (self.tasks.is_pending() && !self.scene.pending_payload)
     }
@@ -961,8 +980,10 @@ impl ProjectController {
             || self.session_save_pending()
             || self.material_author_read_requested()
             || self.render_recipe_author_read_requested()
+            || self.effect_author_read_requested()
             || self.material_author_queued()
             || self.render_recipe_author_queued()
+            || self.effect_author_queued()
             || recovery_pending
             || self.scene.queued_edit.is_some()
             || self.images.is_pending()
@@ -3742,6 +3763,18 @@ impl ProjectController {
                 session,
                 result,
             } => self.finish_render_recipe_author_apply(version, lease, session, result),
+            ProjectTaskEvent::EffectOutcomeVerified { owner, result } => {
+                self.finish_effect_outcome(owner, result)
+            }
+            ProjectTaskEvent::EffectAuthorRead { key, result } => {
+                self.finish_effect_author_read(key, result)
+            }
+            ProjectTaskEvent::EffectAuthorApplied {
+                version,
+                lease,
+                session,
+                result,
+            } => self.finish_effect_author_apply(version, lease, session, result),
             ProjectTaskEvent::MaterialOutcomeVerified {
                 owner,
                 result,
@@ -3944,6 +3977,7 @@ impl ProjectController {
                     // the preview's saved material. Retire its disposable projection.
                     self.invalidate_material_author_projection();
                     self.invalidate_render_recipe_author_projection();
+                    self.invalidate_effect_author_projection();
                     // The definite receipt supplies the cache epoch even when a
                     // concurrent disposable reader makes metadata refresh Busy.
                     self.document_revision = Some(result.revision);
@@ -4615,6 +4649,12 @@ impl ProjectController {
         }
         if let Some(result) = self.start_queued_scene_edit(&ProjectControllerOutcome::default()) {
             return Some(result);
+        }
+        if let Some(result) = self.start_queued_effect_author() {
+            return Some(result);
+        }
+        if self.start_effect_author_read_if_requested() {
+            return None;
         }
         if let Some(result) = self.start_queued_render_recipe_author() {
             return Some(result);

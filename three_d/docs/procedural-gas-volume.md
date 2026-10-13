@@ -60,6 +60,11 @@ Root runtime 不调用课件转换程序；Unity 或其他来源的单位/镜像
 
 ## 作者与验证
 
+Effect Inspector 编辑常用与高级数值、既有颜色关键帧，完整资源与引用结构保留。
+Draft 不编码或提交正文，确认通过 `effect.replace_document` 一次 Command，显式 Save 发布。
+原资源/锚点依赖集合改变时，不复用旧预览闭包。取消、旧版本和权限变化退休原 Draft。
+输入及持久规则见[Effect 作者合同](../../frontend/asset_preview/docs/effect-authoring.md)。
+
 领域回归：`cargo test --locked -p cell_3d --lib effects::volume_tests`。
 GPU 回归：`cargo test --locked -p render --test effects_gpu volume_ -- --nocapture`。
 真实 Native/Web 课件运行、参数修改、保存重开和视觉结果须单独记录。

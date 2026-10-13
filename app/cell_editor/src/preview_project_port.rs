@@ -8,6 +8,45 @@ use db::AssetId;
 use std::sync::Arc;
 
 impl PreviewProjectPort for ProjectController {
+    fn retry_effect_author(&mut self, asset: AssetId) -> Result<(), String> {
+        self.retry_effect_author_from_document(asset)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+    fn verify_effect_write(&mut self) -> Result<(), String> {
+        let outcome = ProjectController::verify_effect_write(self);
+        outcome.error_code.map_or(Ok(()), |_| Err(outcome.status))
+    }
+    fn request_effect_author(
+        &mut self,
+        asset: Option<AssetId>,
+        lease: asset_preview::effect_author_inspector::EffectViewLease,
+    ) {
+        ProjectController::request_effect_author(self, asset, lease);
+    }
+    fn effect_author_frame(
+        &self,
+        asset: AssetId,
+    ) -> Option<asset_preview::effect_author_inspector::EffectAuthorFrame<'_>> {
+        ProjectController::effect_author_frame(self, asset)
+    }
+    fn apply_effect_author(
+        &mut self,
+        request: asset_preview::effect_author_inspector::EffectApplyRequest,
+    ) -> Result<(), String> {
+        let outcome = ProjectController::apply_effect_author(self, request);
+        outcome.error_code.map_or(Ok(()), |_| Err(outcome.status))
+    }
+    fn take_effect_author_receipt(
+        &mut self,
+    ) -> Option<(
+        asset_preview::effect_author_inspector::EffectAuthorVersion,
+        asset_preview::effect_author_inspector::EffectViewLease,
+        asset_preview::effect_author_inspector::EffectSubmissionResult,
+    )> {
+        ProjectController::take_effect_author_receipt(self)
+    }
+
     #[cfg(feature = "pathtrace")]
     fn request_render_recipe_trace_preview(&mut self, asset: AssetId) -> bool {
         self.request_trace_recipe_preview(asset)

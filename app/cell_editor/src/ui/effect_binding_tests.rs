@@ -101,6 +101,10 @@ fn open_dialog(app: &mut CellEditor) {
         visible(app),
         "the actual Scene toolbar must open the global binding Modal"
     );
+    assert!(
+        app.editor_documents.effect_author_interaction_active(),
+        "the open binding Draft must block autosave on the frozen Scene baseline"
+    );
 }
 fn wait_definition(app: &mut CellEditor, effect: db::AssetId) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -770,6 +774,13 @@ fn effect_binding_shared_clip_switch_retires_old_fields_and_saves_visible_mappin
     assert_eq!(binding.clip_phase_maps[0].phase_start_tick, 20);
     assert_eq!(binding.clip_phase_maps[0].phase_end_tick, 120);
     assert_one_accepted_edit(&before, &author_state(&fixture.app));
+    assert!(
+        !fixture
+            .app
+            .editor_documents
+            .effect_author_interaction_active(),
+        "confirmation retires the form; the existing quiet interval schedules later autosave"
+    );
     let scene = fixture.app.project_controller.active_scene_asset().unwrap();
     let saved = fixture.app.project_controller.scene_save();
     settle(&mut fixture.app, Some(saved));

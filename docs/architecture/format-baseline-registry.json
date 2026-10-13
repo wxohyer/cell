@@ -3979,6 +3979,16 @@
       ]
     },
     {
+      "owner": "three_d/src/import_record.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; final validated ImportRecord falls back from pretty to compact JSON only when indentation exceeds the unchanged 1 MiB descriptor limit, preserving every source map, sidecar, report outcome and pinned reference; compact oversize remains rejected",
+      "families": [
+        "cell.import_record"
+      ]
+    },
+    {
       "owner": "three_d/src/parametric/generation.rs",
       "function": "fingerprint_curve",
       "serde_call": "serde_json::to_value",

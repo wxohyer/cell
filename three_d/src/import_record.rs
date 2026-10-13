@@ -172,6 +172,14 @@ impl ImportRecord {
     pub fn encode(&self) -> AssetResult<Vec<u8>> {
         self.validate()?;
         let bytes = serde_json::to_vec_pretty(self)?;
+        if bytes.len() <= MAX_DESCRIPTOR_BYTES {
+            return Ok(bytes);
+        }
+        // Resolved identities can make indentation exceed the descriptor ceiling even
+        // when the complete record fits. Preserve every field and the same read limit.
+        // Release the expanded buffer before allocating its compact representation.
+        drop(bytes);
+        let bytes = serde_json::to_vec(self)?;
         if bytes.len() > MAX_DESCRIPTOR_BYTES {
             return Err(AssetError::Budget);
         }

@@ -1,6 +1,10 @@
 //! Read-only FX instances expanded from authorized author documents and Prefab definitions.
-use crate::SceneResourceSnapshot;
-use cell_3d::{asset::LocalId, document::*, projection::*};
+use crate::{SceneResourceSnapshot, SceneSourceProvenance};
+use cell_3d::{
+    asset::{AssetRef, LocalId},
+    document::*,
+    projection::*,
+};
 use cell_project::{ProjectSessionErrorCode as Code, ProjectSessionPortError as Error};
 use db::AssetId;
 use std::collections::BTreeMap;
@@ -64,6 +68,81 @@ fn projected(
     })
 }
 impl SceneResourceSnapshot {
+    /// Resolve a Model/Animation pin to this snapshot's current view only when the
+    /// complete frozen closure proves that clean author bytes equal that exact saved
+    /// revision. The returned version is a disposable view key, never an author pin.
+    /// Historical/foreign pins, dirty author data and absent Published proofs fail.
+    pub fn resolve_effect_current_version(
+        &self,
+        reference: AssetRef,
+    ) -> Result<ResourceVersion, Error> {
+        let current = *self
+            .current_versions
+            .get(&reference.asset)
+            .filter(|version| version.asset == reference.asset)
+            .ok_or_else(|| invalid("Effect current resource version missing"))?;
+        let model = self.effect_models.contains_key(&current)
+            || self
+                .resources
+                .models
+                .get(&current.asset)
+                .is_some_and(|model| model.version == current);
+        let animation = self.animations.contains_key(&current);
+        if model == animation {
+            return Err(invalid(
+                "Effect current Model/Animation descriptor missing or ambiguous",
+            ));
+        }
+        let Some(pin) = reference.revision else {
+            return Ok(current);
+        };
+        if pin == current.revision {
+            return Ok(current);
+        }
+        let pinned = ResourceVersion {
+            asset: reference.asset,
+            revision: pin,
+        };
+        if (model && !self.effect_models.contains_key(&pinned))
+            || (animation && !self.animations.contains_key(&pinned))
+        {
+            return Err(invalid(
+                "Effect pinned Model/Animation descriptor missing from frozen closure",
+            ));
+        }
+        let Some(SceneSourceProvenance::Author {
+            project_revision,
+            fingerprint,
+            dirty: false,
+            saved_revision: Some(saved),
+            ..
+        }) = self.resource_provenance(current)
+        else {
+            return Err(invalid(
+                "Effect pin differs from current view without a clean Author proof",
+            ));
+        };
+        let Some(SceneSourceProvenance::Published {
+            revision,
+            content_hash,
+        }) = self.resource_provenance(pinned)
+        else {
+            return Err(invalid(
+                "Effect pin has no exact Published proof in frozen closure",
+            ));
+        };
+        if *project_revision != self.project_revision
+            || *saved != pin
+            || *revision != pin
+            || fingerprint != content_hash
+        {
+            return Err(invalid(
+                "Effect pin differs from the proven current author baseline",
+            ));
+        }
+        Ok(current)
+    }
+
     /// Complete per-instance identities; an unresolved/stale binding fails the whole query.
     pub fn effect_instances(&self) -> Result<Vec<SceneEffectInstance>, Error> {
         self.effect_instances_for_projection(&self.projection)
@@ -231,25 +310,44 @@ impl SceneResourceSnapshot {
                 if !projection.entities.iter().any(|e| e.id == entity) {
                     return Err(invalid("Effect anchor entity missing"));
                 }
-                if let Some(node) = bound.target.model_node() {
-                    let current = self
-                        .current_versions
-                        .get(&node.model.asset)
-                        .ok_or_else(|| invalid("Effect anchor Model version missing"))?;
-                    if node
-                        .model
-                        .revision
-                        .is_some_and(|pin| pin != current.revision)
-                    {
-                        return Err(invalid("Effect anchor Model pin differs from renderer"));
-                    }
-                }
+                let model_node = bound
+                    .target
+                    .model_node()
+                    .map(|node| {
+                        let version = self.resolve_effect_current_version(node.model)?;
+                        let model = self
+                            .resources
+                            .models
+                            .get(&version.asset)
+                            .filter(|model| model.version == version)
+                            .ok_or_else(|| {
+                                invalid("Effect anchor Model view differs from renderer")
+                            })?;
+                        if !model
+                            .document
+                            .nodes
+                            .iter()
+                            .any(|candidate| candidate.id == node.node)
+                        {
+                            return Err(invalid("Effect anchor Model node missing"));
+                        }
+                        // Only this derived instance uses the private projection key. The
+                        // source Scene/Prefab binding and its persisted pin stay unchanged.
+                        Ok::<EffectModelNode, Error>(EffectModelNode {
+                            model: AssetRef {
+                                asset: version.asset,
+                                revision: Some(version.revision),
+                            },
+                            node: node.node.clone(),
+                        })
+                    })
+                    .transpose()?;
                 anchors.insert(
                     anchor.id.clone(),
                     SceneEffectAnchor {
                         entity,
                         component,
-                        model_node: bound.target.model_node().cloned(),
+                        model_node,
                         offset: bound.offset,
                     },
                 );
@@ -338,14 +436,7 @@ impl SceneResourceSnapshot {
         if !clips.contains(&clip.asset) {
             return Err(invalid("clip does not belong to Animator"));
         }
-        if let Some(pin) = clip.revision
-            && self
-                .current_versions
-                .get(&clip.asset)
-                .is_none_or(|v| v.revision != pin)
-        {
-            return Err(invalid("clip pin differs from Animator's current revision"));
-        }
+        let version = self.resolve_effect_current_version(clip)?;
         let root = instance
             .map(|instance| ProjectedEntityId::Prefab {
                 instance,
@@ -383,14 +474,6 @@ impl SceneResourceSnapshot {
             ));
         }
         let (component, (entity, model)) = renderers.into_iter().next().unwrap();
-        let version = clip
-            .revision
-            .map(|revision| ResourceVersion {
-                asset: clip.asset,
-                revision,
-            })
-            .or_else(|| self.current_versions.get(&clip.asset).copied())
-            .ok_or_else(|| invalid("Animator clip version missing"))?;
         let clip = self
             .animations
             .get(&version)

@@ -395,10 +395,16 @@ impl SceneEffects {
             }
             let ticks = if let Some(animator) = instance.animator {
                 let runtime = animators.get(&animator).ok_or("特效机械时间源尚未就绪")?;
-                let mapping = instance.binding.clip_phase_maps.iter().find(|m| {
-                    effect_render_shared::resolve(&m.clip, &snapshot.current_versions)
-                        == Some(runtime.clip)
-                });
+                let mut mapping = None;
+                for candidate in &instance.binding.clip_phase_maps {
+                    let view = snapshot
+                        .resolve_effect_current_version(candidate.clip)
+                        .map_err(|error| error.to_string())?;
+                    if view == runtime.clip {
+                        mapping = Some(candidate);
+                        break;
+                    }
+                }
                 let Some(mapping) = mapping else {
                     warnings.push(format!(
                         "{} 未绑定 {}，已跳过",

@@ -2673,8 +2673,8 @@
       "owner": "editor/scene/src/editing.rs",
       "function": "prepare_scene_edit_impl",
       "serde_call": "serde_json::to_string",
-      "count": 16,
-      "review": "nested_dto_or_third_party; shared Published/Accepted preparation emits Effect, Mesh, Curve, Transform, Camera and AreaLight command argument DTOs after typed checks and exact Scene/Prefab target resolution; owning adapters validate documents",
+      "count": 17,
+      "review": "nested_dto_or_third_party; shared Published/Accepted preparation emits Effect, Mesh, Curve, Transform, Camera, AreaLight and SectionPlane command argument DTOs after typed checks and exact Scene/Prefab target resolution; owning adapters validate documents",
       "families": []
     },
     {
@@ -2777,8 +2777,16 @@
       "owner": "editor/scene/src/project_adapter.rs",
       "function": "apply_request",
       "serde_call": "serde_json::from_str",
+      "count": 2,
+      "review": "nested_dto_or_third_party; decodes EffectComponent after a 64 KiB limit and complete SectionPlane after a 1 KiB limit, then strictly validates typed values before scoped Scene actions; no document-envelope fallback",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/project_adapter.rs",
+      "function": "entity_node",
+      "serde_call": "serde_json::to_string",
       "count": 1,
-      "review": "nested_dto_or_third_party; decodes EffectComponent command argument after a 64 KiB limit, then validates the typed effect before a scoped add/set action",
+      "review": "nested_dto_or_third_party; projects a validated complete optional SectionPlane as a semantic property so the shared complete snapshot diff describes the actual author change; no independent document or persistence authority",
       "families": []
     },
     {

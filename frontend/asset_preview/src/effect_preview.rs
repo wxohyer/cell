@@ -60,6 +60,9 @@ impl EffectPreview {
         self.guide_resources = Default::default();
         self.gpu = None;
     }
+    pub fn volume_count(&self) -> usize {
+        self.frame.volumes.len()
+    }
     pub fn surface_count(&self) -> usize {
         self.frame.surfaces.len()
     }
@@ -284,20 +287,38 @@ impl EffectPreview {
         };
         prepared.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
-        let result = gpu
-            .scene
-            .encode_with_linear_overlay(
+        let scene_frame = render::three_d::StaticSceneFrame {
+            target: &target,
+            camera,
+            clear,
+        };
+        let mut overlay_error = None;
+        let result = if prepared.has_volumes() {
+            gpu.scene.encode_with_linear_depth_overlay(
                 &mut gpu.view,
                 frame.encoder,
-                render::three_d::StaticSceneFrame {
-                    target: &target,
-                    camera,
-                    clear,
+                scene_frame,
+                environment.as_ref(),
+                |encoder, hdr, depth| {
+                    if let Err(error) = gpu
+                        .effects
+                        .encode_with_depth(&prepared, encoder, hdr, depth)
+                    {
+                        overlay_error = Some(error.to_string());
+                    }
                 },
+            )
+        } else {
+            gpu.scene.encode_with_linear_overlay(
+                &mut gpu.view,
+                frame.encoder,
+                scene_frame,
                 environment.as_ref(),
                 |pass| gpu.effects.encode(&prepared, pass),
             )
-            .map_err(|e| e.to_string());
+        }
+        .map_err(|e| e.to_string())
+        .and_then(|()| overlay_error.map_or(Ok(()), Err));
         gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         result

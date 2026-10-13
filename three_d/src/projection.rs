@@ -127,6 +127,35 @@ pub struct DrawIdentity {
     pub node: LocalId,
     pub primitive: LocalId,
 }
+/// One frozen half-space with its actual author owner retained for transient transform drafts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProjectedSectionPlane {
+    pub owner: ProjectedEntityId,
+    pub plane: [f64; 4],
+}
+impl ProjectedSectionPlane {
+    /// Move a frozen world plane with its owning draft subtree; inherited external planes stay
+    /// unchanged. The caller decides ownership, this method preserves it and validates math.
+    pub fn transformed(self, delta: Affine3d) -> Result<Self, ProjectionError> {
+        let inverse = delta
+            .try_inverse()
+            .ok_or(ProjectionError::WorldOverflow)?
+            .columns();
+        let dot = |v: [f64; 3]| (0..3).map(|i| self.plane[i] * v[i]).sum::<f64>();
+        let plane = [
+            dot(inverse[0]),
+            dot(inverse[1]),
+            dot(inverse[2]),
+            self.plane[3] + dot(inverse[3]),
+        ];
+        let length = plane[0].hypot(plane[1]).hypot(plane[2]);
+        let plane = plane.map(|v| v / length);
+        if !plane.iter().all(|v| v.is_finite()) {
+            return Err(ProjectionError::WorldOverflow);
+        }
+        Ok(Self { plane, ..self })
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct StaticDraw {
     pub id: DrawIdentity,
@@ -134,6 +163,8 @@ pub struct StaticDraw {
     pub geometry: GeometrySourceKey,
     pub world: Affine3d,
     pub material: Option<AssetRef>,
+    /// Frozen world half-space; keep dot(world.xyz, xyz) + w >= 0.
+    pub section_plane: Option<ProjectedSectionPlane>,
     pub cast_shadows: bool,
     pub receive_shadows: bool,
     /// Optional joint palette used by the renderer for a skinned primitive. The matrices are
@@ -233,6 +264,11 @@ pub struct SceneProjection {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ProjectedLightId {
     Author(ProjectedComponentId),
+    /// A transient light derived from one frozen Effect layer sample.
+    Effect {
+        component: ProjectedComponentId,
+        layer: LocalId,
+    },
     /// Renderer-only deterministic quadrature point; never a second author component.
     AreaSample {
         component: ProjectedComponentId,
@@ -918,11 +954,20 @@ fn project_static_scene_internal(
                 true,
                 0usize,
                 None::<(PrefabInstanceId, AssetId)>,
+                None::<ProjectedSectionPlane>,
             )
         })
         .collect();
-    while let Some((document, id, parent, parent_world, parent_active, depth, instance)) =
-        stack.pop()
+    while let Some((
+        document,
+        id,
+        parent,
+        parent_world,
+        parent_active,
+        depth,
+        instance,
+        inherited_plane,
+    )) = stack.pop()
     {
         check_cancel(cancelled)?;
         if depth > limits.max_depth {
@@ -956,6 +1001,12 @@ fn project_static_scene_internal(
                         .unwrap_or_else(|| document.transform(id).expect("document validated")),
                 ),
         )?;
+        let section_plane = match entity.section_plane {
+            Some(plane) => plane
+                .world_plane(world)?
+                .map(|plane| ProjectedSectionPlane { owner: key, plane }),
+            None => inherited_plane,
+        };
         let active = parent_active && overrides.active.get(&key).copied().unwrap_or(entity.active);
         output.entities.push(ProjectedEntity {
             id: key,
@@ -974,6 +1025,7 @@ fn project_static_scene_internal(
                 active,
                 depth + 1,
                 instance,
+                section_plane,
             )
         }));
         for component in entity.components.iter().map(|id| &document.components[id]) {
@@ -1140,6 +1192,7 @@ fn project_static_scene_internal(
                         active,
                         depth + 1,
                         Some((*instance, *prefab)),
+                        section_plane,
                     ));
                 }
                 SceneComponentKind::MeshRenderer {
@@ -1242,6 +1295,7 @@ fn project_static_scene_internal(
                                 }),
                             )
                             .effective,
+                            section_plane,
                             cast_shadows: *cast_shadows,
                             receive_shadows: *receive_shadows,
                             skin_palette: draw.skin_palette.clone(),
@@ -1297,6 +1351,7 @@ fn project_static_scene_internal(
                                     geometry: source,
                                     world,
                                     material: surface.material,
+                                    section_plane,
                                     cast_shadows: surface.cast_shadows,
                                     receive_shadows: surface.receive_shadows,
                                     skin_palette: None,

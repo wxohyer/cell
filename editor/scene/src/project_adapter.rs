@@ -1285,6 +1285,27 @@ fn apply_request(
                 .ok_or_else(|| invalid("scene entity does not exist"))?
                 .name = name.into();
         }
+        "scene.section_plane_set" => {
+            let plane = match argument(request, "scene.section_plane")? {
+                SemanticValue::Null => None,
+                SemanticValue::Text(json) if json.len() <= 1024 => {
+                    let plane: cell_3d::document::SceneSectionPlane =
+                        serde_json::from_str(json).map_err(adapter_error)?;
+                    plane.validate().map_err(adapter_error)?;
+                    Some(plane)
+                }
+                _ => {
+                    return Err(invalid(
+                        "scene.section_plane must be complete bounded JSON or null",
+                    ));
+                }
+            };
+            scene
+                .entities
+                .get_mut(&target_entity(&request.target)?)
+                .ok_or_else(|| invalid("Scene entity does not exist"))?
+                .section_plane = plane;
+        }
         "scene.entity_active_set" => {
             let active = boolean(argument(request, "scene.active")?)?;
             scene
@@ -1760,6 +1781,14 @@ fn entity_node(asset: AssetId, entity: &SceneEntity) -> SemanticNode {
         properties: BTreeMap::from([
             property("scene.name", SemanticValue::Text(entity.name.clone())),
             property("scene.active", SemanticValue::Bool(entity.active)),
+            property(
+                "scene.section_plane",
+                entity.section_plane.map_or(SemanticValue::Null, |plane| {
+                    SemanticValue::Text(
+                        serde_json::to_string(&plane).expect("validated section plane"),
+                    )
+                }),
+            ),
         ]),
         relations: vec![SemanticRelation {
             kind: name("semantic.contained_by"),

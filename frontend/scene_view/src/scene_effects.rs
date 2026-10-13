@@ -313,7 +313,12 @@ impl SceneEffects {
             warnings.push("已销毁Prefab的组件及特效依赖已停止输出".into());
         }
         let mut frames = Vec::new();
-        let mut particles = 0;
+        let limits = render::effects::EffectRenderLimits::default();
+        let mut particles = 0usize;
+        let mut surfaces = 0usize;
+        let mut volumes = 0usize;
+        let mut volume_ray_steps = 0usize;
+        let mut frame_bytes = 0usize;
         let mut bounds = projection.bounds;
         for instance in &self.instances {
             if runtime.is_some()
@@ -440,10 +445,52 @@ impl SceneEffects {
             let frame = program
                 .evaluate(sample, &evaluated)
                 .map_err(|e| e.to_string())?;
-            particles += frame.particles.len();
-            if particles > 16_384 {
-                return Err("Scene粒子总量超过16384".into());
+            let budget_error = || "场景特效累计样本超过预算".to_owned();
+            particles = particles
+                .checked_add(frame.particles.len())
+                .ok_or_else(budget_error)?;
+            surfaces = surfaces
+                .checked_add(frame.surfaces.len())
+                .ok_or_else(budget_error)?;
+            volumes = volumes
+                .checked_add(frame.volumes.len())
+                .ok_or_else(budget_error)?;
+            frame_bytes = frame_bytes
+                .checked_add(
+                    frame
+                        .particles
+                        .len()
+                        .checked_mul(std::mem::size_of::<cell_3d::effects::ParticleDraw>())
+                        .ok_or_else(budget_error)?,
+                )
+                .and_then(|bytes| {
+                    bytes.checked_add(
+                        frame
+                            .surfaces
+                            .len()
+                            .checked_mul(std::mem::size_of::<cell_3d::effects::SurfaceDraw>())?,
+                    )
+                })
+                .ok_or_else(budget_error)?;
+            for volume in &frame.volumes {
+                volume_ray_steps = volume_ray_steps
+                    .checked_add(volume.ray_steps as usize)
+                    .ok_or_else(budget_error)?;
+                frame_bytes = frame_bytes
+                    .checked_add(std::mem::size_of::<cell_3d::effects::VolumeDraw>())
+                    .and_then(|bytes| bytes.checked_add(volume.direct_heap_bytes()?))
+                    .ok_or_else(budget_error)?;
             }
+            if frames.len() >= limits.max_instances
+                || particles > limits.max_particles
+                || surfaces > limits.max_surfaces
+                || volumes > limits.max_volumes
+                || volume_ray_steps > limits.max_volume_ray_steps as usize
+                || frame_bytes as u64 > limits.max_frame_bytes
+            {
+                return Err(budget_error());
+            }
+            append_volume_lights(&mut projection, instance.component, &frame)?;
             let mut id = 14695981039346656037u64;
             for b in format!("{:?}", instance.component).bytes() {
                 id = (id ^ u64::from(b)).wrapping_mul(1099511628211);
@@ -684,6 +731,57 @@ fn apply_draft(
         if affected.contains(&d.entity) {
             d.world = delta * d.world;
         }
+        if let Some(section) = d.section_plane
+            && affected.contains(&section.owner)
+        {
+            d.section_plane = Some(
+                section
+                    .transformed(delta)
+                    .map_err(|error| error.to_string())?,
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Transient illumination belongs to the same accepted sample as its volume and
+/// mechanical pose. The stable effect/layer identity never creates an author light.
+fn append_volume_lights(
+    projection: &mut SceneProjection,
+    component: ProjectedComponentId,
+    frame: &EffectFrame,
+) -> Result<(), String> {
+    for volume in &frame.volumes {
+        let Some(light) = volume.light.filter(|light| light.intensity > 0.) else {
+            continue;
+        };
+        if projection.lights.len() + projection.area_lights.len()
+            >= cell_3d::light::MAX_PUNCTUAL_LIGHTS
+        {
+            return Err("体积照明与场景灯光累计超过预算".into());
+        }
+        let id = ProjectedLightId::Effect {
+            component,
+            layer: volume.id.clone(),
+        };
+        if projection.lights.iter().any(|existing| existing.id == id) {
+            return Err("体积照明层身份重复".into());
+        }
+        let punctual = cell_3d::light::PunctualLight::Point {
+            color_linear: light.color,
+            intensity_candela: light.intensity,
+            range_meters: Some(light.range),
+        };
+        punctual.validate().map_err(|error| error.to_string())?;
+        projection.lights.push(ProjectedLight {
+            id,
+            light: punctual,
+            world: math::core::Affine3d::from_scale_rotation_translation(
+                [1.; 3],
+                [0., 0., 0., 1.],
+                light.position,
+            ),
+        });
     }
     Ok(())
 }

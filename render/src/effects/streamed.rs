@@ -213,8 +213,10 @@ impl EffectRenderer {
             }
         }
         let (mut cpu, particles, surfaces) = self.collect_cpu_frame(&valid, camera, true)?;
-        let required =
-            (particles + surfaces).max(1) as u64 * std::mem::size_of::<Instance>() as u64 + 64;
+        let required = (particles + surfaces).max(1) as u64
+            * std::mem::size_of::<Instance>() as u64
+            + 64
+            + cpu.volumes.len() as u64 * volume::UNIFORM_BYTES;
         let managed = self
             .managed
             .as_mut()
@@ -309,6 +311,18 @@ fn prepare_sources(
             },
         );
     }
+    for item in &cpu.volumes {
+        requests.insert(
+            item.key,
+            ResourceInfo {
+                class: ResourceClass::Instance,
+                bytes: volume::UNIFORM_BYTES,
+            },
+        );
+    }
+    if !cpu.volumes.is_empty() {
+        requests.insert(volume::support_key(), auxiliary::info());
+    }
     requests.insert(auxiliary::key(None), auxiliary::info());
     for draw in &cpu.draws {
         requests.insert(auxiliary::key(Some(draw.blend)), auxiliary::info());
@@ -324,7 +338,7 @@ fn prepare_sources(
         private_frame_key(b"cell.fx.instances.v1")?,
         ResourceInfo {
             class: ResourceClass::Instance,
-            bytes: required - 64,
+            bytes: required - 64 - cpu.volumes.len() as u64 * volume::UNIFORM_BYTES,
         },
     );
     if requests.len() > resources.budget().limits().max_frame_pins {
@@ -337,6 +351,9 @@ fn prepare_sources(
         .filter_map(|key| textures.peek(*key))
         .collect();
     let _support = auxiliary.support.peek(auxiliary::key(None));
+    let _volume_support = (!cpu.volumes.is_empty())
+        .then(|| auxiliary.volumes.peek(volume::support_key()))
+        .flatten();
     let variants: BTreeSet<_> = cpu
         .draws
         .iter()

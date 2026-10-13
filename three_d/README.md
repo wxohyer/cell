@@ -40,6 +40,12 @@ Bézier / NURBS 分别提供互斥 Circle/Free 作者模式和稳定 `CurvePoint
 [参数规格](../design/products/cell-scene-parametric-modeling/parameter-spec.md)描述参数及输出。
 `validate_metadata` 只证明作者字段和预算，投影及发布还需精确生成几何证明。
 
+实体可选 `section_plane` 保存局部半空间剖切；缺省继承，显式关闭停止继承。
+完整平面包含 enabled、单位 normal、有限 offset 与 keep_side，提供时每字段必填。
+作用范围为实体子树与展开的 Prefab 网格；无新身份或迁移格式。
+投影保留平面所属实体并逆转置到世界坐标，机械 Model 节点动画不移动外层剖面。
+详见[场景剖切合同](docs/scene-section-plane.md)。
+
 `projection` 展开只读 Scene/Prefab、稳定实例身份、共享 Primitive 引用、灯光与 f64 世界边界。
 `project_static_model` 独立投影精确 Model 版本，不分配 Scene 持久 ID。`project_runtime_scene`
 应用完整 ProjectedEntityId 的临时 Transform/Active overrides，再执行同一投影；空覆盖等于
@@ -99,6 +105,8 @@ little-endian half通道拒绝NaN／Infinity；与RGBA8共享同一Blob、typed�
 
 `animation` / `skinning` 保存节点 TRS 片段和骨骼 palette。`effects` 提供严格资源、解析粒子
 与路径/弹道、UV/flipbook 表面，见[Effect Schema](docs/effect-format-v1.schema.json)。
+有限的[解析气体体积](docs/procedural-gas-volume.md)复用同一 Effect 时钟、锚点、资源与预算；
+几何、相位曲线和表现参数属于项目，生产内核不包含具体课件的阶段或模型身份。
 `runtime::PlaybackGroup` 提供 120Hz 采样、暂停、逐帧、有界 Seek；`AnimatorPlayback` 根据显式
 elapsed 积分，暂停/非负 speed/Seek 的运行状态均不序列化。GPU 和项目写入属于上层。
 

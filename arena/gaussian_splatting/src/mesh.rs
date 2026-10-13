@@ -40,6 +40,7 @@ impl MeshFixture {
         ];
         let (model, bytes) = cube();
         let mut draw = |material: ResourceVersion, world| StaticDraw {
+            section_plane: None,
             id: DrawIdentity {
                 component: ProjectedComponentId::Author(ids.generate()),
                 node: local("display-cube"),

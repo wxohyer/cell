@@ -190,6 +190,10 @@ pub enum SceneEditRequest {
     SetMainCamera {
         camera: Option<SceneComponentId>,
     },
+    SetSectionPlane {
+        entity: SceneEntityId,
+        plane: Option<cell_3d::document::SceneSectionPlane>,
+    },
     SetEntityActive {
         entity: SceneEntityId,
         active: bool,
@@ -1247,6 +1251,29 @@ async fn prepare_scene_edit_impl<G: IdGenerator>(
                         SemanticValue::Text(id.to_string())
                     }),
                 )]),
+            )
+        }
+        SceneEditRequest::SetSectionPlane { entity, plane } => {
+            let stored = scene
+                .entity(entity)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing Scene entity"))?;
+            if let Some(plane) = plane {
+                plane
+                    .validate()
+                    .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            }
+            if stored.section_plane == plane {
+                return Ok(None);
+            }
+            let value = plane
+                .map(|plane| serde_json::to_string(&plane).map(SemanticValue::Text))
+                .transpose()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?
+                .unwrap_or(SemanticValue::Null);
+            (
+                entity_ref(target.scene, entity),
+                "scene.section_plane_set",
+                BTreeMap::from([(semantic_name("scene.section_plane"), value)]),
             )
         }
         SceneEditRequest::SetEntityActive { entity, active } => {

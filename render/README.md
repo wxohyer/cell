@@ -118,6 +118,24 @@ calls 不包括准备阶段的离屏 pass。GPU颜色与顺序回归见 `render/
 图片预览与缩略图走相同 `PaintImage::Raster` 正式入口，源 `Arc` 与尺寸相同时复用上传；
 完整预算、颜色、失败和测试合同见[RGBA 图片](docs/raster-images.md)。
 
+## Scene 剖切与可采样深度
+
+Scene 网格接收冻结世界剖切平面，color/Mask depth/shadow/透射出口/选区共享相同半空间。
+没有平面时保留完整几何；未提供截面封盖。作者与投影边界见[剖切合同](../three_d/docs/scene-section-plane.md)。
+
+`encode_with_linear_depth_overlay` 与 editor 对应入口在不透明 pass 后保存独立 Depth32Float
+快照，先于透射和 Blend。callback 接收同一 encoder、linear Rgba16Float HDR view 与深度
+snapshot；没有正在开启的 pass，不执行 queue submit。体积 pass 只附着 HDR 并采样 snapshot；
+粒子可在另一个 pass 将 snapshot 作为只读 depth attachment，不能同一 pass 同时采样和附着。
+旧 `encode_with_linear_overlay` 保持原 depth attachment 行为。
+
+FrameGraph 声明 DepthSnapshot 的复制依赖和 DepthOverlay 的采样依赖；snapshot 每像素 4 字节
+计入 view depth cap 和共享设备总账，resize 在释放旧 target 前预留新 target，成功编码后经
+`pin_frame` 保活至 Host 的 tracked submission 完成。无 callback 时不分配该目标。
+总深度预览上限覆盖 scene depth、两张透射深度和一张效果 snapshot；未更改 HDR 工作集。
+[GPU 像素回归](tests/linear_overlay_gpu.rs)覆盖 Opaque/Mask/Blend 色彩剖切、被剖切位置不残留
+不透明深度、未剖切壳体截断后方效果、预算拒绝和在途资源保活。
+
 ## 外部 GPU 图像
 
 `ui::external_image::ExternalImageRegistry` 在同一设备上创建并注册纹理，

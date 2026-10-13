@@ -510,6 +510,7 @@ fn fixture(copies: usize) -> (Source, SceneProjection, u64, u64) {
     };
     let projection = SceneProjection {
         draws: vec![StaticDraw {
+            section_plane: None,
             id: DrawIdentity {
                 component: ProjectedComponentId::Author(ids.generate()),
                 node: local("node"),

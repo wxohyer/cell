@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{MeshMaterialBinding, PrefabMaterialBinding};
+use super::{MeshMaterialBinding, PrefabMaterialBinding, SceneSectionPlane};
 use cell_id::{IdGenerator, IdGeneratorExt};
 use db::AssetId;
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,7 @@ impl SceneDocument {
                 children: Vec::new(),
                 components: vec![transform_id],
                 prefab_source: None,
+                section_plane: None,
             },
         );
         self.components.insert(
@@ -461,6 +462,9 @@ impl SceneDocument {
             if stored.id != entity || stored.parent != expected_parent {
                 return Err(SceneDocumentError::InvalidHierarchy);
             }
+            if let Some(plane) = stored.section_plane {
+                plane.validate()?;
+            }
             stack.extend(stored.children.iter().map(|id| (*id, Some(entity))));
             let mut transforms = 0;
             let mut audio_listeners = 0;
@@ -656,6 +660,10 @@ pub struct SceneEntity {
     pub children: Vec<SceneEntityId>,
     pub components: Vec<SceneComponentId>,
     pub prefab_source: Option<PrefabSource>,
+    /// Closest explicit ancestor setting scopes clipping to this entity subtree.
+    /// None inherits; disabled explicitly stops inheritance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_plane: Option<SceneSectionPlane>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -908,6 +916,8 @@ pub enum SceneDocumentError {
     MissingTransform(SceneEntityId),
     #[error("Scene Transform is invalid")]
     InvalidTransform,
+    #[error("Scene section plane requires finite offset and a unit normal")]
+    InvalidSectionPlane,
     #[error("invalid stable material binding: {0}")]
     InvalidMaterialBinding(&'static str),
     #[error("unsupported Scene format identity")]

@@ -1289,16 +1289,58 @@ impl ScenePreview {
         gpu.renderer
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
-        let result = gpu
-            .renderer
-            .encode_with_editor_and_linear_overlay(
+        let scene_frame = render::three_d::StaticSceneFrame {
+            target: &target,
+            camera,
+            clear: [0.018, 0.021, 0.028, 1.],
+        };
+        let mut overlay_error = None;
+        let result = if prepared.has_volumes() {
+            gpu.renderer.encode_with_editor_and_linear_depth_overlay(
                 &mut gpu.view,
                 frame.encoder,
-                render::three_d::StaticSceneFrame {
-                    target: &target,
-                    camera,
-                    clear: [0.018, 0.021, 0.028, 1.],
+                scene_frame,
+                &environment,
+                &overlay,
+                |encoder, hdr, depth| {
+                    if gaussian_prepared.is_some() {
+                        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("scene.gaussian.volume-overlay"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: hdr,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Load,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: Some(
+                                wgpu::RenderPassDepthStencilAttachment {
+                                    view: depth,
+                                    depth_ops: None,
+                                    stencil_ops: None,
+                                },
+                            ),
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        gpu.gaussian_renderer.encode_in_linear_pass(&mut pass);
+                    }
+                    if let Err(error) = gpu
+                        .effects_renderer
+                        .encode_with_depth(&prepared, encoder, hdr, depth)
+                    {
+                        overlay_error = Some(error.to_string());
+                    }
                 },
+            )
+        } else {
+            gpu.renderer.encode_with_editor_and_linear_overlay(
+                &mut gpu.view,
+                frame.encoder,
+                scene_frame,
                 &environment,
                 &overlay,
                 |pass| {
@@ -1308,7 +1350,12 @@ impl ScenePreview {
                     gpu.effects_renderer.encode(&prepared, pass);
                 },
             )
-            .map_err(|e| e.to_string());
+        }
+        .map_err(|error| error.to_string())
+        .and(match overlay_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        });
         gpu.renderer
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;

@@ -24,6 +24,8 @@
   见[布料光泽作者合同](docs/material-sheen-authoring.md)与[次表面作者合同](docs/material-subsurface-authoring.md)。
   可保存参数不代表渲染器支持对应散射模型。
 - Entity、层级、完整局部 TRS、实体启用、组件添加/删除、Prefab 实例化、片段复制/粘贴、批量删除。
+- 实体子树剖切使用 `SetSectionPlane` / `scene.section_plane_set`，完整参数进入语义 Diff；
+  缺省继承，关闭停止继承。Draft、确认、复制和保存重开见[剖切合同](../../three_d/docs/scene-section-plane.md)。
 - Point、Sun、Spot、Area 独立灯光组件与 Camera 光学参数、显式主相机引用。
 - 八种独立参数化 Mesh 与 Bézier/NURBS 的 Circle/Free 组件；模板转换、闭合变化和普通参数编辑各有明确 Command。
 - Orbit、PlanarMove、Fly 相机控制组件，使用完整 JSON 参数。

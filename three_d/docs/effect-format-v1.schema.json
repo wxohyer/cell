@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Cell Effect v1",
-  "description": "Structural schema. Core validation additionally checks strict duplicate keys, nesting, UTF-8 byte limits, unique IDs, resource kinds, path continuity/tangents, curve order/endpoints, once lifetime closure and worst-case particle budget. Committed resources must use AssetRef; aliases are candidates only.",
+  "description": "Structural schema. Core validation additionally checks strict duplicate keys, nesting, UTF-8 byte limits, unique IDs, resource kinds, path continuity/tangents, curve order/endpoints, once lifetime closure and worst-case particle budget. Committed resources must use AssetRef; aliases are candidates only. Volume validation additionally checks mask coverage/layout, anchors, positive box extents, monotone radial/compression tables, deformation continuity, inverse consistency, 8192 aggregate curve/table/deformation entries and 65536 aggregate ray-step lookup work units.",
   "x-cell-profile": "teaching_v1",
   "type": "object",
   "properties": {
@@ -864,6 +864,14 @@
         },
         "metadata": {
           "$ref": "#/$defs/metadata"
+        },
+        "volumes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/proceduralGasVolume"
+          },
+          "minItems": 0,
+          "maxItems": 2
         }
       },
       "required": [
@@ -894,8 +902,970 @@
               "minItems": 1
             }
           }
+        },
+        {
+          "required": [
+            "volumes"
+          ],
+          "properties": {
+            "volumes": {
+              "minItems": 1
+            }
+          }
         }
       ]
+    },
+    "volumeUnitCurve": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "u": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "value": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "u",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 2,
+      "maxItems": 256
+    },
+    "volumeDensityCurve": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "u": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "value": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16
+          }
+        },
+        "required": [
+          "u",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 2,
+      "maxItems": 256
+    },
+    "volumeRadiusCurve": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "u": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "value": {
+            "type": "number",
+            "minimum": 1e-06,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "u",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 2,
+      "maxItems": 256
+    },
+    "volumeLightCurve": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "u": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "value": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "u",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 2,
+      "maxItems": 256
+    },
+    "volumeColorCurve": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "u": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "value": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 16
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "u",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 2,
+      "maxItems": 256
+    },
+    "volumeMaskAtlas": {
+      "type": "object",
+      "properties": {
+        "texture": {
+          "$ref": "#/$defs/localId"
+        },
+        "dimensions": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 2048
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "columns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "bounds_min": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "bounds_max": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "texture",
+        "dimensions",
+        "columns",
+        "rows",
+        "bounds_min",
+        "bounds_max"
+      ],
+      "additionalProperties": false,
+      "description": "Linear R-channel mask atlas. Source dimensions z <= 256 and <= columns*rows; atlas dimensions x*columns and y*rows <= 2048. Per-slice XY clamp and linear Z interpolation, no mip filtering. Bounds are voxel outer faces: center(i) = (i + 0.5) / dimensions. Normalized coordinates map to clamp(uv*dimensions - 0.5, 0, dimensions - 1), matching trilinear Texture3D sampling."
+    },
+    "volumeAnchorPoint": {
+      "type": "object",
+      "properties": {
+        "anchor": {
+          "$ref": "#/$defs/localId"
+        },
+        "point": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "offset": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "anchor",
+        "point",
+        "offset"
+      ],
+      "additionalProperties": false,
+      "description": "Transform anchor-local point to the volume frame, then add the volume-frame offset. Anchor rotation affects the point but the chamber and radial profile axes remain volume-local Y."
+    },
+    "volumeBox": {
+      "type": "object",
+      "properties": {
+        "min": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "feather": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 1e-07,
+            "maximum": 100
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "min",
+        "max",
+        "feather"
+      ],
+      "additionalProperties": false
+    },
+    "volumeCompression": {
+      "type": "object",
+      "properties": {
+        "first_height": {
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        "step": {
+          "type": "number",
+          "minimum": 1e-07,
+          "maximum": 100
+        },
+        "volumes": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000000.0
+          },
+          "minItems": 2,
+          "maxItems": 256
+        },
+        "reference_floor": {
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        "density_clamp": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "first_height",
+        "step",
+        "volumes",
+        "reference_floor",
+        "density_clamp"
+      ],
+      "additionalProperties": false
+    },
+    "volumeChamber": {
+      "type": "object",
+      "properties": {
+        "center_xz": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 1e-06,
+          "maximum": 100
+        },
+        "floor": {
+          "$ref": "#/$defs/volumeAnchorPoint"
+        },
+        "ceiling": {
+          "type": "number",
+          "minimum": -10000,
+          "maximum": 10000
+        },
+        "feather": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 1e-07,
+            "maximum": 100
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "head_box": {
+          "$ref": "#/$defs/volumeBox"
+        },
+        "reference_height": {
+          "type": "number",
+          "minimum": 1e-06,
+          "maximum": 1000
+        },
+        "minimum_height": {
+          "type": "number",
+          "minimum": 1e-06,
+          "maximum": 1000
+        },
+        "fill_over_phase": {
+          "$ref": "#/$defs/volumeUnitCurve"
+        },
+        "compression": {
+          "$ref": "#/$defs/volumeCompression"
+        }
+      },
+      "required": [
+        "center_xz",
+        "radius",
+        "floor",
+        "ceiling",
+        "feather",
+        "reference_height",
+        "minimum_height",
+        "fill_over_phase"
+      ],
+      "additionalProperties": false
+    },
+    "volumeRadialOccluder": {
+      "type": "object",
+      "properties": {
+        "center": {
+          "$ref": "#/$defs/volumeAnchorPoint"
+        },
+        "profile": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": -10000,
+                "maximum": 10000
+              },
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            ],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 2,
+          "maxItems": 48
+        },
+        "feather": {
+          "type": "number",
+          "minimum": 1e-07,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "center",
+        "profile",
+        "feather"
+      ],
+      "additionalProperties": false
+    },
+    "volumeFlowDeformation": {
+      "type": "object",
+      "properties": {
+        "driver": {
+          "$ref": "#/$defs/volumeAnchorPoint"
+        },
+        "reference": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "weights": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "minItems": 1,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "driver",
+        "reference",
+        "weights"
+      ],
+      "additionalProperties": false
+    },
+    "volumeFlowClock": {
+      "type": "object",
+      "properties": {
+        "driver": {
+          "$ref": "#/$defs/volumeAnchorPoint"
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "input_range": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "output_range": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000,
+            "maximum": 1000
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "driver",
+        "axis",
+        "input_range",
+        "output_range"
+      ],
+      "additionalProperties": false
+    },
+    "volumeFlow": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/localId"
+        },
+        "segments": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 32
+        },
+        "radius_over_path": {
+          "$ref": "#/$defs/volumeRadiusCurve"
+        },
+        "deformation": {
+          "$ref": "#/$defs/volumeFlowDeformation"
+        },
+        "area_occluder": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "base_speed": {
+          "type": "number",
+          "minimum": 1e-06,
+          "maximum": 100
+        },
+        "max_speed": {
+          "type": "number",
+          "minimum": 1e-06,
+          "maximum": 100
+        },
+        "reference_radius": {
+          "type": "number",
+          "minimum": 1e-06,
+          "maximum": 100
+        },
+        "minimum_area_fraction": {
+          "type": "number",
+          "minimum": 1e-06,
+          "maximum": 1
+        },
+        "envelope_over_phase": {
+          "$ref": "#/$defs/volumeUnitCurve"
+        },
+        "clock": {
+          "$ref": "#/$defs/volumeFlowClock"
+        },
+        "reversed": {
+          "type": "boolean"
+        },
+        "entrance_fade": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "concentration": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "density": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 16
+        }
+      },
+      "required": [
+        "path",
+        "segments",
+        "radius_over_path",
+        "base_speed",
+        "max_speed",
+        "reference_radius",
+        "minimum_area_fraction",
+        "envelope_over_phase",
+        "clock",
+        "reversed",
+        "entrance_fade",
+        "concentration",
+        "density"
+      ],
+      "additionalProperties": false
+    },
+    "volumeNoise": {
+      "type": "object",
+      "properties": {
+        "scale": {
+          "type": "number",
+          "minimum": 1e-06,
+          "maximum": 10000
+        },
+        "advection": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000,
+            "maximum": 1000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotation_speed": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 100
+        },
+        "distortion_scale": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "distortion_strength": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "detail_scale": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "detail_advection": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1000,
+            "maximum": 1000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "fill_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "fill_gain": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "flow_frequency": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "flow_twist": {
+          "type": "number",
+          "minimum": -1000,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "scale",
+        "advection",
+        "rotation_speed",
+        "distortion_scale",
+        "distortion_strength",
+        "detail_scale",
+        "detail_advection",
+        "fill_threshold",
+        "fill_gain",
+        "flow_frequency",
+        "flow_twist"
+      ],
+      "additionalProperties": false
+    },
+    "volumeOptics": {
+      "type": "object",
+      "properties": {
+        "extinction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "density": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "smoke_density": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "soot": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "billow": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "soot_color": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "lighting": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "lighting_noise_scale": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "extinction",
+        "density",
+        "smoke_density",
+        "soot",
+        "billow",
+        "soot_color",
+        "lighting",
+        "lighting_noise_scale"
+      ],
+      "additionalProperties": false
+    },
+    "volumeIgnition": {
+      "type": "object",
+      "properties": {
+        "point": {
+          "$ref": "#/$defs/volumeAnchorPoint"
+        },
+        "start_tick": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7199
+        },
+        "front_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "distance_scale": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "turbulence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "bias": {
+          "type": "number",
+          "minimum": -16,
+          "maximum": 16
+        },
+        "heat_over_phase": {
+          "$ref": "#/$defs/volumeDensityCurve"
+        },
+        "warm_color": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "hot_color": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 16
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "point",
+        "start_tick",
+        "front_rate",
+        "distance_scale",
+        "turbulence",
+        "bias",
+        "heat_over_phase",
+        "warm_color",
+        "hot_color"
+      ],
+      "additionalProperties": false
+    },
+    "volumeLight": {
+      "type": "object",
+      "properties": {
+        "point": {
+          "$ref": "#/$defs/volumeAnchorPoint"
+        },
+        "color": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "range": {
+          "type": "number",
+          "minimum": 1e-06,
+          "maximum": 1000
+        },
+        "intensity_over_phase": {
+          "$ref": "#/$defs/volumeLightCurve"
+        }
+      },
+      "required": [
+        "point",
+        "color",
+        "range",
+        "intensity_over_phase"
+      ],
+      "additionalProperties": false
+    },
+    "proceduralGasVolume": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/localId"
+        },
+        "anchor": {
+          "$ref": "#/$defs/localId"
+        },
+        "transform": {
+          "$ref": "#/$defs/transform"
+        },
+        "window": {
+          "$ref": "#/$defs/window"
+        },
+        "bounds_min": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "bounds_max": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "mask": {
+          "$ref": "#/$defs/volumeMaskAtlas"
+        },
+        "ray_steps": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 128
+        },
+        "chamber": {
+          "$ref": "#/$defs/volumeChamber"
+        },
+        "occluders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/volumeRadialOccluder"
+          },
+          "minItems": 0,
+          "maxItems": 4
+        },
+        "flows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/volumeFlow"
+          },
+          "minItems": 0,
+          "maxItems": 2
+        },
+        "noise": {
+          "$ref": "#/$defs/volumeNoise"
+        },
+        "optics": {
+          "$ref": "#/$defs/volumeOptics"
+        },
+        "color_over_phase": {
+          "$ref": "#/$defs/volumeColorCurve"
+        },
+        "smoke_over_phase": {
+          "$ref": "#/$defs/volumeUnitCurve"
+        },
+        "ignition": {
+          "$ref": "#/$defs/volumeIgnition"
+        },
+        "light": {
+          "$ref": "#/$defs/volumeLight"
+        }
+      },
+      "required": [
+        "id",
+        "anchor",
+        "transform",
+        "window",
+        "bounds_min",
+        "bounds_max",
+        "mask",
+        "ray_steps",
+        "chamber",
+        "occluders",
+        "flows",
+        "noise",
+        "optics",
+        "color_over_phase",
+        "smoke_over_phase"
+      ],
+      "additionalProperties": false,
+      "description": "Finite analytical chamber/duct gas; all phase curves use full Effect phase u=t/duration, including layers with smaller active windows. Curves are linear with strict 0 and 1 endpoints. Null is invalid for every optional field. Volume frame transforms geometry; rendering performs density ray integration, never simulation or source IO."
     }
   },
   "x-cell-rng": {

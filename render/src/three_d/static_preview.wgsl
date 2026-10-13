@@ -70,10 +70,12 @@ struct VertexOutput {
     @location(4) normal: vec3<f32>,
     @location(5) tangent: vec4<f32>,
     @location(6) @interpolate(flat) receive_shadow:f32,
+    @location(7) section_distance: f32,
 }
 @vertex fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
-    let world = mat4x4<f32>(input.world0, input.world1, input.world2, input.world3);
+    let world = mat4x4<f32>(vec4<f32>(input.world0.xyz, 0.0), vec4<f32>(input.world1.xyz, 0.0),
+        vec4<f32>(input.world2.xyz, 0.0), vec4<f32>(input.world3.xyz, 1.0));
     let joints = input.influences & vec4<u32>(65535u);
     let weights = vec4<f32>(input.influences >> vec4<u32>(16u)) / 65535.0;
     let skin = skin_palette.matrices[joints.x] * weights.x
@@ -89,6 +91,8 @@ struct VertexOutput {
     let local_tangent = mat3x3<f32>(skin[0].xyz, skin[1].xyz, skin[2].xyz) * authored_tangent.xyz;
     output.position = camera.view_projection * world * local_position;
     output.world = (world * local_position).xyz;
+    output.section_distance = dot(vec4<f32>(output.world, 1.0),
+        vec4<f32>(input.world0.w, input.world1.w, input.world2.w, input.world3.w));
     output.normal = mat3x3<f32>(input.normal0.xyz,input.normal1.xyz,input.normal2.xyz) * local_normal;
     output.tangent = vec4<f32>((world * vec4<f32>(local_tangent,0.0)).xyz, authored_tangent.w * input.normal0.w);
     output.color = input.color;
@@ -331,12 +335,14 @@ fn shade_material(input: VertexOutput, front: bool) -> ShadedMaterial {
 }
 // Opaque and Blend retain their original color-only output and fixed-function depth.
 @fragment fn fs_main(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    return shade_material(input, front).color;
+    let color = shade_material(input, front).color;
+    if input.section_distance < 0.0 { discard; }
+    return color;
 }
 struct MaskFragmentOutput { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 }
 @fragment fn fs_mask(input: VertexOutput, @builtin(front_facing) front: bool) -> MaskFragmentOutput {
     let shaded = shade_material(input, front);
-    let covered = !(material.params.w == 1.0 && shaded.coverage_alpha < material.params.z);
+    let covered = input.section_distance >= 0.0 && !(material.params.w == 1.0 && shaded.coverage_alpha < material.params.z);
     // Only the Mask pipeline enables premultiplied blending plus this depth output.
     // With forward depth and LessEqual, rejected samples preserve existing color
     // and cannot overwrite any nearer depth; clear-depth 1 remains exactly 1.
@@ -354,12 +360,14 @@ fn highlight_alpha(input: VertexOutput) -> f32 {
 }
 @fragment fn fs_selected(input: VertexOutput) -> @location(0) vec4<f32> {
     let alpha = highlight_alpha(input);
+    if input.section_distance < 0.0 { discard; }
     if material.params.w == 1.0 && alpha < material.params.z { discard; }
     if material.params.w == 2.0 && alpha < 0.05 { discard; }
     return vec4<f32>(1.0, 0.0, 0.0, 1.0);
 }
 @fragment fn fs_hovered(input: VertexOutput) -> @location(0) vec4<f32> {
     let alpha = highlight_alpha(input);
+    if input.section_distance < 0.0 { discard; }
     if material.params.w == 1.0 && alpha < material.params.z { discard; }
     if material.params.w == 2.0 && alpha < 0.05 { discard; }
     return vec4<f32>(0.0, 1.0, 0.0, 1.0);
@@ -367,5 +375,6 @@ fn highlight_alpha(input: VertexOutput) -> f32 {
 
 @fragment fn fs_shadow(input:VertexOutput) {
     let alpha=highlight_alpha(input);
+    if input.section_distance < 0.0 { discard; }
     if material.params.w==1.0&&alpha<material.params.z {discard;}
 }

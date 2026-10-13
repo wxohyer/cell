@@ -273,6 +273,7 @@ pub(super) struct RenderDraw {
     pub node: LocalId,
     pub geometry: GeometrySourceKey,
     pub world: math::core::Affine3d,
+    pub section_plane: Option<[f64; 4]>,
     pub material: Option<AssetRef>,
     pub skin_palette: Option<Arc<[[[f32; 4]; 4]]>>,
 }
@@ -285,6 +286,7 @@ impl From<&StaticDraw> for RenderDraw {
             node: draw.id.node.clone(),
             geometry: draw.geometry.clone(),
             world: draw.world,
+            section_plane: draw.section_plane.map(|section| section.plane),
             material: draw.material,
             skin_palette: draw
                 .skin_palette
@@ -302,6 +304,7 @@ impl From<&ProjectedModelPrimitive> for RenderDraw {
             node: draw.node.clone(),
             geometry: draw.geometry.clone().into(),
             world: draw.world,
+            section_plane: None,
             material: draw.material,
             skin_palette: draw
                 .skin_palette
@@ -716,6 +719,12 @@ impl StaticSceneRenderer {
         };
         for draw in input {
             draw_counter.examined = draw_counter.examined.saturating_add(1);
+            if let Some(plane) = draw.section_plane {
+                let length = plane[0].hypot(plane[1]).hypot(plane[2]);
+                if !plane.iter().all(|v| v.is_finite()) || (length - 1.).abs() > 1e-6 {
+                    return Err(StaticRenderError::NonFinite);
+                }
+            }
             let determinant = draw.world.determinant();
             if !draw.world.is_finite() || !determinant.is_finite() {
                 return Err(StaticRenderError::NonFinite);

@@ -6,8 +6,10 @@
 
 mod auxiliary;
 mod streamed;
+mod volume;
 pub use auxiliary::EffectAuxiliaryStats;
 pub use streamed::EffectResourceWarning;
+pub use volume::PreparedVolumeDepth;
 
 use crate::core::{
     device_resources::DeviceResources,
@@ -74,6 +76,9 @@ pub struct EffectRenderLimits {
     pub max_instances: usize,
     pub max_particles: usize,
     pub max_surfaces: usize,
+    pub max_volumes: usize,
+    /// Sum of frozen ray step counts across all volumes in one scene sample.
+    pub max_volume_ray_steps: u32,
     pub max_textures: usize,
     pub max_texture_dimension: u32,
     pub max_texture_bytes: u64,
@@ -86,6 +91,8 @@ impl Default for EffectRenderLimits {
             max_instances: 8,
             max_particles: 16_384,
             max_surfaces: 32,
+            max_volumes: 8,
+            max_volume_ray_steps: 512,
             max_textures: 256,
             max_texture_dimension: 2048,
             max_texture_bytes: 128 * 1024 * 1024,
@@ -98,6 +105,7 @@ impl Default for EffectRenderLimits {
 pub struct EffectRenderStats {
     pub particles: usize,
     pub surfaces: usize,
+    pub volumes: usize,
     pub draw_calls: usize,
     pub texture_bytes: u64,
     pub geometry_bytes: u64,
@@ -283,11 +291,12 @@ impl EffectRenderer {
     pub fn shared_auxiliary_stats(&self) -> Option<EffectAuxiliaryStats> {
         self.managed.as_ref().map(|managed| {
             let support = managed.auxiliary.support.stats().allocations;
+            let volumes = managed.auxiliary.volumes.stats().allocations;
             EffectAuxiliaryStats {
-                pipeline_creations: managed.auxiliary.pipelines.stats().allocations,
-                layout_creations: support * 3,
-                sampler_creations: support,
-                shader_creations: support,
+                pipeline_creations: managed.auxiliary.pipelines.stats().allocations + volumes,
+                layout_creations: (support + volumes) * 3,
+                sampler_creations: support + volumes,
+                shader_creations: support + volumes,
             }
         })
     }
@@ -329,6 +338,11 @@ impl EffectRenderer {
         inputs: &[EffectRenderInput<'_>],
         camera: EffectCamera,
     ) -> Result<PreparedEffects, EffectRenderError> {
+        if inputs.iter().any(|i| !i.frame.volumes.is_empty()) {
+            return Err(EffectRenderError::Invalid(
+                "volume effects require frame-budgeted preparation",
+            ));
+        }
         if self.managed.is_some() {
             return self.prepare_managed(inputs, camera);
         }
@@ -862,6 +876,8 @@ struct ManagedFrame {
     budget: DeviceBudget,
     draws: Vec<ManagedDraw>,
     pipelines: BTreeMap<u8, Arc<SharedGpuResource<auxiliary::Pipeline>>>,
+    volumes: Vec<volume::PreparedVolume>,
+    volume_support: Option<Arc<SharedGpuResource<volume::Support>>>,
     _support: Arc<SharedGpuResource<auxiliary::Support>>,
     leases: Vec<ResourceLease>,
 }
@@ -902,6 +918,7 @@ struct CpuFrame {
     texture_memo: BTreeMap<(usize, Option<[u8; 32]>), PhysicalKey>,
     geometry_memo: BTreeMap<(GeometryKey, Option<[u8; 32]>), PhysicalKey>,
     draws: Vec<CpuDraw>,
+    volumes: Vec<volume::CpuVolume>,
     texture_bytes: u64,
     geometry_bytes: u64,
 }
@@ -931,6 +948,7 @@ impl CpuFrame {
             texture_memo: BTreeMap::new(),
             geometry_memo: BTreeMap::new(),
             draws: Vec::new(),
+            volumes: Vec::new(),
             texture_bytes: 0,
             geometry_bytes: 0,
         }
@@ -938,19 +956,19 @@ impl CpuFrame {
     fn texture(
         &mut self,
         resources: &EffectRenderResources,
-        output: &EvaluatedOutput,
+        texture: &LocalId,
         limits: EffectRenderLimits,
         device: &wgpu::Device,
     ) -> Result<PhysicalKey, EffectRenderError> {
         let source = resources
             .textures
-            .get(&output.texture)
-            .ok_or_else(|| EffectRenderError::Missing(format!("texture {:?}", output.texture)))?;
-        let verified = resources.verified_textures.get(&output.texture);
+            .get(texture)
+            .ok_or_else(|| EffectRenderError::Missing(format!("texture {:?}", texture)))?;
+        let verified = resources.verified_textures.get(texture);
         if source.format() != cell_3d::asset::PixelFormat::Rgba8Unorm {
             return Err(EffectRenderError::UnsupportedTexture(format!(
                 "{:?}: RGBA16F is outside the effect color/alpha profile",
-                output.texture
+                texture
             )));
         }
         if verified.is_some_and(|v| v.first().is_none_or(|base| !Arc::ptr_eq(base, source))) {
@@ -1186,7 +1204,12 @@ impl CpuFrame {
             limits,
             managed,
         } = context;
-        let texture = self.texture(resources, output, limits, managed.resources.device())?;
+        let texture = self.texture(
+            resources,
+            &output.texture,
+            limits,
+            managed.resources.device(),
+        )?;
         let geometry = self.geometry(shape, resources, limits, managed)?;
         if let SurfaceGeometry::Quad { size } = shape {
             for (row, scale) in matrix[..2].iter_mut().zip(size) {
@@ -1236,6 +1259,11 @@ impl EffectRenderer {
         inputs: &[EffectRenderInput<'_>],
         camera: EffectCamera,
     ) -> Result<PreparedEffects, EffectRenderError> {
+        if inputs.iter().any(|i| !i.frame.volumes.is_empty()) {
+            return Err(EffectRenderError::Invalid(
+                "volume effects require frame-budgeted preparation",
+            ));
+        }
         let (cpu, particles, surfaces) = self.collect_cpu_frame(inputs, camera, false)?;
         self.prepare_cpu_frame(cpu, particles, surfaces, camera)
     }
@@ -1258,14 +1286,27 @@ impl EffectRenderer {
         let mut instance_ids = BTreeSet::new();
         let mut particles = 0usize;
         let mut surfaces = 0usize;
+        let mut volumes = 0usize;
+        let mut volume_steps = 0u32;
         for input in inputs {
             if !instance_ids.insert(input.instance_id) {
                 return Err(EffectRenderError::Invalid("duplicate instance identity"));
             }
-            if input.frame.particles.len() > 4096 || input.frame.surfaces.len() > 4 {
+            if input.frame.particles.len() > 4096
+                || input.frame.surfaces.len() > 4
+                || input.frame.volumes.len() > cell_3d::effects::MAX_VOLUMES
+            {
                 return Err(EffectRenderError::Budget(
                     "per-effect particles or surfaces",
                 ));
+            }
+            volumes = volumes
+                .checked_add(input.frame.volumes.len())
+                .ok_or(EffectRenderError::Budget("volumes"))?;
+            for volume in &input.frame.volumes {
+                volume_steps = volume_steps
+                    .checked_add(volume.ray_steps)
+                    .ok_or(EffectRenderError::Budget("volume ray steps"))?;
             }
             particles = particles
                 .checked_add(input.frame.particles.len())
@@ -1277,10 +1318,20 @@ impl EffectRenderer {
         if particles > self.limits.max_particles || surfaces > self.limits.max_surfaces {
             return Err(EffectRenderError::Budget("scene particles or surfaces"));
         }
+        if volumes > self.limits.max_volumes || volume_steps > self.limits.max_volume_ray_steps {
+            return Err(EffectRenderError::Budget(
+                "scene volumes or total volume ray steps",
+            ));
+        }
+        if volumes != 0
+            && volume::UNIFORM_BYTES > self.device.limits().max_uniform_buffer_binding_size
+        {
+            return Err(EffectRenderError::Budget("volume uniform size"));
+        }
         let instance_bytes =
             (particles + surfaces).max(1) as u64 * std::mem::size_of::<Instance>() as u64;
         let frame_bytes = instance_bytes
-            .checked_add(64)
+            .checked_add(64 + volumes as u64 * volume::UNIFORM_BYTES)
             .ok_or(EffectRenderError::Budget("frame upload"))?;
         if frame_bytes > self.limits.max_frame_bytes
             || instance_bytes > self.device.limits().max_buffer_size
@@ -1336,6 +1387,27 @@ impl EffectRenderer {
                     },
                 )?);
             }
+            let mut volume_ids = BTreeSet::new();
+            for draw in &input.frame.volumes {
+                if !volume_ids.insert(&draw.id) {
+                    return Err(EffectRenderError::Invalid("duplicate volume identity"));
+                }
+                let texture = cpu.texture(
+                    input.resources,
+                    &draw.mask.texture,
+                    self.limits,
+                    &self.device,
+                )?;
+                let volume = volume::collect(
+                    draw,
+                    texture,
+                    input.instance_id,
+                    camera,
+                    &cpu.textures[&texture],
+                )?;
+                texture_keys.insert(texture);
+                cpu.volumes.push(volume);
+            }
             let bytes = texture_keys
                 .iter()
                 .map(|key| cpu.textures[key].bytes)
@@ -1345,6 +1417,8 @@ impl EffectRenderer {
             }
         }
         cpu.draws
+            .sort_unstable_by(|a, b| b.depth.total_cmp(&a.depth).then(a.id.cmp(&b.id)));
+        cpu.volumes
             .sort_unstable_by(|a, b| b.depth.total_cmp(&a.depth).then(a.id.cmp(&b.id)));
         Ok((cpu, particles, surfaces))
     }
@@ -1361,7 +1435,7 @@ impl EffectRenderer {
             .ok_or(EffectRenderError::Invalid("managed resource domain"))?;
         let instance_bytes =
             (particles + surfaces).max(1) as u64 * std::mem::size_of::<Instance>() as u64;
-        let frame_bytes = instance_bytes + 64;
+        let frame_bytes = instance_bytes + 64 + cpu.volumes.len() as u64 * volume::UNIFORM_BYTES;
         let mut instances: Vec<_> = cpu.draws.iter().map(|draw| draw.instance).collect();
         if instances.is_empty() {
             instances.push(bytemuck::Zeroable::zeroed());
@@ -1371,6 +1445,9 @@ impl EffectRenderer {
         let texture_pool = managed.textures.clone();
         let geometry_pool = managed.geometries.clone();
         let auxiliary = managed.auxiliary.clone();
+        let _volume_hold = (!cpu.volumes.is_empty())
+            .then(|| auxiliary.volumes.peek(volume::support_key()))
+            .flatten();
         let variants: BTreeSet<_> = cpu
             .draws
             .iter()
@@ -1433,6 +1510,18 @@ impl EffectRenderer {
                 bytes: instance_bytes,
             },
         );
+        for item in &cpu.volumes {
+            requests.insert(
+                item.key,
+                ResourceInfo {
+                    class: ResourceClass::Instance,
+                    bytes: volume::UNIFORM_BYTES,
+                },
+            );
+        }
+        if !cpu.volumes.is_empty() {
+            requests.insert(volume::support_key(), auxiliary::info());
+        }
         requests.insert(auxiliary::key(None), auxiliary::info());
         for variant in &variants {
             requests.insert(
@@ -1452,6 +1541,17 @@ impl EffectRenderer {
             &requests,
         )?;
         let mut leases = Vec::new();
+        let volume_support = if cpu.volumes.is_empty() {
+            None
+        } else {
+            let acquired = auxiliary
+                .volumes
+                .acquire_reserved(reservations.remove(&volume::support_key()).unwrap(), || {
+                    Ok::<_, EffectRenderError>(volume::Support::new(&self.device))
+                })?;
+            leases.push(acquired.lease);
+            Some(acquired.resource)
+        };
         let support = auxiliary
             .support
             .acquire_reserved(reservations.remove(&auxiliary::key(None)).unwrap(), || {
@@ -1476,6 +1576,7 @@ impl EffectRenderer {
         let mut stats = EffectRenderStats {
             particles,
             surfaces,
+            volumes: cpu.volumes.len(),
             texture_bytes: cpu.texture_bytes,
             geometry_bytes: cpu.geometry_bytes,
             frame_upload_bytes: frame_bytes,
@@ -1638,7 +1739,21 @@ impl EffectRenderer {
                 });
             }
         }
-        stats.draw_calls = draws.len();
+        let mut volumes = Vec::with_capacity(cpu.volumes.len());
+        for item in cpu.volumes {
+            let texture = textures[&item.texture].clone();
+            let reservation = reservations.remove(&item.key).unwrap();
+            let (draw, lease) = volume::prepare(
+                &self.device,
+                item,
+                texture,
+                volume_support.as_ref().unwrap(),
+                reservation,
+            )?;
+            volumes.push(draw);
+            leases.push(lease);
+        }
+        stats.draw_calls = draws.len() + volumes.len();
         Ok(PreparedEffects {
             camera: camera_binding,
             _camera_buffer: camera_buffer,
@@ -1649,6 +1764,8 @@ impl EffectRenderer {
                 budget: resources.budget().clone(),
                 draws,
                 pipelines,
+                volumes,
+                volume_support,
                 _support: support,
                 leases,
             }),

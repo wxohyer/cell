@@ -96,15 +96,18 @@ impl Pipeline {
 pub(super) struct Auxiliary {
     pub support: SharedGpuPool<Support>,
     pub pipelines: SharedGpuPool<Pipeline>,
+    pub volumes: SharedGpuPool<super::volume::Support>,
 }
 impl Auxiliary {
     pub fn new(budget: DeviceBudget) -> Self {
         Self {
             support: SharedGpuPool::new(budget.clone()),
-            pipelines: SharedGpuPool::new(budget),
+            pipelines: SharedGpuPool::new(budget.clone()),
+            volumes: SharedGpuPool::new(budget),
         }
     }
     pub fn clear_unused(&self) {
+        self.volumes.clear_unused();
         self.pipelines.clear_unused();
         self.support.clear_unused();
     }
@@ -112,6 +115,7 @@ impl Auxiliary {
         self.pipelines
             .reclaimable_entries()
             .saturating_add(self.support.reclaimable_entries())
+            .saturating_add(self.volumes.reclaimable_entries())
     }
 }
 // Includes actual WGSL plus the complete fixed vertex/binding/target/sampler ABI. If these

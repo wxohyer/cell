@@ -1126,13 +1126,42 @@ fn effect_identity_uses_full_owner_generation_and_never_reuses_retired_ids() {
 #[test]
 fn aggregate_effect_budget_applies_to_composed_scene_not_each_child() {
     let limits = render::effects::EffectRenderLimits::default();
-    assert!(check_effect_totals(8, 16_384, 32, limits).is_ok());
+    assert!(check_effect_totals(8, 16_384, 32, VolumeFrameUsage::default(), limits).is_ok());
     for (instances, particles, surfaces) in
         [(9, 1, 1), (2, 16_385, 0), (1, 1, 33), (1, usize::MAX, 0)]
     {
         assert_eq!(
-            check_effect_totals(instances, particles, surfaces, limits),
+            check_effect_totals(
+                instances,
+                particles,
+                surfaces,
+                VolumeFrameUsage::default(),
+                limits
+            ),
             Err(RuntimeSceneHostError::Budget)
+        );
+    }
+    for volumes in [
+        VolumeFrameUsage {
+            count: limits.max_volumes + 1,
+            ..Default::default()
+        },
+        VolumeFrameUsage {
+            ray_steps: limits.max_volume_ray_steps as usize + 1,
+            ..Default::default()
+        },
+        VolumeFrameUsage {
+            bytes: limits.max_frame_bytes as usize,
+            ..Default::default()
+        },
+        VolumeFrameUsage {
+            bytes: usize::MAX,
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            check_effect_totals(1, 1, 1, volumes, limits),
+            Err(RuntimeSceneHostError::Budget),
         );
     }
 }

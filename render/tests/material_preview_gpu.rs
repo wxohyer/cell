@@ -1230,6 +1230,7 @@ async fn shared_primitive_keeps_distinct_node_and_scene_instance_skin_palettes()
             .draws
             .iter()
             .map(|draw| StaticDraw {
+                section_plane: None,
                 id: DrawIdentity {
                     component: ProjectedComponentId::Author(fixture.ids.generate()),
                     node: local("node"),

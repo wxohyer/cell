@@ -543,6 +543,7 @@ fn red_mesh() -> (MeshSource, SceneProjection) {
     material.validate().unwrap();
     let projection = SceneProjection {
         draws: vec![StaticDraw {
+            section_plane: None,
             id: DrawIdentity {
                 component: ProjectedComponentId::Author(ids.generate()),
                 node: local("node"),

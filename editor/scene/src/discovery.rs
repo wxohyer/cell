@@ -353,6 +353,17 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 vec![p("scene.name", Some(Text), true, "Nonempty entity name")],
             ),
             op(
+                "scene.section_plane_set",
+                entity,
+                "Set a local section plane for this subtree; null inherits, disabled stops inheritance.",
+                vec![p(
+                    "scene.section_plane",
+                    None,
+                    true,
+                    "Complete SceneSectionPlane JSON (unit normal, finite offset), at most 1024 bytes, or null",
+                )],
+            ),
+            op(
                 "scene.entity_active_set",
                 entity,
                 "Set the authored entity active flag.",

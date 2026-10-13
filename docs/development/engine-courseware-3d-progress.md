@@ -18,6 +18,14 @@
 | S10 发动机四冲程 MVP | 已接入 `CELL_Engine_Animated.glb` 的最小教学工程 | `generate_engine_mvp` 通过动画 glTF 导入、`Cycle_720`/`Intake`/`Compression`/`Power`/`Exhaust` 五个片段、Animator 绑定和关闭重开；教学范围冻结为单模型 + 阶段播放 | Blender 特效、CFD、材质动画和实际画面待验 |
 | S11 用户发动机课件 | 已生成 `Petrol_Engine.cell`，原生播放已观察 | 真实 `Petrol_Engine_Reference_V3_PBR_Clips.glb` 经扩展预算导入；`Main.scene` 绑定五段动画，默认 `Cycle_720`；命令路径验证姿态变化与关闭重开，原生界面观察到播放、暂停和四冲程片段切换；见[交付检查](petrol-engine-courseware-delivery.md) | 独立 Metal 像素回读和浏览器 WebGPU 播放待验 |
 
+## 2026-10-13 作者边界修正
+
+上表保留历史基线。旧 S7 四冲程机构参考现仅位于 `cell_editor` 的
+`three_d_acceptance::mechanical_reference` 验收夹具中，由测试或显式
+`three-d-acceptance` feature 编译；`cell_3d` 不再导出课件专用机构 API。
+当前交互课件的机械来源、教学时序和控制流程保存在项目 Animation、Effect 与 Blueprint 中，
+制作入口见[当前交互课件方案](engine-interactive-courseware-plan-2026-10-13.md)。
+
 ## S1 当前变更
 
 - `import_gltf_source` 复用已有 prepared graph 一次发布；保留严格自包含 GLB 入口。

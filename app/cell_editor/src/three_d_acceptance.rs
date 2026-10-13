@@ -1,5 +1,7 @@
 //! Reproducible native acceptance projects. Author data always uses the production commands.
 
+mod mechanical_reference;
+
 use crate::gltf_source::GltfSource;
 use cell_id::SystemIdGenerator;
 use cell_project::{
@@ -913,7 +915,7 @@ pub async fn generate_s7(output: &Path) -> Result<PathBuf> {
         .next()
         .ok_or("机械模型缺失")?;
     for time in [0., 1.75, 3.5, 5.25, 7.] {
-        let pose = cell_3d::mechanical::FourStrokeMechanism {
+        let pose = mechanical_reference::FourStrokeMechanism {
             crank_radius: 0.95,
             connecting_rod: 3.4,
             crank_center_z: 0.8,
@@ -1095,7 +1097,7 @@ pub(crate) fn animated_fixture() -> Vec<u8> {
         {"name":"piston", "mesh":0}, {"name":"connecting_rod", "mesh":0},
         {"name":"crankshaft", "mesh":0}, {"name":"intake_valve", "mesh":0}, {"name":"exhaust_valve", "mesh":0}
     ]);
-    let clip = cell_3d::mechanical::FourStrokeMechanism {
+    let clip = mechanical_reference::FourStrokeMechanism {
         crank_radius: 0.95,
         connecting_rod: 3.4,
         crank_center_z: 0.8,

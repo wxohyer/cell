@@ -63,6 +63,8 @@ V5b 精确 tree 为 `bb3cc66e3ee3726ce8c84c4097d8ef471a929973`，只修改三个
 | 课件 V4 | `537a04f` | 记录正式音频和相机阶段的发布、重开与保留范围 |
 | 课件 V5 | `0494011` | 操作说明同步最终 Web 点击、相机验收及 GUI 保存重开边界 |
 | 课件 V6 | `507091a` | 记录 Effect、UI 文案的新窗口重开，以及当时蓝图保存的待验收边界 |
+| 课件 V7 | `5a7afed` | 记录新 V6 Web 蓝图保存重开与旧 Native 完整运行基线 |
+| 课件 V8 | `65a9ec1` | 记录新 Native 标题正常保存与再次锁屏前的明确检查点 |
 
 `.cell` 作品使用自身 ProjectRevision 和发布历史，没有把整个二进制作品放入核心 Git。
 PR32–34 的用户设置历史保留：图标改为 simulation，main 先改 Scene 再改回 UI。
@@ -110,6 +112,7 @@ Animator、Effect、UI、蓝图及原资源 pin 身份按阶段约定保持。
 | Native PR34 | 四类 Owner Ready，诊断空，Run Stop 完成且无作者历史变化 | 电脑操作超时、输入门禁阻止后续点击，不计通过 |
 | 最终 Native / 当时正式 PR38 | Focus → 重观察 → Activate 做功 360°，原图显示上止点与橙色燃烧；压缩 180° 输入和状态成功 | 180°没有新图，其他控制、声音播放、相机手势与作者 GUI 重开未验证 |
 | Native 独立 PR38 / 旧生产 0d | 四阶段、Reset、反向 540° → 0° 清旧燃烧、±1/60 秒步进、三档 SetSpeed / Play / Pause；实际像素鼠标 Pause 使角 199° 与音频游标 2.14275 秒保持；实际 Orbit 与双向 Wheel 成功 | 1084 个作者文件全部未变；不当作 V6 作者保存修复回验。Pan 接口不支持 Shift＋右键组合，未实测；公开音频接口无 Voice 数量或 Pitch，声音游标推进不是耳听证明 |
+| Native V6 作者 / 独立 PR38 → PR39 | 实际 Label Inspector 修改标题为“四冲程汽油机 · Native V6 验收”，单次普通“保存界面”后 Dirty → Clean，原图显示“保存 UI”，磁盘发布到 PR39 | 新包 PID69826，签名摘要与 V6 包一致；蓝图只完成原 Click 事件导航，正确速度常量仍为 0.5。尚未修改 Effect、重启或更新正式 App，不计作者完整重开通过 |
 | Web 既有构建 / PR31 副本 | 四阶段实际点击、正反定位、播放暂停、参数 Draft 取消与 Apply | 19 张图保留；新接管独立重开及最终新项目另验 |
 | 最终 Web / PR38 只读来源 | 实际点击四阶段，文字、角度、机构姿态与气体颜色对应；播放推进、暂停 537° 的两图相隔 41.578 秒字节相同；视口拖拽旋转及滚动缩放成功；新重开后 ±1 帧前后定位成功；反向进度定位最终为 90° / 进气 / 蓝色混合气，旧橙色点火清除 | 进度定位保留 UI RefreshTick 过渡帧，不宣称每帧零延迟同步；蓝图参数的 GUI 修改重开另验 |
 | 最终 Web Effect 作者 | 真实保存值 180；160 Draft 取消恢复 180，再明确 160 并 Apply；关闭旧标签页、从同 origin / ProjectId 新标签页重开后作者字段仍为 160，新的 Main.eui Run 做功橙色燃烧可见 | 修改的是消光系数。手动 Save 回执 NoChanges，表示此前已保存，不把该点击计为新的发布；没有猜测浏览器 ProjectRevision |
@@ -184,7 +187,12 @@ V6b 的准备 helper 在最后一帧后重新核对完整来源身份、验证�
 执行正式 SaveAll、完成恢复与后台任务，并由 Core 验证 fullyPublished。原 10 秒预算、
 冷热缓存顺序、ready、GPU 与生成空闲断言保留。精确 tree 的缩略图及调用方 16 项、
 分域保存 7 项通过，环境 / 文档 / fmt / all-targets / 严格 Clippy / diff 通过。
-V6c 修正后的完整 1229 项正在重新验证，尚未使用定向通过替代完整绿色。
+V6c 精确 tree 的完整 1229 项随后为 **1195 通过、1 失败、33 ignored**，685.26 秒。
+此前缩略图失败在本轮通过；唯一失败改为
+`material_overlay_gpu_range_failure_keeps_author_and_cancel_restores_qualified_source`，
+其来源状态为 Unavailable、eligible 为 false，但原因未包含预期的 `f32`。
+同一固定二进制的原例精确单线程为 1 通过、0 失败，8.28 秒；具体失败原因继续取证。
+该完整结果仍是失败，不用单例成功代替，也不认定未经证明的生产故障。
 
 V6 Native 已按 b208 的干净源码重建，源可执行文件 SHA256 为
 `24133c686c8d1a360bf34a551519367f80285591f6c3ead9bd1955522242e272`；新 QA 包签名后为
@@ -202,6 +210,11 @@ Stop 后公开 Output 两条 OK、零诊断 / 丢弃。旧页及新页均已安�
 Native 交接时 Mac 再次锁定，第一条请求即被工具拒绝，未退出旧 QA 或启动新包。
 用户随后明确选择立即解锁继续，新包 GUI 修改、正常保存、退出重开和 Run 的验收已恢复；
 正式任务应用升级继续按正常保存 / 退出、工程完整摘要、官方受管理更新和重开复核执行。
+恢复后旧 QA 的 PID59909 正常退出且无保存提示，新 V6 包以 PID69826 正常启动。
+标题修改和保存按表中结果完成，实际提交为
+`projectcommit:01a136d8-0dee-79b2-a25a-fadf97b2c0aa`。随后在准备蓝图 Fit / 15% Zoom
+的第一条输入时，工具再次报告 Mac locked，本批未执行任何动作；正确速度常量仍是 0.5，
+没有 Unknown 写或保存。应用与已保存 PR39 保留，再次解锁选项已呈现。正式 App 升级尚未执行。
 Unity Bloom、体积投影、整体透明排序、CFD、温度或缸压测量没有宣称等同；灰烬 / 火星是
 原方案可选项，本课件未制作该教学增强。
 
@@ -221,6 +234,7 @@ Unity Bloom、体积投影、整体透明排序、CFD、温度或缸压测量没
 - `evidence/final-core-v6c-thumbnail-test-stage.json`：缩略图准备缺口、原始失败与 23 项相关验证。
 - `evidence/v6-native-build.json`、`native-v6-save-reopen-preparation.json`：V6 新可执行文件和签名身份。
 - `evidence/native-runtime-save-reopen-pr38/runtime-acceptance-summary.json`：旧生产 Native 完整运行基线。
+- `evidence/native-v6-author-save-reopen/`：新包标题正常保存原图 / AX，以及再次锁屏前的明确检查点。
 - `evidence/final-core-native-build.json`、`final-core-native-bundle.json`：最终应用身份。
 - `evidence/audio-stage/formal/`：正式 PR34 → PR37 音频回执与历史保留。
 - `evidence/camera-studio/formal/`：正式 PR37 → PR38 相机与灯光回执。

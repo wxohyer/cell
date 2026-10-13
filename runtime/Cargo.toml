@@ -7,7 +7,7 @@ description = "Device-independent application sessions, instance state and deter
 [dependencies]
 blueprint = { workspace = true }
 blueprint_definition = { workspace = true }
-cell_id = { workspace = true }
+cell_id = { workspace = true, features = ["system-generator"] }
 
 [dev-dependencies]
 cell_blueprint_function = { workspace = true }

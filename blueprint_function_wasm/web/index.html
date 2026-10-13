@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'">
+  <title>Cell 标量 WASM 双宿主探针</title>
+  <style>
+    :root { color-scheme: dark; font-family: ui-sans-serif, system-ui, sans-serif; background: #141820; color: #e4eaf4; }
+    body { max-width: 1120px; margin: 40px auto; padding: 0 24px; }
+    h1 { font-size: 28px; } p { line-height: 1.65; color: #b7c3d7; }
+    fieldset { display: grid; gap: 18px; border: 1px solid #38475d; border-radius: 10px; padding: 24px; }
+    label { display: grid; gap: 8px; font-size: 14px; }
+    input { background: #1f2938; color: inherit; border: 1px solid #50617b; border-radius: 6px; padding: 10px; font: inherit; }
+    .actions { display: flex; gap: 12px; margin: 24px 0; }
+    button { cursor: pointer; padding: 11px 18px; background: #375db6; border: 1px solid #789be5; color: white; border-radius: 6px; font-size: 14px; }
+    button:disabled { opacity: .45; cursor: default; } #cancel { background: #323c50; }
+    #status { padding: 16px; background: #1f2938; border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; margin: 24px 0; }
+    th, td { text-align: left; border-bottom: 1px solid #38475d; padding: 10px 8px; font-size: 14px; }
+    [data-pass="true"] td:first-child { color: #7bddb0; } [data-pass="false"] td:first-child { color: #ff9b9b; }
+    pre { overflow: auto; white-space: pre-wrap; word-break: break-word; max-height: 640px; padding: 20px; background: #0d1118; border: 1px solid #38475d; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <h1>Cell 标量 WASM 双宿主探针</h1>
+  <p>运行实际 Rust 编译的客体，与同一份直接 Rust 结果逐项比较。静态模块与 Wire 校验使用共享 Rust 规则，客体编译和执行均在专用 Worker 中。</p>
+  <fieldset>
+    <legend>探针输入</legend>
+    <label>同源向量与 WASM 目录<input id="asset-base" value="./fixture/" spellcheck="false"></label>
+    <label>共享验证器 wasm-bindgen 模块<input id="validator-url" value="./pkg/cell_blueprint_function_wasm.js" spellcheck="false"></label>
+    <label>或选择 probe-vectors.json 与向量所引用的 WASM 文件<input id="files" type="file" multiple accept=".json,.wasm"></label>
+  </fieldset>
+  <div class="actions"><button id="run">运行全部探针</button><button id="cancel" disabled>取消与回收</button></div>
+  <p id="status" role="status" aria-live="polite">等待运行。请通过 HTTP(S) 同源静态服务打开此页。</p>
+  <table><thead><tr><th>结果</th><th>向量</th><th>耗时</th><th>状态</th></tr></thead><tbody id="results"></tbody></table>
+  <details open><summary>完整机器可读报告</summary><pre id="report" aria-label="完整探针报告"></pre></details>
+  <p>工作线程消息和计时器受浏览器调度影响。主控发出执行许可前固定截止，并在接纳前再次检查；页面暂停不会为运行中的客体延长预算。未执行的浏览器平台不计为通过。</p>
+  <script type="module" src="./probe-page.js"></script>
+</body>
+</html>

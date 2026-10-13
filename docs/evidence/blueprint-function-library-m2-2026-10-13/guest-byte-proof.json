@@ -1,0 +1,654 @@
+{
+  "schema_version": 1,
+  "observed_at_utc": "2026-10-13T05:59:11.042988+00:00",
+  "snapshot": "seven-function-guest-with-bool-and-unit",
+  "expected_module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+  "scope_note": "Direct structural evidence for the seven-function Native/Web guest artifacts. The earlier final-guest-byte-proof.json remains an explicitly old five-function snapshot. These paths may later hold rebuilt bytes; the recorded digest identifies the exact bytes observed.",
+  "method": {
+    "implementation": "Python standard library pathlib/hashlib/json; direct byte parsing without executing or instantiating WASM.",
+    "steps": [
+      "Read each artifact once into immutable bytes and verify core WASM magic/version.",
+      "Compute SHA-256 over those exact bytes and compare against the requested expected digest.",
+      "Walk section id and bounded u32 LEB128 payload length; verify every parsed payload/name stays within its section and module.",
+      "Read import count, export name/kind/index, start-section presence, and UTF-8 custom-section names.",
+      "Decode the final cell.blueprint.functions.v1 UTF-8 JSON payload and record its entries, scalar types and callable classifications.",
+      "Require exactly seven functions in the explicit order, entry keys 0 through 6, compute Task invocation contracts, no Host capabilities, no imports/start, exactly four ABI exports and one final Cell custom section.",
+      "Compare the two immutable byte sequences directly for exact equality."
+    ],
+    "limits": "This is a structural byte inventory, not a replacement for the production profile validator, engine validation, runtime execution, or JCS validation."
+  },
+  "same_bytes": true,
+  "pass": true,
+  "modules": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m2/guest/cell_function_wasm_fixture-seven.wasm",
+      "bytes": 395583,
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "import_section_present": false,
+      "import_count": 0,
+      "start_section_present": false,
+      "exports": [
+        {
+          "name": "memory",
+          "kind": "memory",
+          "index": 0
+        },
+        {
+          "name": "cell_abi_version",
+          "kind": "function",
+          "index": 32
+        },
+        {
+          "name": "cell_alloc",
+          "kind": "function",
+          "index": 33
+        },
+        {
+          "name": "cell_invoke",
+          "kind": "function",
+          "index": 34
+        }
+      ],
+      "cell_custom_sections": [
+        "cell.blueprint.functions.v1"
+      ],
+      "all_custom_sections": [
+        "name",
+        "producers",
+        "target_features",
+        "cell.blueprint.functions.v1"
+      ],
+      "section_layout": [
+        {
+          "id": 1,
+          "offset": 8,
+          "payload_bytes": 305
+        },
+        {
+          "id": 3,
+          "offset": 316,
+          "payload_bytes": 474
+        },
+        {
+          "id": 4,
+          "offset": 793,
+          "payload_bytes": 5
+        },
+        {
+          "id": 5,
+          "offset": 800,
+          "payload_bytes": 5
+        },
+        {
+          "id": 6,
+          "offset": 807,
+          "payload_bytes": 9
+        },
+        {
+          "id": 7,
+          "offset": 818,
+          "payload_bytes": 56
+        },
+        {
+          "id": 9,
+          "offset": 876,
+          "payload_bytes": 212
+        },
+        {
+          "id": 10,
+          "offset": 1091,
+          "payload_bytes": 264186
+        },
+        {
+          "id": 11,
+          "offset": 265281,
+          "payload_bytes": 49892
+        },
+        {
+          "id": 0,
+          "offset": 315177,
+          "payload_bytes": 74892
+        },
+        {
+          "id": 0,
+          "offset": 390073,
+          "payload_bytes": 77
+        },
+        {
+          "id": 0,
+          "offset": 390152,
+          "payload_bytes": 148
+        },
+        {
+          "id": 0,
+          "offset": 390303,
+          "payload_bytes": 5277
+        }
+      ],
+      "callable_section": {
+        "schema_version": 1,
+        "abi_version": 1,
+        "profile": "cell.scalar.v1",
+        "library_id": "org.cell.probe",
+        "function_count": 7,
+        "entries": [
+          {
+            "contract_digest": "sha256:9805423f35517f4df69a7e90c3ed76b61c5dbf40785d17565878b408a4ced8f1",
+            "contract_version": "1.0.0",
+            "entry_key": 0,
+            "function_id": "identity_i64"
+          },
+          {
+            "contract_digest": "sha256:32593f0513c331c742548c86f1dfb3bdb69d904affaf98486120692d1c6792ce",
+            "contract_version": "1.0.0",
+            "entry_key": 1,
+            "function_id": "lerp"
+          },
+          {
+            "contract_digest": "sha256:bd84d88432b29c80928f0d0a0ed43b218b3cead040d624ad52a6a0ee328e5fd3",
+            "contract_version": "1.0.0",
+            "entry_key": 2,
+            "function_id": "concat"
+          },
+          {
+            "contract_digest": "sha256:b7838b28363f5a47edf30eacf3d59eb089efc279cddace901f9f72c38244645d",
+            "contract_version": "1.0.0",
+            "entry_key": 3,
+            "function_id": "pair"
+          },
+          {
+            "contract_digest": "sha256:c1055480265735e0e6eb029cd1a5a3ffc4fc0fb10cdb402dc25c239276619471",
+            "contract_version": "1.0.0",
+            "entry_key": 4,
+            "function_id": "fail"
+          },
+          {
+            "contract_digest": "sha256:7f64e14f33e70f91ac243de1af006f8dd6727607f618dace0ac54b4731febdb3",
+            "contract_version": "1.0.0",
+            "entry_key": 5,
+            "function_id": "invert_bool"
+          },
+          {
+            "contract_digest": "sha256:6f715fcc79b8cad073238ea66261f37f232ed64047e5c4563f3b2c088087a283",
+            "contract_version": "1.0.0",
+            "entry_key": 6,
+            "function_id": "unit"
+          }
+        ],
+        "functions": [
+          {
+            "id": "identity_i64",
+            "call_kind": "task",
+            "effect": "compute",
+            "state_model": "invocation",
+            "capabilities": [],
+            "input_types": [
+              {
+                "key": "value",
+                "value_type": "integer"
+              }
+            ],
+            "parameter_count": 0,
+            "output_types": [
+              {
+                "key": "result",
+                "value_type": "integer"
+              }
+            ]
+          },
+          {
+            "id": "lerp",
+            "call_kind": "task",
+            "effect": "compute",
+            "state_model": "invocation",
+            "capabilities": [],
+            "input_types": [
+              {
+                "key": "a",
+                "value_type": "number"
+              },
+              {
+                "key": "b",
+                "value_type": "number"
+              },
+              {
+                "key": "t",
+                "value_type": "number"
+              }
+            ],
+            "parameter_count": 0,
+            "output_types": [
+              {
+                "key": "result",
+                "value_type": "number"
+              }
+            ]
+          },
+          {
+            "id": "concat",
+            "call_kind": "task",
+            "effect": "compute",
+            "state_model": "invocation",
+            "capabilities": [],
+            "input_types": [
+              {
+                "key": "left",
+                "value_type": "string"
+              },
+              {
+                "key": "right",
+                "value_type": "string"
+              }
+            ],
+            "parameter_count": 0,
+            "output_types": [
+              {
+                "key": "result",
+                "value_type": "string"
+              }
+            ]
+          },
+          {
+            "id": "pair",
+            "call_kind": "task",
+            "effect": "compute",
+            "state_model": "invocation",
+            "capabilities": [],
+            "input_types": [
+              {
+                "key": "value",
+                "value_type": "integer"
+              }
+            ],
+            "parameter_count": 0,
+            "output_types": [
+              {
+                "key": "original",
+                "value_type": "integer"
+              },
+              {
+                "key": "doubled",
+                "value_type": "integer"
+              }
+            ]
+          },
+          {
+            "id": "fail",
+            "call_kind": "task",
+            "effect": "compute",
+            "state_model": "invocation",
+            "capabilities": [],
+            "input_types": [
+              {
+                "key": "message",
+                "value_type": "string"
+              }
+            ],
+            "parameter_count": 0,
+            "output_types": [
+              {
+                "key": "result",
+                "value_type": "string"
+              }
+            ]
+          },
+          {
+            "id": "invert_bool",
+            "call_kind": "task",
+            "effect": "compute",
+            "state_model": "invocation",
+            "capabilities": [],
+            "input_types": [
+              {
+                "key": "value",
+                "value_type": "boolean"
+              }
+            ],
+            "parameter_count": 0,
+            "output_types": [
+              {
+                "key": "result",
+                "value_type": "boolean"
+              }
+            ]
+          },
+          {
+            "id": "unit",
+            "call_kind": "task",
+            "effect": "compute",
+            "state_model": "invocation",
+            "capabilities": [],
+            "input_types": [],
+            "parameter_count": 0,
+            "output_types": []
+          }
+        ]
+      },
+      "checks": {
+        "expected_digest": true,
+        "no_imports": true,
+        "no_start": true,
+        "exact_exports": true,
+        "only_final_cell_section": true,
+        "seven_functions": true,
+        "ordered_entries": true
+      },
+      "pass": true
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m2/web/fixture-final/cell_function_wasm_fixture.wasm",
+      "bytes": 395583,
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "import_section_present": false,
+      "import_count": 0,
+      "start_section_present": false,
+      "exports": [
+        {
+          "name": "memory",
+          "kind": "memory",
+          "index": 0
+        },
+        {
+          "name": "cell_abi_version",
+          "kind": "function",
+          "index": 32
+        },
+        {
+          "name": "cell_alloc",
+          "kind": "function",
+          "index": 33
+        },
+        {
+          "name": "cell_invoke",
+          "kind": "function",
+          "index": 34
+        }
+      ],
+      "cell_custom_sections": [
+        "cell.blueprint.functions.v1"
+      ],
+      "all_custom_sections": [
+        "name",
+        "producers",
+        "target_features",
+        "cell.blueprint.functions.v1"
+      ],
+      "section_layout": [
+        {
+          "id": 1,
+          "offset": 8,
+          "payload_bytes": 305
+        },
+        {
+          "id": 3,
+          "offset": 316,
+          "payload_bytes": 474
+        },
+        {
+          "id": 4,
+          "offset": 793,
+          "payload_bytes": 5
+        },
+        {
+          "id": 5,
+          "offset": 800,
+          "payload_bytes": 5
+        },
+        {
+          "id": 6,
+          "offset": 807,
+          "payload_bytes": 9
+        },
+        {
+          "id": 7,
+          "offset": 818,
+          "payload_bytes": 56
+        },
+        {
+          "id": 9,
+          "offset": 876,
+          "payload_bytes": 212
+        },
+        {
+          "id": 10,
+          "offset": 1091,
+          "payload_bytes": 264186
+        },
+        {
+          "id": 11,
+          "offset": 265281,
+          "payload_bytes": 49892
+        },
+        {
+          "id": 0,
+          "offset": 315177,
+          "payload_bytes": 74892
+        },
+        {
+          "id": 0,
+          "offset": 390073,
+          "payload_bytes": 77
+        },
+        {
+          "id": 0,
+          "offset": 390152,
+          "payload_bytes": 148
+        },
+        {
+          "id": 0,
+          "offset": 390303,
+          "payload_bytes": 5277
+        }
+      ],
+      "callable_section": {
+        "schema_version": 1,
+        "abi_version": 1,
+        "profile": "cell.scalar.v1",
+        "library_id": "org.cell.probe",
+        "function_count": 7,
+        "entries": [
+          {
+            "contract_digest": "sha256:9805423f35517f4df69a7e90c3ed76b61c5dbf40785d17565878b408a4ced8f1",
+            "contract_version": "1.0.0",
+            "entry_key": 0,
+            "function_id": "identity_i64"
+          },
+          {
+            "contract_digest": "sha256:32593f0513c331c742548c86f1dfb3bdb69d904affaf98486120692d1c6792ce",
+            "contract_version": "1.0.0",
+            "entry_key": 1,
+            "function_id": "lerp"
+          },
+          {
+            "contract_digest": "sha256:bd84d88432b29c80928f0d0a0ed43b218b3cead040d624ad52a6a0ee328e5fd3",
+            "contract_version": "1.0.0",
+            "entry_key": 2,
+            "function_id": "concat"
+          },
+          {
+            "contract_digest": "sha256:b7838b28363f5a47edf30eacf3d59eb089efc279cddace901f9f72c38244645d",
+            "contract_version": "1.0.0",
+            "entry_key": 3,
+            "function_id": "pair"
+          },
+          {
+            "contract_digest": "sha256:c1055480265735e0e6eb029cd1a5a3ffc4fc0fb10cdb402dc25c239276619471",
+            "contract_version": "1.0.0",
+            "entry_key": 4,
+            "function_id": "fail"
+          },
+          {
+            "contract_digest": "sha256:7f64e14f33e70f91ac243de1af006f8dd6727607f618dace0ac54b4731febdb3",
+            "contract_version": "1.0.0",
+            "entry_key": 5,
+            "function_id": "invert_bool"
+          },
+          {
+            "contract_digest": "sha256:6f715fcc79b8cad073238ea66261f37f232ed64047e5c4563f3b2c088087a283",
+            "contract_version": "1.0.0",
+            "entry_key": 6,
+            "function_id": "unit"
+          }
+        ],
+        "functions": [
+          {
+            "id": "identity_i64",
+            "call_kind": "task",
+            "effect": "compute",
+            "state_model": "invocation",
+            "capabilities": [],
+            "input_types": [
+              {
+                "key": "value",
+                "value_type": "integer"
+              }
+            ],
+            "parameter_count": 0,
+            "output_types": [
+              {
+                "key": "result",
+                "value_type": "integer"
+              }
+            ]
+          },
+          {
+            "id": "lerp",
+            "call_kind": "task",
+            "effect": "compute",
+            "state_model": "invocation",
+            "capabilities": [],
+            "input_types": [
+              {
+                "key": "a",
+                "value_type": "number"
+              },
+              {
+                "key": "b",
+                "value_type": "number"
+              },
+              {
+                "key": "t",
+                "value_type": "number"
+              }
+            ],
+            "parameter_count": 0,
+            "output_types": [
+              {
+                "key": "result",
+                "value_type": "number"
+              }
+            ]
+          },
+          {
+            "id": "concat",
+            "call_kind": "task",
+            "effect": "compute",
+            "state_model": "invocation",
+            "capabilities": [],
+            "input_types": [
+              {
+                "key": "left",
+                "value_type": "string"
+              },
+              {
+                "key": "right",
+                "value_type": "string"
+              }
+            ],
+            "parameter_count": 0,
+            "output_types": [
+              {
+                "key": "result",
+                "value_type": "string"
+              }
+            ]
+          },
+          {
+            "id": "pair",
+            "call_kind": "task",
+            "effect": "compute",
+            "state_model": "invocation",
+            "capabilities": [],
+            "input_types": [
+              {
+                "key": "value",
+                "value_type": "integer"
+              }
+            ],
+            "parameter_count": 0,
+            "output_types": [
+              {
+                "key": "original",
+                "value_type": "integer"
+              },
+              {
+                "key": "doubled",
+                "value_type": "integer"
+              }
+            ]
+          },
+          {
+            "id": "fail",
+            "call_kind": "task",
+            "effect": "compute",
+            "state_model": "invocation",
+            "capabilities": [],
+            "input_types": [
+              {
+                "key": "message",
+                "value_type": "string"
+              }
+            ],
+            "parameter_count": 0,
+            "output_types": [
+              {
+                "key": "result",
+                "value_type": "string"
+              }
+            ]
+          },
+          {
+            "id": "invert_bool",
+            "call_kind": "task",
+            "effect": "compute",
+            "state_model": "invocation",
+            "capabilities": [],
+            "input_types": [
+              {
+                "key": "value",
+                "value_type": "boolean"
+              }
+            ],
+            "parameter_count": 0,
+            "output_types": [
+              {
+                "key": "result",
+                "value_type": "boolean"
+              }
+            ]
+          },
+          {
+            "id": "unit",
+            "call_kind": "task",
+            "effect": "compute",
+            "state_model": "invocation",
+            "capabilities": [],
+            "input_types": [],
+            "parameter_count": 0,
+            "output_types": []
+          }
+        ]
+      },
+      "checks": {
+        "expected_digest": true,
+        "no_imports": true,
+        "no_start": true,
+        "exact_exports": true,
+        "only_final_cell_section": true,
+        "seven_functions": true,
+        "ordered_entries": true
+      },
+      "pass": true
+    }
+  ]
+}

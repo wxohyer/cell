@@ -65,7 +65,7 @@ cell_graphics = { workspace = true }
 render = { path = "../../render" }
 wgpu = { workspace = true }
 rfd = { workspace = true, features = ["file-handle-inner"] }
-cell_id = { workspace = true }
+cell_id = { workspace = true, features = ["system-generator"] }
 cell_semantics = { workspace = true }
 cell_storage = { workspace = true }
 db = { path = "../../db" }

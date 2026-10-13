@@ -1,0 +1,201 @@
+# Scalar WASM Web task host
+
+`runner.js` exports `WasmTaskExecutor`; `worker.js` is its trusted, same-origin worker script.
+Neither module depends on the editor, ProjectSession or Blueprint Widgets. The composition root owns
+one executor per project/owner scope and closes it when that scope ends. Task/Run suspension must not
+change an already running guest's deadline. Actual Cell Task resumption and project package import
+belong to M2A.
+
+## Invocation contract
+
+Initialize the generated wasm-bindgen module and pass its exports as `validator` to the constructor,
+or use the asynchronous loader:
+
+```javascript
+import { WasmTaskExecutor } from "./runner.js";
+const executor = await WasmTaskExecutor.create({
+  validatorUrl: "./pkg/cell_blueprint_function_wasm.js",
+});
+const module = await executor.prepare(rawWasmBytes, approvedRawModuleSha256);
+const controller = new AbortController();
+const result = await executor.invoke(module, "lerp", {
+  wire_version: 1,
+  inputs: {
+    a: { kind: "number", value: 10 },
+    b: { kind: "number", value: 20 },
+    t: { kind: "number", value: 0.25 },
+  },
+  parameters: {},
+}, { signal: controller.signal });
+executor.close();
+```
+
+`prepare` copies and validates raw bytes with Rust `ValidatedModule` before a compilation Worker
+receives them. It checks the caller's approved `sha256:<lowercase hex>` against the actual raw module;
+this SHA-256 identity gate runs before profile parsing, including for intentionally invalid fault
+modules, and never strips the Cell custom section. Digest mismatch is a distinct
+`identity_mismatch` host classification; substituted bytes cannot pass a vector that expects a
+`validation` profile rejection. The opaque handle is bound to its executor and cache entry.
+Callers cannot replace its frozen Rust contract, compiled module or dispatch entry. Evicted handles
+return `unavailable`; prepare the original approved bytes again to obtain a current handle.
+`isPrepared(handle)` is a read-only availability check. External handles retain only a cache token
+and display metadata; keeping an evicted handle does not keep its compiled Module alive.
+
+`invoke` validates the complete request using `cell_blueprint_function::wire::decode_request` before
+admission. Inputs and parameters must already include all declared defaults. Raw UTF-8 bytes or a
+JSON string are also accepted, including for malformed-input tests. `i64` is always a decimal string;
+never convert its Wire `value` to a JavaScript Number. New Worker and instance memory are created for
+every invocation. Instantiation runs without imports; version query, both allocations and invoke
+share one cumulative guest deadline. No guest export runs on the UI thread.
+Engine `RangeError` crossing an explicit guest export or instance boundary is reported as `trap`,
+covering V8's guest stack exhaustion representation without matching error text. A host RangeError
+outside those narrow boundaries retains its host classification.
+
+The worker refreshes memory views after allocations and invocation, verifies non-null bounded
+non-overlapping request/descriptor/response ranges, and copies at most 64 KiB into owned staging.
+The main acceptance gate calls the same Rust strict response decoder as Native and re-encodes its
+trusted complete result. Only a validated declared business error becomes
+`{status:"business_error",wire:{wire_version:1,error:...}}`. It cannot select a host error kind.
+Successful results are `{status:"ok",wire:{wire_version:1,outputs:...},module_digest,function_id,metrics}`.
+Host rejection throws `WasmTaskError` with a fixed host-selected `kind`, `code` and bounded message.
+Trusted Rust type/constraint diagnostics preserve their optional stable `field` key in that error
+and `toJSON()`, allowing M2A to map the error back to an input/output Pin. Codes are at most 193
+ASCII bytes, fields at most 64, and code/message/field together at most 4096 UTF-8 bytes; oversized
+identities are rejected/omitted rather than shortened into another field. A decoded diagnostic's
+own `kind` is never used to replace the host-selected classification.
+
+## Bounded lifetime
+
+The `scalar-probe-1` limits are exported as immutable `SCALAR_PROBE_LIMITS`:
+
+- Guest wall clock: 2 seconds, owned entirely by the supervisor's `performance.now()` clock. The
+  worker instantiates the profile-checked module and reports `ready` without calling any guest
+  export. The supervisor fixes the deadline before sending one `go` permit; only then may the
+  worker call version, allocations and invoke. Permit delivery, guest execution and result
+  acceptance consume that same window. A delayed `started` notification never resets it.
+  Worker-local timestamps are telemetry only, never compared with the Window's time origin.
+  The host checks its deadline before and after response validation, seals one terminal result,
+  then terminates the worker. This avoids false protocol failures from cross-realm clock offsets
+  or independently coarsened timers while keeping the execution budget conservative.
+- Timers and Worker messages remain subject to browser scheduling. Termination is best effort at
+  the deadline; rejecting late results is an independent acceptance rule, not a claim of hard
+  real-time scheduling or a browser-wide CPU/RSS cap.
+- Module preparation deadline: 10 seconds from admission, including queue wait, compilation and
+  acceptance. Dispatch never resets it; expired queued preparations are released without starting
+  a compiler Worker. Compilation uses 1 active Worker and at most 4 queued preparations. Invocation
+  uses 2 active Workers and at most 16 queued tasks, with a separate 10-second Worker instantiation
+  window from dispatch before its cumulative two-second guest execution window.
+- Request/response: 64 KiB each, JSON depth 8, scalar strings 32 KiB, error messages 4096 UTF-8 bytes.
+  Guest module: 8 MiB; guest memory: maximum 512 pages / 32 MiB, checked by the shared profile.
+- Aggregate accepted-response staging: 1 MiB. A response is never partially published. Request and
+  response values are host-owned copies; guest pointers never become values in another invocation.
+  This counter covers the executor's synchronous response copy/strict validation/acceptance phase.
+  After the Promise resolves, returned values belong to the caller and no longer hold this permit;
+  it is not a limit on all unconsumed Promise results or downstream runtime values. Native's
+  `NativeOutput` keeps its staging permit until dropped, a stronger ownership rule. M2A must budget
+  retained Web task results in the owning Runtime separately.
+- Module cache: 8 modules and 32 MiB raw module bytes, LRU eviction only for entries with no queued
+  or active calls. Queue admission pins the exact module/contract until one terminal result.
+  Compiled code and the shared validator's own linear memory have separate browser allocation
+  behavior; the raw cache byte count does not claim to bound their process RSS.
+- Cancellation retires queued work without a Worker or terminates active work. All handlers check
+  the closed job identity; duplicate/late completions cannot accept a second output. `close()` seals
+  every outstanding task/preparation, releases queued pins and frees cached Rust wrappers.
+
+The optional invocation `onStarted` callback exposes a frozen ID/digest, Worker-local start time
+with its explicit clock domain, and the supervisor-local permit time. The
+probe uses it to cancel a truly started guest. Production callers should normally use AbortSignal.
+Limit overrides may only tighten queue sizes or deadlines; they cannot widen this profile.
+
+## Real browser probe
+
+The parent implementation task generates the real Rust guest, direct Rust expected values and bad
+modules. Serve these files from the same HTTP(S) origin with the following layout under
+`/Volumes/App/codex/cell/blueprint-function-library/m2/`:
+
+```text
+web/
+  index.html
+  probe-page.js
+  runner.js
+  worker.js
+  pkg/cell_blueprint_function_wasm.js
+  pkg/cell_blueprint_function_wasm_bg.wasm
+  fixture/probe-vectors.json
+  fixture/cell_function_wasm_fixture.wasm
+  fixture/<fault modules>.wasm
+```
+
+Build `cell_blueprint_function_wasm` as a `wasm32-unknown-unknown` cdylib using the workspace's locked
+toolchain, then run the matching wasm-bindgen CLI with `--target web --out-name
+cell_blueprint_function_wasm` into `web/pkg`. All staging outputs stay below the task's `m2` directory.
+The page uses `worker-src 'self'` and permits WASM compilation with `script-src 'self'
+'wasm-unsafe-eval'`; it contains no inline script and fetches no remote runtime or CDN dependency.
+An HTTP server is necessary; a `file:` load is not browser acceptance.
+
+`probe-vectors.json` is schema 1. A minimal case envelope is:
+
+```json
+{
+  "schema_version": 1,
+  "source": { "head": "actual-source-commit", "expected_values": "direct-rust-run" },
+  "module": "cell_function_wasm_fixture.wasm",
+  "module_digest": "sha256:actual-raw-module-digest",
+  "cases": [
+    {
+      "name": "identity-i64-max",
+      "function_id": "identity_i64",
+      "request": {
+        "wire_version": 1,
+        "inputs": { "value": { "kind": "integer", "value": "9223372036854775807" } },
+        "parameters": {}
+      },
+      "expected": {
+        "wire_version": 1,
+        "outputs": { "result": { "kind": "integer", "value": "9223372036854775807" } }
+      }
+    }
+  ],
+  "fault_cases": []
+}
+```
+
+This illustrates the envelope; function/port keys and expected values must come from the actual
+guest contract and direct Rust execution. Each case may override `module` and `module_digest`, use
+`request_text` to retain duplicate JSON keys. Direct Rust business vectors use
+`expected_error:"<code>"` and `expected_error_wire:{wire_version:1,error:{code,message,field?}}`.
+When the full envelope exists it is compared exactly, including message, optional field and key
+set; code-only string and older `expected_error:{code,...}` vectors remain supported.
+`expect_host_kind` checks a host rejection such as `validation`, `input`, `protocol`,
+`identity_mismatch`, `trap`, `budget`, `timeout` or `cancelled`. A case's `cancel_after_ms` starts after the guest execution
+start notification. Finite nonnegative `tolerance` optionally permits relative/absolute float
+comparison; the default is exact. Integer strings and field key sets are always exact.
+
+Optional `lifecycle:{module,module_digest,function_id,request}` names an independently generated,
+statically valid infinite-loop guest. The browser then verifies wall-clock timeout, running cancel,
+2 active / 16 queued / overflow rejection, queued cancellation and complete cleanup. No malicious
+function is added to the standard product library. Native may classify its independent instruction
+fuel limit before the wall deadline; reports retain that distinction.
+
+Optional `performance:{case:"<successful case name>",iterations:50}` executes the same real guest
+50 times using the cached compiled module and fresh Worker/instance per call. It retains every
+phase sample, median/p95 and verifies every output against the same direct Rust result. Iterations
+are bounded to 1–100. These timings do not measure browser process peak RSS; memory trends and
+installation/transfer sizes require separate observations.
+
+The page can fetch the fixture directory or read selected local `.json`/`.wasm` files; the generated
+validator remains same-origin. `?autorun=1` starts after mount. The full result appears in the page,
+`window.cellWasmProbeReport` and `cell-wasm-probe-complete` on `document`. Preserve the actual report,
+browser version, raw digest, configuration and screenshot for each browser tested. A passing Node
+test, successful WASM compilation or Chromium run does not assert Safari/Firefox acceptance.
+
+## Host regressions
+
+```bash
+node --test blueprint_function_wasm/web/runner.test.mjs blueprint_function_wasm/web/worker.test.mjs
+```
+
+These tests use controlled Worker/validator doubles and real WebAssembly.Memory objects to cover
+queue/cancel races, delayed start clocks, duplicate messages, pinning/eviction, staging and ABI range
+checks including `memory.grow`. They do not substitute for the real shared-Rust validator and actual
+Rust guest in a browser. The production bridge/worker is unchanged by these doubles.

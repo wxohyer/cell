@@ -17,6 +17,7 @@ members = [
     "blueprint_definition",
     "blueprint_function",
     "blueprint_function_macros",
+    "blueprint_function_wasm",
     "runtime",
     "editor/blueprint",
     "editor/ui",
@@ -48,6 +49,7 @@ members = [
     "arena/console",
     "arena/cell_eui_console",
     "examples/animation",
+    "examples/blueprint/wasm_functions",
     "examples/eui/layout",
     "examples/eui/ui_showcase",
     "examples/eui/workbench",
@@ -67,6 +69,11 @@ cell_runtime = { path = "runtime" }
 blueprint_definition = { path = "blueprint_definition" }
 cell_blueprint_function = { path = "blueprint_function" }
 cell_blueprint_function_macros = { path = "blueprint_function_macros" }
+cell_blueprint_function_wasm = { path = "blueprint_function_wasm" }
+wasmtime = { version = "=49.0.2", default-features = false, features = ["std", "runtime", "cranelift", "gc"] }
+wasmparser = { version = "=0.258.3", default-features = false, features = ["std", "validate", "features", "simd"] }
+wasm-encoder = { version = "=0.258.3", default-features = false, features = ["std"] }
+zip = { version = "=9.0.2", default-features = false, features = ["deflate-flate2"] }
 proc-macro2 = "=1.0.107"
 quote = "=1.0.47"
 syn = { version = "=2.0.119", features = ["full"] }
@@ -82,7 +89,7 @@ cell_icons = { path = "icons" }
 resvg = { version = "=0.45.1", default-features = false }
 svgtypes = "0.15.3"
 eui_project = { path = "eui_project" }
-cell_id = { path = "id" }
+cell_id = { path = "id", default-features = false }
 cell_semantics = { path = "semantics" }
 cell_project = { path = "project" }
 cell_permission = { path = "permission" }

@@ -1,0 +1,2803 @@
+{
+  "schema_version": 1,
+  "profile": "cell.scalar.v1",
+  "configuration": "scalar-probe-1",
+  "source": {
+    "direct_rust": "cell-function-wasm-vectors",
+    "direct_vectors_digest": "sha256:b4d0a78e3b1b8fbc2962704055928af980822c82b8df01cc48c2f0658463aeec",
+    "guest": "cell_function_wasm_fixture"
+  },
+  "browser": {
+    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+    "platform": "MacIntel",
+    "high_entropy": {
+      "architecture": "arm",
+      "brands": [
+        {
+          "brand": "Google Chrome",
+          "version": "155"
+        },
+        {
+          "brand": "Chromium",
+          "version": "155"
+        },
+        {
+          "brand": "Not(A:Brand",
+          "version": "24"
+        }
+      ],
+      "fullVersionList": [
+        {
+          "brand": "Google Chrome",
+          "version": "155.0.8059.40"
+        },
+        {
+          "brand": "Chromium",
+          "version": "155.0.8059.40"
+        },
+        {
+          "brand": "Not(A:Brand",
+          "version": "24.0.0.0"
+        }
+      ],
+      "mobile": false,
+      "platform": "macOS",
+      "platformVersion": "27.0.1"
+    },
+    "origin": "http://127.0.0.1:18085",
+    "cross_origin_isolated": false
+  },
+  "limits": {
+    "active": 2,
+    "queued": 16,
+    "preparing": 1,
+    "prepareQueued": 4,
+    "wallMs": 2000,
+    "prepareMs": 10000,
+    "moduleBytes": 8388608,
+    "messageBytes": 65536,
+    "stringBytes": 32768,
+    "memoryBytes": 33554432,
+    "cacheEntries": 8,
+    "cacheBytes": 33554432,
+    "stagingBytes": 1048576
+  },
+  "started_at": "2026-10-13T06:15:06.355Z",
+  "cases": [
+    {
+      "name": "i64-min",
+      "function_id": "identity_i64",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "integer",
+              "value": "-9223372036854775808"
+            }
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "identity_i64",
+        "metrics": {
+          "instantiate_ms": 0.19999999995343387,
+          "abi_ms": 9.100000000034925,
+          "invoke_ms": 8.199999999953434,
+          "response_copy_ms": 0.1000000000349246,
+          "memory_bytes": 1179648,
+          "request_bytes": 103,
+          "response_bytes": 89,
+          "request_validation_ms": 4.400000000023283,
+          "response_validation_ms": 3.199999999953434,
+          "queue_ms": 0.09999999997671694,
+          "worker_setup_ms": 5.2000000000116415,
+          "host_execution_ms": 13.299999999988358,
+          "admission_ms": 3.199999999953434
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 200.29999999998836
+    },
+    {
+      "name": "i64-max",
+      "function_id": "identity_i64",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "integer",
+              "value": "9223372036854775807"
+            }
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "identity_i64",
+        "metrics": {
+          "instantiate_ms": 0.09999999997671694,
+          "abi_ms": 0.20000000001164153,
+          "invoke_ms": 0.09999999997671694,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 102,
+          "response_bytes": 88,
+          "request_validation_ms": 0.30000000004656613,
+          "response_validation_ms": 0.20000000001164153,
+          "queue_ms": 0,
+          "worker_setup_ms": 4.599999999976717,
+          "host_execution_ms": 1.2000000000116415,
+          "admission_ms": 0.20000000001164153
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 6.2000000000116415
+    },
+    {
+      "name": "i64-before-js-boundary",
+      "function_id": "identity_i64",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "integer",
+              "value": "9007199254740991"
+            }
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "identity_i64",
+        "metrics": {
+          "instantiate_ms": 0.09999999997671694,
+          "abi_ms": 0.29999999998835847,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 99,
+          "response_bytes": 85,
+          "request_validation_ms": 0.1000000000349246,
+          "response_validation_ms": 0.20000000001164153,
+          "queue_ms": 0,
+          "worker_setup_ms": 4.899999999965075,
+          "host_execution_ms": 0.7000000000116415,
+          "admission_ms": 0.20000000001164153
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 6
+    },
+    {
+      "name": "i64-after-js-boundary",
+      "function_id": "identity_i64",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "integer",
+              "value": "9007199254740993"
+            }
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "identity_i64",
+        "metrics": {
+          "instantiate_ms": 0.09999999997671694,
+          "abi_ms": 0.29999999998835847,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 99,
+          "response_bytes": 85,
+          "request_validation_ms": 0.1000000000349246,
+          "response_validation_ms": 0.19999999995343387,
+          "queue_ms": 0,
+          "worker_setup_ms": 3.8999999999650754,
+          "host_execution_ms": 0.7999999999883585,
+          "admission_ms": 0.19999999995343387
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 5
+    },
+    {
+      "name": "i64-negative-after-js-boundary",
+      "function_id": "identity_i64",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "integer",
+              "value": "-9007199254740993"
+            }
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "identity_i64",
+        "metrics": {
+          "instantiate_ms": 0.09999999997671694,
+          "abi_ms": 0.3999999999650754,
+          "invoke_ms": 0.09999999997671694,
+          "response_copy_ms": 0.09999999997671694,
+          "memory_bytes": 1179648,
+          "request_bytes": 100,
+          "response_bytes": 86,
+          "request_validation_ms": 0.09999999997671694,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0,
+          "worker_setup_ms": 7.300000000046566,
+          "host_execution_ms": 1.099999999976717,
+          "admission_ms": 0.29999999998835847
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 9
+    },
+    {
+      "name": "lerp-default",
+      "function_id": "lerp",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 6
+            }
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "lerp",
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 1.2999999999883585,
+          "invoke_ms": 1.099999999976717,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.40000000002328306,
+          "response_validation_ms": 0.3999999999650754,
+          "queue_ms": 0,
+          "worker_setup_ms": 4.099999999976717,
+          "host_execution_ms": 2.2999999999883585,
+          "admission_ms": 0.3999999999650754
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 7.2000000000116415
+    },
+    {
+      "name": "negative-zero",
+      "function_id": "lerp",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 0
+            }
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "lerp",
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.29999999998835847,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 141,
+          "response_bytes": 69,
+          "request_validation_ms": 0.19999999995343387,
+          "response_validation_ms": 0.40000000002328306,
+          "queue_ms": 0,
+          "worker_setup_ms": 4.900000000023283,
+          "host_execution_ms": 1.099999999976717,
+          "admission_ms": 0.5
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 6.5
+    },
+    {
+      "name": "max-finite-number",
+      "function_id": "lerp",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 1.7976931348623157e+308
+            }
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "lerp",
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 185,
+          "response_bytes": 89,
+          "request_validation_ms": 0.7000000000116415,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0.09999999997671694,
+          "worker_setup_ms": 4.300000000046566,
+          "host_execution_ms": 1.099999999976717,
+          "admission_ms": 0.29999999998835847
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 6.2999999999883585
+    },
+    {
+      "name": "unicode",
+      "function_id": "concat",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "string",
+              "value": "你好，Cell 🧪"
+            }
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "concat",
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.29999999998835847,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 136,
+          "response_bytes": 86,
+          "request_validation_ms": 1.5,
+          "response_validation_ms": 0.20000000001164153,
+          "queue_ms": 0.20000000001164153,
+          "worker_setup_ms": 26.70000000001164,
+          "host_execution_ms": 0.5999999999767169,
+          "admission_ms": 0.20000000001164153
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 29.20000000001164
+    },
+    {
+      "name": "empty-text",
+      "function_id": "concat",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "string",
+              "value": ""
+            }
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "concat",
+        "metrics": {
+          "instantiate_ms": 0,
+          "abi_ms": 0.09999999997671694,
+          "invoke_ms": 0.09999999997671694,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 118,
+          "response_bytes": 68,
+          "request_validation_ms": 0.09999999997671694,
+          "response_validation_ms": 0.1000000000349246,
+          "queue_ms": 0,
+          "worker_setup_ms": 3.400000000023283,
+          "host_execution_ms": 0.40000000002328306,
+          "admission_ms": 0.1000000000349246
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 4
+    },
+    {
+      "name": "tuple",
+      "function_id": "pair",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "doubled": {
+              "kind": "integer",
+              "value": "14"
+            },
+            "original": {
+              "kind": "integer",
+              "value": "7"
+            }
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "pair",
+        "metrics": {
+          "instantiate_ms": 0.09999999997671694,
+          "abi_ms": 0.3999999999650754,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 84,
+          "response_bytes": 114,
+          "request_validation_ms": 0.09999999997671694,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0,
+          "worker_setup_ms": 4.5,
+          "host_execution_ms": 0.9000000000232831,
+          "admission_ms": 0.29999999998835847
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 5.5
+    },
+    {
+      "name": "tuple-overflow",
+      "function_id": "pair",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "business_error",
+        "wire": {
+          "wire_version": 1,
+          "error": {
+            "code": "org.cell.probe.integer_overflow",
+            "message": "两倍结果超出 i64 范围",
+            "field": "value"
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "pair",
+        "metrics": {
+          "instantiate_ms": 0,
+          "abi_ms": 1.1000000000349246,
+          "invoke_ms": 0.7000000000116415,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 102,
+          "response_bytes": 127,
+          "request_validation_ms": 0.1000000000349246,
+          "response_validation_ms": 1.7000000000116415,
+          "queue_ms": 0,
+          "worker_setup_ms": 5.7000000000116415,
+          "host_execution_ms": 3.2999999999883585,
+          "admission_ms": 1.7000000000116415
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 9.5
+    },
+    {
+      "name": "declared-error",
+      "function_id": "fail",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "business_error",
+        "wire": {
+          "wire_version": 1,
+          "error": {
+            "code": "org.cell.probe.rejected",
+            "message": "预期业务失败",
+            "field": "message"
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "fail",
+        "metrics": {
+          "instantiate_ms": 0.09999999997671694,
+          "abi_ms": 0.40000000002328306,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 102,
+          "response_bytes": 110,
+          "request_validation_ms": 0.1000000000349246,
+          "response_validation_ms": 0.19999999995343387,
+          "queue_ms": 0,
+          "worker_setup_ms": 5.2999999999883585,
+          "host_execution_ms": 0.8999999999650754,
+          "admission_ms": 0.29999999998835847
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 6.399999999965075
+    },
+    {
+      "name": "bool-true",
+      "function_id": "invert_bool",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "boolean",
+              "value": false
+            }
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "invert_bool",
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.7000000000116415,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0.1000000000349246,
+          "memory_bytes": 1179648,
+          "request_bytes": 85,
+          "response_bytes": 72,
+          "request_validation_ms": 0.09999999997671694,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0,
+          "worker_setup_ms": 6,
+          "host_execution_ms": 1.400000000023283,
+          "admission_ms": 0.29999999998835847
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 7.899999999965075
+    },
+    {
+      "name": "bool-false",
+      "function_id": "invert_bool",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "boolean",
+              "value": true
+            }
+          }
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "invert_bool",
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.09999999997671694,
+          "response_copy_ms": 0.1000000000349246,
+          "memory_bytes": 1179648,
+          "request_bytes": 86,
+          "response_bytes": 71,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0,
+          "worker_setup_ms": 4.599999999976717,
+          "host_execution_ms": 1.099999999976717,
+          "admission_ms": 0.29999999998835847
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 6
+    },
+    {
+      "name": "unit-zero-outputs",
+      "function_id": "unit",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {}
+        },
+        "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+        "function_id": "unit",
+        "metrics": {
+          "instantiate_ms": 0.19999999995343387,
+          "abi_ms": 0.5999999999767169,
+          "invoke_ms": 0.3999999999650754,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 46,
+          "response_bytes": 31,
+          "request_validation_ms": 0.1000000000349246,
+          "response_validation_ms": 0.1000000000349246,
+          "queue_ms": 0.09999999997671694,
+          "worker_setup_ms": 4.2000000000116415,
+          "host_execution_ms": 1.2000000000116415,
+          "admission_ms": 0.1000000000349246
+        }
+      },
+      "preparation": {
+        "validation_ms": 162.79999999998836,
+        "compile_ms": 1.7000000000116415
+      },
+      "pass": true,
+      "elapsed_ms": 5.600000000034925
+    },
+    {
+      "name": "algorithm-overflow",
+      "function_id": "lerp",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "guest returned an unsupported ABI status"
+      },
+      "pass": true,
+      "elapsed_ms": 7.7999999999883585
+    },
+    {
+      "name": "abi-none",
+      "function_id": "lerp",
+      "module": "fault-none.wasm",
+      "module_digest": "sha256:585eeb24314cacb5f94d96fdb2e43bd9fde3a4eeaaf07868a2606795b368fc03",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 12.5
+            }
+          }
+        },
+        "module_digest": "sha256:585eeb24314cacb5f94d96fdb2e43bd9fde3a4eeaaf07868a2606795b368fc03",
+        "function_id": "lerp",
+        "metrics": {
+          "instantiate_ms": 0.09999999997671694,
+          "abi_ms": 0.19999999995343387,
+          "invoke_ms": 0.09999999997671694,
+          "response_copy_ms": 0,
+          "memory_bytes": 65536,
+          "request_bytes": 143,
+          "response_bytes": 70,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.20000000001164153,
+          "queue_ms": 0,
+          "worker_setup_ms": 4.5,
+          "host_execution_ms": 1,
+          "admission_ms": 0.20000000001164153
+        }
+      },
+      "preparation": {
+        "validation_ms": 4.7999999999883585,
+        "compile_ms": 0.6000000000349246
+      },
+      "pass": true,
+      "elapsed_ms": 18.099999999976717
+    },
+    {
+      "name": "abi-badversion",
+      "function_id": "lerp",
+      "module": "fault-badversion.wasm",
+      "module_digest": "sha256:7a177644c780cc5c01346b184bae49425c94f38d3e6491aaa7b58c125685cd07",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "guest ABI version is not 1"
+      },
+      "pass": true,
+      "elapsed_ms": 17.400000000023283
+    },
+    {
+      "name": "abi-versionloop",
+      "function_id": "lerp",
+      "module": "fault-versionloop.wasm",
+      "module_digest": "sha256:67d3f71dddbf2b38b8372e52198507f27caa65c161a03c68ed44f61634fcd745",
+      "error": {
+        "kind": "timeout",
+        "code": "cell.wasm.timeout",
+        "message": "guest wall-clock deadline exceeded"
+      },
+      "pass": true,
+      "elapsed_ms": 2058.5
+    },
+    {
+      "name": "abi-allocationloop",
+      "function_id": "lerp",
+      "module": "fault-allocationloop.wasm",
+      "module_digest": "sha256:93d1285426aefbaa46671de0600f8b0cf93675fd31abd838dca6ba80130d8ecc",
+      "error": {
+        "kind": "timeout",
+        "code": "cell.wasm.timeout",
+        "message": "guest wall-clock deadline exceeded"
+      },
+      "pass": true,
+      "elapsed_ms": 2048.100000000035
+    },
+    {
+      "name": "abi-invokeloop",
+      "function_id": "lerp",
+      "module": "fault-invokeloop.wasm",
+      "module_digest": "sha256:2d2611130193baae5d57a607298d87251cf88a17234d407909a39321a27af5f9",
+      "error": {
+        "kind": "timeout",
+        "code": "cell.wasm.timeout",
+        "message": "guest wall-clock deadline exceeded"
+      },
+      "pass": true,
+      "elapsed_ms": 2080.8000000000466
+    },
+    {
+      "name": "abi-bulkloop",
+      "function_id": "lerp",
+      "module": "fault-bulkloop.wasm",
+      "module_digest": "sha256:3c777709b5ac0455b585b804f7ae391eb4fc232a2ceeddf3b4502eac47964cdd",
+      "error": {
+        "kind": "timeout",
+        "code": "cell.wasm.timeout",
+        "message": "guest wall-clock deadline exceeded"
+      },
+      "pass": true,
+      "elapsed_ms": 2073.3000000000466
+    },
+    {
+      "name": "abi-zeroallocation",
+      "function_id": "lerp",
+      "module": "fault-zeroallocation.wasm",
+      "module_digest": "sha256:c1a4000c8bb2ce4263c4e38688ffb3d923d46a39185400f5e6fdfdfefdb3cd06",
+      "error": {
+        "kind": "budget",
+        "code": "cell.wasm.budget",
+        "message": "guest allocation failed"
+      },
+      "pass": true,
+      "elapsed_ms": 36.5
+    },
+    {
+      "name": "abi-overlap",
+      "function_id": "lerp",
+      "module": "fault-overlap.wasm",
+      "module_digest": "sha256:81d49fb3194d38162d9cb32887383a41d43ac2a49f2884b7503978b34650a558",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "allocator returned overlapping regions"
+      },
+      "pass": true,
+      "elapsed_ms": 35.5
+    },
+    {
+      "name": "abi-overflow",
+      "function_id": "lerp",
+      "module": "fault-overflow.wasm",
+      "module_digest": "sha256:492f9b27cecd377f58cad45057485a65998908e59106e37b713c742dc157e8c1",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "request is empty, null, overflowing or outside memory"
+      },
+      "pass": true,
+      "elapsed_ms": 32.800000000046566
+    },
+    {
+      "name": "abi-outofbounds",
+      "function_id": "lerp",
+      "module": "fault-outofbounds.wasm",
+      "module_digest": "sha256:3bee54e74739b98ec3095ea6bb3047b47b5c91b97bd651174b941d81cd8779a5",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "request is empty, null, overflowing or outside memory"
+      },
+      "pass": true,
+      "elapsed_ms": 31.20000000001164
+    },
+    {
+      "name": "abi-responseoverlap",
+      "function_id": "lerp",
+      "module": "fault-responseoverlap.wasm",
+      "module_digest": "sha256:7d6354f10062c525797497781c7a8ab88ff84283733d4e3bf03668bc48546726",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "response aliases request or descriptor"
+      },
+      "pass": true,
+      "elapsed_ms": 28.900000000023283
+    },
+    {
+      "name": "abi-metadataalias",
+      "function_id": "lerp",
+      "module": "fault-metadataalias.wasm",
+      "module_digest": "sha256:a3b7385f881c33bae78df03478ff39934948230abf2928b9a88eeb34d7de0a6a",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "response aliases request or descriptor"
+      },
+      "pass": true,
+      "elapsed_ms": 31.20000000001164
+    },
+    {
+      "name": "abi-responseoverflow",
+      "function_id": "lerp",
+      "module": "fault-responseoverflow.wasm",
+      "module_digest": "sha256:487d9b75b7dc2f38dd933a0df3073baea9d5d9b6f37c3a165a74b679202139c9",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "response is empty, null, overflowing or outside memory"
+      },
+      "pass": true,
+      "elapsed_ms": 31.70000000001164
+    },
+    {
+      "name": "abi-responseoutofbounds",
+      "function_id": "lerp",
+      "module": "fault-responseoutofbounds.wasm",
+      "module_digest": "sha256:946a7775eb9845bcdc7aa0fa1e01b4f0c103fba7cc476bff1555a12e6d887221",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "response is empty, null, overflowing or outside memory"
+      },
+      "pass": true,
+      "elapsed_ms": 30.399999999965075
+    },
+    {
+      "name": "abi-business",
+      "function_id": "lerp",
+      "module": "fault-business.wasm",
+      "module_digest": "sha256:4d7ccaffb0533e8f055bb1814ec6696db1e345c4469035f19b027bb238180593",
+      "result": {
+        "status": "business_error",
+        "wire": {
+          "wire_version": 1,
+          "error": {
+            "code": "org.example.math.invalid_input",
+            "message": "invalid input",
+            "field": "a"
+          }
+        },
+        "module_digest": "sha256:4d7ccaffb0533e8f055bb1814ec6696db1e345c4469035f19b027bb238180593",
+        "function_id": "lerp",
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.29999999998835847,
+          "invoke_ms": 0.09999999997671694,
+          "response_copy_ms": 0,
+          "memory_bytes": 65536,
+          "request_bytes": 143,
+          "response_bytes": 106,
+          "request_validation_ms": 0.40000000002328306,
+          "response_validation_ms": 0.30000000004656613,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.199999999953434,
+          "host_execution_ms": 0.8000000000465661,
+          "admission_ms": 0.30000000004656613
+        }
+      },
+      "preparation": {
+        "validation_ms": 5.599999999976717,
+        "compile_ms": 0.40000000002328306
+      },
+      "pass": true,
+      "elapsed_ms": 31.400000000023283
+    },
+    {
+      "name": "abi-undeclarederror",
+      "function_id": "lerp",
+      "module": "fault-undeclarederror.wasm",
+      "module_digest": "sha256:693007044723f9a895b33cbcb83ac08c5dc653171be5eaf48ff917b721aa4dfe",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.sdk.undeclared_error",
+        "message": "function returned an undeclared business error code"
+      },
+      "pass": true,
+      "elapsed_ms": 36
+    },
+    {
+      "name": "abi-statusmismatch",
+      "function_id": "lerp",
+      "module": "fault-statusmismatch.wasm",
+      "module_digest": "sha256:0cc3d5a4f4ac363bd830d583991de4aa40bed23a067deadf6028f48660b8a318",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.sdk.invalid_output",
+        "message": "unknown field `outputs`, expected `wire_version` or `error` at line 1 column 27"
+      },
+      "pass": true,
+      "elapsed_ms": 40.09999999997672
+    },
+    {
+      "name": "abi-responsetoolarge",
+      "function_id": "lerp",
+      "module": "fault-responsetoolarge.wasm",
+      "module_digest": "sha256:4d84431e6c824cfdf3d06405ff94f62fa8779426e16ecb3df17d4d37c2d9f0e0",
+      "error": {
+        "kind": "budget",
+        "code": "cell.wasm.budget",
+        "message": "response exceeds 64 KiB"
+      },
+      "pass": true,
+      "elapsed_ms": 31.800000000046566
+    },
+    {
+      "name": "abi-invalidutf8",
+      "function_id": "lerp",
+      "module": "fault-invalidutf8.wasm",
+      "module_digest": "sha256:7d8f86ee3fad4982c6cdbd34778fca0711368548a07b52a5c1b3eaff43233c04",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.sdk.invalid_output",
+        "message": "JSON message is not UTF-8"
+      },
+      "pass": true,
+      "elapsed_ms": 30.599999999976717
+    },
+    {
+      "name": "abi-duplicatekey",
+      "function_id": "lerp",
+      "module": "fault-duplicatekey.wasm",
+      "module_digest": "sha256:8217cb268805fbe6f0be4581305990ba8eb9f8f9dca6be58ee1de2e49fbf845a",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.sdk.invalid_output",
+        "message": "duplicate, invalid or excessive Wire field at line 1 column 74"
+      },
+      "pass": true,
+      "elapsed_ms": 31
+    },
+    {
+      "name": "abi-extraoutput",
+      "function_id": "lerp",
+      "module": "fault-extraoutput.wasm",
+      "module_digest": "sha256:7ca0047c351a2e70f588d652d2f4295ceea817d1ca0432586c04cfd93986fa06",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.sdk.invalid_output",
+        "message": "complete output key set does not match contract"
+      },
+      "pass": true,
+      "elapsed_ms": 28.899999999965075
+    },
+    {
+      "name": "abi-partialtuple",
+      "function_id": "lerp",
+      "module": "fault-partialtuple.wasm",
+      "module_digest": "sha256:ae3ebc15bede47afc48095abddda189c22b4518cb083ebd9b1929e1baab91bd5",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.sdk.invalid_output",
+        "message": "complete output key set does not match contract"
+      },
+      "pass": true,
+      "elapsed_ms": 31.70000000001164
+    },
+    {
+      "name": "abi-wrongstatus",
+      "function_id": "lerp",
+      "module": "fault-wrongstatus.wasm",
+      "module_digest": "sha256:e4f873c95e8ceff91e2d40bd6ea3f63b7b18956f7a125363862ac755a14efed3",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "guest returned an unsupported ABI status"
+      },
+      "pass": true,
+      "elapsed_ms": 31.399999999965075
+    },
+    {
+      "name": "abi-grow",
+      "function_id": "lerp",
+      "module": "fault-grow.wasm",
+      "module_digest": "sha256:a8bfb6845d2d84dc2c24b1009b8d4e084f3bd7f36da658337777821f180ae86b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 12.5
+            }
+          }
+        },
+        "module_digest": "sha256:a8bfb6845d2d84dc2c24b1009b8d4e084f3bd7f36da658337777821f180ae86b",
+        "function_id": "lerp",
+        "metrics": {
+          "instantiate_ms": 0.19999999995343387,
+          "abi_ms": 0.30000000004656613,
+          "invoke_ms": 0.1000000000349246,
+          "response_copy_ms": 0,
+          "memory_bytes": 131072,
+          "request_bytes": 143,
+          "response_bytes": 70,
+          "request_validation_ms": 0.40000000002328306,
+          "response_validation_ms": 0.30000000004656613,
+          "queue_ms": 0.09999999997671694,
+          "worker_setup_ms": 9.799999999988358,
+          "host_execution_ms": 1.1000000000349246,
+          "admission_ms": 0.40000000002328306
+        }
+      },
+      "preparation": {
+        "validation_ms": 6.399999999965075,
+        "compile_ms": 0.40000000002328306
+      },
+      "pass": true,
+      "elapsed_ms": 31.70000000001164
+    },
+    {
+      "name": "abi-exhaustmemory",
+      "function_id": "lerp",
+      "module": "fault-exhaustmemory.wasm",
+      "module_digest": "sha256:9ec08524b9b2af5d004ced2ae9f5614be3529f1d527cc090e2837ec7c43c4867",
+      "error": {
+        "kind": "trap",
+        "code": "cell.wasm.trap",
+        "message": "unreachable"
+      },
+      "pass": true,
+      "elapsed_ms": 30.20000000001164
+    },
+    {
+      "name": "abi-deeprecursion",
+      "function_id": "lerp",
+      "module": "fault-deeprecursion.wasm",
+      "module_digest": "sha256:fa3213772e211cdbc2b80034710d90e92bc25044a0596d110c69570b0bfc7d92",
+      "error": {
+        "kind": "trap",
+        "code": "cell.wasm.trap",
+        "message": "Maximum call stack size exceeded"
+      },
+      "pass": true,
+      "elapsed_ms": 33.09999999997672
+    },
+    {
+      "name": "abi-freshstate",
+      "function_id": "lerp",
+      "module": "fault-freshstate.wasm",
+      "module_digest": "sha256:b17fbce9e46d8d5b5eb056123aa8e59ab080e8f32100dccda178cf2f1bdc6491",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 1
+            }
+          }
+        },
+        "module_digest": "sha256:b17fbce9e46d8d5b5eb056123aa8e59ab080e8f32100dccda178cf2f1bdc6491",
+        "function_id": "lerp",
+        "metrics": {
+          "instantiate_ms": 0.09999999997671694,
+          "abi_ms": 0.5,
+          "invoke_ms": 0,
+          "response_copy_ms": 0.1000000000349246,
+          "memory_bytes": 65536,
+          "request_bytes": 143,
+          "response_bytes": 67,
+          "request_validation_ms": 0.5,
+          "response_validation_ms": 0.3999999999650754,
+          "queue_ms": 0.1000000000349246,
+          "worker_setup_ms": 9.299999999988358,
+          "host_execution_ms": 1.2999999999883585,
+          "admission_ms": 0.3999999999650754
+        }
+      },
+      "preparation": {
+        "validation_ms": 5.7000000000116415,
+        "compile_ms": 0.40000000002328306
+      },
+      "pass": true,
+      "elapsed_ms": 32.20000000001164
+    },
+    {
+      "name": "static-memory-no-maximum",
+      "function_id": "lerp",
+      "module": "static-memory-no-maximum.wasm",
+      "module_digest": "sha256:bd2e0ccf9a2d8ea86daff07e5f29ca0ede357d09c8f8dc78f934e50d59e2892f",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: memory must be unshared memory32 with maximum at most 512 standard pages"
+      },
+      "pass": true,
+      "elapsed_ms": 5.7999999999883585
+    },
+    {
+      "name": "static-memory-maximum-over-limit",
+      "function_id": "lerp",
+      "module": "static-memory-maximum-over-limit.wasm",
+      "module_digest": "sha256:4f1273546d7772aece7fef8a47f071fd3904e1ed2587bd271e31573eeb492468",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: memory must be unshared memory32 with maximum at most 512 standard pages"
+      },
+      "pass": true,
+      "elapsed_ms": 5.2000000000116415
+    },
+    {
+      "name": "static-memory64",
+      "function_id": "lerp",
+      "module": "static-memory64.wasm",
+      "module_digest": "sha256:656a016ab70d95b9eecae652726b8e1c26bf7204114a1739a36471738e5cb328",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: memory must be unshared memory32 with maximum at most 512 standard pages"
+      },
+      "pass": true,
+      "elapsed_ms": 8
+    },
+    {
+      "name": "static-shared-memory",
+      "function_id": "lerp",
+      "module": "static-shared-memory.wasm",
+      "module_digest": "sha256:8a40821117de331587ace865091d6f308f856c97b496d43444c06fc2bfe58bfe",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: memory must be unshared memory32 with maximum at most 512 standard pages"
+      },
+      "pass": true,
+      "elapsed_ms": 4.2999999999883585
+    },
+    {
+      "name": "static-multiple-memories",
+      "function_id": "lerp",
+      "module": "static-multiple-memories.wasm",
+      "module_digest": "sha256:9c0c274b0f9905f4c157ffa52553ef03e284abff0e65b49036000262aac554fb",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: exactly one defined memory required"
+      },
+      "pass": true,
+      "elapsed_ms": 5.7000000000116415
+    },
+    {
+      "name": "static-missing-memory",
+      "function_id": "lerp",
+      "module": "static-missing-memory.wasm",
+      "module_digest": "sha256:e5f4e9ff633cfe5e61ddff27d2f46fb8c01603db3595f6b614efa4d0847d5ca9",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: exactly one defined memory required"
+      },
+      "pass": true,
+      "elapsed_ms": 5.900000000023283
+    },
+    {
+      "name": "static-table-no-maximum",
+      "function_id": "lerp",
+      "module": "static-table-no-maximum.wasm",
+      "module_digest": "sha256:2dfbc2e7bf17741c863cefd24c2ac9cc223250a4587669730e0dd43e06e05fc9",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: table must be bounded unshared funcref table32"
+      },
+      "pass": true,
+      "elapsed_ms": 4.7000000000116415
+    },
+    {
+      "name": "static-table-over-limit",
+      "function_id": "lerp",
+      "module": "static-table-over-limit.wasm",
+      "module_digest": "sha256:fa45d83ac1b5d2558e6824bebb64808db458b3bb17d8710689bfe7fcd9dfc15b",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: table must be bounded unshared funcref table32"
+      },
+      "pass": true,
+      "elapsed_ms": 3.6000000000349246
+    },
+    {
+      "name": "static-externref-table",
+      "function_id": "lerp",
+      "module": "static-externref-table.wasm",
+      "module_digest": "sha256:3eed11fe2e2c5046724171c65d4d8a4e95d08f378e26838aa450b5a79304e309",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: table must be bounded unshared funcref table32"
+      },
+      "pass": true,
+      "elapsed_ms": 5.699999999953434
+    },
+    {
+      "name": "static-imports",
+      "function_id": "lerp",
+      "module": "static-imports.wasm",
+      "module_digest": "sha256:15409bd93584d86675c8dadb917456eb68932836a22a2161cd065fc54c93fbcd",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: guest imports are forbidden"
+      },
+      "pass": true,
+      "elapsed_ms": 4.7999999999883585
+    },
+    {
+      "name": "static-start",
+      "function_id": "lerp",
+      "module": "static-start.wasm",
+      "module_digest": "sha256:ebd0ce87bc7a6330fdf25628b736d8b64849466b1c9444f9e02c617e029bc01d",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: start section is forbidden"
+      },
+      "pass": true,
+      "elapsed_ms": 4.100000000034925
+    },
+    {
+      "name": "static-extra-export",
+      "function_id": "lerp",
+      "module": "static-extra-export.wasm",
+      "module_digest": "sha256:b22bc09b164d603569a482dc4334632b0bab95f06d6ca22c32eeba93207a9a99",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: unexpected export hidden"
+      },
+      "pass": true,
+      "elapsed_ms": 8.400000000023283
+    },
+    {
+      "name": "static-missing-invoke",
+      "function_id": "lerp",
+      "module": "static-missing-invoke.wasm",
+      "module_digest": "sha256:db560d3772618c9ecfcff26894ce5fb47309206028a77c5a71aa18007c77deb7",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: missing export cell_invoke"
+      },
+      "pass": true,
+      "elapsed_ms": 10.5
+    },
+    {
+      "name": "static-wrong-signature",
+      "function_id": "lerp",
+      "module": "static-wrong-signature.wasm",
+      "module_digest": "sha256:b4a0821f0c073b74266fcf13c1d9ddbeb9764639fc50698de8b6cfe8a3df04ea",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: invalid ABI signature for cell_alloc"
+      },
+      "pass": true,
+      "elapsed_ms": 10.099999999976717
+    },
+    {
+      "name": "static-externref-function",
+      "function_id": "lerp",
+      "module": "static-externref-function.wasm",
+      "module_digest": "sha256:1d13c5c4e8c5cba1d2f33b37a61c0fd6769cd69e5c3e6fd6bf88a3a2ea457dd4",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: only numeric values and internal funcref are allowed"
+      },
+      "pass": true,
+      "elapsed_ms": 5.2000000000116415
+    },
+    {
+      "name": "static-simd",
+      "function_id": "lerp",
+      "module": "static-simd.wasm",
+      "module_digest": "sha256:5dacfeb155e5aeb5c977c24de2e64cdf9b1467cfb1d625921b6e2c4463b5ecf3",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: SIMD support is not enabled (at offset 0x68)"
+      },
+      "pass": true,
+      "elapsed_ms": 13.900000000023283
+    },
+    {
+      "name": "static-tail-call",
+      "function_id": "lerp",
+      "module": "static-tail-call.wasm",
+      "module_digest": "sha256:33751aae0f8fdf49d03d70e79bbbddf11eeb446a7d17b994815fd37fa94fa46a",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: tail calls support is not enabled (at offset 0x68)"
+      },
+      "pass": true,
+      "elapsed_ms": 12
+    },
+    {
+      "name": "static-wat-text",
+      "function_id": "lerp",
+      "module": "static-wat-text.wasm",
+      "module_digest": "sha256:1885772b94ca41b360d9bd07535547f4c8ef16cbe7e49d2c8e9780247e26c4de",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Malformed: magic header not detected: bad magic number - expected=[\n    0x0,\n    0x61,\n    0x73,\n    0x6d,\n] actual=[\n    0x28,\n    0x6d,\n    0x6f,\n    0x64,\n] (at offset 0x0)"
+      },
+      "pass": true,
+      "elapsed_ms": 4.7000000000116415
+    },
+    {
+      "name": "static-component-model",
+      "function_id": "lerp",
+      "module": "static-component-model.wasm",
+      "module_digest": "sha256:24eaf3439a60c96764c4f2c92a0a81b52bd4fe5d5b91f090184a0f6486b1bf29",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: only core WASM modules are supported"
+      },
+      "pass": true,
+      "elapsed_ms": 7.699999999953434
+    },
+    {
+      "name": "static-bad-contract-digest",
+      "function_id": "lerp",
+      "module": "static-bad-contract-digest.wasm",
+      "module_digest": "sha256:2b93bcc74c6be1b8e51854a1d8de36b04e5693222919fb306724f869a42edbe6",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Contract: entry version/digest differs from actual static function contract"
+      },
+      "pass": true,
+      "elapsed_ms": 19.099999999976717
+    },
+    {
+      "name": "static-duplicate-entry",
+      "function_id": "lerp",
+      "module": "static-duplicate-entry.wasm",
+      "module_digest": "sha256:aa0d5d058d2ae1bd74c918d6cac012f21519fef7f20a5632c3fbc1622d7a31fb",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Contract: entries must exactly cover a nonempty module function set"
+      },
+      "pass": true,
+      "elapsed_ms": 5.5
+    },
+    {
+      "name": "static-function-not-task",
+      "function_id": "lerp",
+      "module": "static-function-not-task.wasm",
+      "module_digest": "sha256:321319e3bb1b09f1e1550dfe58a9e335f95b5bc50e255d17c8dc01c27efa34fc",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Contract: scalar guest requires host-free compute Tasks with invocation state"
+      },
+      "pass": true,
+      "elapsed_ms": 4.900000000023283
+    },
+    {
+      "name": "static-noncanonical-section",
+      "function_id": "lerp",
+      "module": "static-noncanonical-section.wasm",
+      "module_digest": "sha256:295d50b5f591be1af73bb5e29d7315928f8db44bc9e02fb90d148598a3f0c316",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Section: callable section must use exact JCS JSON"
+      },
+      "pass": true,
+      "elapsed_ms": 9.099999999976717
+    },
+    {
+      "name": "static-duplicate-section",
+      "function_id": "lerp",
+      "module": "static-duplicate-section.wasm",
+      "module_digest": "sha256:f5e1ce9dd28a299c1d4e13881869d04ba78ee4eeae1850eabf39f09b79bd14f5",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Section: duplicate callable section"
+      },
+      "pass": true,
+      "elapsed_ms": 7.599999999976717
+    },
+    {
+      "name": "static-unsealed-raw-section",
+      "function_id": "lerp",
+      "module": "static-unsealed-raw-section.wasm",
+      "module_digest": "sha256:39afd8564f46527c9ebcf7962cc32dfea54ba75c1e035d00ba1dd84b9244c6b8",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Section: unknown or unsealed Cell custom section"
+      },
+      "pass": true,
+      "elapsed_ms": 5.900000000023283
+    },
+    {
+      "name": "static-unknown-cell-section",
+      "function_id": "lerp",
+      "module": "static-unknown-cell-section.wasm",
+      "module_digest": "sha256:d647d9a4c7399c29744f7af762bf5517a401d570e0b8dd24290849c5c3c6b85d",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Section: unknown or unsealed Cell custom section"
+      },
+      "pass": true,
+      "elapsed_ms": 4.699999999953434
+    },
+    {
+      "name": "static-unknown-section-field",
+      "function_id": "lerp",
+      "module": "static-unknown-section-field.wasm",
+      "module_digest": "sha256:91b12f0568a449f6d71024fa9f4a92608dd2af18ac6f2c58bacbd79f3c2b05b8",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Section: unknown field `unknown`, expected one of `schema_version`, `library`, `abi_version`, `profile`, `entries` at line 1 column 1249"
+      },
+      "pass": true,
+      "elapsed_ms": 4.2999999999883585
+    },
+    {
+      "name": "static-duplicate-json-key",
+      "function_id": "lerp",
+      "module": "static-duplicate-json-key.wasm",
+      "module_digest": "sha256:4482a0d2a77989bfe93c87c11c2825e7475bf6cd2b94538a211fa7454f4eb29d",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Section: duplicate field `schema_version` at line 1 column 1191"
+      },
+      "pass": true,
+      "elapsed_ms": 6.600000000034925
+    },
+    {
+      "name": "static-element-count-overflow",
+      "function_id": "lerp",
+      "module": "static-element-count-overflow.wasm",
+      "module_digest": "sha256:df0e0a7f8fa255054da8edae328b829241dc8b1f3979d0816d6d57d5247967df",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Budget: element segments exceed pinned parser limit"
+      },
+      "pass": true,
+      "elapsed_ms": 4
+    },
+    {
+      "name": "static-data-count-overflow",
+      "function_id": "lerp",
+      "module": "static-data-count-overflow.wasm",
+      "module_digest": "sha256:c3cd5b13e5633d0cdb782646e7e32a3d6e2a2dda2cc98b6695028c73eef602a4",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Budget: data segments exceed pinned parser limit"
+      },
+      "pass": true,
+      "elapsed_ms": 3.800000000046566
+    },
+    {
+      "name": "static-declared-data-count-overflow",
+      "function_id": "lerp",
+      "module": "static-declared-data-count-overflow.wasm",
+      "module_digest": "sha256:e993c083240fac47d27fcdb163cccf92b91eedc3ca94d505df7ceb963f97bd0c",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Budget: data count exceeds pinned parser limit"
+      },
+      "pass": true,
+      "elapsed_ms": 5.599999999976717
+    },
+    {
+      "name": "static-recursive-type-count-overflow",
+      "function_id": "lerp",
+      "module": "static-recursive-type-count-overflow.wasm",
+      "module_digest": "sha256:1c4e3f9d60d6dd6c4ea1e1efcf77a917cab2124d9e0a53fe03e7f6f736785479",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Profile: GC/recursive/subtype declarations are forbidden"
+      },
+      "pass": true,
+      "elapsed_ms": 5.100000000034925
+    },
+    {
+      "name": "static-parameter-count-overflow",
+      "function_id": "lerp",
+      "module": "static-parameter-count-overflow.wasm",
+      "module_digest": "sha256:d5efbd72064a3f7eb5a8ef722361eca24f7ec5e329063bbc48b9879a09e1c551",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Malformed: function params size is out of bounds (at offset 0xc)"
+      },
+      "pass": true,
+      "elapsed_ms": 2.900000000023283
+    },
+    {
+      "name": "static-result-count-overflow",
+      "function_id": "lerp",
+      "module": "static-result-count-overflow.wasm",
+      "module_digest": "sha256:880e69e64c30a67e56b7eadd5b1f7dc910f05db0f145832b77f0cfb81dd62dc7",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Malformed: function returns size is out of bounds (at offset 0xd)"
+      },
+      "pass": true,
+      "elapsed_ms": 3.2000000000116415
+    },
+    {
+      "name": "static-locals-count-overflow",
+      "function_id": "lerp",
+      "module": "static-locals-count-overflow.wasm",
+      "module_digest": "sha256:272448f73e106a9658cfe1daf54d9c7f9418cc401fd9ea237d413541b70bbbb7",
+      "error": {
+        "kind": "validation",
+        "code": "cell.wasm.validation",
+        "message": "Budget: function locals exceed pinned parser limit"
+      },
+      "pass": true,
+      "elapsed_ms": 9.200000000011642
+    },
+    {
+      "name": "request-duplicate-key",
+      "function_id": "lerp",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "duplicate field `wire_version` at line 1 column 32"
+      },
+      "pass": true,
+      "elapsed_ms": 232
+    },
+    {
+      "name": "request-invalid-unicode",
+      "function_id": "concat",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "unexpected end of hex escape at line 1 column 68"
+      },
+      "pass": true,
+      "elapsed_ms": 1.7999999999883585
+    },
+    {
+      "name": "request-nonfinite-number",
+      "function_id": "lerp",
+      "module": "cell_function_wasm_fixture.wasm",
+      "module_digest": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "number out of range at line 1 column 62"
+      },
+      "pass": true,
+      "elapsed_ms": 0.7999999999883585
+    }
+  ],
+  "lifecycle": [
+    {
+      "name": "guest-wall-timeout",
+      "pass": true,
+      "error": {
+        "kind": "timeout",
+        "code": "cell.wasm.timeout",
+        "message": "guest wall-clock deadline exceeded"
+      },
+      "elapsed_ms": 2041.9000000000233
+    },
+    {
+      "name": "running-cancel",
+      "pass": true,
+      "cancel_latency_ms": 0.20000000001164153,
+      "error": {
+        "kind": "cancelled",
+        "code": "cell.wasm.cancelled",
+        "message": "invoke cancelled"
+      },
+      "elapsed_ms": 19.400000000023283
+    },
+    {
+      "name": "bounded-queue-and-queued-cancel",
+      "pass": true,
+      "before": {
+        "accepted": 70,
+        "failed": 26,
+        "cancelled": 1,
+        "lateMessages": 0,
+        "active": 0,
+        "queued": 0,
+        "preparing": 0,
+        "prepareQueued": 0,
+        "cacheEntries": 8,
+        "cacheBytes": 406251,
+        "stagingBytes": 0
+      },
+      "full": {
+        "accepted": 70,
+        "failed": 26,
+        "cancelled": 1,
+        "lateMessages": 0,
+        "active": 2,
+        "queued": 16,
+        "preparing": 0,
+        "prepareQueued": 0,
+        "cacheEntries": 8,
+        "cacheBytes": 406251,
+        "stagingBytes": 0
+      },
+      "overflow": {
+        "kind": "queue_full",
+        "code": "cell.wasm.queue_full",
+        "message": "task queue is full"
+      },
+      "queued_cancelled": {
+        "accepted": 70,
+        "failed": 42,
+        "cancelled": 17,
+        "lateMessages": 0,
+        "active": 2,
+        "queued": 0,
+        "preparing": 0,
+        "prepareQueued": 0,
+        "cacheEntries": 8,
+        "cacheBytes": 406251,
+        "stagingBytes": 0
+      },
+      "after": {
+        "accepted": 70,
+        "failed": 44,
+        "cancelled": 19,
+        "lateMessages": 0,
+        "active": 0,
+        "queued": 0,
+        "preparing": 0,
+        "prepareQueued": 0,
+        "cacheEntries": 8,
+        "cacheBytes": 406251,
+        "stagingBytes": 0
+      },
+      "cancel_latency_ms": 0.6000000000349246,
+      "elapsed_ms": 4.2999999999883585
+    }
+  ],
+  "performance": {
+    "name": "warm-lerp-default",
+    "pass": true,
+    "iterations": 50,
+    "samples": [
+      {
+        "index": 0,
+        "elapsed_ms": 14.799999999988358,
+        "metrics": {
+          "instantiate_ms": 0.1000000000349246,
+          "abi_ms": 0.5999999999767169,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0.09999999997671694,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.1000000000349246,
+          "response_validation_ms": 1.2000000000116415,
+          "queue_ms": 0,
+          "worker_setup_ms": 12.400000000023283,
+          "host_execution_ms": 2,
+          "admission_ms": 1.2000000000116415
+        },
+        "pass": true
+      },
+      {
+        "index": 1,
+        "elapsed_ms": 12.200000000011642,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.5,
+          "queue_ms": 0,
+          "worker_setup_ms": 10.599999999976717,
+          "host_execution_ms": 1.400000000023283,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 2,
+        "elapsed_ms": 11.299999999988358,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.5999999999767169,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0.09999999997671694,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.40000000002328306,
+          "queue_ms": 0,
+          "worker_setup_ms": 9.399999999965075,
+          "host_execution_ms": 1.6000000000349246,
+          "admission_ms": 0.40000000002328306
+        },
+        "pass": true
+      },
+      {
+        "index": 3,
+        "elapsed_ms": 13.600000000034925,
+        "metrics": {
+          "instantiate_ms": 0.30000000004656613,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.7999999999883585,
+          "response_validation_ms": 0.5,
+          "queue_ms": 0,
+          "worker_setup_ms": 11.200000000011642,
+          "host_execution_ms": 1.5,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 4,
+        "elapsed_ms": 11.199999999953434,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0,
+          "worker_setup_ms": 9.599999999976717,
+          "host_execution_ms": 1.2000000000116415,
+          "admission_ms": 0.29999999998835847
+        },
+        "pass": true
+      },
+      {
+        "index": 5,
+        "elapsed_ms": 10.900000000023283,
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.30000000004656613,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.30000000004656613,
+          "response_validation_ms": 0.40000000002328306,
+          "queue_ms": 0,
+          "worker_setup_ms": 9.299999999988358,
+          "host_execution_ms": 1.2999999999883585,
+          "admission_ms": 0.40000000002328306
+        },
+        "pass": true
+      },
+      {
+        "index": 6,
+        "elapsed_ms": 9.900000000023283,
+        "metrics": {
+          "instantiate_ms": 0.1000000000349246,
+          "abi_ms": 0.6000000000349246,
+          "invoke_ms": 0.30000000004656613,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.299999999988358,
+          "host_execution_ms": 1.2000000000116415,
+          "admission_ms": 0.29999999998835847
+        },
+        "pass": true
+      },
+      {
+        "index": 7,
+        "elapsed_ms": 11.699999999953434,
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.40000000002328306,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.3999999999650754,
+          "queue_ms": 0,
+          "worker_setup_ms": 10,
+          "host_execution_ms": 1.3999999999650754,
+          "admission_ms": 0.3999999999650754
+        },
+        "pass": true
+      },
+      {
+        "index": 8,
+        "elapsed_ms": 10,
+        "metrics": {
+          "instantiate_ms": 0.30000000004656613,
+          "abi_ms": 0.40000000002328306,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.700000000011642,
+          "host_execution_ms": 1.099999999976717,
+          "admission_ms": 0.29999999998835847
+        },
+        "pass": true
+      },
+      {
+        "index": 9,
+        "elapsed_ms": 9.099999999976717,
+        "metrics": {
+          "instantiate_ms": 0.30000000004656613,
+          "abi_ms": 0.30000000004656613,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.09999999997671694,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.100000000034925,
+          "host_execution_ms": 0.8999999999650754,
+          "admission_ms": 0.29999999998835847
+        },
+        "pass": true
+      },
+      {
+        "index": 10,
+        "elapsed_ms": 9.900000000023283,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.3999999999650754,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0.09999999997671694,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.40000000002328306,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.5,
+          "host_execution_ms": 1.2000000000116415,
+          "admission_ms": 0.40000000002328306
+        },
+        "pass": true
+      },
+      {
+        "index": 11,
+        "elapsed_ms": 8.399999999965075,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.3999999999650754,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.40000000002328306,
+          "queue_ms": 0,
+          "worker_setup_ms": 6.7999999999883585,
+          "host_execution_ms": 1.2999999999883585,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 12,
+        "elapsed_ms": 9.200000000011642,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.40000000002328306,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.5,
+          "queue_ms": 0,
+          "worker_setup_ms": 7.2999999999883585,
+          "host_execution_ms": 1.6000000000349246,
+          "admission_ms": 0.6000000000349246
+        },
+        "pass": true
+      },
+      {
+        "index": 13,
+        "elapsed_ms": 9.200000000011642,
+        "metrics": {
+          "instantiate_ms": 0.19999999995343387,
+          "abi_ms": 0.30000000004656613,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.30000000004656613,
+          "queue_ms": 0,
+          "worker_setup_ms": 7.7000000000116415,
+          "host_execution_ms": 1.1000000000349246,
+          "admission_ms": 0.30000000004656613
+        },
+        "pass": true
+      },
+      {
+        "index": 14,
+        "elapsed_ms": 11.400000000023283,
+        "metrics": {
+          "instantiate_ms": 0.09999999997671694,
+          "abi_ms": 0.7000000000116415,
+          "invoke_ms": 0.3999999999650754,
+          "response_copy_ms": 0.1000000000349246,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.7999999999883585,
+          "response_validation_ms": 0.8000000000465661,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.799999999988358,
+          "host_execution_ms": 1.8000000000465661,
+          "admission_ms": 0.8000000000465661
+        },
+        "pass": true
+      },
+      {
+        "index": 15,
+        "elapsed_ms": 11.400000000023283,
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.40000000002328306,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.5,
+          "queue_ms": 0.09999999997671694,
+          "worker_setup_ms": 9.400000000023283,
+          "host_execution_ms": 1.5,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 16,
+        "elapsed_ms": 9.599999999976717,
+        "metrics": {
+          "instantiate_ms": 0.1000000000349246,
+          "abi_ms": 0.29999999998835847,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.40000000002328306,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.299999999988358,
+          "host_execution_ms": 1,
+          "admission_ms": 0.40000000002328306
+        },
+        "pass": true
+      },
+      {
+        "index": 17,
+        "elapsed_ms": 11.200000000011642,
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0.09999999997671694,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.3999999999650754,
+          "queue_ms": 0,
+          "worker_setup_ms": 9.100000000034925,
+          "host_execution_ms": 1.6999999999534339,
+          "admission_ms": 0.3999999999650754
+        },
+        "pass": true
+      },
+      {
+        "index": 18,
+        "elapsed_ms": 10.700000000011642,
+        "metrics": {
+          "instantiate_ms": 0.19999999995343387,
+          "abi_ms": 0.30000000004656613,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.20000000001164153,
+          "queue_ms": 0,
+          "worker_setup_ms": 9.300000000046566,
+          "host_execution_ms": 0.8999999999650754,
+          "admission_ms": 0.29999999998835847
+        },
+        "pass": true
+      },
+      {
+        "index": 19,
+        "elapsed_ms": 9.599999999976717,
+        "metrics": {
+          "instantiate_ms": 0.09999999997671694,
+          "abi_ms": 0.40000000002328306,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.19999999995343387,
+          "response_validation_ms": 0.30000000004656613,
+          "queue_ms": 0.1000000000349246,
+          "worker_setup_ms": 8.299999999988358,
+          "host_execution_ms": 0.9000000000232831,
+          "admission_ms": 0.40000000002328306
+        },
+        "pass": true
+      },
+      {
+        "index": 20,
+        "elapsed_ms": 11,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.6000000000349246,
+          "invoke_ms": 0.30000000004656613,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0,
+          "worker_setup_ms": 9.299999999988358,
+          "host_execution_ms": 1.400000000023283,
+          "admission_ms": 0.29999999998835847
+        },
+        "pass": true
+      },
+      {
+        "index": 21,
+        "elapsed_ms": 11.5,
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.7000000000116415,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0.09999999997671694,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.5,
+          "queue_ms": 0.1000000000349246,
+          "worker_setup_ms": 9.5,
+          "host_execution_ms": 1.5,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 22,
+        "elapsed_ms": 9.599999999976717,
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.40000000002328306,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.40000000002328306,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0,
+          "worker_setup_ms": 7.899999999965075,
+          "host_execution_ms": 1.2999999999883585,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 23,
+        "elapsed_ms": 9.200000000011642,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.3999999999650754,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.5,
+          "queue_ms": 0.09999999997671694,
+          "worker_setup_ms": 7.400000000023283,
+          "host_execution_ms": 1.3999999999650754,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 24,
+        "elapsed_ms": 9.599999999976717,
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.40000000002328306,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.20000000001164153,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.200000000011642,
+          "host_execution_ms": 1,
+          "admission_ms": 0.20000000001164153
+        },
+        "pass": true
+      },
+      {
+        "index": 25,
+        "elapsed_ms": 11.200000000011642,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.40000000002328306,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.09999999997671694,
+          "queue_ms": 0,
+          "worker_setup_ms": 9.899999999965075,
+          "host_execution_ms": 1,
+          "admission_ms": 0.19999999995343387
+        },
+        "pass": true
+      },
+      {
+        "index": 26,
+        "elapsed_ms": 11.700000000011642,
+        "metrics": {
+          "instantiate_ms": 0.19999999995343387,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.5,
+          "queue_ms": 0.09999999997671694,
+          "worker_setup_ms": 9.799999999988358,
+          "host_execution_ms": 1.5,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 27,
+        "elapsed_ms": 10.299999999988358,
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.3999999999650754,
+          "invoke_ms": 0.19999999995343387,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.599999999976717,
+          "host_execution_ms": 1.2999999999883585,
+          "admission_ms": 0.29999999998835847
+        },
+        "pass": true
+      },
+      {
+        "index": 28,
+        "elapsed_ms": 10.700000000011642,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.30000000004656613,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.40000000002328306,
+          "queue_ms": 0,
+          "worker_setup_ms": 9.199999999953434,
+          "host_execution_ms": 1.3000000000465661,
+          "admission_ms": 0.40000000002328306
+        },
+        "pass": true
+      },
+      {
+        "index": 29,
+        "elapsed_ms": 9.099999999976717,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.40000000002328306,
+          "invoke_ms": 0.30000000004656613,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.40000000002328306,
+          "queue_ms": 0,
+          "worker_setup_ms": 7.599999999976717,
+          "host_execution_ms": 1.2000000000116415,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 30,
+        "elapsed_ms": 11,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.5,
+          "queue_ms": 0,
+          "worker_setup_ms": 9.200000000011642,
+          "host_execution_ms": 1.400000000023283,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 31,
+        "elapsed_ms": 9.700000000011642,
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.3999999999650754,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.400000000023283,
+          "host_execution_ms": 1,
+          "admission_ms": 0.29999999998835847
+        },
+        "pass": true
+      },
+      {
+        "index": 32,
+        "elapsed_ms": 9.299999999988358,
+        "metrics": {
+          "instantiate_ms": 0.09999999997671694,
+          "abi_ms": 0.6999999999534339,
+          "invoke_ms": 0.3999999999650754,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.5,
+          "queue_ms": 0,
+          "worker_setup_ms": 7,
+          "host_execution_ms": 2,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 33,
+        "elapsed_ms": 11.5,
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0.1000000000349246,
+          "worker_setup_ms": 9.799999999988358,
+          "host_execution_ms": 1.2999999999883585,
+          "admission_ms": 0.29999999998835847
+        },
+        "pass": true
+      },
+      {
+        "index": 34,
+        "elapsed_ms": 8.100000000034925,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0.09999999997671694,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0,
+          "worker_setup_ms": 6.900000000023283,
+          "host_execution_ms": 1,
+          "admission_ms": 0.40000000002328306
+        },
+        "pass": true
+      },
+      {
+        "index": 35,
+        "elapsed_ms": 11.099999999976717,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.6999999999534339,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0.09999999997671694,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.3999999999650754,
+          "queue_ms": 0,
+          "worker_setup_ms": 9.199999999953434,
+          "host_execution_ms": 1.5,
+          "admission_ms": 0.3999999999650754
+        },
+        "pass": true
+      },
+      {
+        "index": 36,
+        "elapsed_ms": 10.900000000023283,
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.5,
+          "queue_ms": 0,
+          "worker_setup_ms": 9,
+          "host_execution_ms": 1.599999999976717,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 37,
+        "elapsed_ms": 10.200000000011642,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.6000000000349246,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.299999999988358,
+          "host_execution_ms": 1.7000000000116415,
+          "admission_ms": 0.6000000000349246
+        },
+        "pass": true
+      },
+      {
+        "index": 38,
+        "elapsed_ms": 9.699999999953434,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.29999999998835847,
+          "invoke_ms": 0.1000000000349246,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.09999999997671694,
+          "response_validation_ms": 0.09999999997671694,
+          "queue_ms": 0.09999999997671694,
+          "worker_setup_ms": 8.700000000011642,
+          "host_execution_ms": 0.7000000000116415,
+          "admission_ms": 0.09999999997671694
+        },
+        "pass": true
+      },
+      {
+        "index": 39,
+        "elapsed_ms": 8.600000000034925,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.3999999999650754,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.30000000004656613,
+          "response_validation_ms": 0.29999999998835847,
+          "queue_ms": 0,
+          "worker_setup_ms": 7,
+          "host_execution_ms": 1.1999999999534339,
+          "admission_ms": 0.29999999998835847
+        },
+        "pass": true
+      },
+      {
+        "index": 40,
+        "elapsed_ms": 11.299999999988358,
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.40000000002328306,
+          "invoke_ms": 0.20000000001164153,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.5,
+          "queue_ms": 0,
+          "worker_setup_ms": 9.5,
+          "host_execution_ms": 1.400000000023283,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 41,
+        "elapsed_ms": 10.900000000023283,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.5999999999767169,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0.09999999997671694,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.30000000004656613,
+          "response_validation_ms": 0.40000000002328306,
+          "queue_ms": 0.09999999997671694,
+          "worker_setup_ms": 9,
+          "host_execution_ms": 1.400000000023283,
+          "admission_ms": 0.40000000002328306
+        },
+        "pass": true
+      },
+      {
+        "index": 42,
+        "elapsed_ms": 8.099999999976717,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.40000000002328306,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.3999999999650754,
+          "queue_ms": 0,
+          "worker_setup_ms": 6.7999999999883585,
+          "host_execution_ms": 1,
+          "admission_ms": 0.3999999999650754
+        },
+        "pass": true
+      },
+      {
+        "index": 43,
+        "elapsed_ms": 10.900000000023283,
+        "metrics": {
+          "instantiate_ms": 0.40000000002328306,
+          "abi_ms": 0.3999999999650754,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.5,
+          "queue_ms": 0,
+          "worker_setup_ms": 9.100000000034925,
+          "host_execution_ms": 1.3999999999650754,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 44,
+        "elapsed_ms": 9.5,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.5999999999767169,
+          "invoke_ms": 0.3999999999650754,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.6000000000349246,
+          "queue_ms": 0,
+          "worker_setup_ms": 7.2999999999883585,
+          "host_execution_ms": 1.7000000000116415,
+          "admission_ms": 0.6000000000349246
+        },
+        "pass": true
+      },
+      {
+        "index": 45,
+        "elapsed_ms": 10.600000000034925,
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.30000000004656613,
+          "response_validation_ms": 0.6000000000349246,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.899999999965075,
+          "host_execution_ms": 1.400000000023283,
+          "admission_ms": 0.6000000000349246
+        },
+        "pass": true
+      },
+      {
+        "index": 46,
+        "elapsed_ms": 10.599999999976717,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.5,
+          "invoke_ms": 0.30000000004656613,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.5,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.599999999976717,
+          "host_execution_ms": 1.6000000000349246,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 47,
+        "elapsed_ms": 10.299999999988358,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.5999999999767169,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.20000000001164153,
+          "response_validation_ms": 0.3999999999650754,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.5,
+          "host_execution_ms": 1.599999999976717,
+          "admission_ms": 0.5
+        },
+        "pass": true
+      },
+      {
+        "index": 48,
+        "elapsed_ms": 11.599999999976717,
+        "metrics": {
+          "instantiate_ms": 0.20000000001164153,
+          "abi_ms": 0.5999999999767169,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.3999999999650754,
+          "queue_ms": 0,
+          "worker_setup_ms": 9.700000000011642,
+          "host_execution_ms": 1.599999999976717,
+          "admission_ms": 0.3999999999650754
+        },
+        "pass": true
+      },
+      {
+        "index": 49,
+        "elapsed_ms": 10.799999999988358,
+        "metrics": {
+          "instantiate_ms": 0.29999999998835847,
+          "abi_ms": 0.6000000000349246,
+          "invoke_ms": 0.29999999998835847,
+          "response_copy_ms": 0.1000000000349246,
+          "memory_bytes": 1179648,
+          "request_bytes": 144,
+          "response_bytes": 69,
+          "request_validation_ms": 0.29999999998835847,
+          "response_validation_ms": 0.3999999999650754,
+          "queue_ms": 0,
+          "worker_setup_ms": 8.700000000011642,
+          "host_execution_ms": 1.6999999999534339,
+          "admission_ms": 0.3999999999650754
+        },
+        "pass": true
+      }
+    ],
+    "median_ms": 10.700000000011642,
+    "p95_ms": 12.200000000011642,
+    "min_ms": 8.099999999976717,
+    "max_ms": 14.799999999988358,
+    "elapsed_ms": 523.8999999999651
+  },
+  "statistics": {
+    "accepted": 70,
+    "failed": 44,
+    "cancelled": 19,
+    "lateMessages": 0,
+    "active": 0,
+    "queued": 0,
+    "preparing": 0,
+    "prepareQueued": 0,
+    "cacheEntries": 8,
+    "cacheBytes": 406251,
+    "stagingBytes": 0
+  },
+  "finished_at": "2026-10-13T06:15:18.755Z",
+  "pass": true
+}

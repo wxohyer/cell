@@ -14,9 +14,11 @@ pub trait IdGeneratorExt: IdGenerator {
 
 impl<T: IdGenerator + ?Sized> IdGeneratorExt for T {}
 
+#[cfg(feature = "system-generator")]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemIdGenerator;
 
+#[cfg(feature = "system-generator")]
 impl IdGenerator for SystemIdGenerator {
     fn next_raw(&mut self) -> CellId {
         CellId::try_from_uuid(Uuid::now_v7()).expect("UUID v7 generation never returns nil")

@@ -220,6 +220,19 @@ fn cfg_attr_propagates_existence_without_copying_function_only_attributes() {
 }
 
 #[test]
+fn guest_export_mode_is_explicit_boolean_and_defaults_to_native() {
+    let base = r#"id:"org.example.math",namespace:"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",version:"1.0.0",functions:[]"#;
+    assert!(!syn::parse_str::<LibraryArgs>(base).unwrap().guest);
+    assert!(
+        syn::parse_str::<LibraryArgs>(&format!("{base},guest:true"))
+            .unwrap()
+            .guest
+    );
+    assert!(syn::parse_str::<LibraryArgs>(&format!("{base},guest:\"true\"")).is_err());
+    assert!(syn::parse_str::<LibraryArgs>(&format!("{base},guest:true,guest:false")).is_err());
+}
+
+#[test]
 fn generated_code_parses_for_owned_aliases_multioutput_and_raw_names() {
     let metadata = args(r#"id="type",version="1.0.0",pure,call="function",deterministic,inputs(value(id="value",default=0.5)),outputs(number(id="number"),count(id="count"))"#).unwrap();
     let function = syn::parse_quote!(

@@ -16,6 +16,7 @@ fn inline_scene() -> SceneDocument {
             handlers: vec![],
             bindings: vec![],
             imports: vec![],
+            library_imports: vec![],
             types: vec![],
         },
         slot: Default::default(),

@@ -5,8 +5,10 @@ extern crate self as cell_blueprint_function;
 
 mod canonical;
 mod error;
+pub mod guest;
 mod native;
 mod scalar;
+pub mod wire;
 
 pub mod definition {
     pub use blueprint_definition::function_library::*;

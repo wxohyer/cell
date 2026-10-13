@@ -205,6 +205,29 @@ fn original_still_callable() { assert_eq!(pair(0.5).unwrap(),(0.5,1)); }
         String::from_utf8_lossy(&output.stderr)
     );
 
+    let guest_good = r#"
+use renamed_sdk::{blueprint_function,blueprint_library};
+type Scalar=f64;
+type Answer=renamed_sdk::NodeResult<(Scalar,String)>;
+#[blueprint_function(id="task",version="1.0.0",pure,call="task",deterministic,
+    inputs(value(id="value",default=0.5)),outputs(result(id="result"),text(id="text")))]
+fn task(value:Scalar)->Answer { Ok((value,"实际类型".into())) }
+blueprint_library! { id:"org.example.guest",namespace:"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",version:"1.0.0",guest:true,functions:[task] }
+fn read_static_record() { let decoded=renamed_sdk::guest::decode_raw_library(blueprint_guest_record()).unwrap(); assert_eq!(decoded.entries.len(),1); }
+"#;
+    let output = compile(
+        &directory,
+        &dependencies,
+        &sdk,
+        "valid_guest_record",
+        guest_good,
+    );
+    assert!(
+        output.status.success(),
+        "positive guest consumer failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
     let cases = [
         (
             "missing_purity",
@@ -289,6 +312,44 @@ fn original_still_callable() { assert_eq!(pair(0.5).unwrap(),(0.5,1)); }
 renamed_sdk::blueprint_library!{id:"org.example.math",namespace:"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",version:"1.0.0",functions:[a,b]}
 "#,
             "duplicate exported Blueprint function ID",
+        ),
+        (
+            "guest_rejects_function",
+            r#"
+#[renamed_sdk::blueprint_function(id="sync",version="1.0.0",pure,call="function",deterministic)] fn sync(){}
+renamed_sdk::blueprint_library!{id:"org.example.math",namespace:"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",version:"1.0.0",guest:true,functions:[sync]}
+"#,
+            "guest exports must be compute Tasks",
+        ),
+        (
+            "guest_rejects_effect",
+            r#"
+#[renamed_sdk::blueprint_function(id="write",version="1.0.0",impure,call="function",capabilities("cell.bound_scalar.write"))] fn write(){}
+renamed_sdk::blueprint_library!{id:"org.example.math",namespace:"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",version:"1.0.0",guest:true,functions:[write]}
+"#,
+            "guest exports must be compute Tasks",
+        ),
+        (
+            "guest_rejects_capabilities",
+            r#"
+#[renamed_sdk::blueprint_function(id="task",version="1.0.0",pure,call="task",capabilities("cell.bound_scalar.read"))] fn task(){}
+renamed_sdk::blueprint_library!{id:"org.example.math",namespace:"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",version:"1.0.0",guest:true,functions:[task]}
+"#,
+            "guest exports cannot request Host capabilities",
+        ),
+        (
+            "guest_rejects_state_override",
+            r#"
+#[renamed_sdk::blueprint_function(id="task",version="1.0.0",pure,call="task",state_model="shared")] fn task(){}
+"#,
+            "unknown blueprint option `state_model`",
+        ),
+        (
+            "guest_rejects_empty_exports",
+            r#"
+renamed_sdk::blueprint_library!{id:"org.example.math",namespace:"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",version:"1.0.0",guest:true,functions:[]}
+"#,
+            "guest library requires 1 to 256 explicit exports",
         ),
     ];
     for (name, source, expected) in cases {

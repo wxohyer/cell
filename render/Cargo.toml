@@ -30,7 +30,7 @@ ahash = { workspace = true }
 log = { workspace = true }
 
 [dev-dependencies]
-cell_id = { workspace = true }
+cell_id = { workspace = true, features = ["system-generator"] }
 db = { path = "../db" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

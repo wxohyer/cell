@@ -1,0 +1,68 @@
+# cell_blueprint_function_wasm
+
+标量 WASM 函数库的静态包校验、打包工具与有界 Native/Web 执行器。它消费
+`blueprint_definition` 的唯一函数合同和 `cell_blueprint_function` 的共享 Wire，不拥有项目
+作者状态、权限权威、编辑器节点或 Blueprint VM。当前范围是 M2 双宿主探针；项目导入、
+运行 ticket 接入与作品冷重开由 M2A 继续完成。
+
+设计入口：[统一设计](../docs/architecture/blueprint-function-library-design.md)、
+[标量契约](../docs/architecture/blueprint-function-library-contract-v1.md)、
+[阶段进展](../docs/development/blueprint-function-library-progress.md)。
+
+## 静态入口
+
+- `ValidatedModule::validate` 先限制原始字节和解析预算，再执行 Core WASM/profile 验证，
+  校验最终 JCS section、完整合同和 entry 映射，返回不可变模块。拒绝 imports、start、
+  非白名单 exports、未限制的 memory/table 与禁用提案。
+- `pack::seal_module` 读取 SDK 的固定静态 raw 记录，生成最终
+  `cell.blueprint.functions.v1` section，再重验最终模块。全程不实例化、不调用客体。
+- `ValidatedPackage` 校验 manifest、nodes、index 与每一文件的长度和 SHA-256，以及模块间
+  唯一函数分布和合同一致性。ZIP 和目录输入都经过同一包校验；许可文件必须被索引。
+- `cell-function-pack` 提供 `seal`、`pack`、`pack-dir`、`inspect`。创建输出使用新路径，
+  不覆盖已有发布物。包摘要绑定规范索引，模块摘要绑定最终原始 WASM 字节。
+
+包上限为 128 文件、展开总量 16 MiB、单模块 8 MiB、nodes 1 MiB、index 64 KiB、解压比
+100:1。ZIP 在构造归档对象前核对条目预算，拒绝 ZIP64、链接、重复/越界/重叠条目与路径穿越。
+静态校验成功仅表示满足当前合同和 profile；批准加载与项目发布不由本 crate 决定。
+目录 CLI 要求调用方提供稳定目录：检查后再打开路径不能防御恶意并发替换。正式项目导入
+应读取已取得的包字节或受控快照，不能把该便利目录入口当作 rooted/no-follow 安全边界。
+`pack-dir` 的 I/O 失败可能留下未完成的新输出目录；Project 发布必须另走 sealed import。
+
+## 执行与所有权
+
+Native 使用锁定的 Wasmtime 49.0.2 与 Cranelift，禁用 WASI、组件、线程与全局磁盘缓存。
+`NativeBackend::submit` 只接受已校验模块，先验证完整请求，再进入有界队列；返回的 task
+支持取消和一次终态接收。每次调用使用全新 Store/实例，版本查询、alloc、invoke 共用
+10,000,000 fuel 和 2 秒客体截止，epoch tick 为 10 ms。准备阶段含排队共 10 秒，
+编译 1 并发/4 排队，调用 2 并发/16 排队。
+
+缓存按原始模块摘要索引，最多 8 模块/32 MiB 原始字节；它不等于编译代码 RSS 上限。
+热缓存命中直接取得不可变模块，不排在冷编译后面；被执行准备持有的条目不可淘汰，
+全部条目被占用时新缓存插入明确返回预算错误。取消待处理任务同步移除队列项、释放其
+原始字节引用与排队槽，不等待工作线程逐项取出。
+响应经有界复制、Wire 校验后一次发布，完整 tuple 或已声明业务错误才可见。
+NativeOutput 持有 staging permit 直到释放，累计 staging 上限 1 MiB。
+取消、迟到结果、关闭和错误路径释放队列与 staging；已开始的编译仍受引擎调用本身约束，
+不能将拒绝迟到结果描述为可抢占编译或进程级内存隔离。
+
+Web 使用相同 Rust 静态与 Wire 校验；受控 `worker.js` 执行无 imports 的原始 guest，
+每次调用新 Worker/实例，主控持有截止与取消。具体 API、缓存/队列限制、CSP 和浏览器
+计时边界见 [Web 执行器](web/README.md)。它不将 guest JavaScript 或任意 Host 接口接入页面。
+Web staging 计数覆盖响应校验与接纳；返回值保留期间的 Runtime 预算属于 M2A。
+
+## 可复现探针
+
+[实际 Rust guest](../examples/blueprint/wasm_functions/README.md) 同时生成直接 Rust 对照值与
+零导入 WASM。`native_vector_probe` 和 Web 页面消费同一份 `probe-vectors.json`，核对原始
+模块摘要、成功 Wire 与完整业务错误；不会将文件缺失或摘要替换算成静态拒绝成功。
+`native_fault_vectors` 导出实际 ABI 故障模块，`static_fault_vectors` 导出 profile 负向模块。
+后者包含 Core 合法但 Cell profile 禁止的提案，避免因无关 Core 格式错误而假通过。
+[`assemble_probe.py`](examples/assemble_probe.py) 将直接 Rust 对照和两组故障导出整理到新目录，
+在复制前复核模块摘要，生成两端共用计划，包含四类标量、零输出、多输出和资源生命周期。
+
+所有本机生成物写入 `/Volumes/App/codex/cell/blueprint-function-library/m2`。
+使用仓库锁定工具链与 `--locked`，guest 单独按包构建，避免 Cargo feature 合并引入系统 ID
+生成器。`cell_id` 的 `system-generator` 隔离理由见 [ID 模块](../id/README.md)。
+测试入口为 `cargo test --locked -p cell_blueprint_function_wasm` 和
+`node --test blueprint_function_wasm/web/runner.test.mjs`；实际浏览器、执行性能与平台支持
+以阶段证据为准，单元测试不替代双端运行。

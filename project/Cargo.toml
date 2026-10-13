@@ -10,7 +10,7 @@ readme = "README.md"
 memory-first-authoring = []
 
 [dependencies]
-cell_id = { workspace = true }
+cell_id = { workspace = true, features = ["system-generator"] }
 cell_permission = { workspace = true }
 cell_semantics = { workspace = true }
 cell_storage = { workspace = true }

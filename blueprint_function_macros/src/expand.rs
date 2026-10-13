@@ -37,6 +37,7 @@ pub(crate) fn function_with_sdk(
     let name = &item.sig.ident;
     let helper = generated_ident(name, "__cell_blueprint_");
     let id_const = generated_ident(name, "__cell_blueprint_id_");
+    let static_const = generated_ident(name, "__cell_blueprint_static_");
     // Every local name includes an extra prefix before the original identifier,
     // so even a function named __cell_inputs cannot be shadowed by its wrapper.
     let invoke_name = generated_ident(name, "__cell_invoke_");
@@ -102,6 +103,38 @@ pub(crate) fn function_with_sdk(
             )
         })
         .collect::<Vec<_>>();
+    let static_inputs = args
+        .inputs
+        .iter()
+        .map(|field| {
+            let ty = shape
+                .parameters
+                .iter()
+                .find(|(name, _)| *name == field.binding)
+                .map(|(_, ty)| ty)
+                .expect("validated parameter");
+            static_field(field, Some(ty), None, &sdk)
+        })
+        .collect::<Vec<_>>();
+    let static_parameters = args
+        .parameters
+        .iter()
+        .map(|field| {
+            let ty = shape
+                .parameters
+                .iter()
+                .find(|(name, _)| *name == field.binding)
+                .map(|(_, ty)| ty)
+                .expect("validated parameter");
+            static_field(field, Some(ty), None, &sdk)
+        })
+        .collect::<Vec<_>>();
+    let static_outputs = args
+        .outputs
+        .iter()
+        .enumerate()
+        .map(|(index, field)| static_field(field, None, Some((output_type, index)), &sdk))
+        .collect::<Vec<_>>();
     let output_keys = args
         .outputs
         .iter()
@@ -149,6 +182,15 @@ pub(crate) fn function_with_sdk(
             description: ::std::string::String::from(#description), retryable: false,
         })
     });
+    let static_errors = args.errors.iter().map(|error| {
+        let (id, name, description) = (&error.id, &error.name, &error.description);
+        quote!(#sdk::guest::StaticError { key: #id, name: #name, description: #description })
+    });
+    let static_category = args
+        .category
+        .as_ref()
+        .map(|category| quote!(::std::option::Option::Some(#category)))
+        .unwrap_or_else(|| quote!(::std::option::Option::None));
     let (context_arg, invoker) = match args.effect {
         Effect::Compute => (quote!(), quote!(#sdk::NativeInvoker::Compute(#invoke_name))),
         Effect::Query => (
@@ -172,6 +214,17 @@ pub(crate) fn function_with_sdk(
         #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         #visibility const #id_const: &str = #id;
+
+        #(#cfg)*
+        #[doc(hidden)]
+        #[allow(non_upper_case_globals)]
+        #visibility const #static_const: #sdk::guest::StaticCallable = #sdk::guest::StaticCallable {
+            id: #id, version: #version, name: #display_name, category: #static_category,
+            description: #description, effect: #effect, call_kind: #call,
+            determinism: #determinism, query_epoch: #epoch, state_model: #sdk::CallableStateModel::Invocation,
+            inputs: &[#(#static_inputs),*], parameters: &[#(#static_parameters),*], outputs: &[#(#static_outputs),*],
+            capabilities: &[#(#capabilities),*], errors: &[#(#static_errors),*],
+        };
 
         #(#cfg)*
         const _: () = {
@@ -215,6 +268,65 @@ fn literal_expression(literal: &ScalarLiteral) -> TokenStream {
     } else {
         quote!(#expression)
     }
+}
+
+fn static_field(
+    field: &Field,
+    input_type: Option<&Type>,
+    output: Option<(&Type, usize)>,
+    sdk: &TokenStream,
+) -> TokenStream {
+    let key = &field.id;
+    let name = field.name.clone().unwrap_or_else(|| {
+        LitStr::new(
+            field.binding.to_string().trim_start_matches("r#"),
+            field.binding.span(),
+        )
+    });
+    let value_type = if let Some(ty) = input_type {
+        quote!(<#ty as #sdk::BlueprintScalar>::TYPE)
+    } else {
+        let (ty, index) = output.expect("output type");
+        quote!(<#ty as #sdk::BlueprintOutputs>::TYPES[#index])
+    };
+    let default = field
+        .default
+        .as_ref()
+        .map(|literal| {
+            let value = &literal.expression;
+            let variant = match literal.value {
+                LiteralValue::Boolean => format_ident!("Boolean"),
+                LiteralValue::Integer(_) => format_ident!("Integer"),
+                LiteralValue::Number(_) => format_ident!("Number"),
+                LiteralValue::String(_) => format_ident!("String"),
+            };
+            quote!(::std::option::Option::Some(#sdk::guest::StaticScalar::#variant(#value)))
+        })
+        .unwrap_or_else(|| quote!(::std::option::Option::None));
+    let constraints = if let Some(max_bytes) = field.max_bytes {
+        quote!(#sdk::guest::StaticConstraints::String { max_bytes: #max_bytes })
+    } else if let Some(bound) = field.min.as_ref().or(field.max.as_ref()) {
+        let variant = match bound.value {
+            LiteralValue::Integer(_) => format_ident!("Integer"),
+            LiteralValue::Number(_) => format_ident!("Number"),
+            _ => unreachable!("numeric constraint"),
+        };
+        let option = |value: &Option<ScalarLiteral>| {
+            value
+                .as_ref()
+                .map(|value| {
+                    let value = &value.expression;
+                    quote!(::std::option::Option::Some(#value))
+                })
+                .unwrap_or_else(|| quote!(::std::option::Option::None))
+        };
+        let min = option(&field.min);
+        let max = option(&field.max);
+        quote!(#sdk::guest::StaticConstraints::#variant { min: #min, max: #max })
+    } else {
+        quote!(#sdk::guest::StaticConstraints::None)
+    };
+    quote!(#sdk::guest::StaticField { key: #key, name: #name, value_type: #value_type, default: #default, constraints: #constraints })
 }
 
 fn field_spec(
@@ -306,6 +418,7 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
         description,
         category,
         functions,
+        guest,
     } = args;
     let name = name.unwrap_or_else(|| id.clone());
     let description = description.unwrap_or_else(|| LitStr::new("", Span::call_site()));
@@ -318,6 +431,53 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
         .iter()
         .map(|path| helper_path(path, "__cell_blueprint_id_"))
         .collect::<Vec<_>>();
+    let guest_exports = if guest {
+        let descriptors = functions
+            .iter()
+            .map(|path| helper_path(path, "__cell_blueprint_static_"))
+            .collect::<Vec<_>>();
+        quote! {
+            const __CELL_BLUEPRINT_STATIC_LIBRARY: #sdk::guest::StaticLibrary = #sdk::guest::StaticLibrary {
+                id: #id, namespace: #namespace, version: #version, name: #name,
+                description: #description, category: #category, functions: &[#(#descriptors),*],
+            };
+            const __CELL_BLUEPRINT_RAW_LEN: usize = #sdk::guest::raw_record_len(&__CELL_BLUEPRINT_STATIC_LIBRARY);
+            #[cfg_attr(target_arch = "wasm32", unsafe(link_section = "cell.blueprint.functions.raw.v1"))]
+            #[cfg_attr(target_arch = "wasm32", used)]
+            static __CELL_BLUEPRINT_RAW: [u8; __CELL_BLUEPRINT_RAW_LEN] =
+                #sdk::guest::encode_raw_library::<__CELL_BLUEPRINT_RAW_LEN>(&__CELL_BLUEPRINT_STATIC_LIBRARY);
+
+            /// Native conformance tooling reads exactly the record compiled into the guest.
+            #[cfg(not(target_arch = "wasm32"))]
+            pub fn blueprint_guest_record() -> &'static [u8] { &__CELL_BLUEPRINT_RAW }
+
+            pub fn blueprint_guest_library() -> #sdk::NodeResult<#sdk::guest::GuestLibrary> {
+                #sdk::guest::GuestLibrary::new(
+                    #sdk::LibraryIdentity {
+                        id: ::std::string::String::from(#id),
+                        namespace: #namespace.parse::<#sdk::CellId>().expect("macro-validated non-nil UUID"),
+                        version: ::std::string::String::from(#version),
+                    },
+                    ::std::string::String::from(#name), ::std::string::String::from(#description),
+                    ::std::vec![#(#helpers(#id, #category)),*],
+                )
+            }
+
+            #[cfg(target_arch = "wasm32")]
+            #[unsafe(no_mangle)]
+            pub extern "C" fn cell_abi_version() -> i32 { #sdk::guest::ABI_VERSION as i32 }
+            #[cfg(target_arch = "wasm32")]
+            #[unsafe(no_mangle)]
+            pub extern "C" fn cell_alloc(length: i32) -> i32 { #sdk::guest::allocate(length as u32) as i32 }
+            #[cfg(target_arch = "wasm32")]
+            #[unsafe(no_mangle)]
+            pub extern "C" fn cell_invoke(entry_key: i32, request_ptr: i32, request_len: i32, response_meta_ptr: i32) -> i32 {
+                #sdk::guest::invoke(blueprint_guest_library, entry_key as u32, request_ptr as u32, request_len as u32, response_meta_ptr as u32)
+            }
+        }
+    } else {
+        quote!()
+    };
     Ok(quote! {
         const _: () = {
             const fn __cell_same_id(a: &str, b: &str) -> bool {
@@ -354,6 +514,8 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
                 ::std::string::String::from(implementation_release), targets,
             )
         }
+
+        #guest_exports
     })
 }
 

@@ -106,3 +106,27 @@ Editor 214 项、Frontend 237 项、应用 Blueprint 相关 128 项、标准库 
 详细范围、源码/构建收据、实际画面与限制见
 [M1A 作者流程验收](../evidence/blueprint-function-library-m1a-2026-10-13/README.md)。
 下一阶段为 M2 同一真实 guest 的 Native/Web 标量探针；M2A 项目导入与 Task bridge 仍待实施。
+
+
+## M2 外部标量双宿主探针
+
+2026-10-13 完成本阶段。SDK 增加严格标量 Wire、真实类型驱动的静态 raw record 和一次调用
+的 guest ABI；显式库表 `guest: true` 选择 compute Task 导出。静态 seal 不运行客体，
+生成最终 JCS section 后才计算模块摘要。新增包/profile 校验、ZIP/目录打包器和有界
+Native/Web 执行后端；纯定义、Blueprint VM 与 Project 不依赖 Wasmtime。
+
+同一个七函数 release guest 在 macOS arm64 Wasmtime 49.0.2 与 Chrome 155.0.8059.40
+各通过 82 项共享向量，包括四类标量、零输出、多输出、声明业务错误、真实算法溢出、
+ABI/静态故障和非法请求。两端成功/业务错误 Wire 一致；各完成 50 次热调用，Web 另通过
+超时、运行中取消、2 活动加 16 排队及排队取消。验收修复了 V8 栈耗尽分类、跨 realm
+绝对时钟比较、Native 排队取消延迟回收、热缓存受冷编译阻塞及目录待处理队列预算。
+
+73 项 Rust、25 项 Node 回归通过；ID 默认/无默认 feature 分别 9/7 项通过，Scene 格式
+5 项通过。全工作区 all-targets、Cell 编辑器与后端 wasm32、格式登记、依赖、文档、fmt
+和 diff 门禁通过。ID 的系统生成器 feature 隔离保留默认 API，同时使实际裸 guest 无导入。
+已有锁定依赖没有升级；Native 引擎精确锁定 Wasmtime 49.0.2，静态 parser 为 0.258.3。
+
+完整原始摘要、构建收据、跨端结果、CSP、画面、复现方法与平台限制见
+[M2 双宿主验收](../evidence/blueprint-function-library-m2-2026-10-13/README.md)。
+下一阶段 M2A 将外部包接入 sealed Project import、正式资源依赖、冻结运行与真实 Task。
+当前 M2 探针不代表编辑器外部插件产品闭环完成，也不包含 Bytes、复合类型和发布验收。

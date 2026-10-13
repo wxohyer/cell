@@ -1,7 +1,7 @@
 # 蓝图函数库 M0 契约 v1
 
 > 状态：M0 标量契约，2026-10-11；M1 已实现纯描述、SDK、标签宏与受控运行调用。
-> WASM 加载器、guest Wire codec、打包器和双宿主探针仍属 M2；实际验收见阶段进展。
+> M2 已实现 guest Wire、静态打包/profile 与双宿主探针，验收状态见阶段进展；项目导入闭环仍属 M2A。
 > 总体边界见[统一设计](blueprint-function-library-design.md)，阶段见[实施里程碑](../development/blueprint-function-library-milestones.md)。
 
 本契约固定标量函数库的作者声明、静态描述和后续执行适配边界。M0 不修改现有作品格式，
@@ -93,7 +93,7 @@ field := rust_binding(id = "key", name = "text"?, default = scalar_literal?,
 error := code(id = "stable_error_key", name = "text", description = "text")
 library := blueprint_library! {
     id: "reverse.dns", namespace: "uuid", version: "x.y.z",
-    name: "text"?, description: "text"?, category: "text"?, functions: [rust_path, ...]
+    name: "text"?, description: "text"?, category: "text"?, guest: true?, functions: [rust_path, ...]
 }
 ```
 
@@ -356,32 +356,33 @@ module_digest 为原始 WASM 文件字节的 SHA-256，不先 strip section。�
 单文件解压比最多 100:1；压缩流实时计数，不能解压完成后才检查。最终产品限额在 M5 另行冻结。
 全部静态验证先进入 sealed import；Project Command 一次发布，错误不留下部分库资产。
 
-## 8 后端候选、依赖锁与平台矩阵
+## 8 后端实现、依赖锁与平台矩阵
 
-2026-10-11 核对时工作区未依赖 Wasmtime/wasmparser。M2 候选为 **Wasmtime 49.0.2**，
+2026-10-13 M2 已加入 **Wasmtime 49.0.2** 并通过锁定工具链构建，
 官方 tag 的 MSRV 为 1.96.0；版本号低于当前 Rust 1.99.0 仅说明声明层兼容，仍须实际 locked 构建。
-候选 Cargo features 为 `default-features=false` 加 `std/runtime/cranelift/gc`。
+当前 Cargo features 为 `default-features=false` 加 `std/runtime/cranelift/gc`。
 `gc` 在该版本编译期开关同时支撑 reference-types，并非允许 GC 提案；运行 Config 与前置验证仍
 关闭 GC、typed function references 等 profile 禁止项。不启用 WASI、Component Model、threads、
 async、全局磁盘 cache、pooling、parallel-compilation。同步 guest 在有界后台线程执行，Task
 异步语义由 Cell Runtime ticket 提供。依据：[Wasmtime v49.0.2 manifest](https://github.com/bytecodealliance/wasmtime/blob/v49.0.2/crates/wasmtime/Cargo.toml)、
 [工具链声明](https://github.com/bytecodealliance/wasmtime/blob/v49.0.2/Cargo.toml)。
 
-共享静态验证候选 **wasmparser 0.258.3**，与该 Wasmtime tag 使用的版本对齐；其 crate 元数据
-声明 MSRV 1.85.0，候选 features 为 `std/validate/features/simd`、关闭 defaults。simd 解析支持
+共享静态验证使用 **wasmparser 0.258.3**，与该 Wasmtime tag 使用的版本对齐；其 crate 元数据
+声明 MSRV 1.85.0，当前 features 为 `std/validate/features/simd`、关闭 defaults。simd 解析支持
 用于识别并拒绝禁用指令，不代表 profile 允许 SIMD。Native 与 Web 共用同一允许集测试向量。
 依据：[wasmparser 发布元数据](https://crates.io/api/v1/crates/wasmparser/0.258.3)。
 
-这些是 M2 的具体候选，不是已加入工作区的依赖。加入时在 workspace.dependencies 精确锁
-`=49.0.2`、`=0.258.3`，复核当日安全修复和声明 MSRV，更新 Cargo.lock 与依赖政策，记录
-实际 features。若必须换候选，先更新此节和相关向量，不顺带升级 Rust。后续执行统一 --locked。
+这些依赖已在 workspace.dependencies 精确锁为 `=49.0.2`、`=0.258.3`，Cargo.lock 与依赖政策
+同步更新。加入时复核官方发布与安全公告，49.0.2 包含 49.0.1 的安全修复；已有锁定依赖
+未顺带升级。打包另使用锁定 wasm-encoder 与 ZIP decoder，特性以根 Cargo manifest 为准。
+更换实现须同步本节与相关向量；后续执行统一 --locked。
 
 | 平台 | M2 路线 | 当前状态与通过门 |
 | --- | --- | --- |
-| macOS aarch64 | Wasmtime/Cranelift 后台执行 | 当前工作机优先验证；尚无探针证据 |
+| macOS aarch64 | Wasmtime/Cranelift 后台执行 | 实际 release guest 与 release 宿主已运行；完整证据见阶段进展 |
 | macOS x86_64 | 相同 Native 协议 | 待目标机器构建/执行，不以 arm64 结果代替 |
 | Windows/Linux | 候选 Wasmtime 支持路径 | Cell 本功能未验证，不列已发布支持 |
-| Chromium / Firefox / Safari 桌面 | 同源专用 Worker + 原始 guest WASM | 分别记录浏览器精确版本；M2 全部待测 |
+| Chromium / Firefox / Safari 桌面 | 同源专用 Worker + 原始 guest WASM | Chromium 已执行实际探针；Firefox/Safari 尚未验证，精确版本见证据 |
 | iOS/Android/WebView | 暂不列产品支持 | 另列内存/后台限时/发布政策探针 |
 
 Web 不引入 Wasmtime。worker.js 作为 Cell 随附静态文件，主控持有 deadline/terminate，guest 不

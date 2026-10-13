@@ -77,6 +77,7 @@ pub(crate) struct LibraryArgs {
     pub description: Option<LitStr>,
     pub category: Option<LitStr>,
     pub functions: Vec<Path>,
+    pub guest: bool,
 }
 
 fn metas(input: ParseStream<'_>) -> Result<Punctuated<Meta, Token![,]>> {
@@ -624,6 +625,7 @@ impl Parse for LibraryArgs {
             mut functions,
         ) = (None, None, None, None, None, None, None);
         let mut seen = BTreeSet::new();
+        let mut guest = false;
         while !input.is_empty() {
             let option: Ident = input.parse()?;
             unique(&mut seen, &option.to_string(), option.span())?;
@@ -685,6 +687,7 @@ impl Parse for LibraryArgs {
                     }
                     functions = Some(paths.into_iter().collect());
                 }
+                "guest" => guest = input.parse::<syn::LitBool>()?.value,
                 _ => {
                     return Err(syn::Error::new(
                         option.span(),
@@ -704,6 +707,7 @@ impl Parse for LibraryArgs {
             description,
             category,
             functions: required(functions, "functions")?,
+            guest,
         })
     }
 }

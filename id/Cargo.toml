@@ -3,10 +3,14 @@ name = "cell_id"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["system-generator"]
+system-generator = ["uuid/js", "uuid/v7"]
+
 [dependencies]
 serde = { workspace = true }
 thiserror = { workspace = true }
-uuid = { workspace = true, features = ["js", "serde", "v5", "v7"] }
+uuid = { workspace = true, features = ["serde", "v5"] }
 
 [dev-dependencies]
 serde_json = { workspace = true }

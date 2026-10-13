@@ -13,4 +13,4 @@ db = { path = "../../db" }
 cell_project = { workspace = true }
 
 [dev-dependencies]
-cell_id = { workspace = true }
+cell_id = { workspace = true, features = ["system-generator"] }

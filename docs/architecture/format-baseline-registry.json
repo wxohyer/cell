@@ -996,6 +996,85 @@
       "codec_sources": [
         "blueprint_definition/src/function_library.rs"
       ]
+    },
+    {
+      "schema_id": "cell.blueprint_function_package",
+      "schema_version": 1,
+      "owner": "blueprint_function_wasm/src/package.rs",
+      "type": "PackageManifest",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "codec_sources": [
+        "blueprint_function_wasm/src/package.rs",
+        "blueprint_function_wasm/src/package/zip.rs",
+        "blueprint_function_wasm/src/pack.rs"
+      ],
+      "decode_policy": "strict_object_unique_keys_budgeted_exact_index_module_contract_closure"
+    },
+    {
+      "schema_id": "cell.function_package_index",
+      "schema_version": 1,
+      "owner": "blueprint_function_wasm/src/package.rs",
+      "type": "PackageIndex",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_literal": 1,
+      "codec_sources": [
+        "blueprint_function_wasm/src/package.rs",
+        "blueprint_function_wasm/src/pack.rs"
+      ],
+      "decode_policy": "index.json_fixed_role_exact_jcs_sorted_paths_full_file_hash_coverage_excluding_self"
+    },
+    {
+      "schema_id": "cell.blueprint.functions.v1",
+      "schema_version": 1,
+      "owner": "blueprint_function_wasm/src/section.rs",
+      "type": "ModuleSection",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_literal": 1,
+      "codec_sources": [
+        "blueprint_function_wasm/src/section.rs",
+        "blueprint_function_wasm/src/profile.rs",
+        "blueprint_function_wasm/src/pack.rs"
+      ],
+      "decode_policy": "fixed_wasm_custom_section_name_exact_jcs_recomputed_contract_digests_static_compute_task_profile"
+    },
+    {
+      "schema_id": "cell.scalar_wire",
+      "schema_version": 1,
+      "owner": "blueprint_function/src/wire.rs",
+      "type": null,
+      "version_field": "wire_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_constant": "WIRE_VERSION",
+      "codec_sources": [
+        "blueprint_function/src/wire.rs",
+        "blueprint_function/src/guest/abi.rs",
+        "blueprint_function_wasm/src/native.rs",
+        "blueprint_function_wasm/src/web.rs"
+      ],
+      "decode_policy": "fixed_scalar_abi_role_strict_object_unique_keys_frozen_field_sets_complete_outputs_bounded_utf8_depth_and_business_errors"
+    },
+    {
+      "schema_id": "cell.blueprint.functions.raw.v1",
+      "schema_version": 1,
+      "owner": "blueprint_function/src/guest/raw.rs",
+      "type": null,
+      "version_field": "magic_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_constant": "RAW_RECORD_VERSION",
+      "codec_sources": [
+        "blueprint_function/src/guest/raw.rs",
+        "blueprint_function_wasm/src/pack.rs"
+      ],
+      "decode_policy": "compiler_only_fixed_custom_section_CELLBPF_magic_version_digit_bounded_typed_records_no_guest_execution"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1396,6 +1475,31 @@
       "owner": "blueprint_definition/src/function_library.rs",
       "format": "cell.blueprint_function_library",
       "policy": "static_exchange_decode_then_validate_no_author_document_write"
+    },
+    {
+      "owner": "blueprint_function_wasm/src/package.rs",
+      "format": "cell.blueprint_function_package",
+      "policy": "strict_object_unique_keys_budgeted_exact_index_module_contract_closure"
+    },
+    {
+      "owner": "blueprint_function_wasm/src/package.rs",
+      "format": "cell.function_package_index",
+      "policy": "index.json_fixed_role_exact_jcs_sorted_paths_full_file_hash_coverage_excluding_self"
+    },
+    {
+      "owner": "blueprint_function_wasm/src/section.rs",
+      "format": "cell.blueprint.functions.v1",
+      "policy": "fixed_wasm_custom_section_name_exact_jcs_recomputed_contract_digests_static_compute_task_profile"
+    },
+    {
+      "owner": "blueprint_function/src/wire.rs",
+      "format": "cell.scalar_wire",
+      "policy": "fixed_scalar_abi_role_strict_object_unique_keys_frozen_field_sets_complete_outputs_bounded_utf8_depth_and_business_errors"
+    },
+    {
+      "owner": "blueprint_function/src/guest/raw.rs",
+      "format": "cell.blueprint.functions.raw.v1",
+      "policy": "compiler_only_fixed_custom_section_CELLBPF_magic_version_digit_bounded_typed_records_no_guest_execution"
     }
   ],
   "serialization_boundary_audit": [
@@ -4258,6 +4362,66 @@
       "families": [
         "cell.blueprint_function_library"
       ]
+    },
+    {
+      "owner": "blueprint_function/src/wire.rs",
+      "function": "decode_request_inner",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; strict complete input/parameter envelope before task dispatch",
+      "families": [
+        "cell.scalar_wire"
+      ]
+    },
+    {
+      "owner": "blueprint_function/src/wire.rs",
+      "function": "decode_response_inner",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload; strict success or declared business error envelope, no partial output acceptance",
+      "families": [
+        "cell.scalar_wire"
+      ]
+    },
+    {
+      "owner": "blueprint_function/src/wire.rs",
+      "function": "flush",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; bounded serialize_bounded writer after its nested Write::flush declaration; request or full response shares byte limits",
+      "families": [
+        "cell.scalar_wire"
+      ]
+    },
+    {
+      "owner": "blueprint_function_wasm/src/package.rs",
+      "function": "validate",
+      "serde_call": "serde_json::from_slice",
+      "count": 3,
+      "review": "owned_envelope_codec_or_nested_payload; strict index/manifest/nodes read under per-file and aggregate package budgets then exact full closure validation",
+      "families": [
+        "cell.blueprint_function_package",
+        "cell.function_package_index",
+        "cell.blueprint_function_library"
+      ]
+    },
+    {
+      "owner": "blueprint_function_wasm/src/section.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; bounded unique canonical section, recomputed actual contract digests, static profile gate",
+      "families": [
+        "cell.blueprint.functions.v1"
+      ]
+    },
+    {
+      "owner": "blueprint_function_wasm/src/web.rs",
+      "function": "descriptor_json",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; read-only projection of an already validated immutable module; not an executable implementation or author command",
+      "families": []
     }
   ]
 }

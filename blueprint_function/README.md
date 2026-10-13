@@ -4,8 +4,8 @@
 注册为不可变 NativeLibrary。SDK 使用 `blueprint_definition::function_library` 的唯一合同，
 不拥有编辑器、作品保存、权限权威或第二套 VM。
 
-当前代码提供内置 Function 的直接调用能力；编辑器节点、运行时接入和外部 WASM 分别验收，
-不能因 SDK 示例运行就视为完成 GUI 或外部插件支持。架构与阶段见
+当前代码提供内置 Function 调用，以及外部标量 Task 的严格 Wire、编译期记录和 guest ABI。
+Native/Web 引擎、项目接入与 GUI 分别验收，不能因 SDK 示例运行就视为完成外部插件产品闭环。架构与阶段见
 [统一设计](../docs/architecture/blueprint-function-library-design.md)、
 [M0 标量契约](../docs/architecture/blueprint-function-library-contract-v1.md)。
 
@@ -24,7 +24,43 @@ f64 在输入输出边界检查有限性并归一负零，i64 保留完整范围
 `NativeLibrary::new` 验证描述、wrapper 类别、唯一身份和平台发行，冻结规范合同摘要。
 `invoke_exact` 先检查完整引用与当前平台，再填充合法默认值、验证全部输入与属性，调用 Rust
 包装器，最后校验完整输出集合与预算。未知键、错类型、越界和非法上游值不会回退默认值。
-Function 同步入口明确拒绝 Task，Task 元数据可用于后续后台执行器，不能直接在 UI 线程运行。
+Function 同步入口明确拒绝 Task。`guest::GuestLibrary` 使用独立的计算任务入口，保留 Task 合同；
+它供已隔离的 guest 执行器和直接 Rust 对照使用，不把 Task 重标为 Function，也不提供原生代码隔离。
+
+## 标量 guest 与共享 Wire
+
+库表显式写 `guest: true` 才生成客体导出；默认库表行为保持不变，避免 Cell Web 内置多份库时
+出现重复 ABI 符号。guest 导出集必须非空，并且全部是 compute Task、invocation state、无 Host
+能力。宏生成的 `StaticCallable` 使用真实 Rust 的 TYPE/TYPES；库的显式函数顺序决定 u32
+entry_key，未列出的标签函数不进入记录或分派。
+
+`wire::encode_request` 在宿主展开并验证默认值，`decode_request` 要求请求已经包含完整 input/
+parameter key 集，不能在客体补默认值掩盖漏传。`decode_response` 验证所有输出或声明的业务错误；
+`encode_response` 可供客体和 Web 信任边界重新编码。四个入口共享同一标量约束、负零、完整输出
+和错误目录规则；对象、键、版本、Unicode、UTF-8、字节与深度限制均先于接纳，重复键不被 map 覆盖。
+i64 的 Wire 值一直是十进制字符串，`NodeError.kind` 不进入不可信业务错误 JSON。
+
+默认 WireLimits 为 request/response 各 64 KiB、深度 8、字符串 32 KiB、错误 4 KiB。业务错误使用
+status 1；未声明错误、SDK 失败或非有限输出保持受控失败，不能伪装成业务错误或成功零值。
+
+WASM ABI 为 `cell_abi_version`、`cell_alloc`、`cell_invoke` 与 memory。每实例只接受一次调用；
+宿主仅能申请请求区和八字节响应描述符，SDK 通过本实例申请表查找精确缓冲，不从任意整数地址
+重建 Rust slice。结果保留在有界 arena，宿主复制完后销毁实例，不调用 guest free。
+guest 本身不使用 wasm-bindgen，SDK 不添加文件、时间、随机或网络导入；最终字节仍由 profile
+检查，而不是凭源码依赖或编译目标推断安全。
+
+### 编译记录与打包
+
+`guest::decode_raw_library` 是 Native/Web 打包器共用的唯一 raw decoder；不执行 guest describe。
+`cell.blueprint.functions.raw.v1` 中恰好一条记录：`CELLBPF1`、u32LE payload 长度，再接有界
+长度前缀 UTF-8 与固定小端 scalar bits。整条记录最多 1 MiB、函数最多 256、每组字段最多 256、
+全库字段最多 4096，const 编码器和 decoder 分别检查预算，decoder 还执行完整 LibrarySpec 验证。
+记录只含字节，不含 Rust 指针、String/Vec 布局或原生机器码。
+
+打包器从这条已编译记录构造最终 `cell.blueprint.functions.v1` JCS section，计算合同摘要并验证
+最终 WASM/profile。最后才计算 module_digest，不能先签摘要再改 section。实际 fixture 见
+[wasm_functions](../examples/blueprint/wasm_functions/README.md)，它提供 16 组直接 Rust 成功/业务错误
+向量及真实 f64 溢出的受控失败向量；这些向量需要 Native/Web 后端实际执行才能形成双端验收。
 
 ## 宿主上下文与错误
 

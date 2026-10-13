@@ -12,7 +12,7 @@ pub struct CallArguments {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PreparedInputs {
-    values: BTreeMap<String, ScalarValue>,
+    pub(crate) values: BTreeMap<String, ScalarValue>,
 }
 impl PreparedInputs {
     pub fn get<T: BlueprintScalar>(&self, key: &str) -> NodeResult<T> {
@@ -25,7 +25,7 @@ impl PreparedInputs {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OwnedOutputs {
-    values: BTreeMap<String, ScalarValue>,
+    pub(crate) values: BTreeMap<String, ScalarValue>,
 }
 impl OwnedOutputs {
     pub fn from_return<R: BlueprintOutputs>(value: R, keys: &[&str]) -> NodeResult<Self> {
@@ -137,8 +137,8 @@ pub enum NativeInvoker {
 }
 #[derive(Clone)]
 pub struct NativeCallable {
-    spec: CallableSpec,
-    invoker: NativeInvoker,
+    pub(crate) spec: CallableSpec,
+    pub(crate) invoker: NativeInvoker,
 }
 impl NativeCallable {
     pub fn new(spec: CallableSpec, invoker: NativeInvoker) -> Self {
@@ -315,11 +315,7 @@ impl NativeLibrary {
                 "required capability is not granted for this call",
             ));
         }
-        let budget = RefCell::new(ValueBudget {
-            used: 0,
-            host_calls: 0,
-            limits,
-        });
+        let budget = RefCell::new(ValueBudget::new(limits));
         let prepared = prepare_inputs(&callable.spec, arguments, &mut budget.borrow_mut())?;
         let result = match (callable.invoker, context) {
             (NativeInvoker::Compute(invoke), NativeCallContext::None) => invoke(&prepared),
@@ -353,27 +349,7 @@ impl NativeLibrary {
             }
         };
         let mut outputs = result.map_err(|error| validate_error(&callable.spec, error, limits))?;
-        if outputs.values.len() != callable.spec.outputs.len()
-            || outputs
-                .values
-                .keys()
-                .any(|key| !callable.spec.outputs.iter().any(|field| &field.key == key))
-        {
-            return Err(NodeError::invalid_output(
-                "complete output key set does not match contract",
-            ));
-        }
-        for field in &callable.spec.outputs {
-            let value = &outputs.values[&field.key];
-            budget.borrow_mut().add(&field.key, value)?;
-            let normalized = field
-                .constraints
-                .validate_value(field.value_type, value)
-                .map_err(|error| {
-                    NodeError::invalid_output(error.to_string()).with_field(&field.key)
-                })?;
-            outputs.values.insert(field.key.clone(), normalized);
-        }
+        validate_outputs(&callable.spec, &mut outputs, &mut budget.borrow_mut())?;
         Ok(outputs)
     }
 }
@@ -403,12 +379,19 @@ fn value_size(value: &ScalarValue, limits: InvocationLimits) -> NodeResult<usize
     Ok(bytes)
 }
 
-struct ValueBudget {
+pub(crate) struct ValueBudget {
     used: usize,
     host_calls: usize,
     limits: InvocationLimits,
 }
 impl ValueBudget {
+    pub(crate) fn new(limits: InvocationLimits) -> Self {
+        Self {
+            used: 0,
+            host_calls: 0,
+            limits,
+        }
+    }
     fn begin_host_call(&mut self) -> NodeResult<()> {
         if self.host_calls >= self.limits.host_calls {
             return Err(NodeError::sdk(
@@ -419,7 +402,7 @@ impl ValueBudget {
         self.host_calls += 1;
         Ok(())
     }
-    fn add(&mut self, key: &str, value: &ScalarValue) -> NodeResult<()> {
+    pub(crate) fn add(&mut self, key: &str, value: &ScalarValue) -> NodeResult<()> {
         let bytes = value_size(value, self.limits)?;
         self.used = self
             .used
@@ -436,7 +419,7 @@ impl ValueBudget {
     }
 }
 
-fn prepare_inputs(
+pub(crate) fn prepare_inputs(
     spec: &CallableSpec,
     arguments: CallArguments,
     budget: &mut ValueBudget,
@@ -489,7 +472,38 @@ fn prepare_inputs(
     Ok(PreparedInputs { values })
 }
 
-fn validate_error(spec: &CallableSpec, error: NodeError, limits: InvocationLimits) -> NodeError {
+pub(crate) fn validate_outputs(
+    spec: &CallableSpec,
+    outputs: &mut OwnedOutputs,
+    budget: &mut ValueBudget,
+) -> NodeResult<()> {
+    if outputs.values.len() != spec.outputs.len()
+        || outputs
+            .values
+            .keys()
+            .any(|key| !spec.outputs.iter().any(|field| &field.key == key))
+    {
+        return Err(NodeError::invalid_output(
+            "complete output key set does not match contract",
+        ));
+    }
+    for field in &spec.outputs {
+        let value = &outputs.values[&field.key];
+        budget.add(&field.key, value)?;
+        let normalized = field
+            .constraints
+            .validate_value(field.value_type, value)
+            .map_err(|error| NodeError::invalid_output(error.to_string()).with_field(&field.key))?;
+        outputs.values.insert(field.key.clone(), normalized);
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_error(
+    spec: &CallableSpec,
+    error: NodeError,
+    limits: InvocationLimits,
+) -> NodeError {
     let bytes = error
         .code()
         .len()

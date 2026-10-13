@@ -1,0 +1,270 @@
+[
+  {
+    "path": "Cargo.lock",
+    "sha256": "5d99c45eefbe8929cb0447b091b76c4769d722e3b25e051795b6eef4fe76f260"
+  },
+  {
+    "path": "Cargo.toml",
+    "sha256": "15e24fa51b7f57364a22f87324f682192c6134b4068df5fd5aa2e126a085aa89"
+  },
+  {
+    "path": "app/cell_editor/Cargo.toml",
+    "sha256": "164a88eda9950060d2d0d9ce794031426a174eca8f17373cf7b14162a9126db0"
+  },
+  {
+    "path": "blueprint/Cargo.toml",
+    "sha256": "5f335642485f6fb720168afbb852faaf2cc5c8d9ec76a284f6a77b89b45eb8bd"
+  },
+  {
+    "path": "blueprint_function/src/guest/abi.rs",
+    "sha256": "2848eb8282abefc3ab54df23804b63dd23d59d771d9db9f2a5f08c915fa15e8b"
+  },
+  {
+    "path": "blueprint_function/src/guest/mod.rs",
+    "sha256": "f969f08ee15c32084988fe1c7562f02676a2bbfbdc34268f51328bd66cd266bf"
+  },
+  {
+    "path": "blueprint_function/src/guest/raw.rs",
+    "sha256": "2d3339e60b178481df8f2124e920cbfe8c7ffd65fb400880da7d786efdeb5722"
+  },
+  {
+    "path": "blueprint_function/src/lib.rs",
+    "sha256": "3733877cd2be8c8920109dfc2d2cd51b3fdd1b9944cccc48b62090fc8d7ecac3"
+  },
+  {
+    "path": "blueprint_function/src/native.rs",
+    "sha256": "765f94a921022c1af9ab619df295cfc7190e76d903e643a4501cc10b8053853d"
+  },
+  {
+    "path": "blueprint_function/src/wire.rs",
+    "sha256": "7fc14eddd118f15f81be84b15e27e1ed13f6d037ffe93e26abddbebc99cf379e"
+  },
+  {
+    "path": "blueprint_function/tests/guest.rs",
+    "sha256": "2d708fae332c8502aee2ea12069301ef44c197c1151f4fcaf9838cf260b76a31"
+  },
+  {
+    "path": "blueprint_function/tests/macro_compile.rs",
+    "sha256": "d3f03ecd67e9ba665a29f97a9c06bdde43f8967a5a33fa0df0013f0daa33dcf6"
+  },
+  {
+    "path": "blueprint_function/tests/wire.rs",
+    "sha256": "404ebc406b3da43066f0539b1d2b6a892847fe89e1ad55cd00e3112bc6478ac9"
+  },
+  {
+    "path": "blueprint_function_macros/src/args.rs",
+    "sha256": "afaf1de4f78c27d72965a2706a5e932903dba812e3552161ee91033f29db181d"
+  },
+  {
+    "path": "blueprint_function_macros/src/expand.rs",
+    "sha256": "6da81b6d01c293dd37f65f68c2a6ced66ede20a16be2e7bf7e12cc5863248399"
+  },
+  {
+    "path": "blueprint_function_macros/src/tests.rs",
+    "sha256": "d212448397fa4e9fb05c1bb2dca0a85f621df0c3dd34dbd77618f9d0fb027454"
+  },
+  {
+    "path": "blueprint_function_wasm/Cargo.toml",
+    "sha256": "f321db3a78affee5d15453a5c8096f3555df1116206c5b5e533ea6c2fe196821"
+  },
+  {
+    "path": "blueprint_function_wasm/examples/assemble_probe.py",
+    "sha256": "0c204ee2e4923ba9bba46ce6c8fd7f0a63ddc39f07f1fedbdd0e630a1e698042"
+  },
+  {
+    "path": "blueprint_function_wasm/examples/native_fault_vectors.rs",
+    "sha256": "bc519dd060d431823ae7db6ee00f57cbb64d56914d1d33bf00ebe59e88c750d4"
+  },
+  {
+    "path": "blueprint_function_wasm/examples/native_probe.rs",
+    "sha256": "f34e9892c5bda3e7cc3232ceb7bcecdb1356d1fce4c2cdd7efd0c37bd223a46a"
+  },
+  {
+    "path": "blueprint_function_wasm/examples/native_vector_probe.rs",
+    "sha256": "a4b778f7ca305a251f352f70ce276acf883d5601c760ca3828c20cfa2659b79d"
+  },
+  {
+    "path": "blueprint_function_wasm/examples/static_fault_vectors.rs",
+    "sha256": "b8689f574000a6fd5dc10b47b367e5c83a0330fa67081dc8395d3b8fe795c80f"
+  },
+  {
+    "path": "blueprint_function_wasm/examples/support/native_vector_plan.rs",
+    "sha256": "88c3ce30c5f6c6c7ae09be6d1a4257b9a9772fbf4e07b18b96ef5698f3b35c67"
+  },
+  {
+    "path": "blueprint_function_wasm/src/bin/cell-function-pack.rs",
+    "sha256": "9b23cb03e6b919378c93d384f97b2b31811a6d52b19e0dbed3e2bbeaedf7c5d6"
+  },
+  {
+    "path": "blueprint_function_wasm/src/cli.rs",
+    "sha256": "6aefe939b7b519191736ef7c12b132a350554a08f4f03c47222d2940efa449a1"
+  },
+  {
+    "path": "blueprint_function_wasm/src/lib.rs",
+    "sha256": "b885957d042b00db87bb358105c9ab7cc181b0c8f5715900f28ad75e5b323f1c"
+  },
+  {
+    "path": "blueprint_function_wasm/src/native.rs",
+    "sha256": "e143a731f3b6ee0165c6022cb5cc7f0b3bd677819188f3199326d844c427741d"
+  },
+  {
+    "path": "blueprint_function_wasm/src/native/tests.rs",
+    "sha256": "dbf51607433c30ca34fe5647dd96f6341725fefd1311ac631dcda057582ab333"
+  },
+  {
+    "path": "blueprint_function_wasm/src/pack.rs",
+    "sha256": "dbd77877207632b5aa5b0c96beafa4eeb21df88903e6e94a0fd504969127bf7d"
+  },
+  {
+    "path": "blueprint_function_wasm/src/package.rs",
+    "sha256": "af5a44b451d04f7ca6175e2e3b49a55052f5943423178225f84de5d50e9253a3"
+  },
+  {
+    "path": "blueprint_function_wasm/src/package/zip.rs",
+    "sha256": "409c170fb5037bb146418319308b0d6d59d27763f0bcae1bd8875cf15dbcdb52"
+  },
+  {
+    "path": "blueprint_function_wasm/src/profile.rs",
+    "sha256": "1af89681f5f93c52c302a65a98282f7f7d9c7fab3dd0f0ac5891b87e7b256cb4"
+  },
+  {
+    "path": "blueprint_function_wasm/src/section.rs",
+    "sha256": "3cce280b65cff09600cb0e0872b046443ff9503ce6eea72d21661ec9b2fde93d"
+  },
+  {
+    "path": "blueprint_function_wasm/src/web.rs",
+    "sha256": "f01af989f202d0361c76fbce577aff81c02359d697547c342bab2e91f04dbd5a"
+  },
+  {
+    "path": "blueprint_function_wasm/tests/common/mod.rs",
+    "sha256": "99be0a69a07b9128636156ed96f76c4af59b70128add027cc92262252f296842"
+  },
+  {
+    "path": "blueprint_function_wasm/tests/directory_budget.rs",
+    "sha256": "aa32580fa4002a194e611a8a0cabd8ac1095eb0e3a21ade4097d0ca61a4c6ae6"
+  },
+  {
+    "path": "blueprint_function_wasm/tests/native_backend.rs",
+    "sha256": "4a0c8e53158d9a8e3b4079cadd2d702e4d4eae419faf467b6b42804c4bcd2471"
+  },
+  {
+    "path": "blueprint_function_wasm/tests/static_package.rs",
+    "sha256": "0e1fbe9d26fe7f9cde1a5582415a9b39fd632799029914c9c62f62157f153e9f"
+  },
+  {
+    "path": "blueprint_function_wasm/tests/static_profile.rs",
+    "sha256": "1a5341c7eaa85f04d8f92cc8a8318f310ef583fdec3f309267f0b08a9e4ef6f2"
+  },
+  {
+    "path": "blueprint_function_wasm/tests/static_seal.rs",
+    "sha256": "d47e9c4aca0b7aeeb756cd3a42d49e2be1d3403708890012e3636e8357163925"
+  },
+  {
+    "path": "blueprint_function_wasm/tests/support/native_faults.rs",
+    "sha256": "3d3841f04bbb288e3a697d6be3cea391154ab36ccceaf932eedbb5c596d06529"
+  },
+  {
+    "path": "blueprint_function_wasm/web/probe-page.js",
+    "sha256": "1fcfebe807160aa10236dabb5055f755b16cb3b8e4bb77f6a7c0fe48523d8855"
+  },
+  {
+    "path": "blueprint_function_wasm/web/runner.js",
+    "sha256": "6b03ddf913e6a1dcaeec30d0577905e6af260116ca84b4c8124af93caab8f934"
+  },
+  {
+    "path": "blueprint_function_wasm/web/runner.test.mjs",
+    "sha256": "0b8f164bee22ac5bf4d38344ddc55fe0577b2d493f0813f81265c399693dd22c"
+  },
+  {
+    "path": "blueprint_function_wasm/web/worker.js",
+    "sha256": "a709238d487c62a016ee38da6f5ecf23c8da81a6fe97e8244f50b31816590cbe"
+  },
+  {
+    "path": "blueprint_function_wasm/web/worker.test.mjs",
+    "sha256": "fed96efd7b319454fa3ee80db7ad9926004d64d5376a8edf7824cb1f73ec830f"
+  },
+  {
+    "path": "db/Cargo.toml",
+    "sha256": "1e5b1b12cea1e8ee18b6a13db2f21d95322312619f2bdb525c09319c0e404c20"
+  },
+  {
+    "path": "editor/blueprint/Cargo.toml",
+    "sha256": "771b217607e4cfdc49a5042a743fa7265fb606c8a5ecbe6414192db326e6db32"
+  },
+  {
+    "path": "editor/scene/Cargo.toml",
+    "sha256": "ffc98e305e6ee4c675a2374310a8c59fd04dadab1d3c63434e8abb2ba8b7d24a"
+  },
+  {
+    "path": "editor/ui/Cargo.toml",
+    "sha256": "d9a2694e94ebe9039a43e2654d5f9986c8822e5ef5e6226c8d91684b0d7d87bf"
+  },
+  {
+    "path": "examples/blueprint/wasm_functions/Cargo.toml",
+    "sha256": "f6ae1380467ab7b62269418ea5b182859d29d63478b3a758bd975b8a79bab233"
+  },
+  {
+    "path": "examples/blueprint/wasm_functions/src/bin/vectors.rs",
+    "sha256": "67f4b546f4dab961b1202d72e787b68ff919624c8c06d73d4729627d6f865025"
+  },
+  {
+    "path": "examples/blueprint/wasm_functions/src/lib.rs",
+    "sha256": "4d27d716d4a93c79f5381f93f35a66a624187e80f3eaf8c5aa8f08c15c3cef01"
+  },
+  {
+    "path": "frontend/asset_preview/Cargo.toml",
+    "sha256": "baeeaace1a693029b270f023c7121689e1deb5da2e7fe8f0a942bd93f8914eac"
+  },
+  {
+    "path": "frontend/blueprint/Cargo.toml",
+    "sha256": "074e91f39034a1bbc21b2f7bbfefe8cee6a1c4f1c5912f7a7f96d81d59a36235"
+  },
+  {
+    "path": "frontend/scene/Cargo.toml",
+    "sha256": "13ee60244ec62fceb6e8def4703262ec0a52a478d7e34224e85bfdd423d2f639"
+  },
+  {
+    "path": "frontend/scene_view/Cargo.toml",
+    "sha256": "9638735d0244c3fec8a21d250d4e1b302cbdf95355f868b8cc17325198dc5ca0"
+  },
+  {
+    "path": "frontend/shared/Cargo.toml",
+    "sha256": "f12f74850c25e64d2217fc701678ba3fd24ee34fe566637e8eb8204fef3af144"
+  },
+  {
+    "path": "frontend/ui/Cargo.toml",
+    "sha256": "bada556dccbbcca0f38a06d5d7c08e008fac536f299bfba713beec7bfe70a2cf"
+  },
+  {
+    "path": "id/Cargo.toml",
+    "sha256": "8373e39ece255582a1b9aeb7612de51a718bc46fb0dfbb986e056047c75e1fa9"
+  },
+  {
+    "path": "id/src/generator.rs",
+    "sha256": "c35db3c1e8fb1bcb7453d1dd2e6cc5c98b5e1b7caf4a29ae375218ece4f1010e"
+  },
+  {
+    "path": "id/src/lib.rs",
+    "sha256": "f960754950f765bccb685e431d48e50f6b816caaa12d7a3f7b460d05c2d562ce"
+  },
+  {
+    "path": "project/Cargo.toml",
+    "sha256": "2abcad2ab2c991c6cb18c101dbb6a37a668dd24add350150db3f73e19c464fe1"
+  },
+  {
+    "path": "render/Cargo.toml",
+    "sha256": "54acb787f3a56d7d8a342a78fc5b0196f351fa4461864a2322c76f9e97fdabb7"
+  },
+  {
+    "path": "runtime/Cargo.toml",
+    "sha256": "5f3a8824d1ba7a734449dc5c5ce2d0d58c2231a926849dc46d26216aaa8255a3"
+  },
+  {
+    "path": "three_d/Cargo.toml",
+    "sha256": "64f2717414e0bf6e948abd5bf4da32ce2922db898f0c41293bebf88308311655"
+  },
+  {
+    "path": "three_d/src/document/behavior_format_tests.rs",
+    "sha256": "9cc02d80f2b077ccd8d8247ff11d70553b59fc5a3f34ded5fa2af6ef8e5388dd"
+  }
+]

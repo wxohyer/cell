@@ -14,7 +14,7 @@ cell_semantics = { workspace = true }
 cell_3d = { workspace = true }
 cell_3d_tools = { workspace = true }
 cell_graphics = { workspace = true }
-cell_id = { workspace = true }
+cell_id = { workspace = true, features = ["system-generator"] }
 cell_project = { workspace = true }
 cell_storage = { workspace = true }
 db = { path = "../../db" }

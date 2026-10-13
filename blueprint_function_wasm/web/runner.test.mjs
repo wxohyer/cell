@@ -1,0 +1,421 @@
+// Deterministic host lifecycle regressions. Browser/Rust/guest acceptance is
+// separately performed by index.html with the real compiled shared validator.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { WasmTaskError, WasmTaskExecutor, runProbe } from "./runner.js";
+
+const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+const module = new WebAssembly.Module(bytes);
+const digest = letter => `sha256:${letter.repeat(64)}`;
+const now = () => performance.timeOrigin + performance.now();
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+const request = { wire_version: 1, inputs: {}, parameters: {} };
+const success = { wire_version: 1, outputs: { value: { kind: "integer", value: "9223372036854775807" } } };
+
+class Validator {
+  static instances = [];
+  constructor(_bytes, expected) { this.digest = expected; this.freed = false; Validator.instances.push(this); }
+  descriptor_json() { return JSON.stringify({ module_digest: this.digest, section: {} }); }
+  validate_request(functionId, bytes) {
+    assert.equal(this.freed, false);
+    if (functionId === "invalid") throw "request failed the shared validator";
+    if (functionId === "constrained") throw JSON.stringify({ code: "cell.sdk.invalid_input",
+      message: "number is below the declared minimum", field: "amount", kind: "business" });
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(bytes)), request);
+    return 7;
+  }
+  validate_response(_id, _status, bytes) {
+    assert.equal(this.freed, false);
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    if (parsed.bad_number) throw JSON.stringify({ code: "cell.sdk.invalid_output",
+      message: "output violates its declared range", field: "result", kind: "cancelled" });
+    if (parsed.forged) throw "invalid response contract";
+    return JSON.stringify(parsed);
+  }
+  free() { assert.equal(this.freed, false, "validator must be freed exactly once"); this.freed = true; }
+}
+
+class WorkerMock {
+  static workers = [];
+  static autoPrepare = true;
+  constructor() { this.terminated = false; WorkerMock.workers.push(this); }
+  postMessage(message) {
+    if (message.type === "go") { this.go = message; return; }
+    this.message = message;
+    if (message.type === "prepare" && WorkerMock.autoPrepare) queueMicrotask(() => this.compile());
+  }
+  emit(data) { this.onmessage?.({ data: { id: this.message.id, ...data } }); }
+  compile() { this.emit({ type: "compiled", module, compile_ms: 1 }); }
+  ready() { this.emit({ type: "ready" }); }
+  start(started = now()) {
+    if (!this.go) this.ready();
+    this.started = started;
+    this.emit({ type: "started", started });
+  }
+  result(wire = success, finished = now()) {
+    this.emit({ type: "result", status: 0,
+      response: new TextEncoder().encode(JSON.stringify(wire)).buffer,
+      started: this.started, finished, metrics: {},
+    });
+  }
+  terminate() { this.terminated = true; }
+}
+
+function fixture(limits = {}) {
+  WorkerMock.workers = [];
+  WorkerMock.autoPrepare = true;
+  Validator.instances = [];
+  globalThis.Worker = WorkerMock;
+  return new WasmTaskExecutor({ validator: { WebValidatedModule: Validator }, limits });
+}
+const invocations = () => WorkerMock.workers.filter(worker => worker.message?.type === "invoke");
+
+function browserContext(t) {
+  const originalLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "location", { configurable: true, value: { origin: "https://probe.test" } });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "unit-test", platform: "unit-test" } });
+  t.after(() => {
+    if (originalLocation) Object.defineProperty(globalThis, "location", originalLocation);
+    else delete globalThis.location;
+    if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+    else delete globalThis.navigator;
+  });
+}
+
+test("validated complete output keeps exact i64 and rejects duplicate/late delivery", async () => {
+  const executor = fixture();
+  const handle = await executor.prepare(bytes, digest("a"));
+  const pending = executor.invoke(handle, "f", request);
+  const worker = invocations()[0];
+  worker.start();
+  const staleHandler = worker.onmessage;
+  worker.result();
+  const actual = await pending;
+  assert.equal(actual.wire.outputs.value.value, "9223372036854775807");
+  assert.equal(executor.statistics.accepted, 1);
+  assert.equal(worker.terminated, true);
+  staleHandler({ data: { type: "result", id: worker.message.id } });
+  assert.equal(executor.statistics.accepted, 1);
+  assert.equal(executor.statistics.lateMessages, 1);
+  assert.equal(executor.statistics.stagingBytes, 0);
+  executor.close();
+});
+
+test("task concurrency, queue bound and queued cancellation release exact pins", async () => {
+  const executor = fixture({ active: 1, queued: 2 });
+  const handle = await executor.prepare(bytes, digest("a"));
+  const controllers = Array.from({ length: 3 }, () => new AbortController());
+  const pending = controllers.map(controller => executor.invoke(handle, "f", request, { signal: controller.signal }).catch(error => error));
+  assert.equal(executor.statistics.active, 1);
+  assert.equal(executor.statistics.queued, 2);
+  await assert.rejects(executor.invoke(handle, "f", request), { kind: "queue_full" });
+  controllers[1].abort();
+  assert.equal(executor.statistics.queued, 1);
+  assert.equal(invocations().length, 1, "cancelled queued task never creates an instance Worker");
+  controllers[0].abort();
+  assert.equal(invocations().length, 2);
+  controllers[2].abort();
+  assert.ok((await Promise.all(pending)).every(error => error.kind === "cancelled"));
+  assert.equal(executor.statistics.active, 0);
+  assert.equal(executor.statistics.queued, 0);
+  executor.close();
+});
+
+test("running cancellation seals terminal state before late worker output", async () => {
+  const executor = fixture();
+  const handle = await executor.prepare(bytes, digest("a"));
+  const controller = new AbortController();
+  const pending = executor.invoke(handle, "f", request, {
+    signal: controller.signal, onStarted: () => controller.abort(),
+  }).catch(error => error);
+  const worker = invocations()[0], stale = worker.onmessage;
+  worker.start();
+  assert.equal((await pending).kind, "cancelled");
+  stale({ data: { id: worker.message.id, type: "host_error", kind: "trap", message: "late", finished: now() } });
+  assert.equal(executor.statistics.accepted, 0);
+  assert.equal(executor.statistics.failed, 1);
+  assert.equal(worker.terminated, true);
+  executor.close();
+});
+
+test("delayed started notification does not reset the original guest deadline", async () => {
+  const executor = fixture({ wallMs: 15 });
+  const handle = await executor.prepare(bytes, digest("a"));
+  const pending = executor.invoke(handle, "f", request).catch(error => error);
+  const worker = invocations()[0], started = now();
+  worker.ready(); // Main fixes its deadline before sending the execution permit.
+  await new Promise(resolve => setTimeout(resolve, 25));
+  worker.start(started);
+  assert.equal((await pending).kind, "timeout");
+  assert.equal(executor.statistics.accepted, 0);
+  executor.close();
+});
+
+test("Window and Worker clock offsets never participate in the acceptance deadline", async t => {
+  const originalPerformance = globalThis.performance;
+  let time = 3_600_000;
+  globalThis.performance = { timeOrigin: 1_700_000_000_000, now: () => time };
+  t.after(() => { globalThis.performance = originalPerformance; });
+  const executor = fixture();
+  t.after(() => executor.close());
+  const handle = await executor.prepare(bytes, digest("a"));
+  for (const workerStart of [0, 0.1, 9_000_000, 1_700_000_000_001]) {
+    const pending = executor.invoke(handle, "f", request);
+    const worker = invocations().at(-1);
+    assert.equal(worker.go, undefined, "no execution permit before ready");
+    time += 100;
+    worker.ready();
+    assert.equal(worker.go.type, "go");
+    worker.start(workerStart);
+    time += 20;
+    worker.result(success, workerStart + 0.1);
+    const result = await pending;
+    assert.equal(result.status, "ok");
+    assert.equal(result.metrics.worker_setup_ms, 100);
+    assert.equal(result.metrics.host_execution_ms, 20);
+    assert.ok(result.metrics.admission_ms >= 0);
+  }
+});
+
+test("started before go and duplicate ready are protocol failures without another permit", async () => {
+  for (const premature of [true, false]) {
+    const executor = fixture();
+    const handle = await executor.prepare(bytes, digest("a"));
+    const pending = executor.invoke(handle, "f", request).catch(error => error);
+    const worker = invocations()[0];
+    if (premature) worker.emit({ type: "started", started: 0 });
+    else { worker.ready(); worker.ready(); }
+    const error = await pending;
+    assert.equal(error.kind, "protocol");
+    assert.ok(error.message.includes("host timing diagnostics="));
+    if (premature) assert.equal(worker.go, undefined);
+    assert.equal(worker.terminated, true);
+    executor.close();
+  }
+});
+
+test("guest result is checked against deadline even when the timer has not run", async () => {
+  const executor = fixture({ wallMs: 5 });
+  const handle = await executor.prepare(bytes, digest("a"));
+  const pending = executor.invoke(handle, "f", request).catch(error => error);
+  const worker = invocations()[0];
+  worker.start();
+  const until = now() + 8;
+  while (now() < until) { /* deliberately keep timer callback from running */ }
+  worker.result();
+  assert.equal((await pending).kind, "timeout");
+  assert.equal(executor.statistics.accepted, 0);
+  executor.close();
+});
+
+test("duplicate starts and forged host kind cannot become accepted results", async () => {
+  for (const duplicateStart of [true, false]) {
+    const executor = fixture();
+    const handle = await executor.prepare(bytes, digest("a"));
+    const pending = executor.invoke(handle, "f", request).catch(error => error);
+    const worker = invocations()[0];
+    worker.start();
+    if (duplicateStart) worker.start();
+    else worker.emit({ type: "host_error", kind: "success", message: "forged", finished: now() });
+    assert.equal((await pending).kind, "protocol");
+    assert.equal(executor.statistics.accepted, 0);
+    executor.close();
+  }
+});
+
+test("strict input failure never starts a guest and strict output failure publishes nothing", async () => {
+  const executor = fixture();
+  const handle = await executor.prepare(bytes, digest("a"));
+  await assert.rejects(executor.invoke(handle, "invalid", request), { kind: "input" });
+  assert.equal(invocations().length, 0);
+  const pending = executor.invoke(handle, "f", request).catch(error => error);
+  const worker = invocations()[0];
+  worker.start();
+  worker.result({ forged: true });
+  assert.equal((await pending).kind, "protocol");
+  assert.equal(executor.statistics.accepted, 0);
+  assert.equal(executor.statistics.stagingBytes, 0);
+  executor.close();
+});
+
+test("trusted Rust diagnostics preserve bounded field identity but never choose the host kind", async () => {
+  const executor = fixture();
+  const handle = await executor.prepare(bytes, digest("a"));
+  const input = await executor.invoke(handle, "constrained", request).catch(error => error);
+  assert.deepEqual(input.toJSON(), { kind: "input", code: "cell.sdk.invalid_input",
+    message: "number is below the declared minimum", field: "amount" });
+  assert.equal(invocations().length, 0);
+  const pending = executor.invoke(handle, "f", request).catch(error => error);
+  const worker = invocations()[0];
+  worker.start();
+  worker.result({ bad_number: true });
+  const output = await pending;
+  assert.deepEqual(output.toJSON(), { kind: "protocol", code: "cell.sdk.invalid_output",
+    message: "output violates its declared range", field: "result" });
+  const bounded = new WasmTaskError("input", "中文".repeat(4096), "a".repeat(194), "b".repeat(65));
+  assert.equal(bounded.code, "cell.wasm.input");
+  assert.equal(Object.hasOwn(bounded, "field"), false, "oversized identity is omitted, never truncated into a Pin");
+  assert.ok(new TextEncoder().encode(bounded.code + bounded.message).length <= 4096);
+  executor.close();
+});
+
+test("cache eviction preserves pinned contracts and invalidates evicted handles", async () => {
+  const executor = fixture();
+  const handles = [];
+  handles.push(await executor.prepare(bytes, digest("0")));
+  const controller = new AbortController();
+  const pending = executor.invoke(handles[0], "f", request, { signal: controller.signal }).catch(error => error);
+  for (const value of "12345678") handles.push(await executor.prepare(bytes, digest(value)));
+  assert.equal(executor.statistics.cacheEntries, 8);
+  assert.equal(Validator.instances[0].freed, false, "active call keeps the exact validator alive");
+  assert.equal(Validator.instances[1].freed, true);
+  assert.equal(executor.isPrepared(handles[0]), true);
+  assert.equal(executor.isPrepared(handles[1]), false);
+  await assert.rejects(executor.invoke(handles[1], "f", request), { kind: "unavailable" });
+  controller.abort();
+  await pending;
+  executor.close();
+  assert.ok(Validator.instances.every(instance => instance.freed));
+});
+
+test("raw module cache byte budget evicts before the entry-count limit", async () => {
+  const executor = fixture();
+  const large = new Uint8Array(8 * 1024 * 1024);
+  let first;
+  for (const value of "01234") {
+    const handle = await executor.prepare(large, digest(value));
+    if (!first) first = handle;
+  }
+  assert.equal(executor.statistics.cacheBytes, 32 * 1024 * 1024);
+  assert.equal(executor.statistics.cacheEntries, 4);
+  assert.equal(executor.isPrepared(first), false);
+  assert.equal(Validator.instances[0].freed, true);
+  executor.close();
+});
+
+test("owner close cancels active and queued tasks before releasing their module", async () => {
+  const executor = fixture({ active: 1, queued: 1 });
+  const handle = await executor.prepare(bytes, digest("a"));
+  const tasks = [0, 1].map(() => executor.invoke(handle, "f", request).catch(error => error));
+  executor.close();
+  assert.ok((await Promise.all(tasks)).every(error => error.kind === "cancelled"));
+  assert.equal(executor.statistics.active, 0);
+  assert.equal(executor.statistics.queued, 0);
+  assert.equal(executor.statistics.cacheBytes, 0);
+  assert.equal(Validator.instances[0].freed, true);
+  assert.ok(invocations().every(worker => worker.terminated));
+  await assert.rejects(executor.invoke(handle, "f", request), { kind: "unavailable" });
+});
+
+test("preparation is serial and bounded, close terminates all work exactly once", async () => {
+  const executor = fixture();
+  WorkerMock.autoPrepare = false;
+  const pending = [];
+  for (const value of "01234") pending.push(executor.prepare(bytes, digest(value)).catch(error => error));
+  assert.equal(executor.statistics.preparing, 1);
+  assert.equal(executor.statistics.prepareQueued, 4);
+  assert.equal(WorkerMock.workers.length, 1);
+  await assert.rejects(executor.prepare(bytes, digest("5")), { kind: "queue_full" });
+  executor.close();
+  assert.ok((await Promise.all(pending)).every(error => error.kind === "cancelled"));
+  assert.ok(Validator.instances.every(instance => instance.freed));
+  assert.ok(WorkerMock.workers.every(worker => worker.terminated));
+  assert.equal(executor.statistics.prepareQueued, 0);
+  assert.equal(executor.statistics.preparing, 0);
+  await tick();
+});
+
+test("preparation queue wait consumes its original deadline without dispatch recharge", async t => {
+  const originalPerformance = globalThis.performance;
+  let time = 0;
+  globalThis.performance = { timeOrigin: 0, now: () => time };
+  t.after(() => { globalThis.performance = originalPerformance; });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const executor = fixture({ prepareMs: 40 });
+  t.after(() => executor.close());
+  WorkerMock.autoPrepare = false;
+  const first = executor.prepare(bytes, digest("a"));
+  const second = executor.prepare(bytes, digest("b")).catch(error => error);
+  time = 25;
+  t.mock.timers.tick(25);
+  WorkerMock.workers[0].compile();
+  await first;
+  assert.equal(WorkerMock.workers.length, 2);
+  assert.equal(executor.statistics.preparing, 1);
+  time = 41;
+  t.mock.timers.tick(16);
+  assert.equal(executor.statistics.preparing, 0, "second preparation expires at admission+40, not dispatch+40");
+  assert.equal((await second).kind, "timeout");
+  assert.equal(WorkerMock.workers[1].terminated, true);
+  assert.equal(Validator.instances[1].freed, true);
+});
+
+test("expired queued preparation never starts another compiler Worker", async t => {
+  const originalPerformance = globalThis.performance;
+  let time = 0;
+  globalThis.performance = { timeOrigin: 0, now: () => time };
+  t.after(() => { globalThis.performance = originalPerformance; });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const executor = fixture({ prepareMs: 40 });
+  t.after(() => executor.close());
+  WorkerMock.autoPrepare = false;
+  const tasks = ["a", "b"].map(value => executor.prepare(bytes, digest(value)).catch(error => error));
+  time = 41;
+  t.mock.timers.tick(41);
+  assert.ok((await Promise.all(tasks)).every(error => error.kind === "timeout"));
+  assert.equal(WorkerMock.workers.length, 1);
+  assert.equal(executor.statistics.prepareQueued, 0);
+  assert.ok(Validator.instances.every(instance => instance.freed));
+});
+
+test("direct Rust business vectors compare the complete error envelope before code-only compatibility", async t => {
+  browserContext(t);
+  const expected = { wire_version: 1, error: { code: "org.fixture.fail", message: "实际业务失败", field: "message" } };
+  const cases = [
+    { name: "direct-rust-shape", expected_error: expected.error.code, expected_error_wire: expected },
+    { name: "wrong-message", expected_error: expected.error.code, expected_error_wire: expected },
+    { name: "wrong-field", expected_error: expected.error.code, expected_error_wire: expected },
+    { name: "string-code", expected_error: expected.error.code },
+    { name: "legacy-object-code", expected_error: { code: expected.error.code } },
+  ].map(test => ({ ...test, function_id: test.name, request }));
+  const fake = {
+    limits: {}, statistics: {}, isPrepared: () => true,
+    prepare: async () => ({ preparation: {} }),
+    invoke: async (_module, functionId) => ({ status: "business_error", wire:
+      functionId === "wrong-message" ? { ...expected, error: { ...expected.error, message: "different" } } :
+      functionId === "wrong-field" ? { ...expected, error: { ...expected.error, field: "another" } } : expected,
+    }),
+  };
+  const report = await runProbe({ executor: fake,
+    plan: { schema_version: 1, module: "fixture.wasm", module_digest: digest("a"), cases },
+    loadModule: async () => bytes,
+  });
+  assert.deepEqual(report.cases.map(record => record.pass), [true, false, false, true, true]);
+  assert.equal(report.pass, false, "same business code cannot hide a full-envelope mismatch");
+});
+
+test("replaced fault-module bytes cannot count as a successful profile rejection", async t => {
+  browserContext(t);
+  WorkerMock.workers = [];
+  globalThis.Worker = WorkerMock;
+  const executor = new WasmTaskExecutor({ workerUrl: "https://probe.test/worker.js", validator: { WebValidatedModule: class {
+    constructor() {
+      // Shape returned by Rust's raw-byte SHA-256 gate before profile parsing.
+      throw JSON.stringify({ code: "cell.wasm.identity_mismatch", message: "raw module SHA-256 differs from the approved digest", kind: "validation" });
+    }
+  } } });
+  t.after(() => executor.close());
+  const report = await runProbe({ executor,
+    plan: { schema_version: 1, module: "replaced.wasm", module_digest: digest("a"), cases: [
+      { name: "must-not-pass-static-vector", function_id: "f", request, expect_host_kind: "validation" },
+      { name: "explicit-digest-mismatch", function_id: "f", request, expect_host_kind: "identity_mismatch" },
+    ] },
+    loadModule: async () => bytes,
+  });
+  assert.deepEqual(report.cases.map(record => record.pass), [false, true]);
+  assert.ok(report.cases.every(record => record.error.kind === "identity_mismatch"));
+  assert.equal(report.pass, false);
+  assert.equal(WorkerMock.workers.length, 0);
+  await assert.rejects(executor.prepare(bytes, "not-an-approved-digest"), { kind: "identity_mismatch" });
+});

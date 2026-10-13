@@ -5,9 +5,9 @@ mod typed;
 
 pub use cell_id::CellId;
 pub use error::IdError;
-pub use generator::{
-    IdGenerator, IdGeneratorExt, NamespacedIdGenerator, SequenceIdGenerator, SystemIdGenerator,
-};
+#[cfg(feature = "system-generator")]
+pub use generator::SystemIdGenerator;
+pub use generator::{IdGenerator, IdGeneratorExt, NamespacedIdGenerator, SequenceIdGenerator};
 pub use typed::{
     TypedCellId, deserialize_typed_id, display_typed_id, parse_typed_id, serialize_typed_id,
 };
@@ -19,6 +19,7 @@ pub mod __private {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "system-generator")]
     use std::collections::HashSet;
 
     use super::*;
@@ -27,6 +28,7 @@ mod tests {
     define_id!(pub struct AssetId("asset"));
     define_id!(pub struct NodeId("bpnode"));
 
+    #[cfg(feature = "system-generator")]
     #[test]
     fn system_generator_produces_ordered_v7_ids() {
         let mut generator = SystemIdGenerator;
@@ -85,7 +87,7 @@ mod tests {
 
     #[test]
     fn raw_bytes_roundtrip_and_nil_is_rejected() {
-        let mut generator = SystemIdGenerator;
+        let mut generator = SequenceIdGenerator::default();
         let id = generator.next_raw();
 
         assert_eq!(CellId::from_bytes(id.to_bytes()).unwrap(), id);
@@ -107,6 +109,7 @@ mod tests {
         assert_eq!(first.as_raw().as_uuid().get_version(), Some(Version::Sha1));
     }
 
+    #[cfg(feature = "system-generator")]
     #[test]
     fn generated_batch_contains_no_duplicates() {
         let mut generator = SystemIdGenerator;

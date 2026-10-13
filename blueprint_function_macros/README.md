@@ -40,8 +40,22 @@ namespace 由真实库新建时生成，示例值不能复制到独立发布库�
 `pure + reads=host` 要求第一个参数为 `&QueryContext`，`impure + reads=host` 要求
 `&mut EffectContext`；普通引用禁止。Context 的真实作用域、能力和目标由受信宿主适配。
 标签不会自动证明 Rust 函数体的传递副作用。compute Function 必须 deterministic，宿主查询
-需要完整 Host epoch；`call=task` 只生成可供后续后端使用的 compute 描述，同步 Native 调用拒绝它。
-WASM 静态 section、打包与 Task 执行属于 M2，当前宏没有宣称完成 guest 支持。
+需要完整 Host epoch；同步 Native Function 调用始终拒绝 `call=task`。
+
+## 显式 guest 导出
+
+M2 为库表增加可选 `guest: true`（默认 false）。此模式要求显式 exports 全部是无 Host 能力的
+compute Task；编译期拒绝 Function、Query、写效果、跨调用状态和空导出集。普通函数标签不变。
+一个 guest 二进制只声明一份这样的库，库代码例见
+[wasm_functions](../examples/blueprint/wasm_functions/README.md)。
+
+每个标签函数生成 `__cell_blueprint_static_<name>` const 描述，TYPE/TYPES 仍由 Rust 解析后的
+真实类型提供，包含类型别名与相同 cfg。guest 库表只汇总显式函数，const 编码器生成有界、无指针
+的 `cell.blueprint.functions.raw.v1` 静态记录。WASM 才导出 cell_abi_version/cell_alloc/cell_invoke；
+Native 对照程序通过 `blueprint_guest_record()` 读取相同记录。没有运行时扫描源码或执行 describe。
+
+`blueprint_guest_library()` 生成受控计算 Task 表，分派次序与原始记录一致。打包器负责把 raw
+转换为最终 JCS section 并验证 profile；宏成功不能替代实际 Native/Web 执行、取消或资源验收。
 
 SDK 依赖更名通过 proc-macro-crate 解析；cfg 及 cfg_attr 中的条件存在规则同步到生成项。
 库仍引用被 cfg 删除的函数会正常报编译错误，不静默删除公开导出。

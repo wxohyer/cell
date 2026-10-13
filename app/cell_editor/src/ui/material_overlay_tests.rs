@@ -252,15 +252,80 @@ fn material_overlay_workbench_draft_cancel_confirm_save_and_view_retirement() {
 }
 #[test]
 fn material_overlay_gpu_range_failure_keeps_author_and_cancel_restores_qualified_source() {
-    let (_dir, controller, asset) =
+    let (_dir, mut controller, asset) =
         crate::project_controller::tests::material_author_tests::fixture("MaterialOverlayRange");
+    // This test isolates GPU numeric qualification. Publish the real import
+    // setup and drain its recovery/read receipts before freezing the Begin lease.
+    let saved = controller.save_project();
+    assert!(
+        crate::project_controller::tests::drain_scene_tasks(&mut controller, saved)
+            .iter()
+            .all(|outcome| outcome.error_code.is_none())
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while controller.needs_background_poll() || controller.has_pending_publication() {
+        if let Some(outcome) = controller.poll_async_without_publication() {
+            assert!(outcome.error_code.is_none(), "range setup: {outcome:?}");
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "range setup must drain: {}",
+            controller.source_busy_observation_for_test()
+        );
+        std::thread::yield_now();
+    }
     let session = controller.application_run_source().unwrap().0;
+    #[cfg(feature = "memory-authoring-test")]
+    assert!(
+        session
+            .session_is_fully_published(
+                session.manifest().project_id,
+                session.edit_cursor().unwrap()
+            )
+            .unwrap()
+    );
     let before = session.history_state().unwrap();
     let mut app = CellEditor::new();
     app.project_controller = controller;
     app.inspector_owner = InspectorOwner::Editor;
     app.apply_project_outcome(crate::scene_ui::status("打开材质"));
-    frames(&mut app, asset, Kind::Author);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let frame = app.update(&eui::UiInputFrame::default(), Vec2::new(1440., 900.));
+        app.process_frame(frame, Vec2::new(1440., 900.));
+        let status = app.editor_documents.material_preview_source_status(asset);
+        let original = app.project_controller.author_material_preview_input(asset);
+        let candidate = app.material_inspector.definition_preview_candidate();
+        let begin_ready =
+            candidate
+                .as_ref()
+                .zip(original.as_ref())
+                .is_some_and(|(candidate, original)| {
+                    super::material_full_overlay::FullDraftBasis::capture(
+                        candidate,
+                        Some(original.clone()),
+                    )
+                    .is_ok()
+                });
+        if !app.project_controller.has_pending_operation()
+            && !app.project_controller.has_pending_publication()
+            && status
+                .as_ref()
+                .is_some_and(|status| status.eligible && status.kind == Kind::Author)
+            && app.editor_documents.material_preview_ready(asset)
+            && begin_ready
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "range Begin not ready: status={status:?}; full_input={}; candidate={}; {}",
+            original.is_some(),
+            candidate.is_some(),
+            app.project_controller.source_busy_observation_for_test()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     let author = app
         .project_controller
         .cached_material_author(asset)
@@ -284,7 +349,29 @@ fn material_overlay_gpu_range_failure_keeps_author_and_cancel_restores_qualified
         status
             .reason
             .as_deref()
-            .is_some_and(|reason| reason.contains("f32"))
+            .is_some_and(|reason| reason.contains("f32")),
+        "status={status:?}; full_basis_error={:?}; full_input={}; baseline={:?}; author_frame={:?}; {}",
+        app.material_overlay
+            .full_basis
+            .as_ref()
+            .and_then(|basis| basis.as_ref().err()),
+        app.project_controller
+            .author_material_preview_input(asset)
+            .is_some(),
+        app.project_controller.material_definition_baseline(asset),
+        app.project_controller
+            .material_author_frame(asset)
+            .map(|frame| (
+                frame.project_revision,
+                frame.author.map(|author| (
+                    author.document.revision,
+                    author.saved_revision,
+                    author.document.dirty
+                )),
+                frame.pending,
+                frame.error.map(str::to_owned)
+            )),
+        app.project_controller.source_busy_observation_for_test()
     );
     assert_eq!(
         app.project_controller.cached_material_author(asset),

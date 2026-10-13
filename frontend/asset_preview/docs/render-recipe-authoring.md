@@ -28,6 +28,11 @@ Host负责真实kind、权限、exact pin和环境角色；frontend不自报Prin
 `outputs_mut`交给Workbench主题更新。稳定author owner只decode一次，完整定义缓存为Arc；
 100次同baseline Draft sync不重解码、不重建Widget或写Project。缓存不提供权限与作者权威。
 
+`has_unconfirmed_draft` 只报告临时字段segment、完整Draft或尚未确定完成的submitted请求。
+Workbench 用此提示暂停普通自动保存，避免其他已确认修改的定时发布推进当前表单基线、
+间接退休尚未确认的配方候选；结束交互后沿共享静默期恢复自动保存。恢复日志仍照常同步，
+显式保存、授权、身份校验和实际 Command 回执仍由 ProjectSession 决定。提示不形成作者正文或历史。
+
 `RecipeInspectorDecision::Apply(RecipeApplyRequest)` 为一次完整确认；请求绑定full root SemanticRef、
 Project/Asset/原PR/作者rev/viewlease/options_generation和整个Definition。semantic_request生成唯一
 render_recipe.definition_set / render_recipe.definition Object；prepare复用已有SessionPort与原baseline。

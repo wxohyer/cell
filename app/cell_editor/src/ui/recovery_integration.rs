@@ -396,6 +396,74 @@ mod author_publication_quiet_tests {
     }
 
     #[test]
+    fn recipe_draft_blocks_publication_without_changing_author_history() {
+        use crate::ui::{CellEditor, InspectorOwner};
+        use eui::{UiAction, UiActionKind, UiActionValue};
+        use eui_winit::EuiApplication;
+        let (_dir, mut controller, asset) =
+            crate::project_controller::tests::render_recipe_author_tests::fixture(
+                "RecipeDraftPublication",
+            );
+        crate::project_controller::tests::render_recipe_author_tests::publish_fixture(
+            &mut controller,
+            asset,
+        );
+        let session = controller.application_run_source().unwrap().0;
+        let history = session.history_state().unwrap();
+        let mut app = CellEditor::new();
+        app.project_controller = controller;
+        app.inspector_owner = InspectorOwner::Editor;
+        app.apply_project_outcome(crate::scene_ui::status("Recipe publication admission"));
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while app.recipe_inspector.control_id("rr-exposure").is_none() {
+            app.update(&eui::UiInputFrame::default(), math::Vec2::new(1440., 900.));
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Recipe Inspector did not obtain its actual view lease"
+            );
+            std::thread::yield_now();
+        }
+        let exposure = app.recipe_inspector.control_id("rr-exposure").unwrap();
+        assert!(
+            app.handle_recipe_author_action(&UiAction::new(exposure, UiActionKind::EditStarted))
+        );
+        assert!(
+            app.handle_recipe_author_action(
+                &UiAction::new(exposure, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Number(1.25))
+            )
+        );
+        app.sync_author_interaction_hint();
+        assert!(
+            app.author_publication_quiet.was_active,
+            "an unconfirmed Recipe Draft must hold its original author publication baseline"
+        );
+        assert_eq!(session.history_state().unwrap(), history);
+        let start = Instant::now();
+        let mut scheduler = SessionAutosaveScheduler::new(AutosavePolicy::default());
+        assert!(scheduler.accepted(1, 0));
+        let blocked = app
+            .author_publication_quiet
+            .blocks_at(true, start + Duration::from_millis(60_000));
+        assert!(blocked);
+        assert_eq!(scheduler.take_save_due(60_000, blocked), None);
+        assert_eq!(scheduler.take_recovery_due(60_000), Some(1));
+        assert!(app.recipe_inspector.cancel_draft(&mut app.declarative));
+        app.sync_author_interaction_hint();
+        assert!(!app.author_publication_quiet.was_active);
+        let release = app.author_publication_quiet.quiet_since.unwrap();
+        assert!(
+            app.author_publication_quiet
+                .blocks_at(false, release + Duration::from_millis(4_999))
+        );
+        assert!(
+            !app.author_publication_quiet
+                .blocks_at(false, release + Duration::from_millis(5_000))
+        );
+        assert_eq!(session.history_state().unwrap(), history);
+    }
+
+    #[test]
     fn held_draft_allows_recovery_but_release_waits_for_real_idle() {
         let start = Instant::now();
         let mut quiet = AuthorPublicationQuiet::default();
@@ -429,6 +497,7 @@ impl CellEditor {
             || self.author_interaction_active(HierarchyKind::Scene)
             || self.scene_parameter_draft.is_some()
             || self.editor_documents.effect_author_interaction_active()
+            || self.recipe_inspector.has_unconfirmed_draft()
             || self
                 .scene_ui
                 .has_unconfirmed_author_draft(self.declarative.runtime().scene())

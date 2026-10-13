@@ -45,6 +45,7 @@ Cell 核心分支为 `codex/engine-interactive-courseware`；下表均为本地�
 | V6 | `b2085cf9` | 增量内嵌蓝图后明确延后 UI 投影，Layout 正规恢复，UiSave 使用同资源当前作者租约 |
 | V6b | `5f7412b0` | 资源组合表单测试在最后一帧后检查完整来源、读取和发布就绪 |
 | V6c | `334bb1c8` | 缩略图测试先正式发布导入资源并完成恢复，再捕获冷热缓存身份 |
+| V6d | `d6db9db2` | 材质范围失败测试局部发布初始化、完整 GUI 帧及完整 Draft Begin 来源就绪 |
 
 V5 精确源码 tree 为 `1f41002179af62035eb5567e5966cd4d0efd2260`。每阶段使用独立
 index tree 导出验证；不能以仍含后续改动的工作树测试代替中间提交的编译。
@@ -65,6 +66,7 @@ V5b 精确 tree 为 `bb3cc66e3ee3726ce8c84c4097d8ef471a929973`，只修改三个
 | 课件 V6 | `507091a` | 记录 Effect、UI 文案的新窗口重开，以及当时蓝图保存的待验收边界 |
 | 课件 V7 | `5a7afed` | 记录新 V6 Web 蓝图保存重开与旧 Native 完整运行基线 |
 | 课件 V8 | `65a9ec1` | 记录新 Native 标题正常保存与再次锁屏前的明确检查点 |
+| 课件 V9 | `7931b1b` | 同步材质测试局部准备验证与最新完整门禁边界 |
 
 `.cell` 作品使用自身 ProjectRevision 和发布历史，没有把整个二进制作品放入核心 Git。
 PR32–34 的用户设置历史保留：图标改为 simulation，main 先改 Scene 再改回 UI。
@@ -193,6 +195,14 @@ V6c 精确 tree 的完整 1229 项随后为 **1195 通过、1 失败、33 ignore
 其来源状态为 Unavailable、eligible 为 false，但原因未包含预期的 `f32`。
 同一固定二进制的原例精确单线程为 1 通过、0 失败，8.28 秒；具体失败原因继续取证。
 该完整结果仍是失败，不用单例成功代替，也不认定未经证明的生产故障。
+原 334bb 固定二进制的 MaterialOverlay 控制组 5 项通过，最小诊断原例也通过，未捕获
+完整运行中不匹配的具体原因。V6d 仅在该范围测试局部执行正规 SaveAll、真实恢复与
+后台完成、Core fullyPublished，然后以原 10 秒预算推进 `update → process_frame`，
+证明完整 AuthorInput 和 FullDraftBasis 可以捕获。原 1e100 / f32、作者数据与历史不变、
+取消后恢复合格来源的断言全部保留；另外四例、通用 fixture / frames 和生产逻辑不变。
+精确 `e19ff95a3289ca2484f06bcab4b93e71b8d88164` tree 的 MaterialOverlay 5 项、
+MaterialDraft 8 项、ScopedSave 7 项通过，环境 / 文档 / fmt / all-targets / 严格 Clippy /
+diff 通过。最新阶段没有再跑完整 1229 项，最后完整结果仍归属 334bb 的 1195 / 1 / 33。
 
 V6 Native 已按 b208 的干净源码重建，源可执行文件 SHA256 为
 `24133c686c8d1a360bf34a551519367f80285591f6c3ead9bd1955522242e272`；新 QA 包签名后为
@@ -231,6 +241,7 @@ Unity Bloom、体积投影、整体透明排序、CFD、温度或缸压测量没
 - `evidence/final-core-v6-projection-save-stage.json`：V6 精确源码、受控失败与 75 项相关门禁。
 - `evidence/final-core-app-lib-b2085cf9-full.json`、`final-core-app-lib-5f7412b0-full.json`：两轮完整 1229 项的独立原始结果。
 - `stage-checks/v6b/commit.json`、`v6c/commit.json`：两个纯测试准备阶段的精确提交与门禁。
+- `stage-checks/v6d/commit.json`：材质范围测试局部准备修正的精确提交与 20 项相关验证。
 - `evidence/final-core-v6c-thumbnail-test-stage.json`：缩略图准备缺口、原始失败与 23 项相关验证。
 - `evidence/v6-native-build.json`、`native-v6-save-reopen-preparation.json`：V6 新可执行文件和签名身份。
 - `evidence/native-runtime-save-reopen-pr38/runtime-acceptance-summary.json`：旧生产 Native 完整运行基线。

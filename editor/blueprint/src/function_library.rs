@@ -191,11 +191,26 @@ pub fn apply_override(
     name: &str,
     value: &SemanticValue,
 ) -> Result<(), ProjectCommandError> {
+    apply_override_from_imports(&definition.library_imports, property, name, value)
+}
+
+/// Shared reducer for confirmed view projection and author deltas. Its borrowed
+/// catalog comes from a frozen author snapshot, never from the view itself.
+pub(crate) fn apply_override_from_imports(
+    imports: &[LibraryImport],
+    property: &mut NodeProperty,
+    name: &str,
+    value: &SemanticValue,
+) -> Result<(), ProjectCommandError> {
     let NodeProperty::LibraryCall(call) = property else {
         return Err(fail("library property requires a library node"));
     };
-    let (import, spec, _) = definition
-        .library_callable(call)
+    let import = call
+        .import
+        .and_then(|id| imports.iter().find(|import| import.id == id))
+        .ok_or_else(|| fail("library import is missing"))?;
+    let (spec, _) = import
+        .callable(&call.function_id)
         .map_err(|error| fail(error.to_string()))?;
     let SemanticValue::Object(values) = value else {
         return Err(fail(
@@ -273,6 +288,47 @@ pub fn override_value(field: impl ToString, value: SemanticValue) -> SemanticVal
         ),
         ("library.value".parse().unwrap(), value),
     ]))
+}
+
+/// Validate the exact reversible node payload without cloning its library or
+/// traversing unrelated graphs. Delta application must not switch implementations.
+pub(crate) fn validate_override_delta(
+    definition: &BlueprintDefinition,
+    before: &NodeProperty,
+    after: &NodeProperty,
+) -> Result<(), ProjectCommandError> {
+    let (NodeProperty::LibraryCall(old), NodeProperty::LibraryCall(new)) = (before, after) else {
+        return Err(fail("library delta requires library call properties"));
+    };
+    if old.import != new.import || old.function_id != new.function_id {
+        return Err(fail("library field edit cannot rebind a function"));
+    }
+    let mut checked = NodeProperty::LibraryCall(LibraryCallProperty {
+        import: new.import,
+        function_id: new.function_id.clone(),
+        input_overrides: BTreeMap::new(),
+        parameter_overrides: BTreeMap::new(),
+    });
+    definition
+        .library_callable(new)
+        .map_err(|error| fail(error.to_string()))?;
+    for (field, value) in &new.input_overrides {
+        apply_override(
+            definition,
+            &mut checked,
+            "blueprint.library_input",
+            &override_value(field, scalar_semantic(value)),
+        )?;
+    }
+    for (field, value) in &new.parameter_overrides {
+        apply_override(
+            definition,
+            &mut checked,
+            "blueprint.library_parameter",
+            &override_value(field, scalar_semantic(value)),
+        )?;
+    }
+    Ok(())
 }
 
 /// Compare executable facts, ignoring labels and declaration presentation order.

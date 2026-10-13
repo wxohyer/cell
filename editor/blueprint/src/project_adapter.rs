@@ -47,6 +47,105 @@ impl BlueprintProjectAdapter {
         .map_err(adapter_error)?;
         Ok((target, editor))
     }
+    /// Local projection of a confirmed field command. Library metadata is
+    /// borrowed from the same frozen author snapshot as `baseline`; only the
+    /// touched node family and exact property payload participate in comparison.
+    pub fn replay_confirmed_property_for_graph_with_libraries(
+        &self,
+        asset: AssetId,
+        graph: crate::GraphTarget,
+        revision: u64,
+        baseline: &BlueprintEditor,
+        libraries: &[blueprint_definition::LibraryImport],
+        request: &SemanticActionRequest,
+        confirmed: &SemanticDiff,
+    ) -> Option<BlueprintEditor> {
+        let property = argument_text(request, "blueprint.property_name").ok()?;
+        if !matches!(
+            property,
+            "blueprint.library_input" | "blueprint.library_parameter"
+        ) {
+            return self.replay_confirmed_property_for_graph(
+                asset, graph, revision, baseline, request, confirmed,
+            );
+        }
+        if request.operation.as_str() != "blueprint.property_set"
+            || request.expected_revision != Some(revision)
+            || request.dry_run
+        {
+            return None;
+        }
+        cell_project::validate_domain_request(
+            crate::behavior::behavior_operation_schema_ref(),
+            request,
+        )
+        .ok()?;
+        let node = target_node(request).ok()?;
+        if request.target != crate::node_semantic_ref(asset.into_raw(), graph, node) {
+            return None;
+        }
+        let registry = BlueprintNodeRegistry::new();
+        let mut before = BlueprintSemanticAdapter::new_for_graph(
+            asset.into_raw(),
+            graph,
+            revision,
+            baseline,
+            &registry,
+        )
+        .node_family_snapshot(node)?;
+        let old = &baseline.node(node)?.property;
+        let mut projected = baseline.clone();
+        crate::function_library::apply_override_from_imports(
+            libraries,
+            &mut projected.node_mut(node)?.property,
+            property,
+            argument(request, "blueprint.property_value").ok()?,
+        )
+        .ok()?;
+        projected.selected_node = None;
+        let mut after = BlueprintSemanticAdapter::new_for_graph(
+            asset.into_raw(),
+            graph,
+            revision.checked_add(1)?,
+            &projected,
+            &registry,
+        )
+        .node_family_snapshot(node)?;
+        for node in before.nodes.iter_mut().chain(&mut after.nodes) {
+            crate::behavior::normalize_graph_node(node);
+        }
+        let mut expected = cell_semantics::diff_complete_snapshots(&before, &after).ok()?;
+        let new = &projected.node(node)?.property;
+        if old != new {
+            expected.changes.insert(
+                0,
+                cell_semantics::SemanticChange::PropertyChanged {
+                    target: request.target.clone(),
+                    property: semantic_name("behavior.node_property"),
+                    // NodeDelta receipts encode field records through Value,
+                    // whose object order differs from direct struct encoding.
+                    // Reproduce those exact bytes before comparing the receipt.
+                    before: Some(SemanticValue::Text(
+                        serde_json::to_string(&serde_json::to_value(old).ok()?).ok()?,
+                    )),
+                    after: Some(SemanticValue::Text(
+                        serde_json::to_string(&serde_json::to_value(new).ok()?).ok()?,
+                    )),
+                },
+            );
+        }
+        (expected.changes.len() == confirmed.changes.len()
+            && expected.changes.iter().all(|change| {
+                confirmed
+                    .changes
+                    .iter()
+                    .filter(|candidate| *candidate == change)
+                    .count()
+                    == 1
+            }))
+        .then_some(projected)
+    }
+
     pub fn replay_confirmed_property_for_graph(
         &self,
         asset: AssetId,

@@ -255,6 +255,7 @@ pub fn member_ref(
         "bindings" => "blueprint.binding",
         "handlers" => "blueprint.handler",
         "imports" => "blueprint.import",
+        "library_imports" => "blueprint.library_import",
         _ => unreachable!(),
     };
     SemanticRef::document_path(
@@ -510,6 +511,16 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             name("behavior.definition_id"),
             property(SemanticValue::Text(definition.id.to_string())),
         );
+        root.properties.insert(
+            name("behavior.library_import_order"),
+            property(SemanticValue::List(
+                definition
+                    .library_imports
+                    .iter()
+                    .map(|import| SemanticValue::Text(import.id.to_string()))
+                    .collect(),
+            )),
+        );
         if let Some(graph) = definition.main_event_graph {
             root.properties.insert(
                 name("blueprint.main_event_graph"),
@@ -580,6 +591,7 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
                                     "behavior.graph_rename",
                                     "behavior.local_reference_create",
                                     "behavior.host_node_create",
+                                    "blueprint.library_call_create",
                                 ]
                                 .contains(&op.action.operation.as_str())
                             })
@@ -717,6 +729,17 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
                     port,
                 )?);
             }
+        }
+        for import in &definition.library_imports {
+            let mut node = semantic_node(
+                member_ref(document, definition.id, "library_imports", import.id),
+                import.library.name.clone(),
+                &[],
+            );
+            node.properties
+                .insert(name("behavior.declaration"), property(metadata(import)?));
+            contained(&mut node, definition_ref(document, definition.id));
+            snapshot.nodes.push(node);
         }
         for import in &definition.imports {
             let mut node = semantic_node(
@@ -3231,11 +3254,130 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             if definition != definition_id {
                 return Err(failure("foreign definition"));
             }
+            if operation == "blueprint.library_call_create" {
+                return crate::function_library::create_from_request(
+                    &mut behavior.definition,
+                    graph_id,
+                    request,
+                );
+            }
+            if matches!(
+                operation,
+                "blueprint.node_clone" | "blueprint.nodes_duplicate"
+            ) {
+                let number = |key| match argument(request, key)? {
+                    SemanticValue::Number(value) => Ok(*value),
+                    _ => Err(failure("duplicate position must be numeric")),
+                };
+                let data = behavior
+                    .definition
+                    .graph(graph_id)
+                    .ok_or_else(|| failure("graph missing"))?;
+                let (nodes, x, y) = if operation == "blueprint.node_clone" {
+                    let (_, _, source) = crate::parse_node_target(&request.target)
+                        .ok_or_else(|| failure("complete clone node required"))?;
+                    let node = data
+                        .nodes
+                        .iter()
+                        .find(|node| node.id == source)
+                        .ok_or_else(|| failure("clone node is absent"))?;
+                    let position = data
+                        .presentation
+                        .nodes
+                        .get(&source)
+                        .map(|value| value.position)
+                        .unwrap_or([0., 0.]);
+                    let x = number("blueprint.position_x")?;
+                    let y = number("blueprint.position_y")?;
+                    crate::fragment::validate_coordinate(x)?;
+                    crate::fragment::validate_coordinate(y)?;
+                    (
+                        vec![node.id],
+                        x - f64::from(position[0]),
+                        y - f64::from(position[1]),
+                    )
+                } else {
+                    let SemanticValue::List(values) = argument(request, "blueprint.nodes")? else {
+                        return Err(failure("duplicate requires node references"));
+                    };
+                    if values.is_empty() || values.len() > crate::fragment::MAX_FRAGMENT_NODES {
+                        return Err(failure("duplicate node selection exceeds budget"));
+                    }
+                    let mut nodes = std::collections::BTreeSet::new();
+                    for value in values {
+                        let SemanticValue::Reference(reference) = value else {
+                            return Err(failure("complete duplicate node reference required"));
+                        };
+                        let (_, _, node) = crate::parse_node_target(reference)
+                            .ok_or_else(|| failure("invalid duplicate node reference"))?;
+                        if reference.as_ref() != &crate::node_semantic_ref(document, graph, node)
+                            || !data.nodes.iter().any(|candidate| candidate.id == node)
+                        {
+                            return Err(failure("foreign or retired duplicate node"));
+                        }
+                        nodes.insert(node);
+                    }
+                    (
+                        nodes.into_iter().collect(),
+                        number("blueprint.offset_x")?,
+                        number("blueprint.offset_y")?,
+                    )
+                };
+                let payload = crate::fragment::copy_blueprint_fragment_for_definition(
+                    &behavior.definition,
+                    graph_id,
+                    &nodes,
+                )?;
+                let inserted = crate::fragment::paste_blueprint_fragment_for_definition(
+                    &mut behavior.definition,
+                    graph_id,
+                    &payload,
+                    x,
+                    y,
+                )?;
+                if operation == "blueprint.node_clone" {
+                    let data = &mut behavior
+                        .definition
+                        .graphs
+                        .iter_mut()
+                        .find(|graph| graph.id == graph_id)
+                        .unwrap()
+                        .data;
+                    if let Some(node) = inserted
+                        .first()
+                        .and_then(|id| data.nodes.iter_mut().find(|node| node.id == *id))
+                    {
+                        node.title.push_str(" Copy");
+                    }
+                }
+                return Ok(());
+            }
+            if operation == "blueprint.fragment_paste" {
+                // Fragment JSON has its own bounded decoder (1 MiB); the
+                // declaration-label helper intentionally limits names to 1 KiB.
+                let SemanticValue::Text(payload) = argument(request, "blueprint.payload")? else {
+                    return Err(failure("fragment payload must be text"));
+                };
+                let number = |key| match argument(request, key)? {
+                    SemanticValue::Number(value) => Ok(*value),
+                    _ => Err(failure("fragment offset must be numeric")),
+                };
+                crate::fragment::paste_blueprint_fragment_for_definition(
+                    &mut behavior.definition,
+                    graph_id,
+                    payload,
+                    number("blueprint.offset_x")?,
+                    number("blueprint.offset_y")?,
+                )?;
+                return Ok(());
+            }
             if operation == "blueprint.property_set" {
                 let property = required_text(request, "blueprint.property_name")?;
                 if matches!(
                     property,
                     "blueprint.symbol"
+                        | "blueprint.library_input"
+                        | "blueprint.library_parameter"
                         | "blueprint.receiver_event"
                         | "blueprint.host_signature"
                         | "blueprint.conversion_type"

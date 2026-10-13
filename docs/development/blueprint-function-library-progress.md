@@ -85,5 +85,24 @@ Query 必须跟踪 epoch，write 按执行到达一次生效。错误保留 code
 
 ## M1A 作者与编辑器接入
 
-下一阶段让同一契约进入正式节点创建、Inspector、图编译、GUI 和无窗口 Command，
-同步完成格式升版、Undo/Redo、保存冷重开与两端实际运行。
+本阶段已将同一契约接入正式节点创建、Inspector、图编译、GUI 和无窗口 Command，
+完成 Undo/Redo、保存冷重开与两端实际运行。所有当前格式保持统一版本 1，
+不引入旧格式迁移或新的格式代际字段。
+
+2026-10-13 完成整合：创建与输入/属性覆盖共用正式 Command/reducer；
+覆盖值通过稀疏 NodeDelta 维护，确认投影借用当前定义的库声明；
+片段携带选中节点的精确 library_imports 闭包，粘贴重新分配本地身份并保留外部端口身份。
+Inspector 支持声明约束、Reset、已连线 fallback，失败确认保留原租约。
+内置应用目录提供六个计算函数；字符串拼接另有不带连线口的 separator 属性，
+默认空字符串且限制 256 字节。Query/Effect 的作品对象绑定随后续类型/Host 阶段完成，
+不把 Self 或字符串伪装为 UI Handle。
+
+Editor 214 项、Frontend 237 项、应用 Blueprint 相关 128 项、标准库 3 项测试通过；
+相同作者 Command 回归在 Chrome wasm 环境中 3 项通过。Frontend 2 项、应用筛选中的
+7 项既有显式跳过用例保留跳过状态。Native 与 Web 实际创建、输入/独立属性编辑、
+连线、Undo/Redo、Reset、运行和保存冷重开均通过。插值输出 12.5，Reset 后 15，
+连接常量 4 后 8，撤销连线恢复 12.5；独立 separator 属性输出 Hello / Cell，重开后相同。
+
+详细范围、源码/构建收据、实际画面与限制见
+[M1A 作者流程验收](../evidence/blueprint-function-library-m1a-2026-10-13/README.md)。
+下一阶段为 M2 同一真实 guest 的 Native/Web 标量探针；M2A 项目导入与 Task bridge 仍待实施。

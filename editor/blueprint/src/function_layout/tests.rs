@@ -96,6 +96,7 @@ fn entry_parameters_compile_to_invocation_inputs() {
         imports: &BTreeMap::new(),
         required_bindings: &BTreeMap::new(),
         host_specs: &[],
+        library_catalog: &[],
         module: crate::CompileModuleKind::Utility,
     })
     .unwrap();
@@ -180,6 +181,7 @@ fn old_event_entry_is_rejected_and_not_converted() {
         imports: &BTreeMap::new(),
         required_bindings: &BTreeMap::new(),
         host_specs: &[],
+        library_catalog: &[],
         module: crate::CompileModuleKind::Utility,
     })
     .unwrap_err();

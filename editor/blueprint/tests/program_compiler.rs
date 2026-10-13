@@ -106,6 +106,7 @@ fn compile(
         });
     }
     compile_definition(CompileDefinitionInput {
+        library_catalog: &[],
         owner,
         definition: &authored,
         source: fixture_source(owner),
@@ -179,6 +180,7 @@ fn formal_ui_targeted_handler_keeps_abstract_widget_contract_without_resolved_ob
         },
     )]);
     let program = compile_definition(CompileDefinitionInput {
+        library_catalog: &[],
         owner,
         source,
         definition: &definition,
@@ -210,6 +212,7 @@ fn formal_ui_targeted_handler_rejects_missing_category_and_foreign_source_contra
     let (definition, owner, source, binding) = formal_widget_handler_fixture();
     let compile = |source, required: &BTreeMap<BindingId, CompiledBindingRequirement>| {
         compile_definition(CompileDefinitionInput {
+            library_catalog: &[],
             owner,
             source,
             definition: &definition,
@@ -294,6 +297,7 @@ fn formal_ui_targeted_handler_rejects_missing_category_and_foreign_source_contra
     undeclared.handlers[0].target = Some(ids.generate());
     assert!(
         compile_definition(CompileDefinitionInput {
+            library_catalog: &[],
             owner,
             source,
             definition: &undeclared,
@@ -493,6 +497,7 @@ fn partial_transform_presets_create_one_candidate_and_preserve_live_other_compon
         });
         let program = Arc::new(
             compile_definition(CompileDefinitionInput {
+                library_catalog: &[],
                 owner,
                 definition: &next.definition,
                 source: fixture_source(owner),
@@ -1225,6 +1230,7 @@ fn host_catalog_is_typed_and_dynamic_geometry_scales_to_actual_ports() {
             .contains("unavailable")
     );
     let program = compile_definition(CompileDefinitionInput {
+        library_catalog: &[],
         owner,
         definition: &def,
         source: fixture_source(owner),
@@ -1573,6 +1579,7 @@ fn actual_host_three_outputs_reuse_one_query_and_code_keeps_abstract_binding() {
     )]);
     let program = Arc::new(
         compile_definition(CompileDefinitionInput {
+            library_catalog: &[],
             owner,
             definition: &def,
             source: fixture_source(owner),
@@ -1737,6 +1744,7 @@ fn nullable_handle_resource_defaults_roundtrip_and_require_abstract_binding_cont
         let required = BTreeMap::from([(binding, requirement)]);
         let compile_defaults = |definition: &BlueprintDefinition| {
             compile_definition(CompileDefinitionInput {
+                library_catalog: &[],
                 owner,
                 source: fixture_source(owner),
                 definition,
@@ -1892,6 +1900,7 @@ fn compile_author_default_aggregate_is_checked_before_materializing_runtime_defa
         });
     }
     let error = compile_definition(CompileDefinitionInput {
+        library_catalog: &[],
         owner,
         definition: &def,
         source: fixture_source(owner),

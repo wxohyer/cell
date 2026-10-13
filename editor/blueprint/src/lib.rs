@@ -34,7 +34,10 @@ mod project_adapter;
 mod semantics;
 
 pub use author_commands::BlueprintEditKind;
-pub use fragment::copy_blueprint_fragment;
+pub use fragment::{
+    copy_blueprint_fragment, copy_blueprint_fragment_for_definition,
+    copy_blueprint_fragment_with_context,
+};
 pub use model::{
     BlueprintConnection, BlueprintEditor, BlueprintNode, BlueprintNodeId, BlueprintPinId,
     CanvasView, CompileError, CompiledBlueprint, ConnectionError, NodeCategory, NodeId,

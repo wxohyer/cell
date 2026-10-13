@@ -10,6 +10,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+#[cfg(test)]
+pub(crate) mod library_tests;
 mod trial;
 pub use trial::trial_definition;
 #[derive(Clone, Copy, Debug)]
@@ -998,6 +1000,18 @@ pub fn compile_definition_with_types(
             }
             let fi = from.pin_index(edge.from_pin).unwrap();
             let ti = to.pin_index(edge.to_pin).unwrap();
+            if to.template == NodeTemplate::LibraryCall
+                && from.pin(fi).unwrap().data_type != to.pin(ti).unwrap().data_type
+            {
+                return Err(ProgramCompileError {
+                    graph: Some(graph.id),
+                    node: Some(to.id),
+                    message: format!(
+                        "函数库输入引脚“{}”要求精确类型，请使用显式转换节点",
+                        to.pin(ti).unwrap().label
+                    ),
+                });
+            }
             if from.pin(fi).unwrap().data_type == PinType::Flow {
                 if !flow_sources.insert((from.id, edge.from_pin)) {
                     return Err(error("execution output has multiple targets"));
@@ -1346,16 +1360,6 @@ fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Program
             .ok_or_else(|| error("function graph missing"))?;
         for node in graph.nodes.iter().filter(|n| n.enabled) {
             if export.purity == FunctionPurity::Pure {
-                if blueprint_definition::node_semantics(def, node)
-                    .map_err(|e| error(e.to_string()))?
-                    .has_external_effect
-                {
-                    return Err(ProgramCompileError {
-                        graph: export.graph,
-                        node: Some(node.id),
-                        message: "pure function cannot produce external effects".into(),
-                    });
-                }
                 let child = match &node.property {
                     NodeProperty::Export(Some(id))
                         if node.template == NodeTemplate::CallFunction =>
@@ -1376,21 +1380,37 @@ fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Program
                         message: "pure function cannot call an impure function or task".into(),
                     });
                 }
+                // Preserve the specific call-chain diagnostic before classifying
+                // generic writes (including library implementations) as effects.
+                if blueprint_definition::node_semantics(def, node)
+                    .map_err(|e| error(e.to_string()))?
+                    .has_external_effect
+                {
+                    return Err(ProgramCompileError {
+                        graph: export.graph,
+                        node: Some(node.id),
+                        message: "pure function cannot produce external effects".into(),
+                    });
+                }
             }
             let synchronous_public_call = node.template == NodeTemplate::PublicCall
                 && matches!(&node.property, NodeProperty::PublicInterface(property)
                     if property.import.and_then(|id| def.imports.iter().find(|import| import.id == id))
                         .is_some_and(|import| import.signature.kind == InterfaceKind::Function));
-            if matches!(
-                node.template,
-                NodeTemplate::Delay
-                    | NodeTemplate::WaitEvent
-                    | NodeTemplate::HostTask
-                    | NodeTemplate::CallTask
-                    | NodeTemplate::PublicCall
-                    | NodeTemplate::SetPublicProperty
-                    | NodeTemplate::SubscribePublicSignal
-            ) && !synchronous_public_call
+            if (blueprint_definition::node_semantics(def, node)
+                .map_err(|e| error(e.to_string()))?
+                .may_suspend
+                || matches!(
+                    node.template,
+                    NodeTemplate::Delay
+                        | NodeTemplate::WaitEvent
+                        | NodeTemplate::HostTask
+                        | NodeTemplate::CallTask
+                        | NodeTemplate::PublicCall
+                        | NodeTemplate::SetPublicProperty
+                        | NodeTemplate::SubscribePublicSignal
+                ))
+                && !synchronous_public_call
             {
                 return Err(ProgramCompileError {
                     graph: export.graph,

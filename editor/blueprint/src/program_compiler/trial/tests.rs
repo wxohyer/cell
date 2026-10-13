@@ -70,6 +70,7 @@ fn compile(
         imports: &BTreeMap::new(),
         required_bindings: &BTreeMap::new(),
         host_specs: &[],
+        library_catalog: &[],
         module: CompileModuleKind::Blueprint { main_graph: graph },
     })
 }

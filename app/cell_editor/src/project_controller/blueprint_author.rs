@@ -1175,8 +1175,15 @@ impl ProjectController {
     /// Immutable author fragment; copying also works in an authorized read-only session.
     pub fn blueprint_copy_fragment(&self, nodes: &[NodeId]) -> Result<String, String> {
         let snapshot = self.blueprint_snapshot().ok_or("蓝图作者文档尚未加载")?;
-        blueprint_editor::copy_blueprint_fragment(&snapshot.document, nodes)
-            .map_err(|e| e.to_string())
+        blueprint_editor::copy_blueprint_fragment_with_context(
+            &snapshot.document,
+            snapshot
+                .author_definition
+                .as_ref()
+                .map_or(&[], |definition| definition.library_imports.as_slice()),
+            nodes,
+        )
+        .map_err(|e| e.to_string())
     }
     pub fn blueprint_status(&self) -> String {
         if self.blueprint_key().is_none() {
@@ -2633,14 +2640,16 @@ fn project_property_blueprint(
         return None;
     }
     let (graph_diff, attachment_definition) = graph_attachment_receipt(baseline, diff)?;
-    let document = BlueprintProjectAdapter::new().replay_confirmed_property_for_graph(
-        *asset,
-        baseline.graph,
-        *before_author,
-        &baseline.document,
-        request,
-        &graph_diff,
-    )?;
+    let document = BlueprintProjectAdapter::new()
+        .replay_confirmed_property_for_graph_with_libraries(
+            *asset,
+            baseline.graph,
+            *before_author,
+            &baseline.document,
+            &baseline.author_definition.as_ref()?.library_imports,
+            request,
+            &graph_diff,
+        )?;
     if !attachment_receipt_matches(baseline, &document, attachment_definition.as_ref()) {
         return None;
     }

@@ -704,6 +704,16 @@ fn library_fields(
         reference.identity.contract_digest
     );
     let mut rows = Vec::with_capacity(spec.inputs.len() + spec.parameters.len());
+    let crate::GraphTarget::Definition { graph, .. } = ctx.graph;
+    let connected_inputs = ctx
+        .definition
+        .graph(graph)
+        .unwrap()
+        .connections
+        .iter()
+        .filter(|connection| connection.to_node == node.id)
+        .map(|connection| connection.to_pin)
+        .collect::<std::collections::BTreeSet<_>>();
     for input in &spec.inputs {
         let id = derive_port_id(
             import.library.namespace,
@@ -713,7 +723,7 @@ fn library_fields(
         )
         .map_err(|error| error.to_string())?;
         let field = Field::LibraryInput(id);
-        rows.push(library_row(
+        let mut row = library_row(
             field,
             LibraryField {
                 name: &input.name,
@@ -721,7 +731,19 @@ fn library_fields(
                 constraints: &input.constraints,
                 value: property.input_overrides.get(&id).or(input.default.as_ref()),
             },
-        )?);
+        )?;
+        if node
+            .pins()
+            .iter()
+            .position(|pin| pin.port == Some(id))
+            .and_then(|index| node.pin_id(index))
+            .is_some_and(|pin| connected_inputs.contains(&pin))
+        {
+            // The override remains editable as the value used after disconnect.
+            // Connections retain priority; no runtime value is copied into it.
+            row.label = format!("{}（已连线）", row.label).into();
+        }
+        rows.push(row);
     }
     for parameter in &spec.parameters {
         let id = derive_parameter_id(import.library.namespace, &spec.id, &parameter.key)

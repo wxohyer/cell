@@ -40,6 +40,13 @@ EditSession 和确认回放显式接收真实图上下文：`BlueprintAuthorPlan
 片段必填新基线身份 `cell.blueprint_fragment`、版本 1。整文档/资源包复制保持精确资源版本，
 重映射所有内部稳定身份以及当前接口/类型/局部声明引用。
 
+函数库节点由 `blueprint.library_call_create` 与定义的 `library_imports` 同事务创建；
+`blueprint.library_input`/`blueprint.library_parameter` 仅覆盖描述中已声明的稳定字段，
+Null 清除覆盖。细粒度覆盖复用稀疏 NodeDelta 和借用库声明的确认投影，
+不重新编码整个作品。编译按连线、节点覆盖、声明默认值的顺序取输入，连线要求精确类型。
+函数库片段必填 `library_imports` 依赖闭包；复制、克隆、粘贴保留精确实现引用和库端口身份，
+重新分配本地导入/节点/Pin 身份。相同发布身份的不同契约或实现原子拒绝，缺字段载荷不迁移。
+
 ## 当前行为和编译
 
 Inline/Shared attachment、Slot 初值/绑定、抽取 Library、来源重绑定、完整公开接口和受控类型

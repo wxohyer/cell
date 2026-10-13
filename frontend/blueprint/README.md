@@ -48,6 +48,15 @@ values into one author intent. `inspector_rows` mounts retained TextInput, Check
 Select templates by project/asset/node/field/editor identity; an ordinary author
 revision changes values without rebuilding the widgets or overwriting an active
 input/IME buffer. Canvas inline edits use their local Draft and the same command queue.
+Function-library catalog cards carry the exact callable identity when searched or dragged;
+replacing the catalog retires the old drag. Library inputs and parameters use the same
+retained Inspector rows and revision-bound `SetProperty` queue. Text changes stay in the
+local Draft; validation/revision rejection preserves its original lease until explicit
+cancellation or acceptance. Reset removes only an explicit override, without manufacturing
+zero/false for an absent default. Connected inputs are marked `已连线`; their editable
+value is the fallback used after disconnect, never the upstream runtime value. Regression
+coverage lives in `inspector_library_tests` and the palette tests; actual Native/Web
+authoring and save/reopen acceptance is recorded by the application milestone report.
 Disconnect mode paints only the registered icon on a transparent background.
 Compatible Pin wire fusion has a narrow bright rim and bounded colored glow;
 its SDF geometry and GPU paint share the same radii, while hit testing and

@@ -167,6 +167,7 @@ impl Fixture {
     }
     fn compile(&self) -> Result<CompiledProgram, blueprint_editor::ProgramCompileError> {
         compile_definition(CompileDefinitionInput {
+            library_catalog: &[],
             owner: self.owner,
             definition: &self.definition,
             source: fixture_source(self.owner),
@@ -352,13 +353,10 @@ fn compiler_rejects_transitively_impure_calls_and_stale_call_pin_inventory() {
         NodeTemplate::CallFunction,
         NodeProperty::Export(Some(inner)),
     );
-    assert!(
-        fixture
-            .compile()
-            .unwrap_err()
-            .message
-            .contains("impure function")
-    );
+    let failure = fixture.compile().unwrap_err();
+    assert!(failure.message.contains("impure function"), "{failure}");
+    assert_eq!(failure.graph, Some(fixture.graph));
+    assert_eq!(failure.node, Some(bad));
     fixture.definition.interfaces[1].purity = FunctionPurity::Pure;
     assert!(
         fixture
@@ -494,6 +492,7 @@ fn stale_public_projection_cannot_import_a_now_private_authorized_declaration() 
     )]);
     let freeze_catalog = |definition: &BlueprintDefinition| {
         let program = compile_definition(CompileDefinitionInput {
+            library_catalog: &[],
             owner: fixture.owner,
             source: blueprint::DefinitionSourceKey {
                 resource,
@@ -515,6 +514,7 @@ fn stale_public_projection_cannot_import_a_now_private_authorized_declaration() 
     };
     let compile_caller = |imports: &BTreeMap<ImportId, blueprint::CompiledPublicSignature>| {
         compile_definition(CompileDefinitionInput {
+            library_catalog: &[],
             owner,
             source: fixture_source(owner),
             definition: &caller,

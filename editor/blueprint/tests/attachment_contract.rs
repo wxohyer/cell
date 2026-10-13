@@ -128,6 +128,7 @@ fn formal_library_compilation_keeps_code_source_and_static_binding_contracts_wit
     )]
     .into();
     let p = compile_definition(CompileDefinitionInput {
+        library_catalog: &[],
         owner,
         source,
         definition: &d,

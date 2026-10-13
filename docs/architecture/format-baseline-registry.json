@@ -2323,7 +2323,7 @@
     },
     {
       "owner": "editor/blueprint/src/fragment.rs",
-      "function": "copy_blueprint_fragment",
+      "function": "copy_fragment",
       "serde_call": "serde_json::to_writer",
       "count": 1,
       "review": "owned_envelope_codec_or_nested_payload",
@@ -2509,6 +2509,22 @@
       "serde_call": "serde_json::from_str",
       "count": 1,
       "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/project_adapter.rs",
+      "function": "replay_confirmed_property_for_graph_with_libraries",
+      "serde_call": "serde_json::to_value",
+      "count": 2,
+      "review": "nested_dto_or_third_party; preserves the exact sorted JSON property representation of the authoritative sparse delta receipt",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/project_adapter.rs",
+      "function": "replay_confirmed_property_for_graph_with_libraries",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "review": "nested_dto_or_third_party; verifies only the touched LibraryCall node property against its confirmed semantic receipt using the frozen library imports",
       "families": []
     },
     {

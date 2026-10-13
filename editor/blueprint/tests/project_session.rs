@@ -815,6 +815,7 @@ fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         let expected_actions = [
             ("blueprint.node_create", "blueprint.graph"),
+            ("blueprint.library_call_create", "blueprint.graph"),
             ("blueprint.nodes_move", "blueprint.graph"),
             ("blueprint.nodes_delete", "blueprint.graph"),
             ("blueprint.nodes_duplicate", "blueprint.graph"),

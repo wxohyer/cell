@@ -124,10 +124,11 @@ fn string_length(text: String) -> i64 {
         left(id = "left", default = "", max_bytes = 4096),
         right(id = "right", default = "", max_bytes = 4096)
     ),
-    outputs(result(id = "result", max_bytes = 8192))
+    parameters(separator(id = "separator", default = "", max_bytes = 256)),
+    outputs(result(id = "result", max_bytes = 8448))
 )]
-fn concat(left: String, right: String) -> String {
-    left + &right
+fn concat(left: String, right: String, separator: String) -> String {
+    left + &separator + &right
 }
 
 #[blueprint_function(
@@ -359,6 +360,27 @@ mod tests {
             .unwrap()
             .values()["result"],
             ScalarValue::String("你好Cell".into())
+        );
+        let separated = registered()
+            .invoke_exact(
+                &registered().exact_ref("concat").unwrap(),
+                CallArguments {
+                    inputs: BTreeMap::from([
+                        ("left".into(), ScalarValue::String("你好".into())),
+                        ("right".into(), ScalarValue::String("Cell".into())),
+                    ]),
+                    parameters: BTreeMap::from([(
+                        "separator".into(),
+                        ScalarValue::String(" · ".into()),
+                    )]),
+                },
+                NativeCallContext::None,
+                Default::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            separated.values()["result"],
+            ScalarValue::String("你好 · Cell".into())
         );
         let outputs = run(
             "min_max",

@@ -276,6 +276,20 @@ fn node_text(node: &NodeData) -> usize {
         + match &node.property {
             NodeProperty::Text(text) | NodeProperty::Object(text) => text.len(),
             NodeProperty::PrintString(settings) => settings.text.len() + settings.key.len(),
+            NodeProperty::LibraryCall(call) => {
+                call.function_id.len()
+                    + call
+                        .input_overrides
+                        .values()
+                        .chain(call.parameter_overrides.values())
+                        .map(|value| match value {
+                            blueprint_definition::function_library::ScalarValue::String(text) => {
+                                text.len()
+                            }
+                            _ => 0,
+                        })
+                        .sum::<usize>()
+            }
             _ => 0,
         }
 }
@@ -466,7 +480,18 @@ impl Working {
                 assign!(Arc::make_mut(&mut image.node).enabled, before, after)
             }
             FieldDelta::Property { before, after } => {
-                if !scalar(before)
+                if matches!(before, NodeProperty::LibraryCall(_)) {
+                    let (old, new) = if reverse {
+                        (after, before)
+                    } else {
+                        (before, after)
+                    };
+                    crate::function_library::validate_override_delta(
+                        self.base.document.definition(),
+                        old,
+                        new,
+                    )?;
+                } else if !scalar(before)
                     || !scalar(after)
                     || std::mem::discriminant(before) != std::mem::discriminant(after)
                 {
@@ -1486,6 +1511,7 @@ impl ProjectDomainWorkingState for Working {
         if asset != self.base.asset || request.dry_run {
             return Err(invalid("incremental action owner or dry-run differs"));
         }
+        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
         let (_, before) = self.image(&request.target)?;
         let (_, target, id) = parse_node_target(&request.target)
             .ok_or_else(|| invalid("complete node target required"))?;
@@ -1497,7 +1523,11 @@ impl ProjectDomainWorkingState for Working {
             };
             if !matches!(
                 property.as_str(),
-                "blueprint.title" | "blueprint.enabled" | "blueprint.value"
+                "blueprint.title"
+                    | "blueprint.enabled"
+                    | "blueprint.value"
+                    | "blueprint.library_input"
+                    | "blueprint.library_parameter"
             ) || (property == "blueprint.value"
                 && (!scalar(&before.node.property)
                     || before.node.template.requires_definition_context()))
@@ -1523,13 +1553,24 @@ impl ProjectDomainWorkingState for Working {
         )
         .node_family_snapshot(id)
         .expect("indexed node");
-        crate::apply_semantic_request_for_graph(
-            &mut editor,
-            registry,
-            asset.into_raw(),
-            target,
-            request,
-        )?;
+        if let Some(property @ ("blueprint.library_input" | "blueprint.library_parameter")) =
+            property
+        {
+            crate::function_library::apply_override(
+                self.base.document.definition(),
+                &mut editor.node_mut(id).expect("indexed node").property,
+                property,
+                crate::project_adapter::argument(request, "blueprint.property_value")?,
+            )?;
+        } else {
+            crate::apply_semantic_request_for_graph(
+                &mut editor,
+                registry,
+                asset.into_raw(),
+                target,
+                request,
+            )?;
+        }
         let edited = editor.node(id).expect("scalar reducer retains node");
         let edit = match property {
             Some("blueprint.title") => FieldDelta::Title {
@@ -1750,6 +1791,10 @@ pub fn project_working_graph(
 }
 
 impl BlueprintWorkingDefinition {
+    /// Borrow the immutable import snapshot for local field views/replay.
+    pub fn library_imports(&self) -> &[blueprint_definition::LibraryImport] {
+        &self.state.base.document.definition().library_imports
+    }
     pub fn asset(&self) -> AssetId {
         self.state.base.asset
     }
@@ -2079,3 +2124,7 @@ fn count_encode() {
 #[cfg(test)]
 #[path = "incremental_adapter_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "library_incremental_tests.rs"]
+mod library_incremental_tests;

@@ -1040,10 +1040,13 @@ impl BlueprintViews {
         let Some(specification) = specifications.iter().find(|spec| spec.field == field) else {
             return Ok(false);
         };
-        if matches!(
-            specification.editor,
-            FieldEditorKind::ReadOnly | FieldEditorKind::Reference
-        ) {
+        // A missing declaration catalog projects a reference field as read-only,
+        // but does not turn its typed identity into an editable UUID string.
+        // Reject that unsupported input shape before the presentation gate.
+        if field_editor_kind(author, field) == FieldEditorKind::Reference {
+            return Err("引用字段必须选择当前声明，不能使用 UUID 文本代替".into());
+        }
+        if specification.editor == FieldEditorKind::ReadOnly {
             return Ok(false);
         }
         let declaration_context = s

@@ -18,6 +18,10 @@ use crate::blueprint_surface::BlueprintViews;
 #[path = "inspector_color.rs"]
 mod color;
 
+#[cfg(test)]
+#[path = "inspector_library_tests.rs"]
+mod library_tests;
+
 thread_local! {
     static LIBRARY_TEXT_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-library-text", 1,
@@ -596,13 +600,20 @@ impl BlueprintInspectorRows {
             _ => return false,
         };
         let context = if action.kind == UiActionKind::Submitted {
-            self.draft_leases.remove(&key).unwrap_or(snapshot.context)
+            // Validation or revision rejection must not silently rebase the same
+            // buffer on the next Enter/blur. Only acceptance or cancellation
+            // retires the revision captured by the first local text edit.
+            *self
+                .draft_leases
+                .entry(key.clone())
+                .or_insert(snapshot.context)
         } else {
             snapshot.context
         };
         match views.submit_inspector_field(context, snapshot.node, spec.field, value) {
             Ok(true) => {
                 if action.kind == UiActionKind::Submitted {
+                    self.draft_leases.remove(&key);
                     self.submitted = Some(key);
                 }
             }
@@ -618,7 +629,7 @@ impl BlueprintInspectorRows {
                                 .as_any_mut()
                                 .downcast_mut::<eui::TextInput>()
                                 .unwrap()
-                                .set_error("编辑基线已变化，请重新确认");
+                                .set_error("编辑基线已变化，请取消后重新编辑");
                         });
                     ui.runtime_mut().scene_mut().request_focus(id);
                 }

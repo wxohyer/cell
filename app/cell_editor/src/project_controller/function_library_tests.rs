@@ -42,7 +42,7 @@ fn run_current_library_program(controller: &ProjectController, asset: AssetId) -
     );
     let ui = crate::runtime_ui_host::RuntimeUiHost::new(
         prepared.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::default(),
@@ -68,6 +68,31 @@ fn run_current_library_program(controller: &ProjectController, asset: AssetId) -
         .collect();
     run.stop(&mut host);
     outputs
+}
+
+fn set_library_input(
+    controller: &mut ProjectController,
+    node: NodeId,
+    port: blueprint_editor::PortId,
+    value: Option<f64>,
+) {
+    edit(
+        controller,
+        BlueprintEditKind::SetProperty {
+            node,
+            name: "blueprint.library_input".into(),
+            value: SemanticValue::Object(BTreeMap::from([
+                (
+                    "library.field".parse().unwrap(),
+                    SemanticValue::Text(port.to_string()),
+                ),
+                (
+                    "library.value".parse().unwrap(),
+                    value.map_or(SemanticValue::Null, SemanticValue::Number),
+                ),
+            ])),
+        },
+    );
 }
 
 #[test]
@@ -104,6 +129,12 @@ fn production_library_call_command_undo_save_reopen_and_real_application_executi
         .unwrap()
         .clone();
     assert_eq!(call.template, blueprint_editor::NodeTemplate::LibraryCall);
+    let created_graph = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .to_graph_data()
+        .unwrap();
     assert!(controller.blueprint_snapshot().unwrap().dirty);
     let undo = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
     assert!(undo.error_code.is_none());
@@ -124,9 +155,9 @@ fn production_library_call_command_undo_save_reopen_and_real_application_executi
             .blueprint_snapshot()
             .unwrap()
             .document
-            .node(call.id)
+            .to_graph_data()
             .unwrap(),
-        &call
+        created_graph
     );
 
     // A non-GUI caller submits exactly the plan/Command contract used above.
@@ -223,6 +254,48 @@ fn production_library_call_command_undo_save_reopen_and_real_application_executi
             .iter()
             .any(|text| text == "0.5")
     );
+    let input = |name: &str| {
+        derive_port_id(
+            entry.library.namespace,
+            "lerp",
+            CallablePortRole::Input,
+            name,
+        )
+        .unwrap()
+    };
+    set_library_input(&mut controller, call.id, input("a"), Some(10.0));
+    set_library_input(&mut controller, call.id, input("b"), Some(20.0));
+    set_library_input(&mut controller, call.id, input("t"), Some(0.25));
+    assert!(
+        run_current_library_program(&controller, asset)
+            .iter()
+            .any(|text| text == "12.5")
+    );
+    let undo = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+    assert!(undo.error_code.is_none());
+    settle(&mut controller);
+    assert!(
+        run_current_library_program(&controller, asset)
+            .iter()
+            .any(|text| text == "15")
+    );
+    let redo = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
+    assert!(redo.error_code.is_none());
+    settle(&mut controller);
+    assert!(
+        run_current_library_program(&controller, asset)
+            .iter()
+            .any(|text| text == "12.5")
+    );
+    set_library_input(&mut controller, call.id, input("t"), None);
+    assert!(
+        run_current_library_program(&controller, asset)
+            .iter()
+            .any(|text| text == "15")
+    );
+    let undo = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+    assert!(undo.error_code.is_none());
+    settle(&mut controller);
     let saved_graph = controller
         .blueprint_snapshot()
         .unwrap()
@@ -257,6 +330,6 @@ fn production_library_call_command_undo_save_reopen_and_real_application_executi
     assert!(
         run_current_library_program(&reopened, asset)
             .iter()
-            .any(|text| text == "0.5")
+            .any(|text| text == "12.5")
     );
 }

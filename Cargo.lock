@@ -481,6 +481,7 @@ dependencies = [
  "pollster",
  "serde",
  "serde_json",
+ "wasm-bindgen-test",
 ]
 
 [[package]]

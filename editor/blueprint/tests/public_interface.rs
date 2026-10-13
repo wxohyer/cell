@@ -97,6 +97,7 @@ fn fixture() -> (
         definition: target.id,
     };
     let target_program = compile_definition(CompileDefinitionInput {
+        library_catalog: &[],
         owner: SourceOwner {
             project,
             resource: asset,
@@ -164,6 +165,7 @@ fn public_import_compilation_requires_typed_contract_and_full_port_source_identi
     };
     let compile = |imports: &BTreeMap<ImportId, CompiledPublicSignature>| {
         compile_definition(CompileDefinitionInput {
+            library_catalog: &[],
             owner,
             source: fixture_source(owner),
             definition: &caller,
@@ -605,6 +607,7 @@ fn destroy_prefab_typed_spec_is_discoverable_and_compiles() {
         },
     ];
     let program = compile_definition(CompileDefinitionInput {
+        library_catalog: &[],
         owner,
         definition: &d,
         source: fixture_source(owner),

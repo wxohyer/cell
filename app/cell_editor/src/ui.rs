@@ -30,6 +30,9 @@ mod blueprint_breakpoints;
 #[path = "ui/blueprint_functions.rs"]
 mod blueprint_functions;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/blueprint_library_inspector_tests.rs"]
+mod blueprint_library_inspector_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_maximize_tests;
 mod blueprint_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -3821,6 +3824,8 @@ impl EuiApplication for CellEditor {
         {
             self.ui_inspector_rows
                 .cancel_focused_draft(&mut self.declarative, &self.author_views);
+            self.blueprint_inspector_rows
+                .cancel_focused_draft(&mut self.declarative, &self.blueprint_views);
             let cancelled_rename = self
                 .declarative
                 .runtime_mut()
@@ -3863,6 +3868,8 @@ impl EuiApplication for CellEditor {
             .runtime_mut()
             .update_with_input(size, input);
         self.ui_inspector_rows
+            .finish_cancelled_blurs(&mut self.declarative);
+        self.blueprint_inspector_rows
             .finish_cancelled_blurs(&mut self.declarative);
         let cursor_visible = disconnect_cursor == Some(eui::CursorIcon::Hidden);
         if cursor_visible || self.disconnect_cursor_visible {

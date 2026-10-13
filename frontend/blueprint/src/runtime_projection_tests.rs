@@ -5,8 +5,16 @@ use blueprint_editor::{NodeTemplate, PinType};
 #[test]
 fn basic_templates_are_present_and_every_runtime_template_has_visible_paint() {
     assert_eq!(NodeTemplate::BASIC_ALL.len(), 17);
-    assert_eq!(NodeTemplate::ALL.len(), 53);
+    assert_eq!(NodeTemplate::ALL.len(), 54);
     assert!(NodeTemplate::ALL.contains(&NodeTemplate::FunctionEntry));
+    assert_eq!(
+        NodeTemplate::ALL
+            .iter()
+            .filter(|template| **template == NodeTemplate::LibraryCall)
+            .count(),
+        1
+    );
+    assert!(!NodeTemplate::BASIC_ALL.contains(&NodeTemplate::LibraryCall));
     for template in NodeTemplate::BASIC_ALL {
         assert!(NodeTemplate::ALL.contains(&template));
     }

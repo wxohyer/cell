@@ -42,12 +42,16 @@ Cell 核心分支为 `codex/engine-interactive-courseware`；下表均为本地�
 | V5b | `c738b24d` | 测试 fixture 显式发布初始化并等待恢复日志；保留原交互、版本与保存重开断言 |
 | V5c | `b5312360` | Recipe 测试准备走完整 GUI 帧，等待请求文档的活动 Grid 与原语义模式按钮 |
 | V5d | `c82779ca` | Gizmo 测试用现有 writer 屏障固定待写阶段，恢复后验证真实作者交接 |
+| V6 | `b2085cf9` | 增量内嵌蓝图后明确延后 UI 投影，Layout 正规恢复，UiSave 使用同资源当前作者租约 |
+| V6b | `5f7412b0` | 资源组合表单测试在最后一帧后检查完整来源、读取和发布就绪 |
+| V6c | `334bb1c8` | 缩略图测试先正式发布导入资源并完成恢复，再捕获冷热缓存身份 |
 
 V5 精确源码 tree 为 `1f41002179af62035eb5567e5966cd4d0efd2260`。每阶段使用独立
 index tree 导出验证；不能以仍含后续改动的工作树测试代替中间提交的编译。
 V5b 精确 tree 为 `bb3cc66e3ee3726ce8c84c4097d8ef471a929973`，只修改三个
 `cfg(test)` 文件；V5c 也只修改 `cfg(test)` 准备 helper，保留原 15 秒 deadline 和真实
-语义激活路径。已部署的 Native 与 Web 生产代码仍对应 V5。
+语义激活路径。旧正式 Native 应用仍对应 V5；V6 Web 已构建并实际验收，新 Native
+验收包已准备。V6b、V6c 仅修正测试准备，不改变 V6 生产包行为。
 
 课件作者工程另有独立分支 `codex/engine-lesson-authoring`：
 
@@ -58,6 +62,7 @@ V5b 精确 tree 为 `bb3cc66e3ee3726ce8c84c4097d8ef471a929973`，只修改三个
 | 课件 V3 | `8d84c5e` | 默认透视 / Orbit 相机及工作室面光源 |
 | 课件 V4 | `537a04f` | 记录正式音频和相机阶段的发布、重开与保留范围 |
 | 课件 V5 | `0494011` | 操作说明同步最终 Web 点击、相机验收及 GUI 保存重开边界 |
+| 课件 V6 | `507091a` | 记录 Effect、UI 文案的新窗口重开，以及当时蓝图保存的待验收边界 |
 
 `.cell` 作品使用自身 ProjectRevision 和发布历史，没有把整个二进制作品放入核心 Git。
 PR32–34 的用户设置历史保留：图标改为 simulation，main 先改 Scene 再改回 UI。
@@ -94,7 +99,7 @@ Animator、Effect、UI、蓝图及原资源 pin 身份按阶段约定保持。
 其后的正式工程出现新的模型导入并推进到 PR39，原课件 UI、Scene、Effect 和 WAV 正文
 未变；新增资源保留，没有用 PR38 覆盖。独立 Native 作者副本也出现新的导入和 Scene
 编辑，推进到 PR40，来源未确认，保留原始记录并停止该窗口的验收写入。
-后续只读复核该 Native 副本已经推进到 PR43，正式工程仍为 PR39；旧副本和写入租约保留，
+后续只读复核该 Native 副本已经推进到 PR43，正式工程仍为 PR39；旧副本保留，其应用已正常退出，
 新的 Native 验收从已核实的 PR38 冻结来源另建副本。
 
 | 证据范围 | 已确认内容 | 边界 |
@@ -104,6 +109,7 @@ Animator、Effect、UI、蓝图及原资源 pin 身份按阶段约定保持。
 | 正式 PR34 只读采样 | Animator 与 Effect 同时刻，活塞 / 两阀后代 draw 矩阵误差 0 | 0 与 4.05 秒本来均接近上止点 |
 | Native PR34 | 四类 Owner Ready，诊断空，Run Stop 完成且无作者历史变化 | 电脑操作超时、输入门禁阻止后续点击，不计通过 |
 | 最终 Native / 当时正式 PR38 | Focus → 重观察 → Activate 做功 360°，原图显示上止点与橙色燃烧；压缩 180° 输入和状态成功 | 180°没有新图，其他控制、声音播放、相机手势与作者 GUI 重开未验证 |
+| Native 独立 PR38 / 旧生产 0d | 四阶段、Reset、反向 540° → 0° 清旧燃烧、±1/60 秒步进、三档 SetSpeed / Play / Pause；实际像素鼠标 Pause 使角 199° 与音频游标 2.14275 秒保持；实际 Orbit 与双向 Wheel 成功 | 1084 个作者文件全部未变；不当作 V6 作者保存修复回验。Pan 接口不支持 Shift＋右键组合，未实测；公开音频接口无 Voice 数量或 Pitch，声音游标推进不是耳听证明 |
 | Web 既有构建 / PR31 副本 | 四阶段实际点击、正反定位、播放暂停、参数 Draft 取消与 Apply | 19 张图保留；新接管独立重开及最终新项目另验 |
 | 最终 Web / PR38 只读来源 | 实际点击四阶段，文字、角度、机构姿态与气体颜色对应；播放推进、暂停 537° 的两图相隔 41.578 秒字节相同；视口拖拽旋转及滚动缩放成功；新重开后 ±1 帧前后定位成功；反向进度定位最终为 90° / 进气 / 蓝色混合气，旧橙色点火清除 | 进度定位保留 UI RefreshTick 过渡帧，不宣称每帧零延迟同步；蓝图参数的 GUI 修改重开另验 |
 | 最终 Web Effect 作者 | 真实保存值 180；160 Draft 取消恢复 180，再明确 160 并 Apply；关闭旧标签页、从同 origin / ProjectId 新标签页重开后作者字段仍为 160，新的 Main.eui Run 做功橙色燃烧可见 | 修改的是消光系数。手动 Save 回执 NoChanges，表示此前已保存，不把该点击计为新的发布；没有猜测浏览器 ProjectRevision |
@@ -134,9 +140,9 @@ submitted pose 1、transform lifecycle 7 项全部通过；同树最后完整 12
 **1189 通过、0 失败、33 ignored**，794.81 秒。现有核心完整门禁在 c827 上关闭；
 后续真实 GUI 暴露的 UI 投影 / 保存修复为新的独立阶段，不套用这一绿色结论。
 
-最终 Web 已完成上述运行与相机交互；Native 仅完成已列出的阶段定位。Web 播放手势后
+V5 时的 Web 已完成上述运行与相机交互；Native 随后完成表中独立 PR38 运行基线。Web 播放手势后
 观察到 WebAudio 回调时间推进且无运行错误，Native 音频设备与组件已绑定，但这些不是
-耳听录音、暂停静音或三个速度音高的证明。最终 GUI 作者验收仍有蓝图参数待完成：
+耳听录音、暂停静音或三个速度音高的证明。当时 GUI 作者验收仍有蓝图参数待完成：
 电脑操作工具曾报告 Mac 已锁定，中断的字段输入未重放。
 用户随后选择立即解锁；Chrome 正常连接恢复时旧验收标签页已不存在，使用同一 origin
 中的既有 IndexedDB 项目重新打开，先读取保存状态，不重导入或重放未知输入。
@@ -155,6 +161,47 @@ submitted pose 1、transform lifecycle 7 项全部通过；同树最后完整 12
 保存修复因此必须覆盖真实 UiSave 入口，不能以另一个 BlueprintSave 调用代替。
 独立观察标签页因 writer lease 被产品拒绝，且 GUI 无只读选项，立即停止并只关闭失败的
 观察页；原 4222 和 0.75 保留，不抢 lease 或重导入。
+
+V6 两条受控失败回归分别证明真实 UiSave 的保存派发计数为 0，以及 Layout 没有恢复
+读取；修复后精确 `62eb4c0fbd4793ebeb1d22a13a1a68cfbd2f63dc` tree 的 75 项去重相关
+测试通过，包含旧 Session、同 Session 旧 generation、旧 cursor、晚到 Accepted 和
+终止读取错误不自动重试。环境、文档、fmt、pathtrace all-targets、默认严格 Clippy 与
+wasm 检查通过。新版本完整 1229 项得到 1195 通过、1 失败、33 ignored，917.55 秒；
+新增七项回归均通过，唯一失败为 UI 资源插入表单的
+`real_resource_form_stages_slot_name_and_inserts_one_instance_through_project_command`，
+状态为“表单来源已退休，请刷新”；c827 的完整绿色保持独立。
+
+V6b 的准备 helper 在最后一帧后重新核对完整来源身份、验证结果和读取 / 发布状态，
+保留原 30 秒期限、作者事务、历史、Undo / Redo 与保存重开断言。精确 tree 的 20 项
+相关测试通过。V6b 完整 1229 项为 **1195 通过、1 失败、33 ignored**，1070.68 秒；
+资源组合表单和 V6 新增七项回归都通过，唯一失败为缩略图的第一阶段
+`cold thumbnail lookup timed out`。同一固定二进制的精确单线程原例随后通过；原始
+完整失败回执未记录具体 Busy 或 PR 变化，因此没有断言其触发原因已复现。
+
+独立诊断观察到导入后的 `latest_edit_seq=2`，而 `recovery_synced_seq=0`、
+`saved_through_seq=0`，证明测试准备未发布且恢复后台未完成。缓存测试只发一次读取，
+之后仅轮询，没有 App 的 idle 重新接纳过程。V6c 仅修改 `cfg(test)`，在捕获缓存身份前
+执行正式 SaveAll、完成恢复与后台任务，并由 Core 验证 fullyPublished。原 10 秒预算、
+冷热缓存顺序、ready、GPU 与生成空闲断言保留。精确 tree 的缩略图及调用方 16 项、
+分域保存 7 项通过，环境 / 文档 / fmt / all-targets / 严格 Clippy / diff 通过。
+V6c 修正后的完整 1229 项正在重新验证，尚未使用定向通过替代完整绿色。
+
+V6 Native 已按 b208 的干净源码重建，源可执行文件 SHA256 为
+`24133c686c8d1a360bf34a551519367f80285591f6c3ead9bd1955522242e272`；新 QA 包签名后为
+`70bb9987a91ab7dc105db2f6dda8f757801da67aa39bbbb8b60a27b711a05eaf`。
+V6 Web WASM 为 `460043b4b4fa77000e21f8bf7489f86e5a3c24c5ea905f81f8e933a3ce731808`，
+旧 `19c4edb…` 与旧 dist 全部保留。旧页一次正常“保存项目”返回 NoChanges，无 Unknown /
+RecoveryRequired；没有重发 Const 或原 UiSave。随后受控关闭旧 writer、切换同 origin 的
+新静态构建并打开既有项目，V6 的实际参数读取、保存、Layout 与重开继续验收。
+随后 V6 Web 实际完成：现有存储的 0.75、标题验收后缀和 Effect 160 均保留；正常
+Inspector 将同一常量 0.75 改为 0.8，单次 Logic UiSave 从保存中变为“保存 UI”，dirty
+消失。Layout 显示已保存且不再有读取遮罩；关闭旧标签页、同项目新标签页重开后，
+同一常量仍为 0.8。新 Run 显示验收标题、0° 与 360° 正常燃烧，修改按钮后 Play 推进；
+Stop 后公开 Output 两条 OK、零诊断 / 丢弃。旧页及新页均已安全关闭，未重新导入，
+所有修改仅在浏览器 QA。Native V6 作者保存重开正在独立验收。
+Native 交接时 Mac 再次锁定，第一条请求即被工具拒绝，未退出旧 QA 或启动新包。
+用户随后明确选择立即解锁继续，新包 GUI 修改、正常保存、退出重开和 Run 的验收已恢复；
+正式任务应用升级继续按正常保存 / 退出、工程完整摘要、官方受管理更新和重开复核执行。
 Unity Bloom、体积投影、整体透明排序、CFD、温度或缸压测量没有宣称等同；灰烬 / 火星是
 原方案可选项，本课件未制作该教学增强。
 
@@ -168,6 +215,12 @@ Unity Bloom、体积投影、整体透明排序、CFD、温度或缸压测量没
 - `evidence/final-core-app-lib-b5312360-full.json`：完整 GUI 帧准备修正后的最终 App 复跑。
 - `evidence/final-core-app-lib-c82779ca-full.json`：已通过的完整 1189 / 0 / 33 门禁。
 - `evidence/ui-blueprint-save-deferred-audit/`：真实 UiSave 与 Deferred 投影的独立源码审计。
+- `evidence/final-core-v6-projection-save-stage.json`：V6 精确源码、受控失败与 75 项相关门禁。
+- `evidence/final-core-app-lib-b2085cf9-full.json`、`final-core-app-lib-5f7412b0-full.json`：两轮完整 1229 项的独立原始结果。
+- `stage-checks/v6b/commit.json`、`v6c/commit.json`：两个纯测试准备阶段的精确提交与门禁。
+- `evidence/final-core-v6c-thumbnail-test-stage.json`：缩略图准备缺口、原始失败与 23 项相关验证。
+- `evidence/v6-native-build.json`、`native-v6-save-reopen-preparation.json`：V6 新可执行文件和签名身份。
+- `evidence/native-runtime-save-reopen-pr38/runtime-acceptance-summary.json`：旧生产 Native 完整运行基线。
 - `evidence/final-core-native-build.json`、`final-core-native-bundle.json`：最终应用身份。
 - `evidence/audio-stage/formal/`：正式 PR34 → PR37 音频回执与历史保留。
 - `evidence/camera-studio/formal/`：正式 PR37 → PR38 相机与灯光回执。
@@ -178,6 +231,7 @@ Unity Bloom、体积投影、整体透明排序、CFD、温度或缸压测量没
 - `web/final-core-qa/`：最终 Core Web 构建与新项目验收。
   其中 `verification.json` 记录 11 张原图摘要与未验证项，
   `evidence/pause-comparison.json` 记录暂停画面的 41.578 秒一致性。
+- `web/v6-qa/`：新 V6 Web 构建、旧 writer 检查点与新窗口回验。
 
 参数作者合同见 [Effect 作者编辑](../../frontend/asset_preview/docs/effect-authoring.md)、
 [剖切平面](../../three_d/docs/scene-section-plane.md)、

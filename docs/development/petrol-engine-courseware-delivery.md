@@ -8,6 +8,10 @@
 - 可携带归档：`exports/engine-courseware-acceptance/deliverables/Petrol_Engine_courseware.tar.gz`（约 227 MB），SHA-256 为 `8942d6e7aeb56a02a7c00a277816f84fbf5a8ab79969b8e0a4abc016d02c6d32`。归档已核对含项目、原 GLB 和验收记录，排除运行期 `session.lock`。
 - 动画：`Cycle_720`（8 秒完整周期），`Intake`、`Compression`、`Power`、`Exhaust`（各 2 秒）。Scene 工具栏默认选择完整周期；“片段”按钮按上述次序切换，切换后点击“播放动画”。
 
+当前编辑器行为（2026-10-13）：Scene 工具栏的片段列表统一按名称、稳定版本身份排序。
+上面关于默认完整周期和四冲程次序的描述是旧交付构建的记录；当前编辑器不会根据
+`Cycle_720` 或阶段名称赋予优先级。需要教学顺序时，由项目 Blueprint 显式选择动画与定位。
+
 可在一个新的输出目录复建，不覆盖已有 `.cell` 工程：
 
 ```bash

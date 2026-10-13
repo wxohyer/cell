@@ -13,6 +13,10 @@ Inspector's “从此相机查看” overrides only observation state; Orbit nav
 作者相机的矩阵、eye 和正交化 right/up 同时供 Mesh、FX 与 Gaussian 使用；
 Inspector 未确认的类型化参数只覆盖一次预览投影，不修改已接受的 Scene 快照。
 
+Scene 编辑器的动画片段列表按名称、完整稳定版本身份依次排序；首次选择与下一片段使用同一
+确定顺序，不按动画名称识别教学阶段。项目运行仍按显式选择或 Animator 作者绑定选择动画，
+课件阶段顺序与定位保存在项目 Blueprint 中。
+
 ## Frozen runtime instances
 
 [`RuntimeSceneState`](src/runtime_overrides.rs) owns one immutable source lease,

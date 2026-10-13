@@ -1504,6 +1504,7 @@ impl CellEditor {
 
     fn refresh_scene_ui(&mut self) {
         self.advance_blueprint_navigation();
+        self.resume_active_ui_projection();
         if self.blueprint_maximize_project.is_some()
             && (self.blueprint_maximize_project
                 != self.project_controller.current_project_id().zip(

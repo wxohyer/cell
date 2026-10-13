@@ -16,7 +16,8 @@ mod resource_packages;
 mod scene_edit_queue;
 mod scene_loading;
 mod scene_read_retry;
-pub(crate) use scene_loading::yield_scene_batch;
+pub(crate) use scene_loading::step_scene_plan_while_busy;
+pub(crate) use scene_read_retry::RetryingSceneReadPort;
 mod scoped_invalidation;
 #[cfg(feature = "memory-authoring-test")]
 mod session_recovery_host;

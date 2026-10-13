@@ -877,7 +877,7 @@ impl CellEditor {
             .shared
             .borrow()
             .is_some()
-            .then(|| self.project_controller.application_run_source());
+            .then(|| self.project_controller.application_run_install_source());
         let mut visible_diagnostic = self
             .application_run_ui
             .shared
@@ -932,37 +932,50 @@ impl CellEditor {
         let mut shared = self.application_run_ui.shared.borrow_mut();
         if let Some(live) = shared.as_mut() {
             live.authorized = false;
-            if let Some(Ok((session, revision, _))) = &source {
-                if *revision != live.run.frozen_input().project_revision
-                    || session.author_cursor().ok() != Some(live.run.frozen_input().author_cursor)
-                {
-                    live.run.source_changed();
+            match &source {
+                Some(Ok((session, revision, _))) => {
+                    if *revision != live.run.frozen_input().project_revision {
+                        live.run.source_changed();
+                    }
+                    // A temporarily held Session gate is not evidence of a changed cursor.
+                    // Do not regain asset authorization later in the same frame after this
+                    // probe failed: the entire frame stays input/tick-ineligible until retry.
+                    match session.author_cursor() {
+                        Ok(cursor) => {
+                            if cursor != live.run.frozen_input().author_cursor {
+                                live.run.source_changed();
+                            }
+                            let assets = live
+                                .run
+                                .frozen_input()
+                                .assets
+                                .keys()
+                                .map(|key| key.asset)
+                                .collect::<std::collections::BTreeSet<_>>()
+                                .into_iter()
+                                .collect::<Vec<_>>();
+                            match session.authorize_asset_views(live.run.frozen_input().project, &assets, *revision) {
+                                Ok(()) => live.authorized = true,
+                                Err(error) if matches!(error.code(), cell_project::ProjectSessionErrorCode::Busy | cell_project::ProjectSessionErrorCode::RevisionConflict) => {},
+                                Err(error) => authorization_error = Some(format!("运行授权已失效：{error}")),
+                            }
+                        }
+                        Err(error)
+                            if error.code() == cell_project::ProjectSessionErrorCode::Busy => {}
+                        Err(error) => {
+                            authorization_error = Some(format!("运行作者来源验证失败：{error}"))
+                        }
+                    }
                 }
-                let assets = live
-                    .run
-                    .frozen_input()
-                    .assets
-                    .keys()
-                    .map(|key| key.asset)
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                match session.authorize_asset_views(
-                    live.run.frozen_input().project,
-                    &assets,
-                    *revision,
-                ) {
-                    Ok(()) => live.authorized = true,
-                    Err(error)
-                        if matches!(
-                            error.code(),
-                            cell_project::ProjectSessionErrorCode::Busy
-                                | cell_project::ProjectSessionErrorCode::RevisionConflict
-                        ) => {}
-                    Err(error) => authorization_error = Some(format!("运行授权已失效：{error}")),
+                Some(Err(error)) if error.code() == cell_project::ProjectSessionErrorCode::Busy => {
                 }
+                Some(Err(error)) => {
+                    authorization_error = Some(format!("运行项目来源已失效：{error}"))
+                }
+                None => {}
             }
             if !live.authorized {
+                visible_diagnostic = None;
                 live.host.scene_host.cancel_camera_navigation();
                 live.scene_presentation.retire_input();
                 if let Some(owner) = live.focused.take() {
@@ -1083,8 +1096,12 @@ impl CellEditor {
                     .push_back((live.run.observe().run, request));
             }
         }
+        let authorized = shared.as_ref().is_some_and(|live| live.authorized);
         drop(shared);
-        if !self.application_run_ui.scene_tasks.is_pending() {
+        // Busy source/cursor/authorization probes leave the original immutable read queued.
+        // No failed receipt or new grant is fabricated; the next eligible frame retries it.
+        // Terminal failures below retire the run and cancel its queued requests normally.
+        if authorized && !self.application_run_ui.scene_tasks.is_pending() {
             while let Some((run, request)) = self.application_run_ui.scene_read_queue.pop_front() {
                 if request.context.cancellation.is_cancelled() {
                     continue;

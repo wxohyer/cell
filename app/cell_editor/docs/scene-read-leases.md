@@ -15,6 +15,18 @@ Session 的 capability-neutral `author_cursor()`，比较完整游标，包括�
 没有完整作者游标的回执不能仅凭相同 Published revision 替换已保留的会话作者视图。
 读取任务自身的取消、预算和 Busy 重试继续使用既有 Scene reader 合同。
 
+载荷计划已建立后，GUI 和 Runtime 共用同计划续读：单次不可变读取仍最多九次尝试并有界退避，
+若结果仍为 Busy，向宿主让出执行机会并继续等待同一计划。每轮沿用原 OperationContext、
+取消租约、批次预算、精确来源和已确认缓存，不重建整套 Scene，也不增加截止时间或放宽预算。
+已完成批次不重读；批次末授权尚未成功的候选可以丢弃并重试，不能跳过该候选的未确认任务。
+取消、权限、来源身份或预算失败仍交回原错误回执，先消费错误再取消 GUI 任务。
+
+Scene 的描述符入场使用专用 `RetryingSceneReadPort::await_busy`：只在当前 author、catalog、
+generation 或 descriptor 读取上等待同一个 Busy 请求，不重新执行整个 `describe`。
+已成功的作者和描述符保留在原 future 中；既有末尾作者及版本复核仍执行。取消上下文、读取
+字节上限、优先级和精确来源不变，永久错误直接终止。默认 `new` 模式及 Material 调用仍保持
+有限尝试；同步 catalog/generation 查询始终不等待，不把 Scene 任务的等待策略扩大到所有读取。
+
 本边界不改 Scene 的运行语义，也不把 Widget 或视图 generation 变成作品 Revision。
 
 ## 只读重开不能复用可写句柄

@@ -290,3 +290,390 @@ fn busy_post_read_author_cursor_retries_only_cursor_and_keeps_one_body_read() {
     assert_eq!(source.document_reads.get(), 1);
     assert_eq!(controller.image_authority_for_test(), before);
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DescriptorStage {
+    Generation,
+    Author,
+    Catalog,
+    Header,
+    FinalAuthor,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ReadLease {
+    project: ProjectId,
+    revision: cell_project::ProjectRevision,
+    asset: Option<AssetId>,
+    view: Option<ResourceVersion>,
+    max_bytes: u64,
+    context_bytes: Option<u64>,
+    priority: cell_storage::OperationPriority,
+}
+
+struct ContendedDescription<'a> {
+    inner: ProjectSceneReadPort<'a>,
+    stage: DescriptorStage,
+    remaining: Cell<usize>,
+    failure: ProjectSessionErrorCode,
+    cancel: bool,
+    leases: RefCell<Vec<ReadLease>>,
+    authors: Cell<usize>,
+    catalogs: Cell<usize>,
+    headers: RefCell<BTreeMap<ResourceVersion, usize>>,
+    blocked_header: Cell<Option<ResourceVersion>>,
+}
+impl ContendedDescription<'_> {
+    fn gate(
+        &self,
+        stage: DescriptorStage,
+        lease: ReadLease,
+        context: &OperationContext,
+    ) -> Result<(), ProjectSessionPortError> {
+        if self.stage != stage {
+            return Ok(());
+        }
+        self.leases.borrow_mut().push(lease);
+        if self.remaining.get() == 0 {
+            return Ok(());
+        }
+        self.remaining.set(self.remaining.get() - 1);
+        if self.cancel {
+            context.cancellation.cancel();
+        }
+        Err(ProjectSessionPortError::new(
+            self.failure,
+            "test Scene descriptor lease",
+            "session temporarily owned",
+        ))
+    }
+}
+fn lease(
+    project: ProjectId,
+    revision: cell_project::ProjectRevision,
+    asset: Option<AssetId>,
+    view: Option<ResourceVersion>,
+    max_bytes: u64,
+    context: &OperationContext,
+) -> ReadLease {
+    ReadLease {
+        project,
+        revision,
+        asset,
+        view,
+        max_bytes,
+        context_bytes: context.byte_budget,
+        priority: context.priority,
+    }
+}
+impl SceneSnapshotReadPort for ContendedDescription<'_> {
+    fn author<'a>(
+        &'a self,
+        project: ProjectId,
+        asset: AssetId,
+        revision: cell_project::ProjectRevision,
+        max_bytes: u64,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, SceneAuthorInput> {
+        Box::pin(async move {
+            let stage = if self.authors.get() == 0 {
+                DescriptorStage::Author
+            } else {
+                DescriptorStage::FinalAuthor
+            };
+            self.gate(
+                stage,
+                lease(project, revision, Some(asset), None, max_bytes, &context),
+                &context,
+            )?;
+            let result = self
+                .inner
+                .author(project, asset, revision, max_bytes, context)
+                .await?;
+            self.authors.set(self.authors.get() + 1);
+            Ok(result)
+        })
+    }
+    fn catalog(
+        &self,
+        project: ProjectId,
+        revision: cell_project::ProjectRevision,
+    ) -> Result<SceneProjectionCatalog, ProjectSessionPortError> {
+        self.inner.catalog(project, revision)
+    }
+    fn check_generation(
+        &self,
+        project: ProjectId,
+        revision: cell_project::ProjectRevision,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.inner.check_generation(project, revision)
+    }
+    fn catalog_async<'a>(
+        &'a self,
+        project: ProjectId,
+        revision: cell_project::ProjectRevision,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, SceneProjectionCatalog> {
+        Box::pin(async move {
+            self.gate(
+                DescriptorStage::Catalog,
+                lease(project, revision, None, None, 0, &context),
+                &context,
+            )?;
+            let result = self.inner.catalog_async(project, revision, context).await?;
+            self.catalogs.set(self.catalogs.get() + 1);
+            Ok(result)
+        })
+    }
+    fn check_generation_async<'a>(
+        &'a self,
+        project: ProjectId,
+        revision: cell_project::ProjectRevision,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, ()> {
+        Box::pin(async move {
+            self.gate(
+                DescriptorStage::Generation,
+                lease(project, revision, None, None, 0, &context),
+                &context,
+            )?;
+            self.inner
+                .check_generation_async(project, revision, context)
+                .await
+        })
+    }
+    fn read<'a>(
+        &'a self,
+        project: ProjectId,
+        view: ResourceVersion,
+        role: &'a str,
+        max_bytes: u64,
+        revision: cell_project::ProjectRevision,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, SceneReadBlob> {
+        Box::pin(async move {
+            if role == "content"
+                && self.blocked_header.get().is_none()
+                && !self.headers.borrow().is_empty()
+            {
+                self.blocked_header.set(Some(view));
+            }
+            if role == "content" && self.blocked_header.get() == Some(view) {
+                self.gate(
+                    DescriptorStage::Header,
+                    lease(project, revision, None, Some(view), max_bytes, &context),
+                    &context,
+                )?;
+            }
+            let result = self
+                .inner
+                .read(project, view, role, max_bytes, revision, context)
+                .await?;
+            if role == "content" {
+                *self.headers.borrow_mut().entry(view).or_default() += 1;
+            }
+            Ok(result)
+        })
+    }
+}
+fn descriptor_reader(
+    controller: &ProjectController,
+    stage: DescriptorStage,
+    failure: ProjectSessionErrorCode,
+    cancel: bool,
+) -> ContendedDescription<'_> {
+    ContendedDescription {
+        inner: ProjectSceneReadPort::new(controller.session.as_ref().unwrap().as_ref()),
+        stage,
+        remaining: Cell::new(20),
+        failure,
+        cancel,
+        leases: Default::default(),
+        authors: Cell::new(0),
+        catalogs: Cell::new(0),
+        headers: Default::default(),
+        blocked_header: Cell::new(None),
+    }
+}
+
+#[test]
+fn scene_admission_waits_at_each_descriptor_stage_without_replaying_successful_graph_reads() {
+    let (_dir, controller, scene) = payload_fixture("SceneAdmissionWaitStages");
+    let before = controller.image_authority_for_test();
+    let project = controller.current_project_id().unwrap();
+    let revision = cell_project::ProjectRevision::new(
+        controller
+            .session
+            .as_ref()
+            .unwrap()
+            .current_explorer_snapshot()
+            .unwrap()
+            .generation,
+    );
+    for stage in [
+        DescriptorStage::Generation,
+        DescriptorStage::Author,
+        DescriptorStage::Catalog,
+        DescriptorStage::Header,
+        DescriptorStage::FinalAuthor,
+    ] {
+        let source = descriptor_reader(&controller, stage, ProjectSessionErrorCode::Busy, false);
+        let waiting = RetryingSceneReadPort::await_busy(&source);
+        let context = OperationContext::default()
+            .with_budget(1024 * 1024)
+            .with_priority(cell_storage::OperationPriority::Low);
+        let plan = pollster::block_on(SceneLoadPlan::describe_with_reader(
+            &waiting,
+            scene,
+            scene_editor::SceneSnapshotRequest {
+                project,
+                revision,
+                limits: SceneSnapshotLimits::default(),
+                context,
+            },
+            cell_3d::display::ResourceDemand::UNLIT,
+            None,
+        ))
+        .unwrap();
+        assert_eq!(source.remaining.get(), 0, "stage={stage:?}");
+        assert_eq!(
+            source.authors.get(),
+            2,
+            "only the initial author and final author check: {stage:?}"
+        );
+        assert_eq!(source.catalogs.get(), 1, "stage={stage:?}");
+        assert!(source.headers.borrow().len() >= 2);
+        assert!(
+            source.headers.borrow().values().all(|count| *count == 1),
+            "stage={stage:?}"
+        );
+        assert!(plan.fatal_error().is_none());
+        let leases = source.leases.borrow();
+        assert!(leases.len() >= 21);
+        assert!(
+            leases.iter().all(|lease| lease == &leases[0]),
+            "read request/context changed while pending"
+        );
+        assert_eq!(controller.image_authority_for_test(), before);
+    }
+}
+
+#[test]
+fn scene_admission_wait_keeps_original_cancel_and_terminal_error_boundaries() {
+    let (_dir, controller, scene) = payload_fixture("SceneAdmissionWaitFailures");
+    let before = controller.image_authority_for_test();
+    let project = controller.current_project_id().unwrap();
+    let revision = cell_project::ProjectRevision::new(
+        controller
+            .session
+            .as_ref()
+            .unwrap()
+            .current_explorer_snapshot()
+            .unwrap()
+            .generation,
+    );
+    for (failure, cancel, expected) in [
+        (
+            ProjectSessionErrorCode::Busy,
+            true,
+            ProjectSessionErrorCode::Cancelled,
+        ),
+        (
+            ProjectSessionErrorCode::PermissionDenied,
+            false,
+            ProjectSessionErrorCode::PermissionDenied,
+        ),
+        (
+            ProjectSessionErrorCode::RevisionConflict,
+            false,
+            ProjectSessionErrorCode::RevisionConflict,
+        ),
+        (
+            ProjectSessionErrorCode::InvalidTarget,
+            false,
+            ProjectSessionErrorCode::InvalidTarget,
+        ),
+        (
+            ProjectSessionErrorCode::BudgetExceeded,
+            false,
+            ProjectSessionErrorCode::BudgetExceeded,
+        ),
+    ] {
+        let source = descriptor_reader(&controller, DescriptorStage::Catalog, failure, cancel);
+        let waiting = RetryingSceneReadPort::await_busy(&source);
+        let context = OperationContext::default();
+        let error = pollster::block_on(SceneLoadPlan::describe_with_reader(
+            &waiting,
+            scene,
+            scene_editor::SceneSnapshotRequest {
+                project,
+                revision,
+                limits: SceneSnapshotLimits::default(),
+                context: context.clone(),
+            },
+            cell_3d::display::ResourceDemand::UNLIT,
+            None,
+        ))
+        .unwrap_err();
+        assert_eq!(error.code(), expected, "{error:?}");
+        assert!(error.provider_message().contains("[catalog]"));
+        assert_eq!(source.leases.borrow().len(), 1);
+        assert_eq!(source.authors.get(), 1);
+        assert_eq!(source.catalogs.get(), 0);
+        assert!(source.headers.borrow().is_empty());
+        assert_eq!(context.cancellation.is_cancelled(), cancel);
+        assert_eq!(controller.image_authority_for_test(), before);
+    }
+}
+
+#[test]
+fn scene_admission_wait_does_not_enlarge_the_captured_read_byte_budget() {
+    let (_dir, controller, scene) = payload_fixture("SceneAdmissionWaitBudget");
+    let before = controller.image_authority_for_test();
+    let project = controller.current_project_id().unwrap();
+    let session = controller.session.as_ref().unwrap();
+    let revision =
+        cell_project::ProjectRevision::new(session.current_explorer_snapshot().unwrap().generation);
+    let described = describe(&controller, scene);
+    let view = described
+        .snapshot()
+        .resources
+        .models
+        .values()
+        .next()
+        .unwrap()
+        .version;
+    let source = descriptor_reader(
+        &controller,
+        DescriptorStage::Header,
+        ProjectSessionErrorCode::Busy,
+        false,
+    );
+    source.blocked_header.set(Some(view));
+    let waiting = RetryingSceneReadPort::await_busy(&source);
+    let context = OperationContext::default()
+        .with_budget(1)
+        .with_priority(cell_storage::OperationPriority::Low);
+    let error = pollster::block_on(waiting.read(
+        project,
+        view,
+        "content",
+        32 * 1024 * 1024,
+        revision,
+        context.clone(),
+    ))
+    .unwrap_err();
+    assert_eq!(
+        error.code(),
+        ProjectSessionErrorCode::BudgetExceeded,
+        "{error:?}"
+    );
+    let leases = source.leases.borrow();
+    assert_eq!(leases.len(), 21);
+    assert!(leases.iter().all(|lease| lease == &leases[0]));
+    assert_eq!(leases[0].context_bytes, Some(1));
+    assert_eq!(leases[0].max_bytes, 32 * 1024 * 1024);
+    assert_eq!(context.byte_budget, Some(1));
+    assert!(source.headers.borrow().is_empty());
+    assert_eq!(controller.image_authority_for_test(), before);
+}

@@ -61,20 +61,19 @@ impl ProjectController {
         let mut result = self.dispatch_task(
             move || async move {
                 let source = scene_editor::ProjectSceneReadPort::new(session.as_ref());
-                let reader = RetryingSceneReadPort::new(&source);
+                let reader = RetryingSceneReadPort::await_busy(&source);
                 let result = match plan {
                     Some(mut plan) => {
                         async {
                             plan.resume(context)?;
                             plan.request_demand(demand)?;
-                            let progress = plan
-                                .step_with_reader_yield(
-                                    &reader,
-                                    budget,
-                                    previous.as_deref(),
-                                    yield_scene_batch,
-                                )
-                                .await?;
+                            let progress = step_scene_plan_while_busy(
+                                &mut plan,
+                                &reader,
+                                budget,
+                                previous.as_deref(),
+                            )
+                            .await?;
                             Ok((plan, progress))
                         }
                         .await
@@ -238,6 +237,30 @@ impl ProjectController {
         result.scene_residency_only = residency_only && !progress.complete;
     }
 }
+/// Resume one immutable, atomic payload batch when a single read's bounded Busy
+/// retries expire. The plan checks its original cancellation/byte context before
+/// every attempt and reauthorizes the same frozen sources. No new plan or timeout.
+pub(crate) async fn step_scene_plan_while_busy(
+    plan: &mut SceneLoadPlan,
+    reader: &dyn scene_editor::SceneSnapshotReadPort,
+    budget: SceneLoadStepBudget,
+    previous: Option<&SceneResourceSnapshot>,
+) -> Result<SceneLoadProgress, ProjectSessionPortError> {
+    loop {
+        match plan
+            .step_with_reader_yield(reader, budget, previous, yield_scene_batch)
+            .await
+        {
+            Err(cause) if cause.code() == ProjectSessionErrorCode::Busy => {
+                // Only the unconfirmed batch may repeat. Earlier accepted batches
+                // and their exact resource identities remain owned by this plan.
+                yield_scene_batch().await;
+            }
+            result => return result,
+        }
+    }
+}
+
 pub(crate) async fn yield_scene_batch() {
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::yield_now();

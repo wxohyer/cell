@@ -369,3 +369,7 @@ impl ApplicationRun {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "application_run_tests.rs"]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "application_run_project_probe_tests.rs"]
+mod project_probe_tests;

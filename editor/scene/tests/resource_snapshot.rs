@@ -1237,6 +1237,7 @@ async fn add_independent_model(f: &mut Fixture) -> AssetId {
 #[derive(Clone, Copy)]
 enum PayloadFault {
     None,
+    Busy,
     Corrupt,
     Missing,
     Denied,
@@ -1287,6 +1288,9 @@ impl ProjectSessionQueryPort for BatchProbe<'_> {
                 PayloadFault::None
             };
             match fault {
+                PayloadFault::Busy => {
+                    return Err(Error::new(Code::Busy, "batch test", "reader is contended"));
+                }
                 PayloadFault::Missing => {
                     return Err(Error::new(Code::NotFound, "batch test", "payload missing"));
                 }
@@ -1494,6 +1498,105 @@ fn progressive_slow_later_resource_keeps_previously_published_draws_available() 
             plan.step(&probe, one_job(), None).await.unwrap();
         }
         assert_eq!(plan.snapshot().ready_projection().draws.len(), 3);
+    });
+}
+
+#[test]
+fn progressive_busy_keeps_completed_batches_and_resumes_the_same_pending_resource() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let independent = add_independent_model(&mut f).await;
+        let probe = batch_probe(&f, independent, PayloadFault::Busy);
+        let mut plan = describe_plan(&f, &probe, OperationContext::default()).await;
+        let fast = plan.snapshot().current_versions[&f.model];
+        while !plan.snapshot().resource_is_ready(fast) {
+            plan.prioritize_resources(&[fast]).unwrap();
+            plan.step(&probe, one_job(), None).await.unwrap();
+        }
+        let before = plan.snapshot().clone();
+        let read_before = probe.payload_reads.get();
+        for _ in 0..12 {
+            let error = plan.step(&probe, one_job(), None).await.unwrap_err();
+            assert_eq!(error.code(), Code::Busy);
+            assert!(error.provider_message().starts_with("[step]"));
+            assert!(plan.fatal_error().is_none());
+            assert_eq!(plan.snapshot().stats, before.stats);
+            assert_eq!(
+                plan.snapshot().residency_generation,
+                before.residency_generation
+            );
+            assert_eq!(plan.snapshot().readiness, before.readiness);
+            assert_eq!(
+                plan.snapshot().ready_projection(),
+                before.ready_projection()
+            );
+            for (hash, bytes) in &before.blocks {
+                assert!(Arc::ptr_eq(&plan.snapshot().blocks[hash], bytes));
+            }
+        }
+        assert_eq!(probe.payload_reads.get(), read_before + 12);
+        probe.fault.set(PayloadFault::None);
+        while !plan.is_complete() {
+            plan.step(&probe, one_job(), None).await.unwrap();
+        }
+        assert_eq!(plan.snapshot().ready_projection().draws.len(), 3);
+        assert!(plan.snapshot().resource_is_ready(fast));
+        for (hash, bytes) in &before.blocks {
+            assert!(Arc::ptr_eq(&plan.snapshot().blocks[hash], bytes));
+        }
+    });
+}
+
+#[test]
+fn progressive_busy_then_cancellation_or_permission_failure_stays_terminal_and_keeps_prior_batches()
+{
+    pollster::block_on(async {
+        for cancel in [false, true] {
+            let mut f = Fixture::new().await;
+            let independent = add_independent_model(&mut f).await;
+            let probe = batch_probe(&f, independent, PayloadFault::Busy);
+            let context = OperationContext::default();
+            let mut plan = describe_plan(&f, &probe, context.clone()).await;
+            let fast = plan.snapshot().current_versions[&f.model];
+            while !plan.snapshot().resource_is_ready(fast) {
+                plan.prioritize_resources(&[fast]).unwrap();
+                plan.step(&probe, one_job(), None).await.unwrap();
+            }
+            let before = plan.snapshot().clone();
+            assert_eq!(
+                plan.step(&probe, one_job(), None).await.unwrap_err().code(),
+                Code::Busy
+            );
+            assert!(plan.fatal_error().is_none());
+            let expected = if cancel {
+                context.cancellation.cancel();
+                Code::Cancelled
+            } else {
+                probe.fault.set(PayloadFault::Denied);
+                Code::PermissionDenied
+            };
+            assert_eq!(
+                plan.step(&probe, one_job(), None).await.unwrap_err().code(),
+                expected
+            );
+            assert_eq!(plan.fatal_error().unwrap().code(), expected);
+            let read_after_error = probe.payload_reads.get();
+            probe.fault.set(PayloadFault::None);
+            assert_eq!(
+                plan.step(&probe, one_job(), None).await.unwrap_err().code(),
+                expected
+            );
+            assert_eq!(probe.payload_reads.get(), read_after_error);
+            assert_eq!(plan.snapshot().stats, before.stats);
+            assert_eq!(
+                plan.snapshot().residency_generation,
+                before.residency_generation
+            );
+            assert_eq!(
+                plan.snapshot().ready_projection(),
+                before.ready_projection()
+            );
+        }
     });
 }
 #[test]

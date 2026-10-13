@@ -1,4 +1,4 @@
-//! Actual UI frame query admission without a live project run.
+//! Actual UI frame query admission, temporary Busy suspension, and frozen-source identity.
 use super::*;
 use cell_project::*;
 use cell_storage::OperationContext;
@@ -14,8 +14,40 @@ struct FrameGate {
     entered: AtomicBool,
     foreground: std::thread::ThreadId,
     foreground_queries: AtomicUsize,
+    source_failure: AtomicUsize,
+    cursor_failure: AtomicUsize,
+    asset_failure: AtomicUsize,
+    foreground_asset_checks: AtomicUsize,
 }
 impl FrameGate {
+    fn new(inner: ProjectSessionHandle) -> Self {
+        Self {
+            inner,
+            hold: AtomicBool::new(false),
+            entered: AtomicBool::new(false),
+            foreground: std::thread::current().id(),
+            foreground_queries: AtomicUsize::new(0),
+            source_failure: AtomicUsize::new(0),
+            cursor_failure: AtomicUsize::new(0),
+            asset_failure: AtomicUsize::new(0),
+            foreground_asset_checks: AtomicUsize::new(0),
+        }
+    }
+    fn probe(&self, failure: &AtomicUsize) -> Result<(), ProjectSessionPortError> {
+        match failure.load(Ordering::Acquire) {
+            0 => Ok(()),
+            1 => Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "controlled runtime probe",
+                "another operation owns session",
+            )),
+            _ => Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::PermissionDenied,
+                "controlled runtime probe",
+                "source permission revoked",
+            )),
+        }
+    }
     fn count(&self) {
         if std::thread::current().id() == self.foreground {
             self.foreground_queries.fetch_add(1, Ordering::SeqCst);
@@ -23,6 +55,12 @@ impl FrameGate {
     }
 }
 impl ProjectSessionQueryPort for FrameGate {
+    fn query_entrypoint(
+        &self,
+        query: ProjectEntrypointQuery,
+    ) -> ProjectSessionFuture<'_, ProjectEntrypointView> {
+        self.inner.query_entrypoint(query)
+    }
     fn manifest(&self) -> &db::ProjectManifest {
         self.inner.manifest()
     }
@@ -34,6 +72,7 @@ impl ProjectSessionQueryPort for FrameGate {
         &self,
     ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
         self.count();
+        self.probe(&self.source_failure)?;
         self.inner.current_explorer_snapshot()
     }
     fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
@@ -45,6 +84,7 @@ impl ProjectSessionQueryPort for FrameGate {
     }
     fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError> {
         self.count();
+        self.probe(&self.cursor_failure)?;
         self.inner.author_cursor()
     }
     #[cfg(feature = "memory-authoring-test")]
@@ -85,6 +125,10 @@ impl ProjectSessionQueryPort for FrameGate {
         r: ProjectRevision,
     ) -> Result<(), ProjectSessionPortError> {
         self.count();
+        if std::thread::current().id() == self.foreground {
+            self.foreground_asset_checks.fetch_add(1, Ordering::SeqCst);
+        }
+        self.probe(&self.asset_failure)?;
         self.inner.authorize_asset_views(p, a, r)
     }
     fn read_author_document(
@@ -201,13 +245,23 @@ fn no_live_run_ui32_frames_do_not_query_recipe_worker_session_and_release_fresh_
     let initial = controller.apply_render_recipe_author(request);
     crate::project_controller::tests::drain_scene_tasks(&mut controller, initial);
     crate::project_controller::tests::render_recipe_author_tests::read(&mut controller, asset);
-    let gate = Arc::new(FrameGate {
-        inner: controller.application_run_source().unwrap().0,
-        hold: AtomicBool::new(false),
-        entered: AtomicBool::new(false),
-        foreground: std::thread::current().id(),
-        foreground_queries: AtomicUsize::new(0),
-    });
+    // This test holds a resource reader, not an unrelated save already dispatched
+    // before the Draft began. A real PR advance must still retire the old Draft.
+    crate::project_controller::tests::render_recipe_author_tests::publish_fixture(
+        &mut controller,
+        asset,
+    );
+    assert!(!controller.has_pending_publication());
+    assert!(
+        !controller
+            .cached_render_recipe_author(asset)
+            .unwrap()
+            .document
+            .dirty
+    );
+    let gate = Arc::new(FrameGate::new(
+        controller.application_run_source().unwrap().0,
+    ));
     // One wrapper identity from the beginning; all resource/author reads remain real.
     crate::project_controller::tests::install_query_transport_for_ui_test(
         &mut controller,
@@ -249,6 +303,43 @@ fn no_live_run_ui32_frames_do_not_query_recipe_worker_session_and_release_fresh_
     }
     gate.foreground_queries.store(0, Ordering::SeqCst);
     let draft_generation = app.recipe_inspector.preview_candidate().unwrap().generation;
+    let author_state = |app: &CellEditor| {
+        app.project_controller
+            .render_recipe_author_frame(asset)
+            .map(|frame| {
+                (
+                    frame.project_revision,
+                    frame.lease,
+                    frame.options_generation,
+                    frame.writable,
+                    frame.pending,
+                    frame.author.map(|author| {
+                        (
+                            author.project_revision,
+                            author.document.revision,
+                            author.saved_revision,
+                            author.document.dirty,
+                            db::BlobId::for_bytes(&author.document.bytes),
+                        )
+                    }),
+                )
+            })
+    };
+    let before_author = author_state(&app);
+    let before_candidate = app.recipe_inspector.preview_candidate().map(|candidate| {
+        (
+            candidate.version,
+            candidate.lease,
+            candidate.generation,
+            candidate.kind,
+        )
+    });
+    let before_history = gate.inner.history_state().unwrap();
+    assert!(
+        !app.project_controller.has_pending_publication(),
+        "published fixture must not begin the reader test with an already dispatched save"
+    );
+
     for _ in 0..32 {
         app.update(&eui::UiInputFrame::default(), Vec2::new(1440., 900.));
         assert!(app.project_controller.recipe_preview_data(asset).is_none());
@@ -286,7 +377,18 @@ fn no_live_run_ui32_frames_do_not_query_recipe_worker_session_and_release_fresh_
     let data = app.project_controller.recipe_preview_data(asset).unwrap();
     assert_eq!(
         data.key().kind,
-        asset_preview::render_recipe_inspector::RecipeCandidateKind::Draft
+        asset_preview::render_recipe_inspector::RecipeCandidateKind::Draft,
+        "before author={before_author:?}; after author={:?}; before candidate={before_candidate:?}; after candidate={:?}; before history={before_history:?}; after history={:?}; inspector={}; preview={}",
+        author_state(&app),
+        app.recipe_inspector.preview_candidate().map(|candidate| (
+            candidate.version,
+            candidate.lease,
+            candidate.generation,
+            candidate.kind
+        )),
+        gate.inner.history_state(),
+        app.recipe_inspector.status_text(),
+        app.project_controller.recipe_preview_diagnostic(),
     );
     assert!(matches!(
         data.key().environment,
@@ -297,3 +399,6 @@ fn no_live_run_ui32_frames_do_not_query_recipe_worker_session_and_release_fresh_
         "completed worker still checks real fresh authority"
     );
 }
+
+#[path = "application_run_live_query_tests.rs"]
+mod live;

@@ -126,7 +126,12 @@ Author 或 Saved Material 根。相同依赖可无 IO 派生，但当前权限�
 
 `SceneResourceSnapshot` 从授权端口读取作者正文与固定资源版本，展开实例并复用不可变 CPU 块。
 `SceneLoadPlan` 分批读取完整校验后的描述符与载荷，保留独立就绪度、预算、授权、取消和故障边界。
+单读退避耗尽后的 Busy 不终止载荷计划：已确认批次保持原资源、计数和任务游标，未确认批次须
+重新授权后重试；取消、权限、身份与预算错误仍终止计划。只有批次末校验成功才统一安装候选，
+不会以部分 IO 完成为由跳过任务。错误标注 author/catalog 或 step 阶段及已确认批次的读取字节。
 `SceneSnapshotReadPort` 统一正式 Project Reader 与冻结运行 Reader；Busy 有界退避不改变冻结身份。
+Scene Host 可在单次异步 author/catalog/generation/descriptor 调用上等待 Busy，保留原
+describe future 已取得的完整输入；不能用整图重新读取代替这种逐读入场，也不能跳过末尾复核。
 来源含确切领域、作者来源与授权资源来源；没有来源证明的纯 fixture 不能用作运行输入。
 缓存命中仍需当前描述符授权，复用快照必须核对依赖、物理 Head 和 ProjectRevision。
 

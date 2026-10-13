@@ -243,6 +243,45 @@ impl ProjectSessionExternalPort for ReadPort {
     }
 }
 
+/// An explicit metadata-publication baseline still includes real recovery. Wait for
+/// its original-source receipts before swapping transports or accepting the next edit.
+fn settle_recovery_work(controller: &mut ProjectController) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(outcome) = controller.poll_async() {
+            assert!(
+                outcome.error_code.is_none(),
+                "{outcome:?}; recovery={:?}",
+                controller.session_recovery.drain_observations_for_test()
+            );
+        }
+        let observations = controller.session_recovery.drain_observations_for_test();
+        let settled = observations.iter().all(|state| {
+            !state.task_host_pending
+                && state.pending_through.is_none()
+                && !state.observation_catchup_pending
+                && state.latest_edit_seq <= state.recovery_synced_seq.max(state.saved_through_seq)
+        });
+        if settled
+            && !controller.has_pending_operation()
+            && !controller.blueprint_refresh_needed()
+            && !controller.background_read_in_flight()
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "metadata publication fixture recovery did not settle: {observations:?}; current_cursor={:?}; background={}",
+            controller
+                .session
+                .as_ref()
+                .map(|source| source.author_cursor()),
+            controller.background_read_in_flight()
+        );
+        std::thread::yield_now();
+    }
+}
+
 struct Fixture {
     _temporary: tempfile::TempDir,
     controller: ProjectController,
@@ -263,7 +302,11 @@ fn settle_with_completions(
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if let Some(outcome) = controller.poll_async() {
-            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            assert!(
+                outcome.error_code.is_none(),
+                "{outcome:?}; recovery={:?}",
+                controller.session_recovery.drain_observations_for_test()
+            );
         }
         if !controller.has_pending_operation()
             && !controller.blueprint_refresh_needed()
@@ -283,11 +326,18 @@ fn settle_with_completions(
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_explicit_publication(false)
+    }
+
+    fn with_explicit_publication(explicit_publication: bool) -> Self {
         let temporary = tempfile::Builder::new()
             .prefix("blueprint-read-lease-")
             .tempdir_in("/Volumes/App/codex/cell-blueprint-refactor/tmp")
             .unwrap();
         let mut controller = ProjectController::new();
+        // Only the metadata-publication test owns an explicit publication schedule.
+        // Its intentionally dirty author remains recoverable; no autosave competes.
+        controller.set_author_interaction_active(explicit_publication);
         controller.set_user_state_root_for_test(temporary.path().join("state"));
         let outcome = controller.create_project(ProjectSelection::NativePath(
             temporary
@@ -308,6 +358,11 @@ impl Fixture {
             .find(|(_, _, kind)| *kind == EditorKind::Blueprint)
             .unwrap()
             .0;
+        if explicit_publication {
+            // The transport wrapper has a different source identity. Drain the
+            // original source before a second Host can observe the same edit session.
+            settle_recovery_work(&mut controller);
+        }
         let port = Arc::new(ReadPort::new(controller.session.as_ref().unwrap().clone()));
         let session: ProjectSessionHandle = port.clone();
         controller.session = Some(session.clone());
@@ -329,6 +384,9 @@ impl Fixture {
         // A real confirmed edit establishes a materialized Core author body. No
         // fake snapshot or direct mutation of author bytes/metadata is involved.
         fixture.edit_via_controller("Baseline lease");
+        if explicit_publication {
+            settle_recovery_work(&mut fixture.controller);
+        }
         assert!(fixture.snapshot().edit_cursor.is_some());
         fixture
     }
@@ -752,7 +810,7 @@ fn busy_budget_resets_for_a_real_published_key_change() {
 
 #[test]
 fn healthy_publication_metadata_image_rebases_without_body_or_paged_reads() {
-    let mut f = Fixture::new();
+    let mut f = Fixture::with_explicit_publication(true);
     let apply = |f: &mut Fixture, kind: BlueprintEditKind| {
         let context = f.controller.blueprint_edit_context().unwrap();
         let outcome = f
@@ -760,6 +818,7 @@ fn healthy_publication_metadata_image_rebases_without_body_or_paged_reads() {
             .apply_blueprint_edit(BlueprintEditAction { context, kind });
         assert!(outcome.error_code.is_none(), "{outcome:?}");
         settle(&mut f.controller);
+        settle_recovery_work(&mut f.controller);
     };
     let mut created = Vec::new();
     for template in [
@@ -826,7 +885,11 @@ fn healthy_publication_metadata_image_rebases_without_body_or_paged_reads() {
     assert!(!f.controller.blueprint_author.read_retry_requested);
     assert!(!f.controller.blueprint_author.pending_edit);
     assert!(!f.controller.has_pending_operation());
-    assert!(!f.controller.background_read_in_flight());
+    assert!(
+        !f.controller.background_read_in_flight(),
+        "recovery={:?}",
+        f.controller.session_recovery.drain_observations_for_test()
+    );
     assert!(!f.controller.blueprint_refresh_needed());
     assert!(f.port.image_error.lock().unwrap().is_none());
     assert!(baseline.author_definition.is_some());

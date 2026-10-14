@@ -110,6 +110,7 @@ pub struct NativeOutput {
     /// Exact validated guest bytes, useful for a same-byte Native/Web probe.
     pub wire: Vec<u8>,
     pub timings: NativeTimings,
+    _call_lease: Option<CallerLease>,
     _staging: StagingPermit,
 }
 #[derive(Clone, Debug)]
@@ -331,6 +332,14 @@ impl QueuedJob for Work {
         }
     }
 }
+struct CallerLease {
+    _held: Box<dyn Send>,
+}
+impl std::fmt::Debug for CallerLease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CallerLease")
+    }
+}
 struct TaskRetirement(Arc<AtomicBool>);
 impl Drop for TaskRetirement {
     fn drop(&mut self) {
@@ -344,6 +353,7 @@ struct TaskJob {
     completion: Arc<Completion<NativeOutput>>,
     admitted: Instant,
     typed_staging: Option<Arc<AtomicUsize>>,
+    call_lease: Option<CallerLease>,
     // Declared last: receipt follows Store execution and all owned job fields.
     _retirement: Option<TaskRetirement>,
 }
@@ -533,6 +543,7 @@ impl NativeBackend {
             completion: completion.clone(),
             admitted: Instant::now(),
             typed_staging: None,
+            call_lease: None,
             _retirement: None,
         }))?;
         Ok(NativeTask { completion })
@@ -542,6 +553,26 @@ impl NativeBackend {
         verified: Arc<ValidatedModule>,
         entry: u32,
         request: Vec<u8>,
+    ) -> Result<NativeTypedTask, NativeError> {
+        self.submit_typed_inner(verified, entry, request, None)
+    }
+    /// Caller-owned peak allocation credit stays with queued/running work and
+    /// the complete output. Store memory is destroyed before typed DTO parsing.
+    pub fn submit_typed_leased(
+        &self,
+        verified: Arc<ValidatedModule>,
+        entry: u32,
+        request: Vec<u8>,
+        lease: Box<dyn Send>,
+    ) -> Result<NativeTypedTask, NativeError> {
+        self.submit_typed_inner(verified, entry, request, Some(CallerLease { _held: lease }))
+    }
+    fn submit_typed_inner(
+        &self,
+        verified: Arc<ValidatedModule>,
+        entry: u32,
+        request: Vec<u8>,
+        call_lease: Option<CallerLease>,
     ) -> Result<NativeTypedTask, NativeError> {
         self.check_open()?;
         if verified.section().profile != crate::section::TYPED_PROFILE {
@@ -575,6 +606,7 @@ impl NativeBackend {
             completion: completion.clone(),
             admitted: Instant::now(),
             typed_staging: Some(self.inner.typed_staging.clone()),
+            call_lease,
             _retirement: Some(TaskRetirement(retired.clone())),
         }))?;
         Ok(NativeTypedTask {
@@ -910,7 +942,7 @@ fn task_worker(
     staging: Arc<AtomicUsize>,
 ) {
     while let Some(work) = queue.pop() {
-        let job = match work {
+        let mut job = match work {
             Work::Scalar(job) => job,
             Work::Buffer(job) => {
                 buffer::run_job(&engine, &preparations, &cache, &shutdown, job);
@@ -964,7 +996,14 @@ fn task_worker(
             thread::sleep(Duration::from_millis(1));
         };
         let result = result.and_then(|prepared| {
-            execute(&engine, &prepared, &job, &shutdown, staging.clone(), queued)
+            execute(
+                &engine,
+                &prepared,
+                &mut job,
+                &shutdown,
+                staging.clone(),
+                queued,
+            )
         });
         job.completion.finish(result);
     }
@@ -1073,7 +1112,7 @@ fn configure_store(store: &mut Store<InvocationState>) -> Result<(), NativeError
 fn execute(
     engine: &Engine,
     prepared: &Prepared,
-    job: &TaskJob,
+    job: &mut TaskJob,
     shutdown: &Arc<AtomicBool>,
     staging: Arc<AtomicUsize>,
     queue: Duration,
@@ -1216,6 +1255,10 @@ fn execute(
     };
     let bytes = memory[response].to_vec();
     let execution = started.elapsed();
+    let fuel_consumed = EXECUTION_FUEL - store.get_fuel().unwrap_or(0);
+    // Both profiles retain the original fuel/deadline/cancellation state. This
+    // consumes Store and frees guest memory before allocating decoded values.
+    let state = store.into_data();
     let validation_at = Instant::now();
     let (outputs, typed_outputs) = if typed {
         let output = cell_blueprint_function::typed::wire::decode_response(
@@ -1234,7 +1277,7 @@ fn execute(
             None,
         )
     };
-    gate(store.data())?;
+    gate(&state)?;
     Ok(NativeOutput {
         module_digest: job.verified.digest().into(),
         outputs,
@@ -1249,8 +1292,9 @@ fn execute(
             execution,
             validation: validation_at.elapsed(),
             cache_hit: prepared.info.cache_hit,
-            fuel_consumed: EXECUTION_FUEL - store.get_fuel().unwrap_or(0),
+            fuel_consumed,
         },
+        _call_lease: job.call_lease.take(),
         _staging: permit,
     })
 }

@@ -10,7 +10,7 @@ assert.equal(source.split("import(url.href)").length, 2, "one controlled module-
 // replaced. Each test gets an isolated environment; no real timers or globals.
 const instantiate = new Function("load", "performance", "setTimeout", "clearTimeout", "document", "location",
   source.replace("import(url.href)", "load(url.href)").replace(/^export /gm, "") +
-  "\nreturn {createFunctionTasks,submitFunctionTask,takeFunctionTask,cancelFunctionTask,closeFunctionTasks,submitBufferFunctionTask,takeBufferFunctionTask,bufferFunctionResultMetadata,bufferFunctionResultView,disposeBufferFunctionResult};");
+  "\nreturn {createFunctionTasks,submitFunctionTask,takeFunctionTask,cancelFunctionTask,closeFunctionTasks,submitBufferFunctionTask,takeBufferFunctionTask,bufferFunctionResultMetadata,bufferFunctionResultView,disposeBufferFunctionResult,submitTypedFunctionTask,takeTypedFunctionTask,typedFunctionResultMetadata,disposeTypedFunctionResult};");
 function deferred() {
   let resolve, reject;
   const promise = new Promise((a, b) => { resolve = a; reject = b; });
@@ -41,6 +41,7 @@ function harness() {
     invoke(handle, functionId, request, {signal}) {
       return controlled(metrics.invocations, {digest:handle.digest, functionId}, signal);
     }
+    invokeTyped(handle,functionId,request,{signal}) {return controlled(metrics.invocations,{digest:handle.digest,functionId,typed:true},signal);}
     invokeBuffer(handle,functionId,request,inputs,{signal,outputCapacity}) {
       const copied=inputs.map(input=>({slot:input.slot,bytes:input.bytes.slice(0)}));
       const promise=controlled(metrics.invocations,{digest:handle.digest,functionId,buffer:true,outputCapacity,copied},signal);
@@ -321,4 +322,11 @@ test('terminal buffer failure retains control credit until its single take is ex
   h.bridge.disposeBufferFunctionResult(outcome);assert.equal(h.resources.output,1);
   h.bridge.disposeBufferFunctionResult(outcome);h.bridge.cancelFunctionTask(task);
   assert.equal(h.resources.output,1);h.bridge.closeFunctionTasks(h.host);
+});
+
+test("typed App retains peak lease until complete result disposal and guards receipt until retirement",async()=>{
+ const h=harness();let releases=0;const task=h.bridge.submitTypedFunctionTask(h.host,new Uint8Array([1]),"digest","typed",new Uint8Array(70000),()=>releases++);await h.load();await h.prepare();assert.equal(h.metrics.invocations[0].typed,true);assert.equal(h.bridge.takeTypedFunctionTask(task),undefined);await h.complete();const outcome=h.bridge.takeTypedFunctionTask(task);assert.equal(JSON.parse(h.bridge.typedFunctionResultMetadata(outcome)).status,0);assert.equal(releases,0);h.bridge.disposeTypedFunctionResult(outcome);assert.equal(releases,1);h.bridge.disposeTypedFunctionResult(outcome);assert.equal(releases,1);
+});
+test("typed running cancel waits for invocation promise retirement before releasing peak lease",async()=>{
+ const h=harness();let releases=0;const task=h.bridge.submitTypedFunctionTask(h.host,new Uint8Array([1]),"digest","typed",new Uint8Array([1]),()=>releases++);await h.load();await h.prepare();h.bridge.cancelFunctionTask(task);assert.equal(releases,0);await flush();assert.equal(releases,1);assert.equal(h.bridge.takeTypedFunctionTask(task),undefined);
 });

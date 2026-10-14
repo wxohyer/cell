@@ -548,6 +548,7 @@ impl RunSession {
         library: bool,
     ) {
         self.library_bytes_inputs.remove(&ticket);
+        self.library_typed_inputs.remove(&ticket);
         self.scheduler.host_tickets.remove(&ticket);
         let task = scope.task;
         let owner = scope.owner.owner;
@@ -919,6 +920,8 @@ impl RunSession {
                 InvocationState::Completed(values) => {
                     self.library_bytes_inputs
                         .retain(|_, input| input.scope.task != task_id);
+                    self.library_typed_inputs
+                        .retain(|_, input| input.scope.task != task_id);
                     self.retain_debug_terminal(&task, DebugTargetState::Completed, None);
                     self.scheduler.active.remove(&owner);
                     if self.finish_public_vm(task_id, Ok(values.clone())) {
@@ -961,12 +964,16 @@ impl RunSession {
                 InvocationState::Cancelled => {
                     self.library_bytes_inputs
                         .retain(|_, input| input.scope.task != task_id);
+                    self.library_typed_inputs
+                        .retain(|_, input| input.scope.task != task_id);
                     self.retain_debug_terminal(&task, DebugTargetState::Cancelled, None);
                     self.scheduler.active.remove(&owner);
                     self.finish_public_vm(task_id, Err("public callee cancelled".into()));
                 }
                 InvocationState::Faulted(message) => {
                     self.library_bytes_inputs
+                        .retain(|_, input| input.scope.task != task_id);
+                    self.library_typed_inputs
                         .retain(|_, input| input.scope.task != task_id);
                     self.retain_debug_terminal(&task, DebugTargetState::Faulted, Some(&message));
                     self.scheduler.active.remove(&owner);
@@ -1232,6 +1239,8 @@ impl RunSession {
             .retain(|completion| !ids.contains(&completion.scope.owner.owner));
         self.library_bytes_inputs
             .retain(|_, input| !ids.contains(&input.scope.owner.owner));
+        self.library_typed_inputs
+            .retain(|_, input| !ids.contains(&input.scope.owner.owner));
         self.retire_debug_history_owners(ids);
         self.debug
             .policies
@@ -1327,6 +1336,7 @@ impl RunSession {
         self.bytes.retire();
         self.scheduler.completed.clear();
         self.library_bytes_inputs.clear();
+        self.library_typed_inputs.clear();
         self.events.events.clear();
         self.events.bytes = 0;
         self.clear_debug_selection();

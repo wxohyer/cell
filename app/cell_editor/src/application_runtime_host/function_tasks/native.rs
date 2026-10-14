@@ -3,7 +3,7 @@ use cell_blueprint_function_wasm::{
     ValidatedModule,
     native::{
         NativeBackend, NativeBufferOutput, NativeBufferTask, NativeError, NativeErrorKind,
-        NativeOutput, NativeTask,
+        NativeOutput, NativeTask, NativeTypedOutput, NativeTypedTask,
     },
 };
 pub(super) struct Backend(NativeBackend);
@@ -21,6 +21,19 @@ impl Backend {
         self.0
             .submit(module, entry, request)
             .map(Task)
+            .map_err(map_error)
+    }
+    pub(super) fn submit_typed(
+        &mut self,
+        module: Arc<ValidatedModule>,
+        entry: u32,
+        _function: &str,
+        request: Vec<u8>,
+        lease: Box<dyn Send>,
+    ) -> Result<TypedTask, LibraryCallError> {
+        self.0
+            .submit_typed_leased(module, entry, request, lease)
+            .map(TypedTask)
             .map_err(map_error)
     }
     pub(super) fn submit_buffer(
@@ -87,6 +100,41 @@ fn map_error(error: NativeError) -> LibraryCallError {
     failure(kind, code, error.message)
 }
 
+pub(super) struct TypedTask(NativeTypedTask);
+impl TypedTask {
+    #[cfg(test)]
+    pub(super) fn is_running(&self) -> bool {
+        self.0.is_running()
+    }
+    pub(super) fn poll(&mut self) -> Option<Result<TypedOutput, LibraryCallError>> {
+        self.0
+            .try_recv()
+            .map(|r| r.map(TypedOutput).map_err(map_error))
+    }
+    pub(super) fn cancel(&self) {
+        self.0.cancel();
+    }
+}
+pub(super) struct TypedOutput(NativeTypedOutput);
+impl TypedOutput {
+    pub(super) fn values<'a>(
+        &'a self,
+        binding: &CompiledLibraryCall,
+    ) -> Result<
+        &'a std::collections::BTreeMap<String, cell_blueprint_function::typed::DataValue>,
+        LibraryCallError,
+    > {
+        if !matches!(&binding.reference().implementation,ImplementationRef::Wasm {module_digest,..} if module_digest==self.0.module_digest())
+        {
+            return Err(failure(
+                LibraryCallErrorKind::Protocol,
+                "identity_mismatch",
+                "typed result differs from frozen module",
+            ));
+        }
+        Ok(self.0.outputs().values())
+    }
+}
 pub(super) struct BufferTask(NativeBufferTask);
 impl BufferTask {
     #[cfg(test)]

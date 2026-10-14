@@ -546,3 +546,220 @@ fn runtime_buffer_error(error: cell_runtime::RuntimeError) -> LibraryCallError {
 #[cfg(test)]
 #[path = "web_task_tests.rs"]
 mod web_task_tests;
+
+#[wasm_bindgen(module = "/web/function-tasks.js")]
+extern "C" {
+    #[wasm_bindgen(catch,js_name=submitTypedFunctionTask)]
+    fn submit_typed_js(
+        host: &JsValue,
+        bytes: &Uint8Array,
+        digest: &str,
+        function: &str,
+        request: &Uint8Array,
+        release: &JsValue,
+    ) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch,js_name=takeTypedFunctionTask)]
+    fn take_typed_js(task: &JsValue) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch,js_name=typedFunctionResultMetadata)]
+    fn typed_metadata(value: &JsValue) -> Result<String, JsValue>;
+    #[wasm_bindgen(catch,js_name=disposeTypedFunctionResult)]
+    fn dispose_typed_js(value: &JsValue) -> Result<(), JsValue>;
+}
+impl Backend {
+    pub(super) fn submit_typed(
+        &mut self,
+        module: Arc<ValidatedModule>,
+        entry: u32,
+        function: &str,
+        request: Vec<u8>,
+        lease: Box<dyn Send>,
+    ) -> Result<TypedTask, LibraryCallError> {
+        if module.section().profile != cell_blueprint_function::TYPED_WASM_PROFILE
+            || module.entry(function).is_none_or(|e| e.entry_key != entry)
+        {
+            return Err(failure(
+                LibraryCallErrorKind::Protocol,
+                "identity_mismatch",
+                "typed submission differs from frozen module",
+            ));
+        }
+        let release = Closure::once_into_js(move || drop(lease));
+        let result = submit_typed_js(
+            &self.host,
+            &Uint8Array::from(module.bytes().as_ref()),
+            module.digest(),
+            function,
+            &Uint8Array::from(request.as_slice()),
+            &release,
+        );
+        match result {
+            Ok(value) => Ok(TypedTask {
+                value,
+                taken: false,
+                module,
+                function: function.into(),
+            }),
+            Err(error) => {
+                let _ = release
+                    .unchecked_ref::<Function>()
+                    .call0(&JsValue::UNDEFINED);
+                Err(js_error(error))
+            }
+        }
+    }
+}
+pub(super) struct TypedTask {
+    value: JsValue,
+    taken: bool,
+    module: Arc<ValidatedModule>,
+    function: String,
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TypedReceipt {
+    status: Option<i32>,
+    wire: Option<String>,
+    module_digest: Option<String>,
+    function_id: Option<String>,
+    error: Option<ErrorReceipt>,
+}
+impl TypedTask {
+    #[cfg(test)]
+    pub(super) fn is_running(&self) -> bool {
+        js_sys::Reflect::get(&self.value, &"running".into())
+            .ok()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    }
+    pub(super) fn cancel(&self) {
+        cancel(&self.value);
+    }
+    pub(super) fn poll(&mut self) -> Option<Result<TypedOutput, LibraryCallError>> {
+        if self.taken {
+            return None;
+        }
+        let value = match take_typed_js(&self.value) {
+            Ok(v) => v,
+            Err(e) => {
+                self.taken = true;
+                return Some(Err(js_error(e)));
+            }
+        };
+        if value.is_undefined() {
+            return None;
+        }
+        self.taken = true;
+        let result = (|| {
+            let text = typed_metadata(&value).map_err(js_error)?;
+            if text.len() > 2 * 1024 * 1024 + 8192 {
+                return Err(failure(
+                    LibraryCallErrorKind::Budget,
+                    "typed_staging",
+                    "typed receipt exceeds owned reservation",
+                ));
+            }
+            let receipt: TypedReceipt = serde_json::from_str(&text).map_err(|e| {
+                failure(
+                    LibraryCallErrorKind::Protocol,
+                    "typed_protocol",
+                    e.to_string(),
+                )
+            })?;
+            if let Some(error) = receipt.error {
+                return Err(error.into_library());
+            }
+            if receipt.module_digest.as_deref() != Some(self.module.digest())
+                || receipt.function_id.as_deref() != Some(self.function.as_str())
+            {
+                return Err(failure(
+                    LibraryCallErrorKind::Protocol,
+                    "identity_mismatch",
+                    "typed outcome differs from frozen dispatch",
+                ));
+            }
+            let spec = self
+                .module
+                .section()
+                .library
+                .functions
+                .iter()
+                .find(|s| s.id == self.function)
+                .ok_or_else(|| {
+                    failure(
+                        LibraryCallErrorKind::Protocol,
+                        "typed_contract",
+                        "actual callable missing",
+                    )
+                })?;
+            let wire = receipt.wire.ok_or_else(|| {
+                failure(
+                    LibraryCallErrorKind::Protocol,
+                    "typed_protocol",
+                    "typed Wire missing",
+                )
+            })?;
+            let outputs = cell_blueprint_function::typed::wire::decode_response(
+                &self.module.section().library,
+                spec,
+                receipt.status.ok_or_else(|| {
+                    failure(
+                        LibraryCallErrorKind::Protocol,
+                        "typed_protocol",
+                        "typed status missing",
+                    )
+                })?,
+                wire.as_bytes(),
+                Default::default(),
+            )
+            .map_err(crate::builtin_function_libraries::sdk_error)?;
+            Ok(TypedOutput {
+                value: value.clone(),
+                outputs,
+                digest: self.module.digest().into(),
+            })
+        })();
+        if result.is_err() {
+            let _ = dispose_typed_js(&value);
+        }
+        Some(result)
+    }
+}
+impl Drop for TypedTask {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+pub(super) struct TypedOutput {
+    value: JsValue,
+    outputs: cell_blueprint_function::typed::OwnedOutputs,
+    digest: String,
+}
+impl TypedOutput {
+    pub(super) fn values<'a>(
+        &'a self,
+        binding: &CompiledLibraryCall,
+    ) -> Result<
+        &'a std::collections::BTreeMap<String, cell_blueprint_function::typed::DataValue>,
+        LibraryCallError,
+    > {
+        if !matches!(&binding.reference().implementation,ImplementationRef::Wasm {module_digest,..} if module_digest==&self.digest)
+        {
+            return Err(failure(
+                LibraryCallErrorKind::Protocol,
+                "identity_mismatch",
+                "typed result differs from frozen module",
+            ));
+        }
+        Ok(self.outputs.values())
+    }
+}
+impl Drop for TypedOutput {
+    fn drop(&mut self) {
+        self.outputs = Default::default();
+        let _ = dispose_typed_js(&self.value);
+    }
+}
+
+#[cfg(test)]
+#[path = "typed_web_tests.rs"]
+mod typed_web_tests;

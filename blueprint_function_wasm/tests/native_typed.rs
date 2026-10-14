@@ -139,3 +139,54 @@ fn typed_staging_is_held_until_output_drop_and_cancel_waits_for_retirement() {
         assert_eq!(error.kind, NativeErrorKind::Cancelled);
     }
 }
+
+struct Lease(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+#[test]
+fn typed_caller_peak_lease_is_kept_through_actual_exit_and_output_drop() {
+    let backend = NativeBackend::new().unwrap();
+    let m = module(faults::Fault::None);
+    let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let output = wait(
+        &backend
+            .submit_typed_leased(m.clone(), 0, request(&m), Box::new(Lease(drops.clone())))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 0);
+    drop(output);
+    assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let looping = module(faults::Fault::InvokeLoop);
+    let task = backend
+        .submit_typed_leased(
+            looping.clone(),
+            0,
+            request(&looping),
+            Box::new(Lease(drops.clone())),
+        )
+        .unwrap();
+    let start = Instant::now();
+    while !task.is_running() && !task.is_finished() {
+        assert!(start.elapsed() < Duration::from_secs(15));
+        std::thread::yield_now();
+    }
+    task.cancel();
+    let _ = wait(&task);
+    assert_eq!(
+        drops.load(std::sync::atomic::Ordering::SeqCst),
+        2,
+        "terminal receipt follows actual job and lease retirement"
+    );
+    let mut request = request(&m);
+    request.push(0);
+    assert!(
+        backend
+            .submit_typed_leased(m, 0, request, Box::new(Lease(drops.clone())))
+            .is_err()
+    );
+    assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 3);
+}

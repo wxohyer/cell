@@ -5,7 +5,11 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 pub mod bytes;
 pub use bytes::*;
 pub mod library;
+mod library_projection;
+#[cfg(test)]
+mod library_projection_tests;
 pub use library::*;
+pub use library_projection::{LibraryProjectionCost, LibraryProjectionLimits};
 pub mod execution;
 pub mod graph;
 pub mod invocation;

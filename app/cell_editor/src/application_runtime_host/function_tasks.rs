@@ -15,6 +15,7 @@ mod native;
 use native as platform;
 
 mod buffer;
+mod typed;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
@@ -36,6 +37,7 @@ struct Pending {
     grant: FunctionExecutionGrant,
     task: Option<platform::Task>,
     buffer: Option<buffer::BufferPending>,
+    typed: Option<typed::TypedPending>,
     completed: Option<Completion>,
     // Keeps NativeOutput's staging permit alive through admission/cancellation.
     output: Option<platform::Output>,
@@ -163,7 +165,10 @@ impl FunctionTaskHost {
         };
         if *abi_version != 1
             || module.section().profile != *profile
-            || !matches!(profile.as_str(), "cell.scalar.v1" | "cell.buffer.v1")
+            || !matches!(
+                profile.as_str(),
+                "cell.scalar.v1" | "cell.buffer.v1" | "cell.typed.v1"
+            )
         {
             return Err(failure(
                 LibraryCallErrorKind::Protocol,
@@ -181,6 +186,33 @@ impl FunctionTaskHost {
                 "identity_mismatch",
                 "frozen module/entry differs",
             ));
+        }
+        if profile == cell_blueprint_function::TYPED_WASM_PROFILE {
+            let ticket = HostTaskHandle {
+                instance: scope.instance,
+                task: SystemIdGenerator.generate(),
+                generation: 1,
+            };
+            self.retained += RESULT_RESERVATION;
+            self.pending.insert(
+                ticket,
+                Pending {
+                    scope: *scope,
+                    call: call.clone(),
+                    binding: binding.clone(),
+                    grant,
+                    task: None,
+                    buffer: None,
+                    typed: Some(typed::TypedPending::queued(
+                        module,
+                        *entry_key,
+                        self.debug_scope == Some(*scope),
+                    )),
+                    completed: None,
+                    output: None,
+                },
+            );
+            return Ok(ticket);
         }
         if profile == cell_blueprint_function::buffer::PROFILE {
             let mut scalars = binding.validate_inputs(arguments, 64 * 1024)?;
@@ -216,6 +248,7 @@ impl FunctionTaskHost {
                     binding: binding.clone(),
                     grant,
                     task: None,
+                    typed: None,
                     buffer: Some({
                         let mut work = buffer::BufferPending::queued(module, *entry_key, scalars);
                         work.accept_debug(self.debug_scope == Some(*scope));
@@ -258,6 +291,7 @@ impl FunctionTaskHost {
                 grant,
                 task: Some(task),
                 buffer: None,
+                typed: None,
                 completed: None,
                 output: None,
             },
@@ -271,6 +305,17 @@ impl FunctionTaskHost {
         let mut removed = Vec::new();
         let mut fatal = None;
         for (ticket, pending) in &mut self.pending {
+            if pending.typed.is_some() {
+                match typed::drain(*ticket, pending, &mut self.backend, session, self.state) {
+                    Ok(true) => removed.push(*ticket),
+                    Ok(false) => {}
+                    Err(error) => {
+                        fatal = Some(error);
+                        break;
+                    }
+                }
+                continue;
+            }
             if pending.buffer.is_some() {
                 match buffer::drain(
                     *ticket,
@@ -382,6 +427,10 @@ impl FunctionTaskHost {
             && self.pending.get(&ticket).is_some_and(|p| p.scope == *scope)
         {
             if let Some(pending) = self.pending.get_mut(&ticket) {
+                if let Some(typed) = &mut pending.typed {
+                    typed.cancel();
+                    return;
+                }
                 if let Some(buffer) = &mut pending.buffer {
                     buffer.cancel();
                     return;
@@ -399,6 +448,10 @@ impl FunctionTaskHost {
             .collect::<Vec<_>>();
         for ticket in tickets {
             if let Some(pending) = self.pending.get_mut(&ticket) {
+                if let Some(typed) = &mut pending.typed {
+                    typed.cancel();
+                    continue;
+                }
                 if let Some(buffer) = &mut pending.buffer {
                     buffer.cancel();
                     continue;
@@ -410,7 +463,9 @@ impl FunctionTaskHost {
     }
     fn close(&mut self) {
         for pending in self.pending.values_mut() {
-            if let Some(buffer) = &mut pending.buffer {
+            if let Some(typed) = &mut pending.typed {
+                typed.cancel();
+            } else if let Some(buffer) = &mut pending.buffer {
                 buffer.cancel();
             } else {
                 pending.task.as_ref().unwrap().cancel();
@@ -526,3 +581,6 @@ mod tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod buffer_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod typed_tests;

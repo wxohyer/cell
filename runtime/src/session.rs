@@ -61,6 +61,8 @@ pub struct RunSession {
     pub(crate) public_slots: crate::public_slot::PublicSlots,
     pub(crate) run: RunId,
     pub(crate) bytes: BytesIssuer,
+    pub(crate) library_typed_inputs:
+        BTreeMap<HostTaskHandle, crate::typed_tasks::LibraryTypedInputs>,
     pub(crate) library_bytes_inputs: BTreeMap<HostTaskHandle, crate::bytes::LibraryBytesInputs>,
     pub(crate) state: RunState,
     pub(crate) limits: RunLimits,
@@ -139,6 +141,7 @@ impl RunSession {
         }
         Ok(Self {
             bytes,
+            library_typed_inputs: Default::default(),
             library_bytes_inputs: Default::default(),
             debug: Default::default(),
             public_slots: Default::default(),

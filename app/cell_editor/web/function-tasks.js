@@ -2,6 +2,7 @@
 // no probe global or second validator WASM instance is consulted.
 const MAX_TASKS = 8;
 const MAX_WIRE = 65536;
+const MAX_TYPED_WIRE=1024*1024;
 const MAX_MODULE = 8 * 1024 * 1024;
 const PREPARATION_MS = 10000;
 const failure = (kind, message) => ({kind, code: `cell.wasm.${kind}`, message});
@@ -26,6 +27,7 @@ function finishTask(task, outcome) {
   task.outcome = JSON.stringify(outcome);
 }
 function failTask(task, error) {
+  if(task.typed){finishTypedFailure(task,error);return;}
   if(task.buffer){finishBufferFailure(task,error);if(!task.running)settleBufferResources(task);return;}
   if (task.terminal || task.host.closed) return;
   finishTask(task, {error:normalized(error)});
@@ -99,7 +101,7 @@ function startTask(task) {
   if (task.terminal || host.closed || task.phase !== "loading") return;
   if (performance.now() >= task.deadline) { preparationTimeout(task); return; }
   task.phase = "preparing";
-  if(task.buffer)task.running=true;
+  if(task.buffer||task.typed)task.running=true;
   const executor = host.executor;
   (async () => {
     try {
@@ -115,10 +117,11 @@ function startTask(task) {
       task.phase = "invoking";
       const promise = task.buffer ? executor.invokeBuffer(handle,task.functionId,task.request,task.inputs,
         {signal:task.controller.signal,outputCapacity:task.outputCapacity}) :
-        executor.invoke(handle, task.functionId, task.request, {signal:task.controller.signal});
+        (task.typed ? executor.invokeTyped(handle, task.functionId, task.request, {signal:task.controller.signal}) : executor.invoke(handle, task.functionId, task.request, {signal:task.controller.signal}));
       if(task.buffer)clearBufferInputs(task);
       task.request = null;
       const result = await promise;
+      if(task.typed){finishTypedResult(task,result);return;}
       if(task.buffer){
         try{finishBufferResult(task,result);}catch(error){result.releaseBuffers();throw error;}
         return;
@@ -134,6 +137,7 @@ function startTask(task) {
       failTask(task, error);
     } finally {
       if(task.buffer){task.running=false;settleBufferResources(task);}
+      if(task.typed){task.running=false;if(task.cancelled||host.closed){disposeTypedOutcome(task.outcome);task.outcome=null;callOnce(task,"callRelease");}}
       task.bytes = null; task.request = null;
     }
   })();
@@ -188,6 +192,7 @@ export function takeFunctionTask(task) {
   return outcome;
 }
 export function cancelFunctionTask(task) {
+  if(task.typed){task.cancelled=true;task.terminal=true;task.phase="terminal";clearPreparationTimer(task);task.controller.abort();task.bytes=null;task.request=null;if(!task.running){disposeTypedOutcome(task.outcome);task.outcome=null;callOnce(task,"callRelease");}task.host.tasks.delete(task);return;}
   if(task.buffer){
     task.terminal=true;task.phase="terminal";clearPreparationTimer(task);
     task.controller.abort();
@@ -244,3 +249,24 @@ export function discardBufferSubmission(bytes,request,inputs) {
   detachView(bytes);detachView(request);
   for(const input of inputs)if(input.bytes.byteLength)input.bytes.transfer(0);
 }
+
+function disposeTypedOutcome(outcome){if(!outcome||outcome.disposed)return;outcome.disposed=true;outcome.wire=null;const release=outcome.release;outcome.release=null;if(release)release();}
+function finishTypedFailure(task,error){
+ if(task.terminal||task.host.closed)return;task.terminal=true;task.phase="terminal";clearPreparationTimer(task);
+ task.outcome={error:normalized(error),release:task.callRelease,disposed:false};task.callRelease=null;task.controller.abort();task.bytes=null;task.request=null;
+}
+function finishTypedResult(task,result){
+ if(task.terminal||task.host.closed)return;
+ if(result.module_digest!==task.digest||result.function_id!==task.functionId)throw failure("identity_mismatch","typed result differs from frozen dispatch");
+ const status=result.status==="ok"?0:result.status==="business_error"?1:-1;if(status<0)throw failure("protocol","unknown typed status");
+ const wire=JSON.stringify(result.wire);if(new TextEncoder().encode(wire).length>MAX_TYPED_WIRE)throw failure("budget","typed response exceeds reserved Wire");
+ task.terminal=true;task.phase="terminal";clearPreparationTimer(task);task.outcome={status,wire,module_digest:task.digest,function_id:task.functionId,release:task.callRelease,disposed:false};task.callRelease=null;
+}
+export function submitTypedFunctionTask(host,bytes,digest,functionId,request,callRelease){
+ if(host.closed||host.tasks.size>=MAX_TASKS||bytes.length>MAX_MODULE||request.length>MAX_TYPED_WIRE||typeof callRelease!=="function")throw new Error("typed App admission budget or lease invalid");
+ const task={host,controller:new AbortController(),terminal:false,outcome:null,bytes,request,digest,functionId,callRelease,typed:true,running:false,cancelled:false,phase:"loading",deadline:performance.now()+PREPARATION_MS,timer:null};host.tasks.add(task);
+ if(host.loadState==="failed")failTask(task,host.loadError);else{task.timer=setTimeout(()=>preparationTimeout(task),Math.max(0,task.deadline-performance.now()));if(host.loadState==="ready")startTask(task);}return task;
+}
+export function takeTypedFunctionTask(task){if(!task.terminal||task.running||task.outcome===null)return undefined;const outcome=task.outcome;task.outcome=null;task.host.tasks.delete(task);return outcome;}
+export function typedFunctionResultMetadata(outcome){if(outcome.disposed)throw new Error("typed result disposed");return JSON.stringify(outcome.error?{error:outcome.error}:{status:outcome.status,wire:outcome.wire,module_digest:outcome.module_digest,function_id:outcome.function_id});}
+export function disposeTypedFunctionResult(outcome){disposeTypedOutcome(outcome);}

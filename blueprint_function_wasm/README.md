@@ -133,3 +133,9 @@ Chrome 对照；[阶段进展](../docs/development/blueprint-function-library-pr
 执行器、App 接入与编辑器验收。`native_typed` 覆盖真实 WASM ABI 故障、fresh Store、
 staging output drop与取消退出；`typed_profile_package` 验证声明布局篡改和排序等价。
 `typed_web` 是显式 HTTP fixture 的实际 Chrome Worker 门，Node doubles 仅验证宿主生命周期。
+
+M4C2C 增加 `submit_typed_leased`：调用方peak credit随queued/running作业以及完整
+NativeTypedOutput保留，错误或取消在真实job退出后drop。原始reply有界复制完成后，
+先销毁Store再解析候选，避免guest最大32MiB与DTO/JSON最大36MiB解析峰值叠加。
+fuel、原deadline和取消状态在Store数据中保留，退出后仍检查迟到结果；编译cache/RSS
+继续采用原边界。Native scalar也在回复复制后退出Store，旧真实ABI/lifecycle回归通过。

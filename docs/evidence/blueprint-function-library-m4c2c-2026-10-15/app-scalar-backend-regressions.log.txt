@@ -1,0 +1,31 @@
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+   Compiling cell_runtime v0.1.0 (/Volumes/App/worktrees/09ff/Cell/runtime)
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+   Compiling scene_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/scene)
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/blueprint)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/ui)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene_view)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/asset_preview)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 46.27s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56)
+
+running 9 tests
+test application_runtime_host::function_tasks::tests::slot_reservation_cancel_scope_and_owner_retirement_are_bounded ... ok
+test application_runtime_host::function_tasks::tests::revoking_grant_after_paused_fifo_admission_preserves_the_already_accepted_result ... ok
+test application_runtime_host::function_tasks::tests::paused_real_wasm_receipt_queues_once_without_advancing_vm_or_active_clock ... ok
+test application_runtime_host::function_tasks::tests::revoked_grant_becomes_permission_failure_and_tiny_queue_never_retries_forever ... ok
+test application_runtime_host::function_tasks::tests::grant_revocation_replaces_a_successful_backpressured_receipt_without_reexecuting_guest ... ok
+test application_runtime_host::function_tasks::tests::full_runtime_queue_retains_exact_result_without_resubmitting_guest ... ok
+test application_runtime_host::function_tasks::tests::stop_and_owner_retirement_clear_already_accepted_paused_fifo_receipts ... ok
+test application_runtime_host::function_tasks::tests::rejected_tuple_and_business_failure_publish_no_partial_values ... ok
+test application_runtime_host::function_tasks::tests::real_native_result_cannot_revive_a_stopped_run_or_retired_owner_or_enter_a_new_run ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 1175 filtered out; finished in 0.04s

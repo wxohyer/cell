@@ -4542,9 +4542,11 @@
       "owner": "app/cell_editor/src/application_runtime_host/function_tasks/web.rs",
       "function": "poll",
       "serde_call": "serde_json::from_str",
-      "count": 2,
-      "review": "nested_worker_receipt_dto; bounds scalar and buffer bridge JSON before deny_unknown_fields receipt parsing; buffer receipts bind frozen module/function and actual slot extents, while shared scalar/buffer Wire codecs validate complete outputs before Runtime staging/seal; no author or package publication",
-      "families": []
+      "count": 3,
+      "review": "nested_worker_receipt_dto; bounds scalar and buffer bridge JSON before deny_unknown_fields receipt parsing; buffer receipts bind frozen module/function and actual slot extents, while shared scalar/buffer Wire codecs validate complete outputs before Runtime staging/seal; no author or package publication; typed task receipt adds strict 2 MiB outer envelope admission, actual frozen module/function identity, one peak lease until real retirement and shared typed Wire validation before exposing complete source-less candidates",
+      "families": [
+        "cell.typed_wire"
+      ]
     },
     {
       "owner": "app/cell_editor/src/automation/function_package_engine.rs",

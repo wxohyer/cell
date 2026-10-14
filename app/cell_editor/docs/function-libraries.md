@@ -131,3 +131,25 @@ Library 类型。Core synthetic Record/List/tag Enum 执行只证明基础能力
 SDK 类型导出、复合作者参数、真实 guest 双宿主与保存重开属于后续阶段。
 当前完整 App 门禁失败仍在复核，结果和实际画面见
 [M4A 验收](../../../docs/evidence/blueprint-function-library-m4a-2026-10-14/README.md)。
+
+## Typed Task App桥接（M4C2C）
+
+`cell.typed.v1` 沿正式package/catalog/完整WASM provenance与本次session执行grant接入，
+导入不授执行。App先记录typed意图，在drain通过真实Runtime悬挂ticket取得一次输入
+permit；完整actual LibrarySpec参与SDK Wire，不构造伪library或接入第二份类型表。
+Native与Web沿原FunctionTaskHost、backend缓存/queue、原Runtime ticket/FIFO完成，
+暂停drain仅做有界接纳，不能推进VM或延长guest deadline。
+
+Core候选投影不授Source，Runtime从接收方实际binding/table/manifest接纳。Native Store
+和Web Worker都在候选解析前退出，caller peak池覆盖先执行后解析的两个阶段。Native
+caller费用为36MiB，Web另计owned envelope/模块拷贝；完整output与credit保持到最终
+接纳或丢弃，cancel/close不能提前退正在后台执行的费用。默认64MiB Run不能保证同时
+保留两个约36MiB typed调用，容量不足以结构化Budget拒绝，不隐式增大默认额度。
+
+完整guest结果只stage一次，FIFO满保原permit而不重跑/大clone；撤销grant会丢弃staged
+success，沿原ticket交Permission，不写成功变量。字段保留stable ID，numeric/f32/+0、
+i64字符串、Color/Vector与Record/List/tag Enum遵守同一合同。
+
+本阶段compound call默认、参数和未连线override仍不提供author编辑；这些值将在M4D
+统一为AuthorValue权威并保库字段i64十进制codec，实际编辑器author/run/save/冷重开仍
+是独立门禁。实际Native包6项和App-linked Chrome backend2项只作为相应链路证据。

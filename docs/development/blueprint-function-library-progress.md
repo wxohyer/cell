@@ -405,3 +405,20 @@ M4C2C 应从 Core 共用候选投影与 Runtime 实际 ticket/manifest/credit �
 profile 字符串或沿用 scalar 1 MiB reservation。M4D 的单 AuthorValue default/parameter/
 override、public constructor 持久归一、实际 typed GUI author/run/冷重开与 M5 发行/故障/
 性能/完整 App 门继续推进，M4C、M4、M5 均未完成。
+
+## M4C2C typed Task 的 Core / Runtime / App 桥接
+
+2026-10-15，基线 `eec8446750eba9f7e92f9adf925d651a28d0b4fc`。Core以接收方实际
+TypeTable执行整个tuple的无复制预检与来源匹配；Runtime捕获原VM输入，签发原悬挂ticket
+的opaque permit，预约后才投影。App两端走原backend、执行grant与completion FIFO。
+候选只stage一次，背压保同候选与credit；撤销grant或失去批准来源不能写成功值。
+
+Native先退出Store再解析typed候选，caller lease保留到实际退出或output Drop；Web在Worker
+退役后接纳候选，取消不提前退款。默认64MiB Run会拒绝两个各约36MiB同时保留的调用，
+不隐式扩大额度。正式包、编译器、Runtime与Native App链，以及实际Chrome App-linked
+backend/Worker链均已执行；具体回执、源码与限制见
+[M4C2C验收](../evidence/blueprint-function-library-m4c2c-2026-10-15/README.md)。
+
+本阶段不代表compound默认值/参数/override作者编辑或GUI冷重开完成。后续M4D继续统一
+AuthorValue权威和窄整数codec，完成source-aware公开constructor持久归一、正式Command
+与Inspector，以及实际双端运行/保存冷重开。M5发行、故障、性能和完整App门仍待完成。

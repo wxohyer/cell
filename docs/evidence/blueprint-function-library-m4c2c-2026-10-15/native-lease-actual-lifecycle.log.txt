@@ -1,0 +1,29 @@
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.10s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_blueprint_function_wasm-ae07f1488d67deec)
+
+running 13 tests
+test native::tests::memory32_ranges_reject_wrap_null_empty_and_aliases ... ok
+test native::tests::staging_reservation_lives_until_output_drop_and_failed_reservation_does_not_leak ... ok
+test native::tests::unspawned_worker_reservation_is_released_on_drop ... ok
+test native::tests::completion_cancel_after_consumption_is_not_a_second_terminal_or_false_cancel ... ok
+test section::numeric_tests::number32_static_section_is_distinct_and_checks_rounded_defaults ... ok
+test native::tests::queued_buffer_cancel_drops_physical_guards_before_terminal_receipt ... ok
+test native::tests::cancelling_pending_preparations_frees_capacity_but_does_not_revoke_an_active_compiler ... ok
+test native::tests::cancelling_pending_tasks_immediately_reclaims_slots_and_raw_module_ownership ... ok
+test native::tests::expired_wall_deadline_traps_real_wasm_at_the_epoch_callback_with_fuel_remaining ... ok
+test native::buffer::tests::buffer_wall_deadline_interrupts_real_guest_with_fuel_remaining ... ok
+test native::tests::hot_module_runs_while_the_cold_preparation_lane_is_full ... ok
+test native::tests::compiled_cache_does_not_evict_pinned_instances_and_close_releases_unpinned_code ... ok
+test native::tests::dropping_only_backend_keeps_epoch_alive_until_running_store_and_workers_exit ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/native_typed.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/native_typed-ac2c79a75a38392b)
+
+running 3 tests
+test typed_caller_peak_lease_is_kept_through_actual_exit_and_output_drop ... ok
+test typed_staging_is_held_until_output_drop_and_cancel_waits_for_retirement ... ok
+test typed_abi_faults_fresh_store_and_profile_gate ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s

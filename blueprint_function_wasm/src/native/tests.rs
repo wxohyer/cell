@@ -256,7 +256,7 @@ fn hot_module_runs_while_the_cold_preparation_lane_is_full() {
         QUEUED_PREPARATIONS
     );
     let task = backend.submit(hot.clone(), 0, request(&hot)).unwrap();
-    let Work::Scalar(job) = backend.inner.tasks.pop().unwrap() else {
+    let Work::Scalar(mut job) = backend.inner.tasks.pop().unwrap() else {
         panic!("expected scalar work");
     };
     let completion = Arc::new(Completion::new());
@@ -277,7 +277,7 @@ fn hot_module_runs_while_the_cold_preparation_lane_is_full() {
     let output = execute(
         &engine,
         &prepared,
-        &job,
+        &mut job,
         &backend.inner.shutdown,
         Arc::new(AtomicUsize::new(0)),
         Duration::ZERO,

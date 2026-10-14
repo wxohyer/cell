@@ -390,3 +390,13 @@ CompiledStructField.numeric 和 Array.element_numeric 保留唯一 Definition Nu
 VM constructor在首次clone前另保守预留完整第二payload与bounded recipe scratch；该费用
 可能高于实际唯一owned重建，不宣称最小物理成本。普通Definition的None成员不加数值规则。
 数值专项实际Native/Chrome与Command codec重开测试不等同typed SDK或GUI冷重开验收。
+
+## M4C2C 外部 typed 候选投影
+
+`CompiledLibraryCall::preflight_input_projection/project_inputs` 与输出同类入口只读真实
+Compiled TypeTable，将已检查运行值投影为 AuthorValue 候选，再按同一实际 binding 为
+完整候选恢复名义类型。它不创建类型表、Runtime issuer 或来源授权；foreign完整Source、
+Type/Field/Variant IDs、Bindings、None、Bytes与动态句柄拒绝。numeric依照既有
+NumericContract归一，Color/Vector保持有限及正零。全tuple在任何builder进入前借用预检，
+限制只能收紧；返回的bytes/nodes是保守物化费用，Named输出另列2MiB constructor临时费用，
+由Runtime在分配前预约。实际Native/Chrome Core专项各8通过不是App/GUI验收。

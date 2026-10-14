@@ -498,6 +498,26 @@ impl Host for RuntimeHost<'_> {
         } else {
             None
         };
+        let typed_input = if matches!(&binding.reference().implementation,blueprint_definition::function_library::ImplementationRef::Wasm {profile,..} if profile==blueprint_definition::function_library::TYPED_WASM_PROFILE)
+        {
+            Some(
+                self.session
+                    .capture_library_typed_inputs(scope, binding, &args)
+                    .map_err(|e| {
+                        LibraryCallError::new(
+                            if e.kind == RuntimeErrorKind::Budget {
+                                LibraryCallErrorKind::Budget
+                            } else {
+                                LibraryCallErrorKind::Protocol
+                            },
+                            "cell.library.typed_preparation",
+                            e.to_string(),
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
         let ticket = self
             .dispatcher
             .begin_library_task(scope, call, binding, args)?;
@@ -505,12 +525,17 @@ impl Host for RuntimeHost<'_> {
             self.dispatcher.cancel_task(scope, ticket);
             return Err(library_protocol("library task returned foreign ticket"));
         }
-        if self.session.library_bytes_inputs.contains_key(&ticket) {
+        if self.session.library_bytes_inputs.contains_key(&ticket)
+            || self.session.library_typed_inputs.contains_key(&ticket)
+        {
             self.dispatcher.cancel_task(scope, ticket);
             return Err(library_protocol("library task reused a live ticket"));
         }
         if let Some(input) = input {
             self.session.library_bytes_inputs.insert(ticket, input);
+        }
+        if let Some(input) = typed_input {
+            self.session.library_typed_inputs.insert(ticket, input);
         }
         Ok(ticket)
     }
@@ -654,6 +679,7 @@ impl Host for RuntimeHost<'_> {
     }
     fn cancel_task(&mut self, scope: &InvocationScope, ticket: HostTaskHandle) {
         self.session.library_bytes_inputs.remove(&ticket);
+        self.session.library_typed_inputs.remove(&ticket);
         if self
             .session
             .detach_service_receipt(scope, ticket, self.dispatcher)

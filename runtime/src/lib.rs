@@ -20,6 +20,10 @@ pub use library_types::LibraryTypeClosureCandidate;
 pub use limits::RunLimits;
 
 mod bytes;
+#[cfg(test)]
+mod typed_task_tests;
+mod typed_tasks;
+pub use typed_tasks::{LibraryTaskTypedCompletion, LibraryTaskTypedPermit};
 mod canonical_admission;
 mod error;
 mod events;

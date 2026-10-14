@@ -451,3 +451,19 @@ call 的实际 ArrayMake 执行。此 Runtime 接纳阶段不构成 Named SDK/gu
 public信号projection/fanout信用覆盖numeric；所有实际receiver先校验完整候选，随后才enqueue。
 数值预扫描沿同target/event和有效endpoint规则跳过退休订阅，不让其他source的faulted订阅
 阻止当前信号。typed WASM/SDK执行与GUI仍属后续验收。
+
+## M4C2C typed Library Task permit
+
+Runtime在原VM dispatch通过实际Program类型表和manifest检查后捕获source-less输入候选，
+在复制前预约control/copy费用。`prepare_library_task_typed` 只接受原suspended ticket，
+`take_library_task_typed_inputs` 复核scope后一次move输入；调用方不能提供或替换原参数。
+`LibraryTaskTypedPermit` 保留实际binding、输入credit及一份未发布候选。
+
+输出stage先检真实receiving Source/layout与全tuple，预约物化和临时费用，再通过Core
+投影和原值验证；错误沿原LibraryCallError attribution，expired output proof也能交付失败
+回执。最终完成复核ticket/Owner/binding与manifest，原FIFO满时保留同一candidate/credit，
+未clone或重跑算法；容量可用后沿原commit_completion一次发布。取消/Owner退役/Stop清
+Runtime捕获map，后台已持有permit/credit仍到实际退出或drop才归还。
+
+独立真实Runtime协议专项Native10、Chrome10通过；这不等于guest/App授权接入或
+编辑器保存冷重开。Root的实际包和后端集成证据由阶段进展另列。

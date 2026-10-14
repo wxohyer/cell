@@ -32,15 +32,15 @@ export function appBufferDiag(task){return JSON.stringify({phase:task.phase,runn
 "#)]
 extern "C" {
     #[wasm_bindgen(js_name=appBufferModule)]
-    fn load_module(url: &str) -> js_sys::Promise;
+    pub(super) fn load_module(url: &str) -> js_sys::Promise;
     #[wasm_bindgen(js_name=appBufferYield)]
-    fn yield_browser() -> js_sys::Promise;
+    pub(super) fn yield_browser() -> js_sys::Promise;
     #[wasm_bindgen(js_name=appBufferDiag)]
     fn diagnostics(task: &JsValue) -> String;
     #[wasm_bindgen(js_name=appBufferWorkerDiagnostic)]
-    fn worker_diagnostic() -> js_sys::Promise;
+    pub(super) fn worker_diagnostic() -> js_sys::Promise;
     #[wasm_bindgen(js_name=appBufferWorkerRestore)]
-    fn worker_restore();
+    pub(super) fn worker_restore();
 }
 struct DropSpy(Arc<AtomicUsize>);
 impl Drop for DropSpy {

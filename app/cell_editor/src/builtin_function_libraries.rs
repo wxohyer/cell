@@ -6,6 +6,8 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+mod numeric;
+
 #[blueprint_function(
     id = "lerp",
     version = "1.0.0",
@@ -165,17 +167,21 @@ pub(crate) fn registered() -> &'static NativeLibrary {
 pub(crate) fn catalog() -> &'static [blueprint_editor::LibraryCatalogEntry] {
     static CATALOG: OnceLock<Vec<blueprint_editor::LibraryCatalogEntry>> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        let registered = registered();
-        let library = Arc::new(registered.spec().clone());
-        library
-            .functions
-            .iter()
-            .map(|function| blueprint_editor::LibraryCatalogEntry {
-                package_source: None,
-                library: library.clone(),
-                reference: registered
-                    .exact_ref(&function.id)
-                    .expect("registered function reference"),
+        [registered(), numeric::registered()]
+            .into_iter()
+            .flat_map(|registered| {
+                let library = Arc::new(registered.spec().clone());
+                library
+                    .functions
+                    .iter()
+                    .map(|function| blueprint_editor::LibraryCatalogEntry {
+                        package_source: None,
+                        library: library.clone(),
+                        reference: registered
+                            .exact_ref(&function.id)
+                            .expect("registered function reference"),
+                    })
+                    .collect::<Vec<_>>()
             })
             .collect()
     })
@@ -186,6 +192,14 @@ fn unavailable(message: &str) -> LibraryCallError {
         "cell.library.unavailable",
         message,
     )
+}
+fn registered_for(
+    binding: &CompiledLibraryCall,
+) -> Result<&'static NativeLibrary, LibraryCallError> {
+    [registered(), numeric::registered()]
+        .into_iter()
+        .find(|library| library.spec().identity() == binding.reference().identity.library)
+        .ok_or_else(|| unavailable("function library identity has no registered code"))
 }
 pub(crate) fn authorize(
     frozen: &[blueprint_editor::LibraryCatalogEntry],
@@ -209,7 +223,7 @@ pub(crate) fn authorize(
         .iter()
         .find(|f| f.id == binding.spec().id)
         != Some(binding.spec())
-        || registered()
+        || registered_for(binding)?
             .exact_ref(&binding.spec().id)
             .map_err(sdk_error)?
             != *binding.reference()
@@ -251,7 +265,7 @@ pub(crate) fn invoke(
                 .clone(),
         );
     }
-    let output = registered()
+    let output = registered_for(binding)?
         .invoke_exact(
             binding.reference(),
             CallArguments { inputs, parameters },
@@ -296,6 +310,99 @@ pub(crate) fn sdk_error(error: NodeError) -> LibraryCallError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn numeric_binding(id: &str) -> CompiledLibraryCall {
+        let entry = catalog()
+            .iter()
+            .find(|entry| {
+                entry.library.id == "org.cell.numeric" && entry.reference.identity.function_id == id
+            })
+            .unwrap();
+        CompiledLibraryCall::new(
+            entry.reference.clone(),
+            &entry.library,
+            &entry.reference.identity.contract_digest,
+            Default::default(),
+        )
+        .unwrap()
+    }
+    #[test]
+    fn numeric_functions_use_exact_registration_and_binary32_vm_boundary() {
+        let binding = numeric_binding("round_f32");
+        assert_eq!(binding.spec().inputs[0].value_type, ScalarType::Number32);
+        assert_eq!(binding.spec().outputs[0].value_type, ScalarType::Number32);
+        let input = *binding.inputs().keys().next().unwrap();
+        let output = *binding.outputs().keys().next().unwrap();
+        let arguments = NamedValues::from([(input, blueprint::Value::Float(0.3))]);
+        let normalized = binding.validate_inputs(arguments.clone(), 1024).unwrap();
+        assert_eq!(normalized[&input], blueprint::Value::Float(0.3f32 as f64));
+        let values = invoke(catalog(), &binding, arguments).unwrap();
+        assert_eq!(values[&output], blueprint::Value::Float(0.3f32 as f64));
+        let oversized = NamedValues::from([(input, blueprint::Value::Float(f64::MAX))]);
+        assert_eq!(
+            invoke(catalog(), &binding, oversized).unwrap_err().kind,
+            LibraryCallErrorKind::Input
+        );
+        let mut foreign = catalog().to_vec();
+        foreign.retain(|entry| entry.library.id != "org.cell.numeric");
+        assert_eq!(
+            invoke(&foreign, &binding, Default::default())
+                .unwrap_err()
+                .kind,
+            LibraryCallErrorKind::Unavailable
+        );
+    }
+    #[test]
+    fn numeric_functions_preserve_narrow_integer_bounds_without_truncation() {
+        for (id, min, max) in [
+            ("checked_i8", i8::MIN as i64, i8::MAX as i64),
+            ("checked_i16", i16::MIN as i64, i16::MAX as i64),
+            ("checked_i32", i32::MIN as i64, i32::MAX as i64),
+            ("checked_u8", 0, u8::MAX as i64),
+            ("checked_u16", 0, u16::MAX as i64),
+            ("checked_u32", 0, u32::MAX as i64),
+        ] {
+            let binding = numeric_binding(id);
+            let input = *binding.inputs().keys().next().unwrap();
+            let output = *binding.outputs().keys().next().unwrap();
+            assert_eq!(
+                binding.spec().inputs[0].constraints,
+                ScalarConstraints::Integer {
+                    min: Some(min),
+                    max: Some(max)
+                }
+            );
+            assert_eq!(
+                binding.spec().outputs[0].constraints,
+                ScalarConstraints::Integer {
+                    min: Some(min),
+                    max: Some(max)
+                }
+            );
+            for value in [min, max] {
+                let result = invoke(
+                    catalog(),
+                    &binding,
+                    NamedValues::from([(input, blueprint::Value::Int(value))]),
+                )
+                .unwrap();
+                assert_eq!(result[&output], blueprint::Value::Int(value));
+            }
+            for value in [min - 1, max + 1] {
+                let before = NamedValues::from([(input, blueprint::Value::Int(value))]);
+                assert_eq!(
+                    binding
+                        .validate_inputs(before.clone(), 1024)
+                        .unwrap_err()
+                        .kind,
+                    LibraryCallErrorKind::Input
+                );
+                assert_eq!(
+                    invoke(catalog(), &binding, before).unwrap_err().kind,
+                    LibraryCallErrorKind::Input
+                );
+            }
+        }
+    }
     fn run(id: &str, inputs: BTreeMap<String, ScalarValue>) -> NodeResult<OwnedOutputs> {
         registered().invoke_exact(
             &registered().exact_ref(id)?,
@@ -309,7 +416,10 @@ mod tests {
     }
     #[test]
     fn tagged_standard_functions_compute_actual_scalar_algorithms() {
-        assert_eq!(catalog().len(), 6);
+        assert_eq!(
+            catalog().len(),
+            6 + numeric::registered().spec().functions.len()
+        );
         assert_eq!(
             run(
                 "lerp",

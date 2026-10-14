@@ -99,9 +99,9 @@ library := blueprint_library! {
 
 `?` 表示可选语法，不是实际 Rust token。`outputs` 的 rust_binding 是给返回槽命名的 SDK 名称，
 按声明次序绑定 Rust tuple 槽；稳定 key 决定图中的身份。输出不接受 default。
-min/max 只适用于 integer/number，max_bytes 只适用于 string；不提供通用表达式、宏求值或
-函数调用作为默认值。v1 暂不接受 unit、任意 JSON schema 或自定义转换代码；以后增加数值
-解释规则时必须进入契约摘要，不能仅靠展示后缀。
+min/max 只适用于 integer/number/number32，max_bytes 只适用于 string；不提供通用表达式、宏求值或
+函数调用作为默认值。v1 暂不接受 unit、任意 JSON schema 或自定义转换代码。`number32` 明确表示 binary32 舍入，
+该规则进入契约摘要；传输值仍为 Number(f64)，不通过展示后缀或字符串改变数值类型。
 
 | 项目 | 必填与默认 | 序列化结果 |
 | --- | --- | --- |
@@ -137,7 +137,9 @@ query/write Task 仅在描述层表达未来合同；scalar WASM profile 在绑�
 ### 2.1 函数形状
 
 支持普通同步、非泛型、非 unsafe、无 self 的自由函数；普通函数仍可直接单元测试。
-M1 数据参数限 bool/i64/f64/String 的拥有值；原生类型别名须经受限 trait 与 Rust 类型检查归一。
+M1 数据参数限 bool/i64/f64/String 的拥有值；M3A 增加 i8/i16/i32/u8/u16/u32 与 f32。
+窄整数固有范围与声明范围取交集，checked 转换拒绝越界；f32 先舍入再校验约束。
+原生类型别名须经受限 trait 与 Rust 类型检查归一。
 Context 是唯一借用例外：`&QueryContext` 或 `&mut EffectContext`，只由宿主注入，不能逃逸。
 外部 scalar guest 不提供 Context。`async fn`、普通引用/返回引用、raw pointer、闭包、trait object、
 impl Trait、extern fn、关联方法、泛型参数与 where clause 均拒绝；作者可另写自由函数包装。
@@ -433,3 +435,11 @@ fuel/epoch 不限制编译成本；10 秒准备截止只停止接纳迟到结果
 Rust/lock、engine/browser 精确版本、profile、digest、完整配置与原始错误。通过后再发布平台
 支持声明；未运行的目标保持未验证。M3 的 Bytes 将使用新 profile 或明确扩展版本，不改写
 scalar v1 的含义或把临时 bytes token 伪装成此处的 string。
+
+## 数值边界扩展
+
+`value_type: "number32"` 表示 finite → binary32 舍入 → finite → 负零归一 → min/max 校验。
+min/max 保持声明的 binary64 数值，不先舍入边界以放宽合同。六种窄整数仍使用 `integer`，
+其固有 min/max 由实际 SDK trait 生成，作用于输入、参数和输出。默认值在 const 静态记录
+与 Native wrapper 的同一检查路径归一；空范围、非法默认值及舍入后越界拒绝。
+raw field type tag 4 对应 Number32，既有 tag、ScalarValue 与 Wire version 1 保持原义。

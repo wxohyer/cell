@@ -144,3 +144,38 @@ impl ModuleSection {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod numeric_tests {
+    use super::*;
+    use cell_blueprint_function::{ScalarType, ScalarValue};
+    #[test]
+    fn number32_static_section_is_distinct_and_checks_rounded_defaults() {
+        let mut library: LibrarySpec = serde_json::from_str(include_str!(
+            "../../blueprint_definition/fixtures/function_library/scalar-library.json"
+        ))
+        .unwrap();
+        library.functions[0].call_kind = CallableKind::Task;
+        let before = contract_digest(&library, "lerp").unwrap();
+        library.functions[0].inputs[0].value_type = ScalarType::Number32;
+        library.functions[0].outputs[0].value_type = ScalarType::Number32;
+        let digest = contract_digest(&library, "lerp").unwrap();
+        assert_ne!(before, digest);
+        let mut section = ModuleSection {
+            schema_version: 1,
+            library,
+            abi_version: 1,
+            profile: PROFILE.into(),
+            entries: vec![ModuleEntry {
+                function_id: "lerp".into(),
+                contract_version: "1.0.0".into(),
+                contract_digest: digest,
+                entry_key: 0,
+            }],
+        };
+        let bytes = section.canonical_bytes().unwrap();
+        assert_eq!(ModuleSection::decode(&bytes).unwrap(), section);
+        section.library.functions[0].inputs[0].default = Some(ScalarValue::Number(f64::MAX));
+        assert!(section.validate().is_err());
+    }
+}

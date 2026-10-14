@@ -423,6 +423,7 @@ fn fields(meta: &Meta, output: bool) -> Result<Vec<Field>> {
         }
         if let Some(value) = &default {
             if let Some(min) = &min
+                && !matches!(value.value, LiteralValue::Number(_))
                 && compare(&value.value, &min.value)? == std::cmp::Ordering::Less
             {
                 return Err(syn::Error::new(
@@ -431,6 +432,7 @@ fn fields(meta: &Meta, output: bool) -> Result<Vec<Field>> {
                 ));
             }
             if let Some(max) = &max
+                && !matches!(value.value, LiteralValue::Number(_))
                 && compare(&value.value, &max.value)? == std::cmp::Ordering::Greater
             {
                 return Err(syn::Error::new(

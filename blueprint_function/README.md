@@ -16,10 +16,14 @@ Native/Web 引擎、项目接入与 GUI 分别验收，不能因 SDK 示例运�
 库宏生成 `blueprint_library(implementation_release, targets)`，应用组合根提供确切发行标识与
 支持平台。发行标识、库版本和合同摘要全部进入精确绑定，不能按同名替换实现。
 
-`BlueprintScalar` 是 sealed 类型合同，目前只有 bool/i64/f64/String；类型别名沿用实际类型，
+`BlueprintScalar` 是 sealed 类型合同，支持 bool/i64/f64/String、i8/i16/i32/u8/u16/u32 和 f32；类型别名沿用实际类型，
 用户不能通过自定义 trait 实现导出任意 Rust 布局。`BlueprintOutputs` 支持单标量、零输出 `()`、
 1 至 8 项标量 tuple，以及 `NodeResult<T>`；未注册的其他错误类型没有隐式 Display 转换。
-f64 在输入输出边界检查有限性并归一负零，i64 保留完整范围。
+f64 在输入输出边界检查有限性并归一负零，i64 保留完整范围。窄整数的真实 Rust 固有范围
+进入输入和输出合同，与声明范围取交集；进入业务函数前使用 checked 转换，不截断或回绕。
+f32 使用显式 `number32` 合同，传输仍为 Number(f64)。输入、默认值和输出先检查有限性，
+舍入至 binary32、再次检查有限性并归一负零，最后比较未经舍入的 min/max。
+两种 Number 的合同摘要不同；Number32 语义相同的默认值归一为同一摘要。
 
 `NativeLibrary::new` 验证描述、wrapper 类别、唯一身份和平台发行，冻结规范合同摘要。
 `invoke_exact` 先检查完整引用与当前平台，再填充合法默认值、验证全部输入与属性，调用 Rust
@@ -97,3 +101,7 @@ cargo check --locked -p cell_blueprint_function --target wasm32-unknown-unknown
 与已声明失败，并比较普通 Rust 调用与已注册调用的结果。测试分别覆盖纯标量/多输出、完整输入输出、默认值、受控 Host Query/Effect、
 错误、预算、精确绑定、JCS 黄金向量，以及宏正反编译案例。运行日志和专用构建缓存放
 `/Volumes/App/codex/cell/blueprint-function-library/`；上述命令是验证入口，不代表所有平台已经通过。
+
+数值边界的真实 guest、直接 Rust 对照和 Native/Web 向量见
+[numeric_functions](../examples/blueprint/numeric_functions/README.md)。Bytes 的受控 store、
+调用上下文和 staging 仍属后续 M3 工作，不以数值适配验收替代。

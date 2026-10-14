@@ -261,15 +261,6 @@ fn generated_ident(name: &Ident, prefix: &str) -> Ident {
     )
 }
 
-fn literal_expression(literal: &ScalarLiteral) -> TokenStream {
-    let expression = &literal.expression;
-    if matches!(literal.value, LiteralValue::String(_)) {
-        quote!(::std::string::String::from(#expression))
-    } else {
-        quote!(#expression)
-    }
-}
-
 fn static_field(
     field: &Field,
     input_type: Option<&Type>,
@@ -326,7 +317,13 @@ fn static_field(
     } else {
         quote!(#sdk::guest::StaticConstraints::None)
     };
-    quote!(#sdk::guest::StaticField { key: #key, name: #name, value_type: #value_type, default: #default, constraints: #constraints })
+    let range = if let Some(ty) = input_type {
+        quote!(<#ty as #sdk::BlueprintScalar>::INTEGER_BOUNDS)
+    } else {
+        let (ty, index) = output.expect("output type");
+        quote!(<#ty as #sdk::BlueprintOutputs>::INTEGER_BOUNDS[#index])
+    };
+    quote!((#sdk::guest::StaticField { key: #key, name: #name, value_type: #value_type, default: #default, constraints: (#constraints).with_integer_bounds(#range) }).checked())
 }
 
 fn field_spec(
@@ -337,72 +334,13 @@ fn field_spec(
     parameter: bool,
     assertions: &mut Vec<TokenStream>,
 ) -> TokenStream {
-    let key = &field.id;
-    let name = field.name.clone().unwrap_or_else(|| {
-        LitStr::new(
-            field.binding.to_string().trim_start_matches("r#"),
-            field.binding.span(),
-        )
-    });
-    let scalar_type = if let Some(ty) = input_type {
-        quote!(<#ty as #sdk::BlueprintScalar>::TYPE)
+    let field = static_field(field, input_type, output, sdk);
+    assertions.push(quote!(let _ = #field;));
+    if parameter {
+        quote!((#field).to_parameter())
     } else {
-        let (ty, index) = output.expect("field type");
-        quote!(<#ty as #sdk::BlueprintOutputs>::TYPES[#index])
-    };
-    let default = field
-        .default
-        .as_ref()
-        .map(|literal| {
-            let ty = input_type.expect("output defaults rejected");
-            let expression = literal_expression(literal);
-            quote_spanned!(literal.expression.span()=> ::std::option::Option::Some({
-                let __cell_default: #ty = #expression;
-                <#ty as #sdk::BlueprintScalar>::into_value(__cell_default)
-                    .expect("macro-validated scalar literal")
-            }))
-        })
-        .unwrap_or_else(|| quote!(::std::option::Option::None));
-    let constraints = if let Some(max_bytes) = field.max_bytes {
-        assertions.push(quote_spanned!(field.id.span()=> assert!(matches!(#scalar_type, #sdk::ScalarType::String), "max_bytes requires a string field");));
-        quote!(#sdk::ScalarConstraints::String { max_bytes: #max_bytes })
-    } else if field.min.is_some() || field.max.is_some() {
-        let kind = match &field
-            .min
-            .as_ref()
-            .or(field.max.as_ref())
-            .expect("bound")
-            .value
-        {
-            LiteralValue::Integer(_) => format_ident!("Integer"),
-            LiteralValue::Number(_) => format_ident!("Number"),
-            _ => unreachable!("numeric bound"),
-        };
-        assertions.push(quote_spanned!(field.id.span()=> assert!(matches!(#scalar_type, #sdk::ScalarType::#kind), "numeric bounds do not match the resolved field type");));
-        let bound = |value: &Option<ScalarLiteral>| {
-            value
-                .as_ref()
-                .map(|value| {
-                    let expression = &value.expression;
-                    quote!(::std::option::Option::Some(#expression))
-                })
-                .unwrap_or_else(|| quote!(::std::option::Option::None))
-        };
-        let min = bound(&field.min);
-        let max = bound(&field.max);
-        quote!(#sdk::ScalarConstraints::#kind { min: #min, max: #max })
-    } else {
-        quote!(#sdk::ScalarConstraints::None)
-    };
-    let struct_name = if parameter {
-        format_ident!("CallableParameterSpec")
-    } else {
-        format_ident!("CallablePortSpec")
-    };
-    quote!(#sdk::#struct_name {
-        key: ::std::string::String::from(#key), name: ::std::string::String::from(#name),
-        value_type: #scalar_type, default: #default, constraints: #constraints,
-    })
+        quote!((#field).to_port())
+    }
 }
 
 pub(crate) fn library(args: LibraryArgs) -> syn::Result<TokenStream> {

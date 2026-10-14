@@ -430,6 +430,112 @@ fn field_commands_match_sparse_delta_and_reject_foreign_fields_or_type_coercion(
 
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn number32_author_override_rounds_before_constraints_and_preserves_ports_on_reopen() {
+    let (asset, initial) = fixture();
+    let mut entry = catalog();
+    let function = &mut Arc::make_mut(&mut entry.library).functions[0];
+    function.inputs[0].value_type = ScalarType::Number32;
+    function.inputs[0].default = Some(ScalarValue::Number(0.1));
+    function.inputs[0].constraints = ScalarConstraints::Number {
+        min: None,
+        max: Some(0.2),
+    };
+    let adapter = BlueprintProjectAdapter::new();
+    let create = request(
+        plan(
+            asset,
+            &initial,
+            BlueprintEditKind::CreateLibraryCall {
+                entry: entry.clone(),
+                position: math::Vec2::ZERO,
+            },
+        ),
+        0,
+    );
+    let created = adapter
+        .apply_action(asset, &encode_program(&initial).unwrap(), 0, &create)
+        .unwrap();
+    let document = decode_program(&created.bytes).unwrap();
+    let id = node(&document).id;
+    let port = derive_port_id(
+        entry.library.namespace,
+        "lerp",
+        CallablePortRole::Input,
+        "a",
+    )
+    .unwrap();
+    let action = |value| {
+        request(
+            plan(
+                asset,
+                &document,
+                BlueprintEditKind::SetProperty {
+                    node: id,
+                    name: "blueprint.library_input".into(),
+                    value: override_value(port, SemanticValue::Number(value)),
+                },
+            ),
+            1,
+        )
+    };
+    let working = adapter
+        .open_working_state(asset, &created.bytes)
+        .unwrap()
+        .unwrap();
+    let accepted = action(0.15);
+    let prepared = working
+        .prepare_action(asset, 1, &accepted)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        working.encode(),
+        created.bytes,
+        "preparation preserves authoritative bytes"
+    );
+    let changed = working.transition(&prepared.delta, false).unwrap();
+    let reopened = decode_program(&changed.encode()).unwrap();
+    let NodeProperty::LibraryCall(property) = &node(&reopened).property else {
+        panic!("library property expected")
+    };
+    assert_eq!(
+        property.input_overrides[&port],
+        ScalarValue::Number(0.15f32 as f64)
+    );
+    assert_eq!(node(&reopened).pins, node(&document).pins);
+    assert_eq!(node(&reopened).dynamic_pins, node(&document).dynamic_pins);
+    assert_eq!(
+        reopened
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .library_imports[0]
+            .library
+            .functions[0]
+            .inputs[0]
+            .value_type,
+        ScalarType::Number32
+    );
+    assert_eq!(encode_program(&reopened).unwrap(), changed.encode());
+    assert_eq!(
+        changed.transition(&prepared.delta, true).unwrap().encode(),
+        created.bytes
+    );
+    assert!(working.prepare_action(asset, 1, &action(0.3)).is_err());
+    assert_eq!(working.encode(), created.bytes);
+
+    // The boundary is checked after binary32 rounding, including the case where
+    // the original f64 equals max but its rounded value is slightly greater.
+    let mut bounded = entry;
+    Arc::make_mut(&mut bounded.library).functions[0].inputs[0].constraints =
+        ScalarConstraints::Number {
+            min: None,
+            max: Some(0.1),
+        };
+    assert!(bounded.validate().is_err());
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 fn clone_and_duplicate_commands_keep_library_dependency_and_allocate_fresh_pins() {
     let (asset, original) = fixture();
     let adapter = BlueprintProjectAdapter::new();

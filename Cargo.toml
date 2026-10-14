@@ -50,6 +50,7 @@ members = [
     "arena/cell_eui_console",
     "examples/animation",
     "examples/blueprint/wasm_functions",
+    "examples/blueprint/numeric_functions",
     "examples/eui/layout",
     "examples/eui/ui_showcase",
     "examples/eui/workbench",

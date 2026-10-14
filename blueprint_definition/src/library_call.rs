@@ -448,7 +448,7 @@ pub fn library_scalar_pin_type(ty: ScalarType) -> PinType {
     match ty {
         ScalarType::Boolean => PinType::Boolean,
         ScalarType::Integer => PinType::Integer,
-        ScalarType::Number => PinType::Number,
+        ScalarType::Number | ScalarType::Number32 => PinType::Number,
         ScalarType::String => PinType::String,
     }
 }

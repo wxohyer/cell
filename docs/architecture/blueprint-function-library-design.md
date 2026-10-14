@@ -331,8 +331,8 @@ Impure Function 和所有 Task 使用 EffectCallId 与访问序号：同一次�
 | () | 无数据输出 | M1 |
 | 固定 tuple | 多个命名输出 | M1；成员均须支持，显式输出 ID |
 | Result<T, E> | T 的输出或调用失败 | M1；受限错误转换，不是新的动态 Pin |
-| i8/i16/i32/u8/u16/u32 | Integer 加声明范围 | M3；进入函数前检查范围，不截断或回绕 |
-| f32 | Number 加 binary32 转换声明 | M3；显式舍入、有限性与舍入后约束检查，签名保留该规则 |
+| i8/i16/i32/u8/u16/u32 | Integer 加固有范围与声明范围的交集 | M3A 已实现；进入函数前检查范围，不截断或回绕 |
+| f32 | Number / `number32` binary32 转换声明 | M3A 已实现；显式舍入、有限性与舍入后约束检查，签名保留该规则 |
 | SDK Bytes | Bytes / 不透明运行期引用 | M3；见 7.3，无持久字节默认值 |
 | SDK Color/Vector | 现有 Color/Vector | M4；逐分量有限性与数值规则 |
 | SDK Handle/Resource | 现有类型化引用 | 内置受控适配；外部首版只给字节快照，不传活动对象身份 |

@@ -149,7 +149,9 @@ impl ScalarConstraints {
                     Ok(())
                 }
             }
-            Self::Number { min, max } if ty == ScalarType::Number => {
+            Self::Number { min, max }
+                if matches!(ty, ScalarType::Number | ScalarType::Number32) =>
+            {
                 if min.into_iter().chain(max).any(|v| !v.is_finite())
                     || min.zip(*max).is_some_and(|(min, max)| min > max)
                 {
@@ -175,14 +177,7 @@ impl ScalarConstraints {
     /// Returns the canonical scalar; it performs no implicit type coercion.
     pub fn validate_value(&self, ty: ScalarType, value: &ScalarValue) -> Result<ScalarValue> {
         self.validate_for(ty)?;
-        if ty != value.value_type() {
-            return Err(reject(
-                LibraryErrorCode::InvalidType,
-                "value",
-                "value does not match declared scalar type",
-            ));
-        }
-        let value = value.normalized()?;
+        let value = value.normalized_for(ty)?;
         let valid = match (self, &value) {
             (Self::Integer { min, max }, ScalarValue::Integer(v)) => {
                 min.is_none_or(|min| *v >= min) && max.is_none_or(|max| *v <= max)

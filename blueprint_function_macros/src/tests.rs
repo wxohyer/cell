@@ -73,7 +73,7 @@ fn literals_defaults_and_constraints_have_strict_diagnostics() {
         (r#"inputs(x(id="x",default=1e309))"#, "finite"),
         (r#"inputs(x(id="x",min=9,max=1))"#, "minimum exceeds"),
         (r#"inputs(x(id="x",default=0,min=1))"#, "below minimum"),
-        (r#"inputs(x(id="x",default=2.0,max=1.0))"#, "above maximum"),
+        (r#"inputs(x(id="x",default=2,max=1))"#, "above maximum"),
         (
             r#"inputs(x(id="x",default="你好",max_bytes=5))"#,
             "exceeds max_bytes",

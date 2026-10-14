@@ -187,3 +187,31 @@ Web 最终新页面重开同一个 IndexedDB ProjectId，原参数、三根连�
 完整使用方式见[项目函数库](../../app/cell_editor/docs/function-libraries.md)。
 原始日志、截图与 QA 项目在 `/Volumes/App/codex/cell/blueprint-function-library/m2a/`；
 本阶段门禁已完成，源码、文档与收据一并提交；后续继续 M3/M4/M5。
+
+## M3A 窄整数与 binary32 数值扩展
+
+2026-10-14 完成六种窄整数和 f32 的 SDK、宏、静态记录、VM、作者与双端实际验收。
+窄整数通过真实 Rust trait 的固有范围与声明范围交集校验，输入检查转换，不截断或回绕。
+f32 使用独立 `number32` 合同声明，仍通过 Number(f64)/Float 传输；默认值、输入、输出和
+契约摘要共用 finite → binary32 舍入 → finite → 负零归一 → 声明约束的规则。
+Number 的既有 binary64 行为与 Wire/raw 版本 1 保持不变。
+
+独立内置库 `org.cell.numeric` 提供六个整数检查与一个 32 位浮点舍入节点，标准库原六个
+函数保持原身份。目录按完整 library identity、冻结精确引用及完整签名授权，不按名字回退。
+真实 Rust guest 在 Native 与 Chrome Worker 使用同一 module digest 完成 31 个向量；
+最终源码重建与被测模块逐字节相同。SDK/宏/static WASM 76 项、定义 23 项、fixture 1 项、
+应用内置库 5 项、作者 Command 4 项、Blueprint 139 项、Runtime 152 项均通过；
+数值专项最终 4 项复验与已有测试重叠，未重复计入总数。
+
+Native 与 Web 均由实际 GUI 创建项目、添加节点、确认 0.3、Undo/Redo、手工连接和执行。
+两端确认值与实际输出均为 `0.30000001192092896`。Native 正常退出后由新进程重开，
+完整作者查询前后逐值相等，运行停止后的查询仍相等；Web 关闭原页面，新页面和新 WASM
+实例重开同一完整 ProjectId，原三节点、两连接、参数与资产短 ID 恢复，再次实际输出相同值。
+Web 比较是 GUI 可见字段与运行证据，没有宣称完整作者 JSON 相等或整个 Chrome 进程重启。
+
+Native 应用打包、Web Trunk、环境、wasm 数值实际测试及文档/依赖/格式/fmt/diff 门禁通过。
+详细收据、源码摘要、原始日志入口与最终画面见
+[M3A 数值验收](../evidence/blueprint-function-library-m3a-2026-10-14/README.md)。
+本机完整生成物位于 `/Volumes/App/codex/cell/blueprint-function-library/m3/numeric/`。
+本阶段没有实现 Bytes，也未将数值 guest 的双宿主执行冒充 Editor 导入 GUI；
+M3B/M3C/M3D、M4 和 M5 继续实施。

@@ -228,7 +228,53 @@ fn read_static_record() { let decoded=renamed_sdk::guest::decode_raw_library(blu
         String::from_utf8_lossy(&output.stderr)
     );
 
+    let numeric_good = r#"
+use renamed_sdk::{blueprint_function,blueprint_library};
+type Small=i8; type Word=u16; type Real=f32; type Pair=renamed_sdk::NodeResult<(Word,Real)>;
+#[blueprint_function(id="numeric",version="1.0.0",pure,call="task",deterministic,
+ inputs(x(id="x",default=255,min=-1,max=70000),r(id="r",default=1.00000001,min=1.0,max=1.0)),outputs(a(id="a"),b(id="b")))]
+fn numeric(x:Word,r:Real)->Pair {Ok((x,r))}
+blueprint_library!{id:"org.example.numeric",namespace:"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",version:"1.0.0",guest:true,functions:[numeric]}
+"#;
+    let output = compile(
+        &directory,
+        &dependencies,
+        &sdk,
+        "numeric_alias_guest",
+        numeric_good,
+    );
+    assert!(
+        output.status.success(),
+        "numeric aliases failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
     let cases = [
+        (
+            "narrow_default_overflow",
+            r#"type Alias=u8; #[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x",default=256)),outputs(result(id="result")))] fn x(x:Alias)->Alias{x}"#,
+            "default is above maximum",
+        ),
+        (
+            "negative_unsigned_default",
+            r#"type Alias=u16; #[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x",default=-1)),outputs(result(id="result")))] fn x(x:Alias)->Alias{x}"#,
+            "default is below minimum",
+        ),
+        (
+            "empty_intrinsic_intersection",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x",min=300)),outputs(result(id="result")))] fn x(x:u8)->u8{x}"#,
+            "empty intersection",
+        ),
+        (
+            "f32_default_overflow",
+            r#"type Alias=f32; #[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x",default=1e100)),outputs(result(id="result")))] fn x(x:Alias)->Alias{x}"#,
+            "number32 default rounding overflow",
+        ),
+        (
+            "f32_post_round_default_bound",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x",default=0.1,max=0.1)),outputs(result(id="result")))] fn x(x:f32)->f32{x}"#,
+            "rounded default is above maximum",
+        ),
         (
             "missing_purity",
             r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",call="function")] fn x(){}"#,
@@ -257,7 +303,7 @@ fn read_static_record() { let decoded=renamed_sdk::guest::decode_raw_library(blu
         (
             "wrong_default",
             r#"type Alias=f64; #[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x",default=true)),outputs(result(id="result")))] fn x(x:Alias)->Alias{x}"#,
-            "mismatched types",
+            "default does not match",
         ),
         (
             "wrong_bound",

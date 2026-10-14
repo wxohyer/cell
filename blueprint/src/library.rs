@@ -331,7 +331,7 @@ pub fn runtime_scalar_type(ty: ScalarType) -> ValueType {
     match ty {
         ScalarType::Boolean => ValueType::Bool,
         ScalarType::Integer => ValueType::Int,
-        ScalarType::Number => ValueType::Float,
+        ScalarType::Number | ScalarType::Number32 => ValueType::Float,
         ScalarType::String => ValueType::Str,
     }
 }

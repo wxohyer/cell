@@ -35,6 +35,7 @@ cell_id = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
 
 [[example]]
 name = "native_probe"

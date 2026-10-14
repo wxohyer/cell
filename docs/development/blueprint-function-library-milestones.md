@@ -1,6 +1,6 @@
 # 蓝图函数库实施里程碑
 
-> 状态：2026-10-14 M0/M1/M1A/M2/M2A 已完成分阶段实现与实际验收；继续已批准 M3/M4/M5，后续阶段尚未完成。
+> 状态：2026-10-14 M0/M1/M1A/M2/M2A、M3A 数值扩展已完成分阶段实现与实际验收；M3 的 Bytes、M4/M5 尚未完成。
 > 基线：`5730aef29c9054435b6ccadc5e83f4f9f35aa2e6`。
 > 唯一设计入口：[蓝图函数库统一设计](../architecture/blueprint-function-library-design.md)。
 
@@ -26,6 +26,11 @@
 最早可交付的产品范围为 M1A + M2A + 对应 M5：标量函数库，内置 Function 与外部 Task。
 带真实字节压缩的版本再完成 M3 与相应 M5；M4 不作为首个标量版本的强制前置。
 首版的“完整”以批准的类型范围为准，不能把未实现的类型列在可用菜单里。
+
+M3 按可回退边界细分：M3A 窄整数/f32；M3B Runtime Bytes 所有权、预算与原子接纳；
+M3C 双端 buffer Host 与真实 gzip/gunzip；M3D 作者流程与实际双端保存重开。
+M3A 的[数值验收](../evidence/blueprint-function-library-m3a-2026-10-14/README.md)已经通过，
+不代表 Bytes 或整个 M3 已完成；后续各子阶段仍遵循测试、实际运行、文档与提交门禁。
 
 ## 2 M0 必须固定的设计材料
 

@@ -37,6 +37,11 @@ namespace 由真实库新建时生成，示例值不能复制到独立发布库�
 类型别名不会绕过类型白名单。返回 tuple 支持 SDK 的 1～8 个标量成员，并按 outputs 槽位
 绑定稳定 key；输出槽数通过关联常量在编译期检查。NodeResult 的业务错误由 SDK 接纳规则验证。
 
+M3A 增加 i8/i16/i32/u8/u16/u32 与 f32。整数的实际 trait 提供固有范围，宏将其与声明
+min/max 取交集，输入使用检查转换；空交集和非法默认值在编译期拒绝。f32 声明为
+`number32`，默认值先按 binary32 舍入、检查有限性，再检查声明边界；声明边界本身不舍入。
+Native metadata 与 guest raw 记录共用同一 const 字段校验，类型别名遵循相同规则。
+
 `pure + reads=host` 要求第一个参数为 `&QueryContext`，`impure + reads=host` 要求
 `&mut EffectContext`；普通引用禁止。Context 的真实作用域、能力和目标由受信宿主适配。
 标签不会自动证明 Rust 函数体的传递副作用。compute Function 必须 deterministic，宿主查询

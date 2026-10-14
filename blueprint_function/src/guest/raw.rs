@@ -39,6 +39,149 @@ pub struct StaticField {
     pub default: Option<StaticScalar>,
     pub constraints: StaticConstraints,
 }
+impl StaticConstraints {
+    /// Intersect declared limits with the resolved Rust integer type at compile time.
+    pub const fn with_integer_bounds(self, bounds: Option<(i64, i64)>) -> Self {
+        let Some((low, high)) = bounds else {
+            return self;
+        };
+        let (min, max) = match self {
+            Self::None => (low, high),
+            Self::Integer { min, max } => (
+                match min {
+                    Some(v) if v > low => v,
+                    _ => low,
+                },
+                match max {
+                    Some(v) if v < high => v,
+                    _ => high,
+                },
+            ),
+            _ => panic!("numeric bounds do not match the resolved field type"),
+        };
+        assert!(
+            min <= max,
+            "integer constraints have an empty intersection with the Rust type range"
+        );
+        Self::Integer {
+            min: Some(min),
+            max: Some(max),
+        }
+    }
+    pub fn to_constraints(self) -> ScalarConstraints {
+        match self {
+            Self::None => ScalarConstraints::None,
+            Self::Integer { min, max } => ScalarConstraints::Integer { min, max },
+            Self::Number { min, max } => ScalarConstraints::Number { min, max },
+            Self::String { max_bytes } => ScalarConstraints::String { max_bytes },
+        }
+    }
+}
+impl StaticField {
+    /// One const validation path for native metadata and the guest raw record.
+    /// Float defaults are checked after their declared binary32 rounding.
+    pub const fn checked(mut self) -> Self {
+        match self.constraints {
+            StaticConstraints::None => {}
+            StaticConstraints::Integer { min, max } => {
+                assert!(
+                    matches!(self.value_type, ScalarType::Integer),
+                    "numeric bounds do not match the resolved field type"
+                );
+                if let (Some(min), Some(max)) = (min, max) {
+                    assert!(min <= max, "minimum exceeds maximum");
+                }
+            }
+            StaticConstraints::Number { min, max } => {
+                assert!(
+                    matches!(self.value_type, ScalarType::Number | ScalarType::Number32),
+                    "numeric bounds do not match the resolved field type"
+                );
+                if let Some(min) = min {
+                    assert!(min.is_finite(), "number bound must be finite");
+                }
+                if let Some(max) = max {
+                    assert!(max.is_finite(), "number bound must be finite");
+                }
+                if let (Some(min), Some(max)) = (min, max) {
+                    assert!(min <= max, "minimum exceeds maximum");
+                }
+            }
+            StaticConstraints::String { .. } => assert!(
+                matches!(self.value_type, ScalarType::String),
+                "max_bytes requires a string field"
+            ),
+        }
+        if let Some(default) = self.default {
+            let value = match (self.value_type, default) {
+                (ScalarType::Boolean, StaticScalar::Boolean(v)) => StaticScalar::Boolean(v),
+                (ScalarType::Integer, StaticScalar::Integer(v)) => StaticScalar::Integer(v),
+                (ScalarType::String, StaticScalar::String(v)) => StaticScalar::String(v),
+                (ScalarType::Number | ScalarType::Number32, StaticScalar::Number(v)) => {
+                    assert!(v.is_finite(), "number default must be finite");
+                    let rounded = if matches!(self.value_type, ScalarType::Number32) {
+                        let rounded = v as f32;
+                        assert!(rounded.is_finite(), "number32 default rounding overflow");
+                        rounded as f64
+                    } else {
+                        v
+                    };
+                    StaticScalar::Number(if rounded == 0.0 { 0.0 } else { rounded })
+                }
+                _ => panic!("default does not match the resolved field type"),
+            };
+            match (self.constraints, value) {
+                (StaticConstraints::Integer { min, max }, StaticScalar::Integer(v)) => {
+                    if let Some(min) = min {
+                        assert!(v >= min, "default is below minimum");
+                    }
+                    if let Some(max) = max {
+                        assert!(v <= max, "default is above maximum");
+                    }
+                }
+                (StaticConstraints::Number { min, max }, StaticScalar::Number(v)) => {
+                    if let Some(min) = min {
+                        assert!(v >= min, "rounded default is below minimum");
+                    }
+                    if let Some(max) = max {
+                        assert!(v <= max, "rounded default is above maximum");
+                    }
+                }
+                (StaticConstraints::String { max_bytes }, StaticScalar::String(v)) => {
+                    assert!(v.len() <= max_bytes as usize, "default exceeds max_bytes")
+                }
+                _ => {}
+            }
+            self.default = Some(value);
+        }
+        self
+    }
+    pub fn to_port(self) -> CallablePortSpec {
+        CallablePortSpec {
+            key: self.key.into(),
+            name: self.name.into(),
+            value_type: self.value_type,
+            default: self.default.map(|v| match v {
+                StaticScalar::Boolean(v) => ScalarValue::Boolean(v),
+                StaticScalar::Integer(v) => ScalarValue::Integer(v),
+                StaticScalar::Number(v) => ScalarValue::Number(v),
+                StaticScalar::String(v) => ScalarValue::String(v.into()),
+            }),
+            constraints: self.constraints.to_constraints(),
+        }
+    }
+    pub fn to_parameter(self) -> CallableParameterSpec {
+        let port = self.to_port();
+        CallableParameterSpec {
+            key: port.key,
+            name: port.name,
+            value_type: port.value_type,
+            default: port.default,
+            constraints: port.constraints,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct StaticError {
     pub key: &'static str,
@@ -185,7 +328,7 @@ impl<const N: usize> Writer<N> {
         self.u32(fields.len() as u32);
         let mut index = 0;
         while index < fields.len() {
-            let field = &fields[index];
+            let field = fields[index].checked();
             self.text(field.key);
             self.text(field.name);
             self.u8(match field.value_type {
@@ -193,6 +336,7 @@ impl<const N: usize> Writer<N> {
                 ScalarType::Integer => 1,
                 ScalarType::Number => 2,
                 ScalarType::String => 3,
+                ScalarType::Number32 => 4,
             });
             match field.default {
                 Some(value) => {
@@ -415,6 +559,7 @@ impl<'a> Reader<'a> {
                 1 => ScalarType::Integer,
                 2 => ScalarType::Number,
                 3 => ScalarType::String,
+                4 => ScalarType::Number32,
                 _ => return Err(invalid("unknown raw field type")),
             };
             let default = if self.flag()? {
@@ -437,6 +582,13 @@ impl<'a> Reader<'a> {
                 },
                 _ => return Err(invalid("unknown raw constraint kind")),
             };
+            let default = default
+                .map(|value| {
+                    constraints
+                        .validate_value(value_type, &value)
+                        .map_err(|e| invalid(e.to_string()))
+                })
+                .transpose()?;
             fields.push(CallablePortSpec {
                 key,
                 name,

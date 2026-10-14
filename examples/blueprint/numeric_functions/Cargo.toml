@@ -1,0 +1,20 @@
+[package]
+name = "cell_function_numeric_fixture"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+vectors = []
+
+[dependencies]
+cell_blueprint_function = { workspace = true }
+serde_json = { workspace = true }
+
+[[bin]]
+name = "cell-function-numeric-vectors"
+path = "src/bin/vectors.rs"
+required-features = ["vectors"]

@@ -702,6 +702,7 @@ dependencies = [
  "serde_json_canonicalizer",
  "sha2",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "wasm-encoder",
  "wasmparser",
@@ -803,6 +804,14 @@ dependencies = [
  "input",
  "math",
  "uuid",
+]
+
+[[package]]
+name = "cell_function_numeric_fixture"
+version = "0.1.0"
+dependencies = [
+ "cell_blueprint_function",
+ "serde_json",
 ]
 
 [[package]]

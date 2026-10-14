@@ -676,3 +676,49 @@ fn removed_generation_field_is_rejected_as_unknown_metadata() {
     value["format_generation"] = json!("cell-baseline-1");
     assert!(serde_json::from_value::<LibrarySpec>(value).is_err());
 }
+
+#[test]
+fn number32_declares_rounding_without_a_second_transport_variant() {
+    assert_eq!(
+        serde_json::from_str::<ScalarType>(r#""number32""#).unwrap(),
+        ScalarType::Number32
+    );
+    let original = ScalarValue::Number(16_777_217.);
+    assert_eq!(
+        original.normalized_for(ScalarType::Number).unwrap(),
+        original
+    );
+    assert_eq!(
+        original.normalized_for(ScalarType::Number32).unwrap(),
+        ScalarValue::Number(16_777_216.)
+    );
+    let rounded = ScalarConstraints::Number {
+        min: Some(1.),
+        max: Some(1.),
+    }
+    .validate_value(
+        ScalarType::Number32,
+        &ScalarValue::Number(1. + 2f64.powi(-25)),
+    )
+    .unwrap();
+    assert_eq!(rounded, ScalarValue::Number(1.));
+    assert_eq!(rounded.value_type(), ScalarType::Number);
+    assert!(
+        ScalarValue::Number(f64::MAX)
+            .normalized_for(ScalarType::Number32)
+            .is_err()
+    );
+    assert!(
+        ScalarConstraints::None
+            .validate_value(ScalarType::Number32, &ScalarValue::Integer(1))
+            .is_err()
+    );
+    assert!(
+        ScalarConstraints::Integer {
+            min: None,
+            max: None
+        }
+        .validate_for(ScalarType::Number32)
+        .is_err()
+    );
+}

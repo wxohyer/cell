@@ -103,6 +103,7 @@ pub enum ScalarType {
     Boolean => "boolean",
     Integer => "integer",
     Number => "number",
+    Number32 => "number32",
     String => "string",
 }
 }
@@ -129,6 +130,48 @@ impl ScalarValue {
             Self::Number(_) => ScalarType::Number,
             Self::String(_) => ScalarType::String,
         }
+    }
+
+    /// Descriptor-directed normalization. Number32 retains Number(f64) transport
+    /// while declaring IEEE binary32 rounding before any field constraints.
+    pub fn normalized_for(&self, value_type: ScalarType) -> Result<Self, LibraryValidationError> {
+        if value_type == ScalarType::Number32 {
+            let Self::Number(value) = self else {
+                return Err(LibraryValidationError::new(
+                    LibraryErrorCode::InvalidType,
+                    "value",
+                    "number32 requires a number value",
+                ));
+            };
+            if !value.is_finite() {
+                return Err(LibraryValidationError::new(
+                    LibraryErrorCode::InvalidValue,
+                    "value",
+                    "number must be finite",
+                ));
+            }
+            let rounded = *value as f32;
+            if !rounded.is_finite() {
+                return Err(LibraryValidationError::new(
+                    LibraryErrorCode::InvalidValue,
+                    "value",
+                    "number32 rounding overflow",
+                ));
+            }
+            return Ok(Self::Number(if rounded == 0.0 {
+                0.0
+            } else {
+                f64::from(rounded)
+            }));
+        }
+        if self.value_type() != value_type {
+            return Err(LibraryValidationError::new(
+                LibraryErrorCode::InvalidType,
+                "value",
+                "value does not match declared scalar type",
+            ));
+        }
+        self.normalized()
     }
 
     /// Both native and guest adapters apply this before business code or range checks.

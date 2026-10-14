@@ -1,0 +1,962 @@
+{
+  "schema_version": 1,
+  "profile": "cell.scalar.v1",
+  "configuration": "scalar-probe-1",
+  "source": {
+    "guest": "cell_function_numeric_fixture",
+    "direct_rust": "cell-function-numeric-vectors",
+    "baseline": "8c7583c2851ec8ce056c256c40a4b4a18af4a87b",
+    "direct_vectors_sha256": "ab5d6f5499f0706f35aef0d149df144a2e83c2945d4ad756bd37f1ad6310451d"
+  },
+  "browser": {
+    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.0.0 Safari/537.36",
+    "platform": "MacIntel",
+    "high_entropy": {
+      "architecture": "arm",
+      "brands": [
+        {
+          "brand": "Google Chrome",
+          "version": "155"
+        },
+        {
+          "brand": "Chromium",
+          "version": "155"
+        },
+        {
+          "brand": "Not(A:Brand",
+          "version": "24"
+        }
+      ],
+      "fullVersionList": [
+        {
+          "brand": "Google Chrome",
+          "version": "155.0.8059.79"
+        },
+        {
+          "brand": "Chromium",
+          "version": "155.0.8059.79"
+        },
+        {
+          "brand": "Not(A:Brand",
+          "version": "24.0.0.0"
+        }
+      ],
+      "mobile": false,
+      "platform": "macOS",
+      "platformVersion": "27.0.1"
+    },
+    "origin": "http://127.0.0.1:18097",
+    "cross_origin_isolated": false
+  },
+  "limits": {
+    "active": 2,
+    "queued": 16,
+    "preparing": 1,
+    "prepareQueued": 4,
+    "wallMs": 2000,
+    "prepareMs": 10000,
+    "moduleBytes": 8388608,
+    "messageBytes": 65536,
+    "stringBytes": 32768,
+    "memoryBytes": 33554432,
+    "cacheEntries": 8,
+    "cacheBytes": 33554432,
+    "stagingBytes": 1048576
+  },
+  "started_at": "2026-10-14T03:31:37.719Z",
+  "cases": [
+    {
+      "name": "integer-minima",
+      "function_id": "integers",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "a_out": {
+              "kind": "integer",
+              "value": "-128"
+            },
+            "b_out": {
+              "kind": "integer",
+              "value": "-32768"
+            },
+            "c_out": {
+              "kind": "integer",
+              "value": "-2147483648"
+            },
+            "d_out": {
+              "kind": "integer",
+              "value": "0"
+            },
+            "e_out": {
+              "kind": "integer",
+              "value": "0"
+            },
+            "f_out": {
+              "kind": "integer",
+              "value": "0"
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "integers",
+        "metrics": {
+          "instantiate_ms": 0,
+          "abi_ms": 2.7999999970197678,
+          "invoke_ms": 1.9000000059604645,
+          "response_copy_ms": 0.09999999403953552,
+          "memory_bytes": 1179648,
+          "request_bytes": 273,
+          "response_bytes": 282,
+          "request_validation_ms": 0.7000000029802322,
+          "response_validation_ms": 0.5,
+          "queue_ms": 0,
+          "worker_setup_ms": 2.3999999910593033,
+          "host_execution_ms": 3.7000000029802322,
+          "admission_ms": 0.5
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 40.3999999910593
+    },
+    {
+      "name": "integer-maxima",
+      "function_id": "integers",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "a_out": {
+              "kind": "integer",
+              "value": "127"
+            },
+            "b_out": {
+              "kind": "integer",
+              "value": "32767"
+            },
+            "c_out": {
+              "kind": "integer",
+              "value": "2147483647"
+            },
+            "d_out": {
+              "kind": "integer",
+              "value": "255"
+            },
+            "e_out": {
+              "kind": "integer",
+              "value": "65535"
+            },
+            "f_out": {
+              "kind": "integer",
+              "value": "4294967295"
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "integers",
+        "metrics": {
+          "instantiate_ms": 0.20000000298023224,
+          "abi_ms": 0.09999999403953552,
+          "invoke_ms": 0,
+          "response_copy_ms": 0.09999999403953552,
+          "memory_bytes": 1179648,
+          "request_bytes": 285,
+          "response_bytes": 294,
+          "request_validation_ms": 0.09999999403953552,
+          "response_validation_ms": 0,
+          "queue_ms": 0,
+          "worker_setup_ms": 2.4000000059604645,
+          "host_execution_ms": 0.19999998807907104,
+          "admission_ms": 0
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 2.699999988079071
+    },
+    {
+      "name": "f32-negative-zero",
+      "function_id": "round32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 0
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "round32",
+        "metrics": {
+          "instantiate_ms": 0,
+          "abi_ms": 0.20000000298023224,
+          "invoke_ms": 0.20000000298023224,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 81,
+          "response_bytes": 69,
+          "request_validation_ms": 0,
+          "response_validation_ms": 0.10000000894069672,
+          "queue_ms": 0,
+          "worker_setup_ms": 2,
+          "host_execution_ms": 0.6000000089406967,
+          "admission_ms": 0.20000000298023224
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 2.6000000089406967
+    },
+    {
+      "name": "f32-decimal",
+      "function_id": "round32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 0.10000000149011612
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "round32",
+        "metrics": {
+          "instantiate_ms": 0.10000000894069672,
+          "abi_ms": 0.20000000298023224,
+          "invoke_ms": 0.20000000298023224,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 99,
+          "response_bytes": 85,
+          "request_validation_ms": 0.09999999403953552,
+          "response_validation_ms": 0.09999999403953552,
+          "queue_ms": 0,
+          "worker_setup_ms": 2.1000000089406967,
+          "host_execution_ms": 0.5999999940395355,
+          "admission_ms": 0.09999999403953552
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 2.7999999970197678
+    },
+    {
+      "name": "f32-tie-even-down",
+      "function_id": "round32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 1
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "round32",
+        "metrics": {
+          "instantiate_ms": 0.10000000894069672,
+          "abi_ms": 0.19999998807907104,
+          "invoke_ms": 0.09999999403953552,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 81,
+          "response_bytes": 69,
+          "request_validation_ms": 0,
+          "response_validation_ms": 0,
+          "queue_ms": 0.10000000894069672,
+          "worker_setup_ms": 2.2000000029802322,
+          "host_execution_ms": 0.19999998807907104,
+          "admission_ms": 0
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 2.5999999940395355
+    },
+    {
+      "name": "f32-tie-even-up",
+      "function_id": "round32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 1.000000238418579
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "round32",
+        "metrics": {
+          "instantiate_ms": 0,
+          "abi_ms": 0.10000000894069672,
+          "invoke_ms": 0.10000000894069672,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 97,
+          "response_bytes": 83,
+          "request_validation_ms": 0,
+          "response_validation_ms": 0.09999999403953552,
+          "queue_ms": 0,
+          "worker_setup_ms": 2.2999999970197678,
+          "host_execution_ms": 0.29999999701976776,
+          "admission_ms": 0.09999999403953552
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 2.5999999940395355
+    },
+    {
+      "name": "f32-subnormal",
+      "function_id": "round32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 1.401298464324817e-45
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "round32",
+        "metrics": {
+          "instantiate_ms": 0,
+          "abi_ms": 0.19999998807907104,
+          "invoke_ms": 0,
+          "response_copy_ms": 0.09999999403953552,
+          "memory_bytes": 1179648,
+          "request_bytes": 101,
+          "response_bytes": 87,
+          "request_validation_ms": 0,
+          "response_validation_ms": 0,
+          "queue_ms": 0,
+          "worker_setup_ms": 2.3999999910593033,
+          "host_execution_ms": 0.29999999701976776,
+          "admission_ms": 0
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 2.7999999970197678
+    },
+    {
+      "name": "f32-underflow-zero",
+      "function_id": "round32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 0
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "round32",
+        "metrics": {
+          "instantiate_ms": 0,
+          "abi_ms": 0.09999999403953552,
+          "invoke_ms": 0,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 81,
+          "response_bytes": 69,
+          "request_validation_ms": 0,
+          "response_validation_ms": 0,
+          "queue_ms": 0.10000000894069672,
+          "worker_setup_ms": 2.0999999940395355,
+          "host_execution_ms": 0.20000000298023224,
+          "admission_ms": 0
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 2.4000000059604645
+    },
+    {
+      "name": "f32-max",
+      "function_id": "round32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 3.4028234663852886e+38
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "round32",
+        "metrics": {
+          "instantiate_ms": 0.09999999403953552,
+          "abi_ms": 0.10000000894069672,
+          "invoke_ms": 0,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 102,
+          "response_bytes": 88,
+          "request_validation_ms": 0,
+          "response_validation_ms": 0,
+          "queue_ms": 0,
+          "worker_setup_ms": 2,
+          "host_execution_ms": 0.10000000894069672,
+          "admission_ms": 0
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 2.4000000059604645
+    },
+    {
+      "name": "f32-min",
+      "function_id": "round32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": -3.4028234663852886e+38
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "round32",
+        "metrics": {
+          "instantiate_ms": 0,
+          "abi_ms": 0.09999999403953552,
+          "invoke_ms": 0,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 103,
+          "response_bytes": 89,
+          "request_validation_ms": 0,
+          "response_validation_ms": 0.10000000894069672,
+          "queue_ms": 0,
+          "worker_setup_ms": 2.1000000089406967,
+          "host_execution_ms": 0.20000000298023224,
+          "admission_ms": 0.10000000894069672
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 2.300000011920929
+    },
+    {
+      "name": "f32-integer-precision",
+      "function_id": "round32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 16777216
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "round32",
+        "metrics": {
+          "instantiate_ms": 0,
+          "abi_ms": 0.09999999403953552,
+          "invoke_ms": 0.09999999403953552,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 88,
+          "response_bytes": 76,
+          "request_validation_ms": 0,
+          "response_validation_ms": 0,
+          "queue_ms": 0,
+          "worker_setup_ms": 2.5,
+          "host_execution_ms": 0.29999999701976776,
+          "admission_ms": 0
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 2.7999999970197678
+    },
+    {
+      "name": "f32-default-rounded-before-range",
+      "function_id": "default32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 1
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "default32",
+        "metrics": {
+          "instantiate_ms": 0.09999999403953552,
+          "abi_ms": 0.10000000894069672,
+          "invoke_ms": 0.10000000894069672,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 81,
+          "response_bytes": 69,
+          "request_validation_ms": 0,
+          "response_validation_ms": 0.09999999403953552,
+          "queue_ms": 0,
+          "worker_setup_ms": 1.8999999910593033,
+          "host_execution_ms": 0.20000000298023224,
+          "admission_ms": 0.09999999403953552
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 2.0999999940395355
+    },
+    {
+      "name": "f32-input-rounded-before-range",
+      "function_id": "default32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 1
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "default32",
+        "metrics": {
+          "instantiate_ms": 0,
+          "abi_ms": 0.09999999403953552,
+          "invoke_ms": 0.09999999403953552,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 81,
+          "response_bytes": 69,
+          "request_validation_ms": 0,
+          "response_validation_ms": 0,
+          "queue_ms": 0,
+          "worker_setup_ms": 2,
+          "host_execution_ms": 0.20000000298023224,
+          "admission_ms": 0
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 2.2000000029802322
+    },
+    {
+      "name": "f32-arithmetic",
+      "function_id": "sum32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "number",
+              "value": 0.30000001192092896
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "sum32",
+        "metrics": {
+          "instantiate_ms": 0.10000000894069672,
+          "abi_ms": 0.09999999403953552,
+          "invoke_ms": 0,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 152,
+          "response_bytes": 85,
+          "request_validation_ms": 0,
+          "response_validation_ms": 0,
+          "queue_ms": 0.09999999403953552,
+          "worker_setup_ms": 2.1000000089406967,
+          "host_execution_ms": 0.20000000298023224,
+          "admission_ms": 0
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 2.4000000059604645
+    },
+    {
+      "name": "bounded-u8",
+      "function_id": "bounded_u8",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "result": {
+        "status": "ok",
+        "wire": {
+          "wire_version": 1,
+          "outputs": {
+            "result": {
+              "kind": "integer",
+              "value": "200"
+            }
+          }
+        },
+        "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+        "function_id": "bounded_u8",
+        "metrics": {
+          "instantiate_ms": 0,
+          "abi_ms": 0.20000000298023224,
+          "invoke_ms": 0.20000000298023224,
+          "response_copy_ms": 0,
+          "memory_bytes": 1179648,
+          "request_bytes": 86,
+          "response_bytes": 72,
+          "request_validation_ms": 0.09999999403953552,
+          "response_validation_ms": 0,
+          "queue_ms": 0,
+          "worker_setup_ms": 2,
+          "host_execution_ms": 0.20000000298023224,
+          "admission_ms": 0
+        }
+      },
+      "preparation": {
+        "validation_ms": 21,
+        "compile_ms": 0.6000000089406967
+      },
+      "pass": true,
+      "elapsed_ms": 2.2999999970197678
+    },
+    {
+      "name": "reject-a--129",
+      "function_id": "integers",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "value: value violates declared constraints",
+        "field": "a"
+      },
+      "pass": true,
+      "elapsed_ms": 1.5
+    },
+    {
+      "name": "reject-a-128",
+      "function_id": "integers",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "value: value violates declared constraints",
+        "field": "a"
+      },
+      "pass": true,
+      "elapsed_ms": 0
+    },
+    {
+      "name": "reject-b--32769",
+      "function_id": "integers",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "value: value violates declared constraints",
+        "field": "b"
+      },
+      "pass": true,
+      "elapsed_ms": 0
+    },
+    {
+      "name": "reject-b-32768",
+      "function_id": "integers",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "value: value violates declared constraints",
+        "field": "b"
+      },
+      "pass": true,
+      "elapsed_ms": 0.10000000894069672
+    },
+    {
+      "name": "reject-c--2147483649",
+      "function_id": "integers",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "value: value violates declared constraints",
+        "field": "c"
+      },
+      "pass": true,
+      "elapsed_ms": 0
+    },
+    {
+      "name": "reject-c-2147483648",
+      "function_id": "integers",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "value: value violates declared constraints",
+        "field": "c"
+      },
+      "pass": true,
+      "elapsed_ms": 0
+    },
+    {
+      "name": "reject-d--1",
+      "function_id": "integers",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "value: value violates declared constraints",
+        "field": "d"
+      },
+      "pass": true,
+      "elapsed_ms": 0
+    },
+    {
+      "name": "reject-d-256",
+      "function_id": "integers",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "value: value violates declared constraints",
+        "field": "d"
+      },
+      "pass": true,
+      "elapsed_ms": 0
+    },
+    {
+      "name": "reject-e--1",
+      "function_id": "integers",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "value: value violates declared constraints",
+        "field": "e"
+      },
+      "pass": true,
+      "elapsed_ms": 0
+    },
+    {
+      "name": "reject-e-65536",
+      "function_id": "integers",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "value: value violates declared constraints",
+        "field": "e"
+      },
+      "pass": true,
+      "elapsed_ms": 0.09999999403953552
+    },
+    {
+      "name": "reject-f--1",
+      "function_id": "integers",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "value: value violates declared constraints",
+        "field": "f"
+      },
+      "pass": true,
+      "elapsed_ms": 0
+    },
+    {
+      "name": "reject-f-4294967296",
+      "function_id": "integers",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "value: value violates declared constraints",
+        "field": "f"
+      },
+      "pass": true,
+      "elapsed_ms": 0
+    },
+    {
+      "name": "reject-f32-input-false",
+      "function_id": "round32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "value: number32 rounding overflow",
+        "field": "value"
+      },
+      "pass": true,
+      "elapsed_ms": 0
+    },
+    {
+      "name": "reject-f32-input-true",
+      "function_id": "round32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "input",
+        "code": "cell.sdk.invalid_input",
+        "message": "value: number32 rounding overflow",
+        "field": "value"
+      },
+      "pass": true,
+      "elapsed_ms": 0.09999999403953552
+    },
+    {
+      "name": "f32-arithmetic-overflow",
+      "function_id": "sum32",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "guest returned an unsupported ABI status"
+      },
+      "pass": true,
+      "elapsed_ms": 2.2000000029802322
+    },
+    {
+      "name": "u8-output-constraint",
+      "function_id": "bounded_u8",
+      "module": "numeric-sealed.wasm",
+      "module_digest": "sha256:b0fa40a83156a1b03fe351aa7ec17b29d6663202aaf55b049a0443aac408955b",
+      "error": {
+        "kind": "protocol",
+        "code": "cell.wasm.protocol",
+        "message": "guest returned an unsupported ABI status"
+      },
+      "pass": true,
+      "elapsed_ms": 2.6000000089406967
+    }
+  ],
+  "lifecycle": [],
+  "statistics": {
+    "accepted": 15,
+    "failed": 2,
+    "cancelled": 0,
+    "lateMessages": 0,
+    "active": 0,
+    "queued": 0,
+    "preparing": 0,
+    "prepareQueued": 0,
+    "cacheEntries": 1,
+    "cacheBytes": 374293,
+    "stagingBytes": 0
+  },
+  "finished_at": "2026-10-14T03:31:37.803Z",
+  "pass": true
+}

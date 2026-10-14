@@ -784,7 +784,7 @@ fn library_row(field: Field, descriptor: LibraryField<'_>) -> Result<FieldSpec, 
         ScalarType::Boolean if value.is_some() => FieldEditorKind::Boolean,
         ScalarType::Boolean => FieldEditorKind::Text,
         ScalarType::Integer => FieldEditorKind::Integer,
-        ScalarType::Number => FieldEditorKind::Decimal,
+        ScalarType::Number | ScalarType::Number32 => FieldEditorKind::Decimal,
         ScalarType::String => FieldEditorKind::Text,
     };
     let value = match value {
@@ -854,7 +854,7 @@ pub fn parse_field_with_context(
                 .parse::<i64>()
                 .map_err(|_| "请输入完整范围内的 64 位整数".to_owned())?,
         ),
-        ScalarType::Number => V::Number(
+        ScalarType::Number | ScalarType::Number32 => V::Number(
             text.trim()
                 .parse::<f64>()
                 .ok()

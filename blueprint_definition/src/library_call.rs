@@ -94,10 +94,10 @@ strict_map_struct! {
 pub struct LibraryCallProperty {
     pub import: Option<LibraryImportId>,
     pub function_id: String,
-    #[serde(default, deserialize_with = "crate::data::deserialize_unique_map")]
-    pub input_overrides: BTreeMap<PortId, ScalarValue>,
-    #[serde(default, deserialize_with = "crate::data::deserialize_unique_map")]
-    pub parameter_overrides: BTreeMap<FieldId, ScalarValue>,
+    #[serde(default, with="crate::function_library::author_value_codec::map")]
+    pub input_overrides: BTreeMap<PortId, AuthorValue>,
+    #[serde(default, with="crate::function_library::author_value_codec::map")]
+    pub parameter_overrides: BTreeMap<FieldId, AuthorValue>,
 }
 }
 
@@ -245,7 +245,7 @@ impl LibraryImport {
                 bytes = bytes
                     .saturating_add(field.key.len())
                     .saturating_add(field.name.len());
-                if let Some(ScalarValue::String(value)) = &field.default {
+                if let Some(AuthorValue::String(value)) = &field.default {
                     bytes = bytes.saturating_add(value.len());
                 }
             }
@@ -253,7 +253,7 @@ impl LibraryImport {
                 bytes = bytes
                     .saturating_add(field.key.len())
                     .saturating_add(field.name.len());
-                if let Some(ScalarValue::String(value)) = &field.default {
+                if let Some(AuthorValue::String(value)) = &field.default {
                     bytes = bytes.saturating_add(value.len());
                 }
             }
@@ -328,10 +328,10 @@ impl LibraryCallProperty {
             .values()
             .chain(self.parameter_overrides.values())
         {
-            if matches!(value,ScalarValue::String(text) if text.len()>64*1024) {
+            if matches!(value,AuthorValue::String(text) if text.len()>64*1024) {
                 return Err(DefinitionError::Budget);
             }
-            if matches!(value,ScalarValue::Number(number) if !number.is_finite()) {
+            if matches!(value,AuthorValue::Number(number) if !number.is_finite()) {
                 return Err(DefinitionError::InvalidValue);
             }
         }
@@ -343,7 +343,7 @@ impl LibraryCallProperty {
             .chain(self.parameter_overrides.values())
             .fold(self.function_id.len(), |n, value| {
                 n.saturating_add(match value {
-                    ScalarValue::String(s) => s.len(),
+                    AuthorValue::String(s) => s.len(),
                     _ => 0,
                 })
             })
@@ -442,7 +442,7 @@ impl BlueprintDefinition {
                     .ok_or_else(|| invalid("library input override belongs to no input port"))?;
                 field
                     .constraints
-                    .validate_value(field.value_type, value)
+                    .validate_author_scalar(field.value_type, value)
                     .map_err(contract_error)?;
             }
             for (id, value) in &property.parameter_overrides {
@@ -456,7 +456,7 @@ impl BlueprintDefinition {
                     .ok_or_else(|| invalid("library parameter override belongs to no parameter"))?;
                 field
                     .constraints
-                    .validate_value(field.value_type, value)
+                    .validate_author_scalar(field.value_type, value)
                     .map_err(contract_error)?;
             }
         }

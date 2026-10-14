@@ -737,7 +737,8 @@ fn archive_with_changed_default() -> Vec<u8> {
         package::{PackageFile, write_zip},
     };
     let mut section = package_tests::wasm_fixture::section();
-    section.library.functions[0].inputs[0].default = Some(ScalarValue::Number(7.));
+    section.library.functions[0].inputs[0].default =
+        Some(blueprint_definition::AuthorValue::Number(7.));
     section.entries[0].contract_digest =
         cell_blueprint_function::contract_digest(&section.library, "lerp").unwrap();
     let module = package_tests::wasm_fixture::module(package_tests::wasm_fixture::Options {

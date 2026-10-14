@@ -163,7 +163,7 @@ fn named_defaults_parameters_constraints_and_old_wasm_profiles_are_explicitly_re
     ] {
         assert!(value.normalized_for(ScalarType::Named(record)).is_err());
         let mut bad = library.clone();
-        bad.functions[0].inputs[0].default = Some(value);
+        bad.functions[0].inputs[0].default = Some(value.into());
         assert!(bad.validate(Default::default()).is_err());
     }
     let mut bad = library.clone();

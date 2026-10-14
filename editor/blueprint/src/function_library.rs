@@ -1,8 +1,8 @@
 //! Read-only catalog entries and shared author helpers for library call nodes.
 pub use blueprint_definition::function_library::*;
 use blueprint_definition::{
-    BlueprintDefinition, GraphId, LibraryCallProperty, LibraryImport, LibraryPackageSource,
-    NodeData, NodeProperty, NodeTemplate,
+    AuthorValue, BlueprintDefinition, GraphId, LibraryCallProperty, LibraryImport,
+    LibraryPackageSource, NodeData, NodeProperty, NodeTemplate,
 };
 use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
 use cell_project::{ProjectCommandError, ProjectErrorCode};
@@ -861,6 +861,15 @@ pub fn scalar_semantic(value: &ScalarValue) -> SemanticValue {
         ScalarValue::String(value) => SemanticValue::Text(value.clone()),
     }
 }
+pub fn library_author_semantic(value: &AuthorValue) -> SemanticValue {
+    match value {
+        AuthorValue::Boolean(v) => SemanticValue::Bool(*v),
+        AuthorValue::Integer(v) => SemanticValue::Integer(*v),
+        AuthorValue::Number(v) => SemanticValue::Number(*v),
+        AuthorValue::String(v) => SemanticValue::Text(v.clone()),
+        _ => crate::behavior::author_value_semantic(value),
+    }
+}
 fn semantic_scalar(value: &SemanticValue) -> Result<ScalarValue, ProjectCommandError> {
     Ok(match value {
         SemanticValue::Bool(value) => ScalarValue::Boolean(*value),
@@ -943,7 +952,7 @@ pub(crate) fn apply_override_from_imports(
                     .constraints
                     .validate_value(port.value_type, &semantic_scalar(value)?)
                     .map_err(|error| fail(error.to_string()))?;
-                call.input_overrides.insert(id, value);
+                call.input_overrides.insert(id, value.into());
             }
         }
         "blueprint.library_parameter" => {
@@ -965,7 +974,7 @@ pub(crate) fn apply_override_from_imports(
                     .constraints
                     .validate_value(parameter.value_type, &semantic_scalar(value)?)
                     .map_err(|error| fail(error.to_string()))?;
-                call.parameter_overrides.insert(id, value);
+                call.parameter_overrides.insert(id, value.into());
             }
         }
         _ => return Err(fail("unsupported library field operation")),
@@ -1010,7 +1019,7 @@ pub(crate) fn validate_override_delta(
             definition,
             &mut checked,
             "blueprint.library_input",
-            &override_value(field, scalar_semantic(value)),
+            &override_value(field, library_author_semantic(value)),
         )?;
     }
     for (field, value) in &new.parameter_overrides {
@@ -1018,7 +1027,7 @@ pub(crate) fn validate_override_delta(
             definition,
             &mut checked,
             "blueprint.library_parameter",
-            &override_value(field, scalar_semantic(value)),
+            &override_value(field, library_author_semantic(value)),
         )?;
     }
     Ok(())

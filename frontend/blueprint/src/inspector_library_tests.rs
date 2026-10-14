@@ -59,7 +59,7 @@ impl Fixture {
                         key: "amount".into(),
                         name: "数值".into(),
                         value_type: ScalarType::Number,
-                        default: Some(ScalarValue::Number(0.5)),
+                        default: Some(blueprint_editor::AuthorValue::Number(0.5)),
                         constraints: ScalarConstraints::Number {
                             min: Some(0.0),
                             max: Some(1.0),
@@ -77,7 +77,7 @@ impl Fixture {
                     key: "caption".into(),
                     name: "说明".into(),
                     value_type: ScalarType::String,
-                    default: Some(ScalarValue::String("初始".into())),
+                    default: Some(blueprint_editor::AuthorValue::String("初始".into())),
                     constraints: ScalarConstraints::String { max_bytes: 16 },
                 }],
                 outputs: vec![],
@@ -419,7 +419,7 @@ fn real_reset_button_removes_only_the_override_and_readonly_rejects_delayed_inpu
     };
     property
         .input_overrides
-        .insert(port, ScalarValue::Number(0.9));
+        .insert(port, blueprint_editor::AuthorValue::Number(0.9));
     f.refresh(false);
     let reset = control(&mut f.rows, &f.number.key(), "blueprint-row-reset");
     let label = control(&mut f.rows, &f.number.key(), "blueprint-row-label");
@@ -479,7 +479,7 @@ fn real_reset_button_removes_only_the_override_and_readonly_rejects_delayed_inpu
     };
     assert_eq!(
         property.input_overrides.get(&port),
-        Some(&ScalarValue::Number(0.9))
+        Some(&blueprint_editor::AuthorValue::Number(0.9))
     );
     f.refresh(true);
     f.action(reset, UiActionKind::Pressed, UiActionValue::None);

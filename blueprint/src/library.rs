@@ -120,7 +120,7 @@ impl CompiledLibraryCall {
         reference: ExactCallableRef,
         library: &LibrarySpec,
         verified_digest: &str,
-        overrides: BTreeMap<String, ScalarValue>,
+        overrides: BTreeMap<String, blueprint_definition::AuthorValue>,
     ) -> Result<Self, LibraryCallError> {
         Self::new_with_source(reference, library, verified_digest, overrides, None)
     }
@@ -128,7 +128,7 @@ impl CompiledLibraryCall {
         reference: ExactCallableRef,
         library: &LibrarySpec,
         verified_digest: &str,
-        overrides: BTreeMap<String, ScalarValue>,
+        overrides: BTreeMap<String, blueprint_definition::AuthorValue>,
         source: std::sync::Arc<crate::LibraryTypeSource>,
     ) -> Result<Self, LibraryCallError> {
         Self::new_with_source(reference, library, verified_digest, overrides, Some(source))
@@ -137,7 +137,7 @@ impl CompiledLibraryCall {
         reference: ExactCallableRef,
         library: &LibrarySpec,
         verified_digest: &str,
-        overrides: BTreeMap<String, ScalarValue>,
+        overrides: BTreeMap<String, blueprint_definition::AuthorValue>,
         type_source: Option<std::sync::Arc<crate::LibraryTypeSource>>,
     ) -> Result<Self, LibraryCallError> {
         let bad = |message: String| {
@@ -168,12 +168,12 @@ impl CompiledLibraryCall {
                 .get(&p.key)
                 .or(p.default.as_ref())
                 .ok_or_else(|| bad("required library parameter missing".into()))?;
-            if scalar_bytes(value) > 64 * 1024 {
+            if value.text_bytes() > 64 * 1024 {
                 return Err(bad("library parameter exceeds scalar budget".into()));
             }
             let value = p
                 .constraints
-                .validate_value(p.value_type, value)
+                .scalar_from_author(p.value_type, value)
                 .map_err(|e| bad(e.to_string()))?;
             parameters.insert(
                 derive_parameter_id(library.namespace, &spec.id, &p.key)
@@ -659,7 +659,14 @@ impl CompiledLibraryCall {
             .inputs
             .values()
             .chain(self.outputs.values())
-            .map(|p| p.key.len() + p.name.len() + p.default.as_ref().map_or(0, scalar_bytes) + 256)
+            .map(|p| {
+                p.key.len()
+                    + p.name.len()
+                    + p.default
+                        .as_ref()
+                        .map_or(0, |v| v.text_bytes().saturating_add(128))
+                    + 256
+            })
             .sum::<usize>();
         texts
             .saturating_add(fields.saturating_mul(2))
@@ -670,7 +677,9 @@ impl CompiledLibraryCall {
                     .map(|p| {
                         p.key.len()
                             + p.name.len()
-                            + p.default.as_ref().map_or(0, scalar_bytes)
+                            + p.default
+                                .as_ref()
+                                .map_or(0, |v| v.text_bytes().saturating_add(128))
                             + 256
                     })
                     .sum::<usize>(),

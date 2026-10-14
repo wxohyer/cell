@@ -1014,10 +1014,16 @@ pub fn compile_definition_with_types(
                                 .get(id)
                                 .or(field.default.as_ref())
                                 .map(|value| {
-                                    (id.to_string(), blueprint::value_from_scalar(value.clone()))
+                                    blueprint_definition::function_library::ScalarValue::try_from(
+                                        value,
+                                    )
+                                    .map(|value| {
+                                        (id.to_string(), blueprint::value_from_scalar(value))
+                                    })
+                                    .map_err(|e| error(e.to_string()))
                                 })
                         })
-                        .collect()
+                        .collect::<Result<Vec<_>, _>>()?
                 }
                 (NodeTemplate::Branch, NodeProperty::Boolean(v)) => {
                     vec![("condition".into(), Value::Bool(*v))]

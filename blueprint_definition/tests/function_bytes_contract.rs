@@ -90,7 +90,7 @@ fn bytes_contract_refuses_defaults_parameters_mismatched_constraints_and_oversiz
         ScalarValue::String(String::new()),
     ] {
         let mut bad = spec.clone();
-        bad.functions[0].inputs[0].default = Some(value.clone());
+        bad.functions[0].inputs[0].default = Some(value.clone().into());
         assert!(bad.validate(Default::default()).is_err());
         assert!(value.normalized_for(ScalarType::Bytes).is_err());
         assert!(

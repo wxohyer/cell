@@ -114,11 +114,13 @@ fn alias_f32_static_and_native_defaults_have_identical_canonical_bits() {
         .iter()
         .find(|f| f.id == "decimal")
         .unwrap();
-    let ScalarValue::Number(value) = spec.inputs[0].default.as_ref().unwrap() else {
+    let blueprint_definition::AuthorValue::Number(value) = spec.inputs[0].default.as_ref().unwrap()
+    else {
         unreachable!()
     };
     assert_eq!(value.to_bits(), f64::from(0.1f32).to_bits());
-    let ScalarValue::Number(zero) = spec.inputs[1].default.as_ref().unwrap() else {
+    let blueprint_definition::AuthorValue::Number(zero) = spec.inputs[1].default.as_ref().unwrap()
+    else {
         unreachable!()
     };
     assert_eq!(zero.to_bits(), 0.0f64.to_bits());

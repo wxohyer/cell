@@ -185,9 +185,9 @@ impl Budget {
             })?;
         Ok(())
     }
-    fn add_default(&mut self, key: &str, value: &ScalarValue) -> NodeResult<()> {
+    fn add_default(&mut self, key: &str, value: &DataValue) -> NodeResult<()> {
         let text = match value {
-            ScalarValue::String(value) => value.len(),
+            DataValue::String(value) => value.len(),
             _ => 0,
         };
         if text > self.limits.string_bytes
@@ -407,11 +407,11 @@ fn validate_field(
     Ok(())
 }
 fn validate_default(
-    value: &ScalarValue,
+    value: &DataValue,
     ty: ScalarType,
     constraints: &ScalarConstraints,
 ) -> NodeResult<()> {
-    if let ScalarValue::String(value) = value {
+    if let DataValue::String(value) = value {
         if ty != ScalarType::String {
             return Err(NodeError::invalid_input("default type differs"));
         }
@@ -420,7 +420,7 @@ fn validate_default(
             .map_err(|e| NodeError::invalid_input(e.to_string()));
     }
     constraints
-        .validate_value(ty, value)
+        .validate_author_scalar(ty, value)
         .map(|_| ())
         .map_err(|e| NodeError::invalid_input(e.to_string()))
 }
@@ -495,25 +495,13 @@ fn normalize_field(
 }
 #[cfg(test)]
 std::thread_local! {static DEFAULT_COPIES:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};}
-fn default_value(value: &ScalarValue, limits: DataLimits) -> NodeResult<DataValue> {
-    Ok(match value {
-        ScalarValue::Boolean(v) => DataValue::Boolean(*v),
-        ScalarValue::Integer(v) => DataValue::Integer(*v),
-        ScalarValue::Number(v) => DataValue::Number(*v),
-        ScalarValue::String(v) => {
-            if v.len() > limits.string_bytes
-                || v.len() + std::mem::size_of::<DataValue>() + 128 > limits.total_bytes
-            {
-                return Err(NodeError::sdk(
-                    NodeErrorKind::BudgetExceeded,
-                    "typed default budget exceeded before clone",
-                ));
-            }
-            #[cfg(test)]
-            DEFAULT_COPIES.with(|count| count.set(count.get() + 1));
-            DataValue::String(v.clone())
-        }
-    })
+fn default_value(value: &DataValue, _limits: DataLimits) -> NodeResult<DataValue> {
+    // Whole default tuple was budgeted and validated before any payload copy.
+    #[cfg(test)]
+    if matches!(value, DataValue::String(_)) {
+        DEFAULT_COPIES.with(|count| count.set(count.get() + 1));
+    }
+    Ok(value.clone())
 }
 pub(crate) fn prepare<'a>(
     library: &'a LibrarySpec,
@@ -650,7 +638,7 @@ mod tests {
                 key: "defaulted".into(),
                 name: "defaulted".into(),
                 value_type: ScalarType::String,
-                default: Some(ScalarValue::String("test".repeat(100))),
+                default: Some(DataValue::String("test".repeat(100))),
                 constraints: ScalarConstraints::None,
             },
             CallablePortSpec {

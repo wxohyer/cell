@@ -242,9 +242,10 @@ fn type_helpers_reject_invalid_closures_before_canonicalization() {
                 fields[1].id = fields[0].id;
             }
             4 => {
-                library.functions[0].inputs[0].default = Some(ScalarValue::String(
-                    "compound JSON is not a scalar default".into(),
-                ))
+                library.functions[0].inputs[0].default =
+                    Some(blueprint_definition::AuthorValue::String(
+                        "compound JSON is not a scalar default".into(),
+                    ))
             }
             5 => {
                 let TypeDeclarationKind::Array { element, .. } = &mut library.types[0].body else {

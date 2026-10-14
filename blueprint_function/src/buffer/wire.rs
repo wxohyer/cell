@@ -178,13 +178,20 @@ impl HostCall {
         let mut values = Values::default();
         let mut slot = 1u32;
         for field in &spec.inputs {
-            let value = args
-                .inputs
-                .remove(&field.key)
-                .or_else(|| field.default.clone().map(InputValue::Scalar))
-                .ok_or_else(|| {
-                    NodeError::invalid_input("required input missing").with_field(&field.key)
-                })?;
+            let value = if let Some(value) = args.inputs.remove(&field.key) {
+                Some(value)
+            } else {
+                field
+                    .default
+                    .as_ref()
+                    .map(ScalarValue::try_from)
+                    .transpose()
+                    .map_err(|e| NodeError::invalid_input(e.to_string()))?
+                    .map(InputValue::Scalar)
+            }
+            .ok_or_else(|| {
+                NodeError::invalid_input("required input missing").with_field(&field.key)
+            })?;
             let value = match value {
                 InputValue::Scalar(value) if field.value_type != ScalarType::Bytes => {
                     WireValue::Scalar {
@@ -215,13 +222,17 @@ impl HostCall {
         }
         let mut parameters = Parameters::default();
         for field in &spec.parameters {
-            let value = args
-                .parameters
-                .remove(&field.key)
-                .or_else(|| field.default.clone())
-                .ok_or_else(|| {
-                    NodeError::invalid_input("parameter missing").with_field(&field.key)
-                })?;
+            let value = if let Some(value) = args.parameters.remove(&field.key) {
+                Some(value)
+            } else {
+                field
+                    .default
+                    .as_ref()
+                    .map(ScalarValue::try_from)
+                    .transpose()
+                    .map_err(|e| NodeError::invalid_input(e.to_string()))?
+            }
+            .ok_or_else(|| NodeError::invalid_input("parameter missing").with_field(&field.key))?;
             parameters.0.insert(
                 field.key.clone(),
                 field

@@ -177,7 +177,7 @@ fn input_and_parameter_overrides_use_correct_external_ids_and_constraints() {
             key: "level".into(),
             name: "Level".into(),
             value_type: ScalarType::Integer,
-            default: Some(ScalarValue::Integer(1)),
+            default: Some(crate::AuthorValue::Integer(1)),
             constraints: ScalarConstraints::Integer {
                 min: Some(0),
                 max: Some(9),
@@ -191,10 +191,10 @@ fn input_and_parameter_overrides_use_correct_external_ids_and_constraints() {
     };
     property
         .input_overrides
-        .insert(input, ScalarValue::Number(4.0));
+        .insert(input, crate::AuthorValue::Number(4.0));
     property
         .parameter_overrides
-        .insert(parameter, ScalarValue::Integer(6));
+        .insert(parameter, crate::AuthorValue::Integer(6));
     definition.validate(Default::default()).unwrap();
     assert_eq!(
         definition.graphs[0].data.nodes[0].pins.len(),
@@ -207,7 +207,7 @@ fn input_and_parameter_overrides_use_correct_external_ids_and_constraints() {
     };
     property
         .parameter_overrides
-        .insert(parameter, ScalarValue::Integer(10));
+        .insert(parameter, crate::AuthorValue::Integer(10));
     assert!(bad.validate(Default::default()).is_err());
     let mut bad = definition.clone();
     let NodeProperty::LibraryCall(property) = &mut bad.graphs[0].data.nodes[0].property else {
@@ -215,7 +215,7 @@ fn input_and_parameter_overrides_use_correct_external_ids_and_constraints() {
     };
     property
         .input_overrides
-        .insert(input, ScalarValue::Integer(4));
+        .insert(input, crate::AuthorValue::Integer(4));
     assert!(bad.validate(Default::default()).is_err());
     let NodeProperty::LibraryCall(property) = &mut definition.graphs[0].data.nodes[0].property
     else {
@@ -223,7 +223,7 @@ fn input_and_parameter_overrides_use_correct_external_ids_and_constraints() {
     };
     property.input_overrides.insert(
         derive_port_id(namespace, "lerp", CallablePortRole::Output, "result").unwrap(),
-        ScalarValue::Number(1.0),
+        crate::AuthorValue::Number(1.0),
     );
     assert!(definition.validate(Default::default()).is_err());
 }
@@ -264,7 +264,7 @@ fn whole_definition_copy_remaps_owned_ids_and_preserves_external_contract_ids() 
     };
     property
         .input_overrides
-        .insert(input, ScalarValue::Number(2.0));
+        .insert(input, crate::AuthorValue::Number(2.0));
     let embedded: EmbeddedBehavior<(), ()> = EmbeddedBehavior {
         definition: definition.clone(),
         slot: BehaviorSlot::default(),
@@ -297,7 +297,10 @@ fn whole_definition_copy_remaps_owned_ids_and_preserves_external_contract_ids() 
         property.import,
         Some(copied.definition.library_imports[0].id)
     );
-    assert_eq!(property.input_overrides[&input], ScalarValue::Number(2.0));
+    assert_eq!(
+        property.input_overrides[&input],
+        crate::AuthorValue::Number(2.0)
+    );
     assert_eq!(
         identities.semantic_paths()[&format!(
             "behavior/{}/library_imports/{}",
@@ -367,7 +370,7 @@ fn imported_author_dtos_reject_array_unknown_fields_and_duplicate_override_keys(
     .unwrap();
     property
         .input_overrides
-        .insert(input, ScalarValue::Number(1.0));
+        .insert(input, crate::AuthorValue::Number(1.0));
     let raw = serde_json::to_string(&property).unwrap();
     let key = serde_json::to_string(&input).unwrap();
     let repeated=raw.replace(&format!("{key}:{{\"kind\":\"number\",\"value\":1.0}}"),&format!("{key}:{{\"kind\":\"number\",\"value\":1.0}},{key}:{{\"kind\":\"number\",\"value\":2.0}}"));
@@ -650,8 +653,9 @@ fn bytes_task_contract_has_precise_pins_reopens_without_values_and_refuses_autho
     else {
         panic!()
     };
-    property
-        .input_overrides
-        .insert(port, ScalarValue::String("not buffer authority".into()));
+    property.input_overrides.insert(
+        port,
+        crate::AuthorValue::String("not buffer authority".into()),
+    );
     assert!(definition.validate(Default::default()).is_err());
 }

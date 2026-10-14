@@ -821,7 +821,7 @@ pub fn public_signature_retained_bytes(
                     + p.key.capacity()
                     + p.name.capacity()
                     + p.default.as_ref().map_or(0, |v| {
-                        if let blueprint_definition::function_library::ScalarValue::String(s) = v {
+                        if let blueprint_definition::AuthorValue::String(s) = v {
                             s.capacity()
                         } else {
                             0
@@ -834,7 +834,7 @@ pub fn public_signature_retained_bytes(
                     + p.key.capacity()
                     + p.name.capacity()
                     + p.default.as_ref().map_or(0, |v| {
-                        if let blueprint_definition::function_library::ScalarValue::String(s) = v {
+                        if let blueprint_definition::AuthorValue::String(s) = v {
                             s.capacity()
                         } else {
                             0

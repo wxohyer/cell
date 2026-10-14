@@ -31,7 +31,10 @@ fn resolved_aliases_defaults_and_tuple_outputs_publish_real_numeric_contracts() 
     }
     assert_eq!(spec.inputs[2].value_type, ScalarType::Number32);
     assert_eq!(spec.outputs[2].value_type, ScalarType::Number32);
-    assert_eq!(spec.inputs[2].default, Some(ScalarValue::Number(1.0)));
+    assert_eq!(
+        spec.inputs[2].default,
+        Some(blueprint_definition::AuthorValue::Number(1.0))
+    );
     let arguments = CallArguments {
         inputs: BTreeMap::from([
             ("small".into(), ScalarValue::Integer(-128)),
@@ -217,7 +220,9 @@ fn wire_defaults_inputs_outputs_and_contract_hash_share_typed_rounding() {
         .replace("\"value\":\"4\"", "\"value\":\"128\"");
     assert!(wire::decode_response(&spec, 0, bad.as_bytes(), Default::default()).is_err());
     let mut number32 = lib.spec().clone();
-    number32.functions[0].inputs[2].default = Some(ScalarValue::Number(1. + 2f64.powi(-25)));
+    number32.functions[0].inputs[2].default = Some(blueprint_definition::AuthorValue::Number(
+        1. + 2f64.powi(-25),
+    ));
     assert_eq!(
         contract_digest(lib.spec(), "aliases").unwrap(),
         contract_digest(&number32, "aliases").unwrap()

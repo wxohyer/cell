@@ -351,10 +351,9 @@ fn fixture(limits: RunLimits, scale: f64, input_gain: f64) -> Rig {
         .unwrap()
         .property
     {
-        property.parameter_overrides.insert(
-            parameter,
-            cell_blueprint_function::ScalarValue::Number(scale),
-        );
+        property
+            .parameter_overrides
+            .insert(parameter, blueprint_editor::AuthorValue::Number(scale));
     }
     let mut previous = call;
     let mut previous_exec = "completed";

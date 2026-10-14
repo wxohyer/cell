@@ -42,7 +42,7 @@ fn display_metadata_and_order_do_not_change_execution_contract() {
         .iter_mut()
         .find(|field| field.key == "a")
         .unwrap()
-        .default = Some(ScalarValue::Number(-0.0));
+        .default = Some(blueprint_definition::AuthorValue::Number(-0.0));
     assert_eq!(contract_digest(&library, "lerp").unwrap(), original);
     library.functions[0]
         .inputs
@@ -64,7 +64,7 @@ fn default_type_bounds_effect_and_release_change_the_digest() {
     library.functions[0].version = "1.0.1".into();
     variants.push(library);
     let mut library = fixture();
-    library.functions[0].inputs[0].default = Some(ScalarValue::Number(2.0));
+    library.functions[0].inputs[0].default = Some(blueprint_definition::AuthorValue::Number(2.0));
     variants.push(library);
     let mut library = fixture();
     library.functions[0].inputs[0].constraints = ScalarConstraints::Number {
@@ -77,7 +77,8 @@ fn default_type_bounds_effect_and_release_change_the_digest() {
     variants.push(library);
     let mut library = fixture();
     library.functions[0].inputs[0].value_type = ScalarType::Integer;
-    library.functions[0].inputs[0].default = Some(ScalarValue::Integer(i64::MAX));
+    library.functions[0].inputs[0].default =
+        Some(blueprint_definition::AuthorValue::Integer(i64::MAX));
     variants.push(library);
     for library in variants {
         assert_ne!(contract_digest(&library, "lerp").unwrap(), original);
@@ -107,7 +108,7 @@ fn capability_and_error_sets_are_canonical_and_integer_boundaries_stay_strings()
         },
     ];
     function.inputs[0].value_type = ScalarType::Integer;
-    function.inputs[0].default = Some(ScalarValue::Integer(i64::MIN));
+    function.inputs[0].default = Some(blueprint_definition::AuthorValue::Integer(i64::MIN));
     function.inputs[0].constraints = ScalarConstraints::Integer {
         min: Some(i64::MIN),
         max: Some(i64::MAX),

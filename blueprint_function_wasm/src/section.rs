@@ -158,7 +158,7 @@ impl ModuleSection {
 #[cfg(test)]
 mod numeric_tests {
     use super::*;
-    use cell_blueprint_function::{ScalarType, ScalarValue};
+    use cell_blueprint_function::ScalarType;
     #[test]
     fn number32_static_section_is_distinct_and_checks_rounded_defaults() {
         let mut library: LibrarySpec = serde_json::from_str(include_str!(
@@ -185,7 +185,8 @@ mod numeric_tests {
         };
         let bytes = section.canonical_bytes().unwrap();
         assert_eq!(ModuleSection::decode(&bytes).unwrap(), section);
-        section.library.functions[0].inputs[0].default = Some(ScalarValue::Number(f64::MAX));
+        section.library.functions[0].inputs[0].default =
+            Some(blueprint_definition::AuthorValue::Number(f64::MAX));
         assert!(section.validate().is_err());
     }
 }

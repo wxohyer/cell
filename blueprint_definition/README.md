@@ -56,6 +56,22 @@ Task、公开 setter、Signal 订阅及其他等待仍被拒绝，UI/Scene/Prefa
 反序列化后必须调用 `LibrarySpec::validate`，调用者还须在解析前限制字节量。
 验证精确引用的形状不等于验证内容摘要或授予执行权限。
 
+### 函数库字段的单作者值（M4D1）
+
+`CallablePortSpec.default`、`CallableParameterSpec.default` 与 `LibraryCallProperty` 的输入/
+参数覆盖统一保存 `AuthorValue`；不增加另一套复合覆盖 map。窄 `author_value_codec` 保留
+原 primitive 字节及递归 i64 十进制字符串，普通 Blueprint `AuthorValue` 编码保持。
+该 codec 只承载数据和名义作者类型地址，不承载 Binding、None、Bytes 或 Runtime Source。
+
+解析先限制输入字节，再由根有界 syntax 树限制 16MiB 分配预留、128 syntax 深度、
+131072 syntax 节点、64KiB 字符串、128字节键、256成员和4096元素；节点费用可能先于
+节点数触发。default 的显式null、重复/未知成员和非有限分量拒绝。外覆盖map最多256项，
+重复或超限ID在解析该项值前拒绝。根预算覆盖完整树，私有nested DTO不重建预算树。
+
+这些是codec边界，实际 `LibrarySpec`/Definition 仍须校验声明、来源与作者总预算。
+M4D1只切换权威与旧标量消费边界；复合default/parameter/override的合同接纳、编译、
+正式Command和GUI编辑门继续在M4D后续实现，不能仅凭codec回转宣称可用。
+
 M0 只提供静态合同，不代表节点面板、运行调用或外部包导入已接入。
 细节见[统一设计](../docs/architecture/blueprint-function-library-design.md)。
 可运行的静态检查入口：

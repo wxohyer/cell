@@ -86,7 +86,9 @@ fn library_compile_preserves_sources_and_default_override_connection_precedence(
     else {
         unreachable!()
     };
-    property.input_overrides.insert(a, ScalarValue::Number(7.));
+    property
+        .input_overrides
+        .insert(a, blueprint_definition::AuthorValue::Number(7.));
     let program = compile(&definition, &[entry.clone()]).unwrap();
     let graph = &program.graphs[&graph_id];
     let call_key = runtime_id(call_id);
@@ -153,7 +155,7 @@ fn retained_contract_can_save_but_missing_changed_or_ambiguous_real_catalog_cann
     let mut changed = entry.clone();
     Arc::make_mut(&mut changed.library).functions[0].inputs[0].value_type = ScalarType::Integer;
     Arc::make_mut(&mut changed.library).functions[0].inputs[0].default =
-        Some(ScalarValue::Integer(0));
+        Some(blueprint_definition::AuthorValue::Integer(0));
     assert!(
         compile(&reopened, &[changed])
             .unwrap_err()

@@ -821,7 +821,7 @@ impl StaticTypedField {
             key: self.key.into(),
             name: self.name.into(),
             value_type,
-            default,
+            default: default.map(Into::into),
             constraints,
         })
     }

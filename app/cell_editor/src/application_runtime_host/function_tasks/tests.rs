@@ -108,7 +108,10 @@ fn fixture(
         graph.add_node(Node::new(
             &port.key,
             NodeKind::Const {
-                value: value_from_scalar(port.default.clone().unwrap()),
+                value: value_from_scalar(
+                    cell_blueprint_function::ScalarValue::try_from(port.default.as_ref().unwrap())
+                        .unwrap(),
+                ),
             },
         ));
         graph
@@ -304,7 +307,15 @@ fn slot_reservation_cancel_scope_and_owner_retirement_are_bounded() {
     let arguments = binding
         .inputs()
         .iter()
-        .map(|(id, p)| (*id, value_from_scalar(p.default.clone().unwrap())))
+        .map(|(id, p)| {
+            (
+                *id,
+                value_from_scalar(
+                    cell_blueprint_function::ScalarValue::try_from(p.default.as_ref().unwrap())
+                        .unwrap(),
+                ),
+            )
+        })
         .collect::<NamedValues>();
     for ordinal in 1..TASK_LIMIT {
         let mut next_call = call.clone();

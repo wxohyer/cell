@@ -594,7 +594,7 @@ fn read_fields(
             key,
             name,
             value_type,
-            default,
+            default: default.map(Into::into),
             constraints,
         });
     }

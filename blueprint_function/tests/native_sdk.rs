@@ -9,7 +9,7 @@ fn scalar(key: &str, ty: ScalarType, default: Option<ScalarValue>) -> CallablePo
         key: key.into(),
         name: key.into(),
         value_type: ty,
-        default,
+        default: default.map(Into::into),
         constraints: ScalarConstraints::None,
     }
 }
@@ -183,7 +183,7 @@ fn immutable_parameters_use_their_own_keys_and_validated_defaults() {
         key: "scale".into(),
         name: "倍数".into(),
         value_type: ScalarType::Integer,
-        default: Some(ScalarValue::Integer(3)),
+        default: Some(blueprint_definition::AuthorValue::Integer(3)),
         constraints: ScalarConstraints::Integer {
             min: Some(1),
             max: Some(8),

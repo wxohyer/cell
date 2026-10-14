@@ -422,3 +422,19 @@ backend/Worker链均已执行；具体回执、源码与限制见
 本阶段不代表compound默认值/参数/override作者编辑或GUI冷重开完成。后续M4D继续统一
 AuthorValue权威和窄整数codec，完成source-aware公开constructor持久归一、正式Command
 与Inspector，以及实际双端运行/保存冷重开。M5发行、故障、性能和完整App门仍待完成。
+
+## M4D1 单作者值与库字段codec（本阶段门禁完成）
+
+2026-10-15，基线 `2bda292534243d6d44342dc627cda8e88e53b23b`。库default与两类override
+统一为AuthorValue，保留唯一map、稳定字段ID与primitive字节；窄codec递归保i64十进制，
+普通Blueprint值编码保持。根有界syntax解析先于kind缓冲，严格名义地址与分量检查，
+scalar/buffer窄adapter与typed整tuple默认预算继续使用原执行入口。
+
+相关包all-targets1119通过/0失败/2既有跳过；另测实际memory-first Editor255/3既有跳过，
+文档示例9通过。codec同体Native16/实际Chrome16通过。冻结旧typed包真实Native App7、
+原scalar9、冻结旧buffer包9、App run_compile14通过；workspace/App wasm与基础检查通过。
+回执见 [M4D1验收](../evidence/blueprint-function-library-m4d1-2026-10-15/README.md)。
+
+这一步只切换作者权威与codec，复合default/parameter/override的合同接纳、static/raw、
+编译、来源归一与正式Command/Inspector继续在后续M4D；没有将codec回转或旧包运行
+记作新的typed GUI、保存或冷重开验收。M4/M5仍未完成。

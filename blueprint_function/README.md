@@ -163,6 +163,14 @@ M4C2B 的真实 guest、直接 Rust 对照与执行门禁见
 [typed_functions](../examples/blueprint/typed_functions/README.md)。App typed dispatch、作者
 compound defaults/parameters/overrides 和实际编辑器冷重开仍是后续独立门禁，整个 M4C 未完成。
 
+## M4D1 作者值边界
+
+库default与作品override现在只有Definition `AuthorValue`正文；legacy scalar/buffer
+执行参数和Wire仍用明确的ScalarValue窄adapter。primitive默认先计费、校验后才复制，
+canonical合同采用同一窄library codec，不让i64经过JSON number。typed默认仍先验证完整
+given/default tuple与累计额度再复制。静态描述和复合参数/默认接纳仍在M4D后续门，
+这一权威切换不等于开放复合作者编辑。
+
 ## Typed Task Wire 与编译记录
 
 `typed::raw::StaticTypedLibrary` 使用独立 `CELLBTF1` 编译记录，const 检查有界显式类型表、

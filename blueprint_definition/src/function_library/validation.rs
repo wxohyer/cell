@@ -436,7 +436,7 @@ fn validate_field(
     key: &str,
     name: &str,
     ty: ScalarType,
-    default: Option<&ScalarValue>,
+    default: Option<&AuthorValue>,
     constraints: &ScalarConstraints,
     budget: &mut Budget,
     parent: &str,
@@ -463,11 +463,13 @@ fn validate_field(
         ));
     }
     if let Some(value) = default {
-        constraints.validate_value(ty, value).map_err(|mut error| {
-            error.path = path.clone();
-            error
-        })?;
-        if let ScalarValue::String(value) = value {
+        constraints
+            .validate_author_scalar(ty, value)
+            .map_err(|mut error| {
+                error.path = path.clone();
+                error
+            })?;
+        if let AuthorValue::String(value) = value {
             if value.len() > budget.limits.default_string_bytes {
                 return Err(reject(
                     LibraryErrorCode::BudgetExceeded,

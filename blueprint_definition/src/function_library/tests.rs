@@ -389,10 +389,10 @@ fn input_defaults_are_optional_but_output_defaults_and_implicit_casts_are_forbid
     let mut library = fixture();
     library.functions[0].inputs[0].default = None;
     check(&library).unwrap();
-    library.functions[0].outputs[0].default = Some(ScalarValue::Number(0.0));
+    library.functions[0].outputs[0].default = Some(crate::AuthorValue::Number(0.0));
     error(&library, LibraryErrorCode::InvalidSemantics);
     library.functions[0].outputs[0].default = None;
-    library.functions[0].inputs[0].default = Some(ScalarValue::Integer(1));
+    library.functions[0].inputs[0].default = Some(crate::AuthorValue::Integer(1));
     error(&library, LibraryErrorCode::InvalidType);
 }
 
@@ -404,7 +404,7 @@ fn ranges_apply_to_defaults_and_runtime_values_without_clamping_or_lossy_casts()
         max: Some(1.0),
     };
     error(&library, LibraryErrorCode::InvalidValue);
-    library.functions[0].inputs[0].default = Some(ScalarValue::Number(0.25));
+    library.functions[0].inputs[0].default = Some(crate::AuthorValue::Number(0.25));
     check(&library).unwrap();
     library.functions[0].inputs[0].constraints = ScalarConstraints::Number {
         min: Some(2.0),
@@ -447,7 +447,7 @@ fn ranges_apply_to_defaults_and_runtime_values_without_clamping_or_lossy_casts()
 fn nonfinite_values_and_bounds_are_rejected_and_negative_zero_normalizes() {
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let mut library = fixture();
-        library.functions[0].inputs[0].default = Some(ScalarValue::Number(value));
+        library.functions[0].inputs[0].default = Some(crate::AuthorValue::Number(value));
         error(&library, LibraryErrorCode::InvalidValue);
         assert!(
             ScalarConstraints::Number {
@@ -655,7 +655,7 @@ fn aggregate_and_per_item_budgets_are_enforced() {
     let mut library = fixture();
     let field = &mut library.functions[0].inputs[0];
     field.value_type = ScalarType::String;
-    field.default = Some(ScalarValue::String("中文".into()));
+    field.default = Some(crate::AuthorValue::String("中文".into()));
     let limits = LibraryValidationLimits {
         default_string_bytes: 5,
         ..Default::default()

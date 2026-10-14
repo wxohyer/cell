@@ -589,6 +589,49 @@ impl ValueBudget {
             })?;
         Ok(())
     }
+    fn add_author_default(
+        &mut self,
+        key: &str,
+        value: &blueprint_definition::AuthorValue,
+    ) -> NodeResult<()> {
+        let bytes = match value {
+            blueprint_definition::AuthorValue::String(text) => {
+                if text.len() > self.limits.scalar_bytes {
+                    return Err(NodeError::sdk(
+                        NodeErrorKind::BudgetExceeded,
+                        "scalar default exceeds value budget before clone",
+                    ));
+                }
+                text.len()
+            }
+            blueprint_definition::AuthorValue::Boolean(_) => 1,
+            blueprint_definition::AuthorValue::Integer(_)
+            | blueprint_definition::AuthorValue::Number(_) => 8,
+            _ => {
+                return Err(NodeError::invalid_contract(
+                    "scalar default requires a primitive author value",
+                ));
+            }
+        };
+        if bytes > self.limits.scalar_bytes {
+            return Err(NodeError::sdk(
+                NodeErrorKind::BudgetExceeded,
+                "scalar byte budget exceeded",
+            ));
+        }
+        self.used = self
+            .used
+            .checked_add(bytes)
+            .and_then(|n| n.checked_add(key.len()))
+            .filter(|n| *n <= self.limits.total_bytes)
+            .ok_or_else(|| {
+                NodeError::sdk(
+                    NodeErrorKind::BudgetExceeded,
+                    "total invocation value budget exceeded",
+                )
+            })?;
+        Ok(())
+    }
 }
 
 /// Existing scalar and buffer ABIs cannot carry nominal type declarations.
@@ -748,13 +791,17 @@ pub(crate) fn prepare_inputs(
             )
         }));
     for (key, ty, default, constraints, supplied) in fields {
-        let value = supplied.get(key).or(default).ok_or_else(|| {
-            NodeError::invalid_input("required input or parameter is missing").with_field(key)
-        })?;
-        budget.add(key, value)?;
-        let value = constraints
-            .validate_value(ty, value)
-            .map_err(|error| NodeError::invalid_input(error.to_string()).with_field(key))?;
+        let value = if let Some(value) = supplied.get(key) {
+            budget.add(key, value)?;
+            constraints.validate_value(ty, value)
+        } else {
+            let value = default.ok_or_else(|| {
+                NodeError::invalid_input("required input or parameter is missing").with_field(key)
+            })?;
+            budget.add_author_default(key, value)?;
+            constraints.scalar_from_author(ty, value)
+        }
+        .map_err(|error| NodeError::invalid_input(error.to_string()).with_field(key))?;
         values.insert(key.clone(), value);
     }
     Ok(PreparedInputs { values })

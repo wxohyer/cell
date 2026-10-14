@@ -621,7 +621,7 @@ struct LibraryField<'a> {
     name: &'a str,
     value_type: crate::function_library_contract::ScalarType,
     constraints: &'a crate::function_library_contract::ScalarConstraints,
-    value: Option<&'a crate::function_library_contract::ScalarValue>,
+    value: Option<&'a blueprint_definition::AuthorValue>,
 }
 
 fn library_field<'a>(
@@ -766,7 +766,8 @@ fn library_fields(
 }
 
 fn library_row(field: Field, descriptor: LibraryField<'_>) -> Result<FieldSpec, String> {
-    use crate::function_library_contract::{ScalarType, ScalarValue};
+    use crate::function_library_contract::ScalarType;
+    use blueprint_definition::AuthorValue;
     descriptor
         .constraints
         .validate_for(descriptor.value_type)
@@ -776,7 +777,7 @@ fn library_row(field: Field, descriptor: LibraryField<'_>) -> Result<FieldSpec, 
         .map(|value| {
             descriptor
                 .constraints
-                .validate_value(descriptor.value_type, value)
+                .validate_author_scalar(descriptor.value_type, value)
         })
         .transpose()
         .map_err(|error| error.to_string())?;
@@ -791,10 +792,10 @@ fn library_row(field: Field, descriptor: LibraryField<'_>) -> Result<FieldSpec, 
         }
     };
     let value = match value {
-        Some(ScalarValue::Boolean(value)) => value.to_string(),
-        Some(ScalarValue::Integer(value)) => value.to_string(),
-        Some(ScalarValue::Number(value)) => value.to_string(),
-        Some(ScalarValue::String(value)) => value,
+        Some(AuthorValue::Boolean(value)) => value.to_string(),
+        Some(AuthorValue::Integer(value)) => value.to_string(),
+        Some(AuthorValue::Number(value)) => value.to_string(),
+        Some(AuthorValue::String(value)) => value,
         None if matches!(
             descriptor.value_type,
             ScalarType::Bytes | ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
@@ -803,6 +804,7 @@ fn library_row(field: Field, descriptor: LibraryField<'_>) -> Result<FieldSpec, 
             "仅连线输入".into()
         }
         None => String::new(),
+        Some(_) => return Err("compound field editor is not enabled yet".into()),
     };
     Ok(FieldSpec {
         field,
@@ -816,7 +818,7 @@ fn library_row(field: Field, descriptor: LibraryField<'_>) -> Result<FieldSpec, 
 #[cfg(test)]
 mod bytes_field_tests {
     use super::*;
-    use crate::function_library_contract::{ScalarConstraints, ScalarType, ScalarValue};
+    use crate::function_library_contract::{ScalarConstraints, ScalarType};
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
 
     #[test]
@@ -843,7 +845,9 @@ mod bytes_field_tests {
                     name: "输入数据",
                     value_type: ScalarType::Bytes,
                     constraints: &constraints,
-                    value: Some(&ScalarValue::String("forged bytes".into())),
+                    value: Some(&blueprint_definition::AuthorValue::String(
+                        "forged bytes".into()
+                    )),
                 },
             )
             .is_err()

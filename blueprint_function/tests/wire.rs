@@ -28,14 +28,14 @@ fn spec() -> CallableSpec {
                 key: "text".into(),
                 name: "Text".into(),
                 value_type: ScalarType::String,
-                default: Some(ScalarValue::String("默认".into())),
+                default: Some(blueprint_definition::AuthorValue::String("默认".into())),
                 constraints: ScalarConstraints::String { max_bytes: 32 },
             },
             CallablePortSpec {
                 key: "ratio".into(),
                 name: "Ratio".into(),
                 value_type: ScalarType::Number,
-                default: Some(ScalarValue::Number(-0.0)),
+                default: Some(blueprint_definition::AuthorValue::Number(-0.0)),
                 constraints: ScalarConstraints::Number {
                     min: Some(0.0),
                     max: Some(1.0),
@@ -46,7 +46,7 @@ fn spec() -> CallableSpec {
             key: "count".into(),
             name: "Count".into(),
             value_type: ScalarType::Integer,
-            default: Some(ScalarValue::Integer(2)),
+            default: Some(blueprint_definition::AuthorValue::Integer(2)),
             constraints: ScalarConstraints::Integer {
                 min: Some(0),
                 max: Some(10),

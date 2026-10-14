@@ -250,10 +250,8 @@ fn fixture_mode(limits: RunLimits, corrupt: bool, large: bool) -> Rig {
             else {
                 panic!("library property")
             };
-            call.input_overrides.insert(
-                port,
-                cell_blueprint_function::ScalarValue::String(TEXT.into()),
-            );
+            call.input_overrides
+                .insert(port, blueprint_editor::AuthorValue::String(TEXT.into()));
         }
         nodes.push((node, entry));
     }

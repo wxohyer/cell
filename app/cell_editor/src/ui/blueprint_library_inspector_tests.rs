@@ -196,6 +196,6 @@ fn escape_cancels_library_input_without_author_changes_or_delayed_blur_submissio
     assert_eq!(property.input_overrides.len(), 1);
     assert_eq!(
         property.input_overrides.values().next(),
-        Some(&blueprint_editor::function_library_contract::ScalarValue::Number(0.25))
+        Some(&blueprint_editor::AuthorValue::Number(0.25))
     );
 }

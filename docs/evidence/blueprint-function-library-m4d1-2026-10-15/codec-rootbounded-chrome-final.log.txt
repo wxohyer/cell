@@ -1,0 +1,46 @@
+    Blocking waiting for file lock on build directory
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 34.16s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/blueprint_definition-3c6b8b4cfa4855e9.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:56098/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+using deprecated parameters for the initialization function; pass a single object instead
+
+running 16 tests
+Invoking test: function_library::author_value_codec_tests::author_value_codec_unknown_and_sequence_shapes_are_rejected_recursively
+test function_library::author_value_codec_tests::author_value_codec_unknown_and_sequence_shapes_are_rejected_recursively ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_string_byte_limit_accepts_64k_and_rejects_one_more
+test function_library::author_value_codec_tests::author_value_codec_string_byte_limit_accepts_64k_and_rejects_one_more ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_record_field_limit_accepts_256_and_rejects_257
+test function_library::author_value_codec_tests::author_value_codec_record_field_limit_accepts_256_and_rejects_257 ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_primitive_bytes_match_scalar_golden_values
+test function_library::author_value_codec_tests::author_value_codec_primitive_bytes_match_scalar_golden_values ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_override_map_limit_accepts_256_and_rejects_257
+test function_library::author_value_codec_tests::author_value_codec_override_map_limit_accepts_256_and_rejects_257 ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_ordinary_author_integers_stay_json_numbers
+test function_library::author_value_codec_tests::author_value_codec_ordinary_author_integers_stay_json_numbers ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_nominal_addresses_require_exact_object_shapes
+test function_library::author_value_codec_tests::author_value_codec_nominal_addresses_require_exact_object_shapes ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_nested_identity_and_decimal_leaves_round_trip
+test function_library::author_value_codec_tests::author_value_codec_nested_identity_and_decimal_leaves_round_trip ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_many_empty_collections_are_bounded_before_kind
+test function_library::author_value_codec_tests::author_value_codec_many_empty_collections_are_bounded_before_kind ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_list_syntax_limit_accepts_4096_and_rejects_4097
+test function_library::author_value_codec_tests::author_value_codec_list_syntax_limit_accepts_4096_and_rejects_4097 ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_invalid_decimal_is_rejected_at_every_integer_depth
+test function_library::author_value_codec_tests::author_value_codec_invalid_decimal_is_rejected_at_every_integer_depth ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_duplicate_override_and_nested_field_keys_are_rejected
+test function_library::author_value_codec_tests::author_value_codec_duplicate_override_and_nested_field_keys_are_rejected ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_depth_budget_is_owned_by_the_codec
+test function_library::author_value_codec_tests::author_value_codec_depth_budget_is_owned_by_the_codec ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_color_vector_width_and_f32_range_are_checked
+test function_library::author_value_codec_tests::author_value_codec_color_vector_width_and_f32_range_are_checked ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_binding_and_none_are_rejected_in_both_directions
+test function_library::author_value_codec_tests::author_value_codec_binding_and_none_are_rejected_in_both_directions ... ok
+Invoking test: function_library::author_value_codec_tests::author_value_codec_actual_defaults_and_override_maps_share_the_codec
+test function_library::author_value_codec_tests::author_value_codec_actual_defaults_and_override_maps_share_the_codec ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.12s

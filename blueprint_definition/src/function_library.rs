@@ -5,13 +5,17 @@
 //! before parsing. Exact implementation references live outside the package whose
 //! bytes they identify, avoiding self-referential package digests.
 
-use crate::{FieldId, PortId, TypeDeclaration, TypeId, VariantId};
+use crate::{AuthorValue, FieldId, PortId, TypeDeclaration, TypeId, VariantId};
 use cell_id::{CellId, NamespacedIdGenerator};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 mod integer_serde;
 #[macro_use]
 pub(crate) mod strict_serde;
+pub mod author_value_codec;
+#[cfg(test)]
+mod author_value_codec_tests;
+mod bounded_author_serde;
 mod validation;
 pub use validation::validate_catalog_identities;
 pub use validation::{
@@ -232,6 +236,65 @@ impl ScalarValue {
     }
 }
 
+impl From<ScalarValue> for AuthorValue {
+    fn from(value: ScalarValue) -> Self {
+        match value {
+            ScalarValue::Boolean(v) => Self::Boolean(v),
+            ScalarValue::Integer(v) => Self::Integer(v),
+            ScalarValue::Number(v) => Self::Number(v),
+            ScalarValue::String(v) => Self::String(v),
+        }
+    }
+}
+impl TryFrom<&AuthorValue> for ScalarValue {
+    type Error = LibraryValidationError;
+    fn try_from(value: &AuthorValue) -> Result<Self, Self::Error> {
+        Ok(match value {
+            AuthorValue::Boolean(v) => Self::Boolean(*v),
+            AuthorValue::Integer(v) => Self::Integer(*v),
+            AuthorValue::Number(v) => Self::Number(*v),
+            AuthorValue::String(v) => Self::String(v.clone()),
+            _ => {
+                return Err(LibraryValidationError::new(
+                    LibraryErrorCode::InvalidType,
+                    "value",
+                    "scalar adapter requires a primitive library author value",
+                ));
+            }
+        })
+    }
+}
+impl ScalarConstraints {
+    /// Narrow legacy scalar adapters consume the single author value authority.
+    /// Compound fields use the owning library/definition context separately.
+    pub fn validate_author_scalar(
+        &self,
+        ty: ScalarType,
+        value: &AuthorValue,
+    ) -> Result<AuthorValue, LibraryValidationError> {
+        self.scalar_from_author(ty, value).map(Into::into)
+    }
+    pub fn scalar_from_author(
+        &self,
+        ty: ScalarType,
+        value: &AuthorValue,
+    ) -> Result<ScalarValue, LibraryValidationError> {
+        if let AuthorValue::String(text) = value {
+            self.validate_for(ty)?;
+            if ty != ScalarType::String {
+                return Err(LibraryValidationError::new(
+                    LibraryErrorCode::InvalidType,
+                    "value",
+                    "string does not match declared scalar type",
+                ));
+            }
+            self.validate_string_value(text)?;
+            return Ok(ScalarValue::String(text.clone()));
+        }
+        self.validate_value(ty, &ScalarValue::try_from(value)?)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ScalarConstraints {
@@ -275,9 +338,9 @@ pub struct CallablePortSpec {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "non_null_default"
+        with = "author_value_codec::optional"
     )]
-    pub default: Option<ScalarValue>,
+    pub default: Option<AuthorValue>,
     pub constraints: ScalarConstraints,
 }
 }
@@ -292,17 +355,11 @@ pub struct CallableParameterSpec {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "non_null_default"
+        with = "author_value_codec::optional"
     )]
-    pub default: Option<ScalarValue>,
+    pub default: Option<AuthorValue>,
     pub constraints: ScalarConstraints,
 }
-}
-
-fn non_null_default<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<ScalarValue>, D::Error> {
-    ScalarValue::deserialize(deserializer).map(Some)
 }
 
 strict_map_struct! {

@@ -17,7 +17,7 @@ fn catalog() -> LibraryCatalogEntry {
         key: "label".into(),
         name: "Label".into(),
         value_type: ScalarType::String,
-        default: Some(ScalarValue::String("default".into())),
+        default: Some(blueprint_definition::AuthorValue::String("default".into())),
         constraints: ScalarConstraints::None,
     });
     LibraryCatalogEntry {
@@ -435,7 +435,7 @@ fn number32_author_override_rounds_before_constraints_and_preserves_ports_on_reo
     let mut entry = catalog();
     let function = &mut Arc::make_mut(&mut entry.library).functions[0];
     function.inputs[0].value_type = ScalarType::Number32;
-    function.inputs[0].default = Some(ScalarValue::Number(0.1));
+    function.inputs[0].default = Some(blueprint_definition::AuthorValue::Number(0.1));
     function.inputs[0].constraints = ScalarConstraints::Number {
         min: None,
         max: Some(0.2),
@@ -499,7 +499,7 @@ fn number32_author_override_rounds_before_constraints_and_preserves_ports_on_reo
     };
     assert_eq!(
         property.input_overrides[&port],
-        ScalarValue::Number(0.15f32 as f64)
+        blueprint_definition::AuthorValue::Number(0.15f32 as f64)
     );
     assert_eq!(node(&reopened).pins, node(&document).pins);
     assert_eq!(node(&reopened).dynamic_pins, node(&document).dynamic_pins);

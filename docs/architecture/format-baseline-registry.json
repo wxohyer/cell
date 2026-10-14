@@ -994,7 +994,9 @@
       "version_constant": "FUNCTION_LIBRARY_SCHEMA_VERSION",
       "identity_constant": "FUNCTION_LIBRARY_SCHEMA_ID",
       "codec_sources": [
-        "blueprint_definition/src/function_library.rs"
+        "blueprint_definition/src/function_library.rs",
+        "blueprint_definition/src/function_library/author_value_codec.rs",
+        "blueprint_definition/src/function_library/bounded_author_serde.rs"
       ]
     },
     {
@@ -1552,7 +1554,7 @@
     {
       "owner": "blueprint_definition/src/function_library.rs",
       "format": "cell.blueprint_function_library",
-      "policy": "static_exchange_decode_then_validate_no_author_document_write"
+      "policy": "bounded_static_exchange_decode_then_validate; single_AuthorValue_default_override; recursive_decimal_i64_library_codec; strict_nominal_data_addresses; no_runtime_reference_or_Source; no_author_document_write"
     },
     {
       "owner": "blueprint_function_wasm/src/package.rs",

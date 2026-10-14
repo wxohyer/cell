@@ -222,10 +222,10 @@ impl StaticField {
             name: self.name.into(),
             value_type: self.value_type,
             default: self.default.map(|v| match v {
-                StaticScalar::Boolean(v) => ScalarValue::Boolean(v),
-                StaticScalar::Integer(v) => ScalarValue::Integer(v),
-                StaticScalar::Number(v) => ScalarValue::Number(v),
-                StaticScalar::String(v) => ScalarValue::String(v.into()),
+                StaticScalar::Boolean(v) => blueprint_definition::AuthorValue::Boolean(v),
+                StaticScalar::Integer(v) => blueprint_definition::AuthorValue::Integer(v),
+                StaticScalar::Number(v) => blueprint_definition::AuthorValue::Number(v),
+                StaticScalar::String(v) => blueprint_definition::AuthorValue::String(v.into()),
             }),
             constraints: self.constraints.to_constraints(),
         }
@@ -688,7 +688,7 @@ impl<'a> Reader<'a> {
                 key,
                 name,
                 value_type,
-                default,
+                default: default.map(Into::into),
                 constraints,
             });
         }

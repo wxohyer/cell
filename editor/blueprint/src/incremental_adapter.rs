@@ -283,9 +283,7 @@ fn node_text(node: &NodeData) -> usize {
                         .values()
                         .chain(call.parameter_overrides.values())
                         .map(|value| match value {
-                            blueprint_definition::function_library::ScalarValue::String(text) => {
-                                text.len()
-                            }
+                            blueprint_definition::AuthorValue::String(text) => text.len(),
                             _ => 0,
                         })
                         .sum::<usize>()

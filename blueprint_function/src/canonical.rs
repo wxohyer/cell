@@ -14,14 +14,33 @@ pub fn canonical_contract_bytes(library: &LibrarySpec, function_id: &str) -> Nod
         .iter()
         .find(|function| function.id == function_id)
         .ok_or_else(|| NodeError::invalid_contract("function is absent from library"))?;
-    let fields = |fields: Vec<(&str, ScalarType, Option<&ScalarValue>, &ScalarConstraints)>| -> NodeResult<Vec<Value>> {
+    let fields = |fields: Vec<(
+        &str,
+        ScalarType,
+        Option<&blueprint_definition::AuthorValue>,
+        &ScalarConstraints,
+    )>|
+     -> NodeResult<Vec<Value>> {
         let mut fields = fields;
         fields.sort_by_key(|field| field.0);
-        fields.into_iter().map(|(key, value_type, default, constraints)| {
-            let mut value = json!({"key":key,"value_type":value_type,"constraints":constraints});
-            if let Some(default) = default { value["default"] = serde_json::to_value(constraints.validate_value(value_type, default).map_err(|error| NodeError::invalid_contract(error.to_string()))?).map_err(|error| NodeError::invalid_contract(error.to_string()))?; }
-            Ok(value)
-        }).collect()
+        fields
+            .into_iter()
+            .map(|(key, value_type, default, constraints)| {
+                let mut value =
+                    json!({"key":key,"value_type":value_type,"constraints":constraints});
+                if let Some(default) = default {
+                    value["default"] = serde_json::to_value(
+                        blueprint_definition::function_library::author_value_codec::Borrowed(
+                            &constraints
+                                .validate_author_scalar(value_type, default)
+                                .map_err(|error| NodeError::invalid_contract(error.to_string()))?,
+                        ),
+                    )
+                    .map_err(|error| NodeError::invalid_contract(error.to_string()))?;
+                }
+                Ok(value)
+            })
+            .collect()
     };
     let inputs = fields(
         function

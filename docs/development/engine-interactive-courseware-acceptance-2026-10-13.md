@@ -447,3 +447,33 @@ Diff空、PR50→50。首次重开后的实际0°机械画面恢复；接下来�
 `newwork/native-reopened-final/logged-lifecycle/reopened-power-360.png`与02／03运行回执。
 该进程之后退出码0、日志为空、租约正常释放，退出发起者未确认，不把它写作已证实崩溃。
 末尾HEAD仍50、无存活租约；作者作品与新clip保存状态保持。
+
+## 2026-10-14 恢复默认导入模型外观
+
+用户指出模型被裁剪、不美观，并要求使用默认导入的GLB。独立只读审计确认原GLB、
+保留来源与导入记录摘要一致（SHA256 `93cc35a7f485e5de20283e5635bc3da0c1cff05ea2b2806f4f445d4fcd90544e`），
+没有另换加工模型。PR50的发动机宿主实体在Main.scene保存局部Z=0、negative、enabled=true
+的section_plane，生成器为露出内部燃烧而主动开启。它作用于完整Prefab网格子树，
+Shader半空间discard不生成封盖；HUD不创建该3D剖切平面，面板像素覆盖是另一个布局问题。
+
+Source移除自动section调用，新增本课件专用`--restore-imported-model`正式Command入口。
+精确PR与无Dirty已发布基线、宿主身份／无父实体／既有参数是编辑前范围门；不同作者设置
+拒绝覆盖。prepare不改变作者游标，接受一次SetSectionPlane(None)，保存后只读重开。
+正式PR50→51，提交 `projectcommit:01a13980-1dd2-75d1-a4e5-efa4836e2beb`，仅一个实体平面字段改变；
+所有非Scene资源记录、UI字节与460个旧不可变历史对象保持，Scene其余字段完整比较相同。
+因此Model／Prefab／材质、Animator／Blueprint／AudioSource与Effect锚点以及相机灯光保持。
+QA重复应用为零Command、零保存，旧PR提前拒绝，1262个非租约文件字节保持。
+
+Source构建、6项既有测试、fmt与diff检查通过。严格Clippy未通过：7条诊断位于未修改的
+audio_sync、repair、volume source文件，与阶段前HEAD逐字节一致，新模块无诊断。
+没有为本次模型显示修改清理无关lint，也不把该门禁记为通过。
+
+旧离屏工具缺AudioGetPosition枚举而拒绝读取，保留失败和全部字节未变证明；按当前SDK
+重建后，独立PR51 QA在Metal的0秒／4秒场景渲染通过，199个draw的sectioned_draws均0，
+1262个文件全部字节保持。这是无HUD的离屏场景，不冒充窗口UI构图验收。
+正式Native启动PR51，四个Owner Ready、零诊断、source_stale=false；随后观察到整个Run
+paused，按钮动作列表为空，未绕过运行暂停契约。Cua窗口截图超时，UI遮挡复核未通过。
+原GLB的几何开口／正常遮挡与已取消的额外剖切分别解释，不以模型名字推定封闭几何。
+
+本轮新增证据为任务`model-display-20261014/`：`formal-restore-evidence/`、
+`qa-idempotent-stale.json`、`native-evidence/`、`visual-current-pr51/`及独立构建／lint日志。

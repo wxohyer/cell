@@ -1,0 +1,1233 @@
+{
+  "cases": [
+    {
+      "direct_error_code": null,
+      "direct_error_kind": null,
+      "elapsed_us": 855624,
+      "function_id": "transform",
+      "module": "cell_function_typed_fixture.wasm",
+      "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+      "name": "nested-canonical",
+      "pass": true,
+      "reply": {
+        "outputs": {
+          "maximum": {
+            "kind": "integer",
+            "value": "9223372036854775807"
+          },
+          "result": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "255"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.25,
+                        2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.0,
+                        0.1,
+                        1.0,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 0.10000000149011612
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          },
+          "state": {
+            "kind": "enum",
+            "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+            "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+          }
+        },
+        "wire_version": 1
+      },
+      "timings": {
+        "abi_us": 912,
+        "cache_hit": false,
+        "compile_or_lookup_us": 753059,
+        "fuel_consumed": 1271818,
+        "instantiate_us": 241,
+        "preparation_queue_us": 12,
+        "preparation_us": 753074,
+        "queue_us": 13,
+        "total_us": 855616,
+        "validate_us": 374
+      }
+    },
+    {
+      "direct_error_code": null,
+      "direct_error_kind": null,
+      "elapsed_us": 1648,
+      "function_id": "transform",
+      "module": "cell_function_typed_fixture.wasm",
+      "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+      "name": "negative-zero",
+      "pass": true,
+      "reply": {
+        "outputs": {
+          "maximum": {
+            "kind": "integer",
+            "value": "9223372036854775807"
+          },
+          "result": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "255"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.25,
+                        2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.0,
+                        0.1,
+                        1.0,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 0.0
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          },
+          "state": {
+            "kind": "enum",
+            "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+            "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+          }
+        },
+        "wire_version": 1
+      },
+      "timings": {
+        "abi_us": 310,
+        "cache_hit": true,
+        "compile_or_lookup_us": 2,
+        "fuel_consumed": 1268249,
+        "instantiate_us": 87,
+        "preparation_queue_us": 0,
+        "preparation_us": 2,
+        "queue_us": 9,
+        "total_us": 1644,
+        "validate_us": 118
+      }
+    },
+    {
+      "direct_error_code": null,
+      "direct_error_kind": null,
+      "elapsed_us": 1397,
+      "error": {
+        "kind": "Business",
+        "message": "test.typed.range: gain result exceeds range",
+        "node_error": {
+          "code": "test.typed.range",
+          "kind": "business",
+          "message": "gain result exceeds range"
+        }
+      },
+      "function_id": "transform",
+      "module": "cell_function_typed_fixture.wasm",
+      "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+      "name": "business-range",
+      "pass": true,
+      "reply": {
+        "error": {
+          "code": "test.typed.range",
+          "message": "gain result exceeds range"
+        },
+        "wire_version": 1
+      }
+    },
+    {
+      "direct_error_code": null,
+      "direct_error_kind": null,
+      "elapsed_us": 137,
+      "error": {
+        "kind": "Wire",
+        "message": "cell.sdk.invalid_input: typed request tuple incomplete; defaults must be expanded",
+        "node_error": {
+          "code": "cell.sdk.invalid_input",
+          "kind": "invalid_input",
+          "message": "typed request tuple incomplete; defaults must be expanded"
+        }
+      },
+      "function_id": "transform",
+      "module": "cell_function_typed_fixture.wasm",
+      "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+      "name": "incomplete-parameters",
+      "pass": true
+    },
+    {
+      "direct_error_code": null,
+      "direct_error_kind": null,
+      "elapsed_us": 79,
+      "error": {
+        "kind": "Wire",
+        "message": "cell.sdk.invalid_input: invalid List TypeId",
+        "node_error": {
+          "code": "cell.sdk.invalid_input",
+          "kind": "invalid_input",
+          "message": "invalid List TypeId"
+        }
+      },
+      "function_id": "transform",
+      "module": "cell_function_typed_fixture.wasm",
+      "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+      "name": "wrong-type-id",
+      "pass": true
+    },
+    {
+      "direct_error_code": null,
+      "direct_error_kind": null,
+      "elapsed_us": 117,
+      "error": {
+        "kind": "Wire",
+        "message": "cell.sdk.invalid_input: Blueprint definition InvalidValue",
+        "node_error": {
+          "code": "cell.sdk.invalid_input",
+          "field": "samples",
+          "kind": "invalid_input",
+          "message": "Blueprint definition InvalidValue"
+        }
+      },
+      "function_id": "transform",
+      "module": "cell_function_typed_fixture.wasm",
+      "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+      "name": "narrow-integer-overflow",
+      "pass": true
+    }
+  ],
+  "configuration": "typed-task-1",
+  "engine": "wasmtime",
+  "engine_version": "49.0.2",
+  "limits": {
+    "active": 2,
+    "cache_entries": 8,
+    "cache_raw_bytes": 33554432,
+    "epoch_ms": 10,
+    "fuel": 10000000,
+    "preparation_ms": 10000,
+    "queued": 16,
+    "wall_ms": 2000
+  },
+  "pass": true,
+  "performance": {
+    "iterations": 10,
+    "max_us": 1636,
+    "median_us": 1528,
+    "min_us": 1436,
+    "name": "warm-nested-canonical",
+    "p95_us": 1636,
+    "pass": true,
+    "samples": [
+      {
+        "direct_error_code": null,
+        "direct_error_kind": null,
+        "elapsed_us": 1482,
+        "function_id": "transform",
+        "index": 0,
+        "module": "cell_function_typed_fixture.wasm",
+        "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+        "name": "nested-canonical",
+        "pass": true,
+        "reply": {
+          "outputs": {
+            "maximum": {
+              "kind": "integer",
+              "value": "9223372036854775807"
+            },
+            "result": {
+              "items": [
+                {
+                  "fields": [
+                    {
+                      "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                      "value": {
+                        "kind": "integer",
+                        "value": "255"
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                      "value": {
+                        "kind": "vector",
+                        "value": [
+                          0.0,
+                          1.25,
+                          2.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                      "value": {
+                        "kind": "color",
+                        "value": [
+                          0.0,
+                          0.1,
+                          1.0,
+                          1.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                      "value": {
+                        "kind": "number",
+                        "value": 0.10000000149011612
+                      }
+                    }
+                  ],
+                  "kind": "record",
+                  "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+                }
+              ],
+              "kind": "list",
+              "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+            },
+            "state": {
+              "kind": "enum",
+              "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+              "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+            }
+          },
+          "wire_version": 1
+        },
+        "timings": {
+          "abi_us": 216,
+          "cache_hit": true,
+          "compile_or_lookup_us": 2,
+          "fuel_consumed": 1271818,
+          "instantiate_us": 29,
+          "preparation_queue_us": 0,
+          "preparation_us": 3,
+          "queue_us": 18,
+          "total_us": 1477,
+          "validate_us": 113
+        }
+      },
+      {
+        "direct_error_code": null,
+        "direct_error_kind": null,
+        "elapsed_us": 1636,
+        "function_id": "transform",
+        "index": 1,
+        "module": "cell_function_typed_fixture.wasm",
+        "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+        "name": "nested-canonical",
+        "pass": true,
+        "reply": {
+          "outputs": {
+            "maximum": {
+              "kind": "integer",
+              "value": "9223372036854775807"
+            },
+            "result": {
+              "items": [
+                {
+                  "fields": [
+                    {
+                      "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                      "value": {
+                        "kind": "integer",
+                        "value": "255"
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                      "value": {
+                        "kind": "vector",
+                        "value": [
+                          0.0,
+                          1.25,
+                          2.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                      "value": {
+                        "kind": "color",
+                        "value": [
+                          0.0,
+                          0.1,
+                          1.0,
+                          1.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                      "value": {
+                        "kind": "number",
+                        "value": 0.10000000149011612
+                      }
+                    }
+                  ],
+                  "kind": "record",
+                  "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+                }
+              ],
+              "kind": "list",
+              "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+            },
+            "state": {
+              "kind": "enum",
+              "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+              "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+            }
+          },
+          "wire_version": 1
+        },
+        "timings": {
+          "abi_us": 261,
+          "cache_hit": true,
+          "compile_or_lookup_us": 10,
+          "fuel_consumed": 1271818,
+          "instantiate_us": 75,
+          "preparation_queue_us": 0,
+          "preparation_us": 11,
+          "queue_us": 16,
+          "total_us": 1631,
+          "validate_us": 97
+        }
+      },
+      {
+        "direct_error_code": null,
+        "direct_error_kind": null,
+        "elapsed_us": 1519,
+        "function_id": "transform",
+        "index": 2,
+        "module": "cell_function_typed_fixture.wasm",
+        "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+        "name": "nested-canonical",
+        "pass": true,
+        "reply": {
+          "outputs": {
+            "maximum": {
+              "kind": "integer",
+              "value": "9223372036854775807"
+            },
+            "result": {
+              "items": [
+                {
+                  "fields": [
+                    {
+                      "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                      "value": {
+                        "kind": "integer",
+                        "value": "255"
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                      "value": {
+                        "kind": "vector",
+                        "value": [
+                          0.0,
+                          1.25,
+                          2.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                      "value": {
+                        "kind": "color",
+                        "value": [
+                          0.0,
+                          0.1,
+                          1.0,
+                          1.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                      "value": {
+                        "kind": "number",
+                        "value": 0.10000000149011612
+                      }
+                    }
+                  ],
+                  "kind": "record",
+                  "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+                }
+              ],
+              "kind": "list",
+              "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+            },
+            "state": {
+              "kind": "enum",
+              "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+              "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+            }
+          },
+          "wire_version": 1
+        },
+        "timings": {
+          "abi_us": 183,
+          "cache_hit": true,
+          "compile_or_lookup_us": 2,
+          "fuel_consumed": 1271818,
+          "instantiate_us": 60,
+          "preparation_queue_us": 0,
+          "preparation_us": 3,
+          "queue_us": 13,
+          "total_us": 1491,
+          "validate_us": 107
+        }
+      },
+      {
+        "direct_error_code": null,
+        "direct_error_kind": null,
+        "elapsed_us": 1526,
+        "function_id": "transform",
+        "index": 3,
+        "module": "cell_function_typed_fixture.wasm",
+        "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+        "name": "nested-canonical",
+        "pass": true,
+        "reply": {
+          "outputs": {
+            "maximum": {
+              "kind": "integer",
+              "value": "9223372036854775807"
+            },
+            "result": {
+              "items": [
+                {
+                  "fields": [
+                    {
+                      "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                      "value": {
+                        "kind": "integer",
+                        "value": "255"
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                      "value": {
+                        "kind": "vector",
+                        "value": [
+                          0.0,
+                          1.25,
+                          2.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                      "value": {
+                        "kind": "color",
+                        "value": [
+                          0.0,
+                          0.1,
+                          1.0,
+                          1.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                      "value": {
+                        "kind": "number",
+                        "value": 0.10000000149011612
+                      }
+                    }
+                  ],
+                  "kind": "record",
+                  "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+                }
+              ],
+              "kind": "list",
+              "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+            },
+            "state": {
+              "kind": "enum",
+              "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+              "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+            }
+          },
+          "wire_version": 1
+        },
+        "timings": {
+          "abi_us": 333,
+          "cache_hit": true,
+          "compile_or_lookup_us": 1,
+          "fuel_consumed": 1271818,
+          "instantiate_us": 57,
+          "preparation_queue_us": 0,
+          "preparation_us": 1,
+          "queue_us": 7,
+          "total_us": 1522,
+          "validate_us": 114
+        }
+      },
+      {
+        "direct_error_code": null,
+        "direct_error_kind": null,
+        "elapsed_us": 1528,
+        "function_id": "transform",
+        "index": 4,
+        "module": "cell_function_typed_fixture.wasm",
+        "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+        "name": "nested-canonical",
+        "pass": true,
+        "reply": {
+          "outputs": {
+            "maximum": {
+              "kind": "integer",
+              "value": "9223372036854775807"
+            },
+            "result": {
+              "items": [
+                {
+                  "fields": [
+                    {
+                      "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                      "value": {
+                        "kind": "integer",
+                        "value": "255"
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                      "value": {
+                        "kind": "vector",
+                        "value": [
+                          0.0,
+                          1.25,
+                          2.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                      "value": {
+                        "kind": "color",
+                        "value": [
+                          0.0,
+                          0.1,
+                          1.0,
+                          1.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                      "value": {
+                        "kind": "number",
+                        "value": 0.10000000149011612
+                      }
+                    }
+                  ],
+                  "kind": "record",
+                  "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+                }
+              ],
+              "kind": "list",
+              "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+            },
+            "state": {
+              "kind": "enum",
+              "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+              "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+            }
+          },
+          "wire_version": 1
+        },
+        "timings": {
+          "abi_us": 276,
+          "cache_hit": true,
+          "compile_or_lookup_us": 1,
+          "fuel_consumed": 1271818,
+          "instantiate_us": 85,
+          "preparation_queue_us": 0,
+          "preparation_us": 1,
+          "queue_us": 21,
+          "total_us": 1513,
+          "validate_us": 174
+        }
+      },
+      {
+        "direct_error_code": null,
+        "direct_error_kind": null,
+        "elapsed_us": 1581,
+        "function_id": "transform",
+        "index": 5,
+        "module": "cell_function_typed_fixture.wasm",
+        "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+        "name": "nested-canonical",
+        "pass": true,
+        "reply": {
+          "outputs": {
+            "maximum": {
+              "kind": "integer",
+              "value": "9223372036854775807"
+            },
+            "result": {
+              "items": [
+                {
+                  "fields": [
+                    {
+                      "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                      "value": {
+                        "kind": "integer",
+                        "value": "255"
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                      "value": {
+                        "kind": "vector",
+                        "value": [
+                          0.0,
+                          1.25,
+                          2.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                      "value": {
+                        "kind": "color",
+                        "value": [
+                          0.0,
+                          0.1,
+                          1.0,
+                          1.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                      "value": {
+                        "kind": "number",
+                        "value": 0.10000000149011612
+                      }
+                    }
+                  ],
+                  "kind": "record",
+                  "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+                }
+              ],
+              "kind": "list",
+              "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+            },
+            "state": {
+              "kind": "enum",
+              "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+              "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+            }
+          },
+          "wire_version": 1
+        },
+        "timings": {
+          "abi_us": 336,
+          "cache_hit": true,
+          "compile_or_lookup_us": 0,
+          "fuel_consumed": 1271818,
+          "instantiate_us": 59,
+          "preparation_queue_us": 0,
+          "preparation_us": 0,
+          "queue_us": 32,
+          "total_us": 1577,
+          "validate_us": 168
+        }
+      },
+      {
+        "direct_error_code": null,
+        "direct_error_kind": null,
+        "elapsed_us": 1544,
+        "function_id": "transform",
+        "index": 6,
+        "module": "cell_function_typed_fixture.wasm",
+        "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+        "name": "nested-canonical",
+        "pass": true,
+        "reply": {
+          "outputs": {
+            "maximum": {
+              "kind": "integer",
+              "value": "9223372036854775807"
+            },
+            "result": {
+              "items": [
+                {
+                  "fields": [
+                    {
+                      "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                      "value": {
+                        "kind": "integer",
+                        "value": "255"
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                      "value": {
+                        "kind": "vector",
+                        "value": [
+                          0.0,
+                          1.25,
+                          2.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                      "value": {
+                        "kind": "color",
+                        "value": [
+                          0.0,
+                          0.1,
+                          1.0,
+                          1.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                      "value": {
+                        "kind": "number",
+                        "value": 0.10000000149011612
+                      }
+                    }
+                  ],
+                  "kind": "record",
+                  "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+                }
+              ],
+              "kind": "list",
+              "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+            },
+            "state": {
+              "kind": "enum",
+              "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+              "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+            }
+          },
+          "wire_version": 1
+        },
+        "timings": {
+          "abi_us": 543,
+          "cache_hit": true,
+          "compile_or_lookup_us": 0,
+          "fuel_consumed": 1271818,
+          "instantiate_us": 63,
+          "preparation_queue_us": 0,
+          "preparation_us": 1,
+          "queue_us": 8,
+          "total_us": 1538,
+          "validate_us": 152
+        }
+      },
+      {
+        "direct_error_code": null,
+        "direct_error_kind": null,
+        "elapsed_us": 1631,
+        "function_id": "transform",
+        "index": 7,
+        "module": "cell_function_typed_fixture.wasm",
+        "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+        "name": "nested-canonical",
+        "pass": true,
+        "reply": {
+          "outputs": {
+            "maximum": {
+              "kind": "integer",
+              "value": "9223372036854775807"
+            },
+            "result": {
+              "items": [
+                {
+                  "fields": [
+                    {
+                      "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                      "value": {
+                        "kind": "integer",
+                        "value": "255"
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                      "value": {
+                        "kind": "vector",
+                        "value": [
+                          0.0,
+                          1.25,
+                          2.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                      "value": {
+                        "kind": "color",
+                        "value": [
+                          0.0,
+                          0.1,
+                          1.0,
+                          1.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                      "value": {
+                        "kind": "number",
+                        "value": 0.10000000149011612
+                      }
+                    }
+                  ],
+                  "kind": "record",
+                  "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+                }
+              ],
+              "kind": "list",
+              "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+            },
+            "state": {
+              "kind": "enum",
+              "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+              "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+            }
+          },
+          "wire_version": 1
+        },
+        "timings": {
+          "abi_us": 331,
+          "cache_hit": true,
+          "compile_or_lookup_us": 1,
+          "fuel_consumed": 1271818,
+          "instantiate_us": 64,
+          "preparation_queue_us": 0,
+          "preparation_us": 1,
+          "queue_us": 14,
+          "total_us": 1627,
+          "validate_us": 103
+        }
+      },
+      {
+        "direct_error_code": null,
+        "direct_error_kind": null,
+        "elapsed_us": 1436,
+        "function_id": "transform",
+        "index": 8,
+        "module": "cell_function_typed_fixture.wasm",
+        "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+        "name": "nested-canonical",
+        "pass": true,
+        "reply": {
+          "outputs": {
+            "maximum": {
+              "kind": "integer",
+              "value": "9223372036854775807"
+            },
+            "result": {
+              "items": [
+                {
+                  "fields": [
+                    {
+                      "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                      "value": {
+                        "kind": "integer",
+                        "value": "255"
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                      "value": {
+                        "kind": "vector",
+                        "value": [
+                          0.0,
+                          1.25,
+                          2.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                      "value": {
+                        "kind": "color",
+                        "value": [
+                          0.0,
+                          0.1,
+                          1.0,
+                          1.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                      "value": {
+                        "kind": "number",
+                        "value": 0.10000000149011612
+                      }
+                    }
+                  ],
+                  "kind": "record",
+                  "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+                }
+              ],
+              "kind": "list",
+              "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+            },
+            "state": {
+              "kind": "enum",
+              "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+              "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+            }
+          },
+          "wire_version": 1
+        },
+        "timings": {
+          "abi_us": 184,
+          "cache_hit": true,
+          "compile_or_lookup_us": 0,
+          "fuel_consumed": 1271818,
+          "instantiate_us": 49,
+          "preparation_queue_us": 0,
+          "preparation_us": 0,
+          "queue_us": 7,
+          "total_us": 1432,
+          "validate_us": 94
+        }
+      },
+      {
+        "direct_error_code": null,
+        "direct_error_kind": null,
+        "elapsed_us": 1468,
+        "function_id": "transform",
+        "index": 9,
+        "module": "cell_function_typed_fixture.wasm",
+        "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+        "name": "nested-canonical",
+        "pass": true,
+        "reply": {
+          "outputs": {
+            "maximum": {
+              "kind": "integer",
+              "value": "9223372036854775807"
+            },
+            "result": {
+              "items": [
+                {
+                  "fields": [
+                    {
+                      "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                      "value": {
+                        "kind": "integer",
+                        "value": "255"
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                      "value": {
+                        "kind": "vector",
+                        "value": [
+                          0.0,
+                          1.25,
+                          2.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                      "value": {
+                        "kind": "color",
+                        "value": [
+                          0.0,
+                          0.1,
+                          1.0,
+                          1.0
+                        ]
+                      }
+                    },
+                    {
+                      "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                      "value": {
+                        "kind": "number",
+                        "value": 0.10000000149011612
+                      }
+                    }
+                  ],
+                  "kind": "record",
+                  "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+                }
+              ],
+              "kind": "list",
+              "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+            },
+            "state": {
+              "kind": "enum",
+              "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+              "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+            }
+          },
+          "wire_version": 1
+        },
+        "timings": {
+          "abi_us": 219,
+          "cache_hit": true,
+          "compile_or_lookup_us": 0,
+          "fuel_consumed": 1271818,
+          "instantiate_us": 30,
+          "preparation_queue_us": 0,
+          "preparation_us": 0,
+          "queue_us": 6,
+          "total_us": 1464,
+          "validate_us": 98
+        }
+      }
+    ],
+    "warmup": {
+      "direct_error_code": null,
+      "direct_error_kind": null,
+      "elapsed_us": 1445,
+      "function_id": "transform",
+      "module": "cell_function_typed_fixture.wasm",
+      "module_digest": "sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470",
+      "name": "nested-canonical",
+      "pass": true,
+      "reply": {
+        "outputs": {
+          "maximum": {
+            "kind": "integer",
+            "value": "9223372036854775807"
+          },
+          "result": {
+            "items": [
+              {
+                "fields": [
+                  {
+                    "field_id": "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95",
+                    "value": {
+                      "kind": "integer",
+                      "value": "255"
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:66367c35-4895-5500-8084-6842c68348b4",
+                    "value": {
+                      "kind": "vector",
+                      "value": [
+                        0.0,
+                        1.25,
+                        2.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285",
+                    "value": {
+                      "kind": "color",
+                      "value": [
+                        0.0,
+                        0.1,
+                        1.0,
+                        1.0
+                      ]
+                    }
+                  },
+                  {
+                    "field_id": "bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93",
+                    "value": {
+                      "kind": "number",
+                      "value": 0.10000000149011612
+                    }
+                  }
+                ],
+                "kind": "record",
+                "type_id": "bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8"
+              }
+            ],
+            "kind": "list",
+            "type_id": "bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8"
+          },
+          "state": {
+            "kind": "enum",
+            "type_id": "bptype:17498b8c-ce0f-50d4-97e3-f813fec06719",
+            "variant_id": "bpvariant:f07abead-fce3-564c-a72a-c616905e7174"
+          }
+        },
+        "wire_version": 1
+      },
+      "timings": {
+        "abi_us": 532,
+        "cache_hit": true,
+        "compile_or_lookup_us": 0,
+        "fuel_consumed": 1271818,
+        "instantiate_us": 66,
+        "preparation_queue_us": 0,
+        "preparation_us": 0,
+        "queue_us": 24,
+        "total_us": 1441,
+        "validate_us": 199
+      }
+    }
+  },
+  "profile": "cell.typed.v1",
+  "schema_version": 1,
+  "source": {
+    "expected_values": "direct-rust-typed-task-body"
+  }
+}

@@ -826,6 +826,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cell_function_typed_fixture"
+version = "0.1.0"
+dependencies = [
+ "cell_blueprint_function",
+ "serde_json",
+]
+
+[[package]]
 name = "cell_function_wasm_fixture"
 version = "0.1.0"
 dependencies = [

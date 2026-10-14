@@ -194,12 +194,6 @@ pub(crate) fn function(
     })
 }
 pub(crate) fn library(args: LibraryArgs, sdk: TokenStream) -> syn::Result<TokenStream> {
-    if args.guest {
-        return Err(syn::Error::new(
-            Span::call_site(),
-            "typed guest raw/ABI export is not implemented yet",
-        ));
-    }
     let id = &args.id;
     let namespace = &args.namespace;
     let version = &args.version;
@@ -223,6 +217,29 @@ pub(crate) fn library(args: LibraryArgs, sdk: TokenStream) -> syn::Result<TokenS
         .map(|p| helper(p, "__cell_blueprint_typed_static_"))
         .collect::<Vec<_>>();
     let types = &args.types;
+    let guest = if args.guest {
+        quote! {
+            const __CELL_TYPED_LIBRARY:#sdk::typed::raw::StaticTypedLibrary=#sdk::typed::raw::StaticTypedLibrary {id:#id,namespace:#namespace,version:#version,name:#name,description:#description,category:#category,types:&[#(<#types as #sdk::typed::BlueprintData>::DECLARATION.expect("explicit named types required")),*],functions:&[#(#descriptors),*]};
+            const __CELL_TYPED_RAW_LEN:usize=#sdk::typed::raw::raw_record_len(&__CELL_TYPED_LIBRARY);
+            #[cfg_attr(target_arch="wasm32",unsafe(link_section="cell.blueprint.functions.raw.typed.v1"))]
+            #[cfg_attr(target_arch="wasm32",used)]
+            static __CELL_TYPED_RAW:[u8;__CELL_TYPED_RAW_LEN]=#sdk::typed::raw::encode_raw_library::<__CELL_TYPED_RAW_LEN>(&__CELL_TYPED_LIBRARY);
+            #[cfg(not(target_arch="wasm32"))]
+            pub fn blueprint_guest_record()->&'static [u8] {&__CELL_TYPED_RAW}
+            pub fn blueprint_guest_library()->#sdk::NodeResult<#sdk::guest::GuestLibrary> {
+                let namespace=#namespace.parse::<#sdk::CellId>().expect("macro UUID");
+                #sdk::guest::GuestLibrary::new_typed(#sdk::LibraryIdentity {id:#id.into(),namespace,version:#version.into()},#name.into(),#description.into(),::std::vec![#(<#types as #sdk::typed::BlueprintData>::DECLARATION.expect("named types").resolve(namespace)?),*],::std::vec![#(#helpers(#id,#category,namespace)?),*])
+            }
+            #[cfg(target_arch="wasm32")]
+            #[unsafe(no_mangle)] pub extern "C" fn cell_abi_version()->i32 {1}
+            #[cfg(target_arch="wasm32")]
+            #[unsafe(no_mangle)] pub extern "C" fn cell_alloc(length:i32)->i32 {#sdk::guest::allocate_typed(length as u32) as i32}
+            #[cfg(target_arch="wasm32")]
+            #[unsafe(no_mangle)] pub extern "C" fn cell_invoke(entry_key:i32,request_ptr:i32,request_len:i32,response_meta_ptr:i32)->i32 {#sdk::guest::invoke_typed(blueprint_guest_library,entry_key as u32,request_ptr as u32,request_len as u32,response_meta_ptr as u32)}
+        }
+    } else {
+        quote!()
+    };
     Ok(quote! {
         const _:()={let descriptors:&[#sdk::typed::StaticTypedCallable]=&[#(#descriptors),*];::core::assert!(!descriptors.is_empty(),"typed library must explicitly export functions");};
         pub fn blueprint_library(implementation_release:&str,targets: ::std::vec::Vec<#sdk::LibraryTarget>)->#sdk::NodeResult<#sdk::NativeLibrary> {
@@ -230,5 +247,6 @@ pub(crate) fn library(args: LibraryArgs, sdk: TokenStream) -> syn::Result<TokenS
             let types=::std::vec![#(<#types as #sdk::typed::BlueprintData>::DECLARATION.ok_or_else(||#sdk::NodeError::invalid_contract("types list requires explicit named declarations"))?.resolve(namespace)?),*];
             #sdk::NativeLibrary::new_typed(#sdk::LibraryIdentity {id:#id.into(),namespace,version:#version.into()},#name.into(),#description.into(),types,::std::vec![#(#helpers(#id,#category,namespace)?),*],implementation_release.into(),targets)
         }
+        #guest
     })
 }

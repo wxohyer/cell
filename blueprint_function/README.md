@@ -144,7 +144,7 @@ Host import前发生，此时status2不携带输出，宿主不能仅凭guest终
 宿主确已观察到容量、调用、fuel或deadline超限时由该宿主证据分类。错误、取消和迟到都不得发布
 部分tuple；输入pins与实际复制预算要保持到guest真正退出。
 
-## M4C2A Native typed 基础（验收中）
+## M4C2A Native typed 基础（基础门禁完成）
 
 显式 `BlueprintData` derive 支持 Record、有限容量 List newtype 和无payload tag Enum；
 类型/字段/变体稳定key复用Definition派生helper，真实Rust traits保留f32/窄整数约束。
@@ -158,11 +158,29 @@ Native typed invoker。`NativeLibrary::new_typed/invoke_typed_exact`保留完整
 compute边界；原scalar/buffer注册、调用与raw仍拒新Named/Color/Vector类型，不按新trait
 扩展sealed BlueprintScalar。Color为[f32;4]，Vector为[f64;3]，逐分量有限与正零，无颜色clamp。
 
-当前仅Native基础。typed guest/raw/Wire与执行后端继续实现，`guest:true`明确拒绝尚未接入
-的typed raw/ABI，不把profile语法解析或直接Rust调用计为WASM/GUI验收。
-compound callable parameters/default与author override仍属后续M4D，不使用JSON String代替值。
+显式 `guest:true` 现通过同一 static 描述导出 `cell.typed.v1` 编译记录和零 imports ABI，
+M4C2B 的真实 guest、直接 Rust 对照与执行门禁见
+[typed_functions](../examples/blueprint/typed_functions/README.md)。App typed dispatch、作者
+compound defaults/parameters/overrides 和实际编辑器冷重开仍是后续独立门禁，整个 M4C 未完成。
 
-共享SDK预算覆盖DTO实际capacity、官方String/List/Record/tuple转换、key正文、metadata/ID
-临时工作。完整默认tuple先借用校验再复制；官方转换公开入口也先预约。手写trait/任意Native
-业务Rust内部的私有分配与执行仍沿既有可信Native边界，SDK不冒称抢占/隔离。最终值必须
-再次完整校验后才返回，业务失败不会产生部分tuple。
+## Typed Task Wire 与编译记录
+
+`typed::raw::StaticTypedLibrary` 使用独立 `CELLBTF1` 编译记录，const 检查有界显式类型表、
+稳定键、缺失引用、重复成员/函数/跨组端口及闭包循环/深度。header/label 等完整合同再由
+动态 `LibrarySpec::validate` 复核。封包器读取静态记录，不实例化 guest，最终 section 保持
+同一 TypeDeclaration、numeric 元数据、ID 派生与完整 callable digest。旧 scalar/buffer raw
+各自保留 decoder 与 golden，不回退为 typed。
+
+`typed::wire` 消费完整冻结 LibrarySpec 与 compute Task 合同。整数是规范 i64 十进制字符串；
+名义类型使用源内 TypeId/FieldId/VariantId，候选不携带 Runtime TypeSource。输入先验证完整
+tuple，默认值须展开；成功只返回完整输出集合，失败只接纳已声明且有界的业务错误。
+Bindings、None、Bytes 和来源伪造字段不属于此 profile。Color/Vector 沿现有有限数值规则，
+f32 与窄整数按唯一声明归一。
+
+请求/响应各 1 MiB，JSON 深度 128、节点 131072、字符串 64 KiB、错误 4 KiB；候选继续使用
+DataLimits 的单值 1 MiB、总量 16 MiB、深度 32、节点 16384。JSON 树另有 16 MiB 解析分配
+预算，在节点、数组行、map entry 和字符串复制前收费；key Seed 在 owned copy 前限制 64 字节。
+宿主在响应复制前预约 36 MiB，覆盖 JSON 树、候选 DTO 与 bounded Wire/parser scratch，
+Native 累计 staging 64 MiB且随不可拆出的 NativeTypedOutput 保留；Web 同步复制/验证/接纳后
+归还此 transient 费用，Promise 后的值仍需拥有者 Runtime 另行计费。限制只可收紧，编码后的
+消息也经过同样的 JSON 门，不能生成同限 decoder 拒绝的消息。

@@ -7,6 +7,7 @@ export const SCALAR_PROBE_LIMITS = Object.freeze({
   cacheEntries: 8, cacheBytes: 32 * 1024 * 1024,
   stagingBytes: 1024 * 1024,
 });
+export const TYPED_TASK_LIMITS = Object.freeze({messageBytes: 1024 * 1024, stagingBytes: 64 * 1024 * 1024, callStagingBytes: 36 * 1024 * 1024});
 export const BUFFER_TASK_LIMITS = Object.freeze({controlBytes: 65536, errorBytes: 4096,
   chunkBytes: 65536, hostCalls: 4096, blockBytes: 8388608, inputBytes: 16777216,
   outputBytes: 16777216, processingBytes: 134217728, slots: 256});
@@ -95,24 +96,24 @@ function ownedBytes(value, maximum, label, kind = "input") {
   return new Uint8Array(bytes); // also copies Buffer and offset views correctly
 }
 
-function requestBytes(value) {
+function requestBytes(value, maximum = SCALAR_PROBE_LIMITS.messageBytes) {
   if (typeof value === "string") {
-    if (value.length > SCALAR_PROBE_LIMITS.messageBytes) {
-      throw new WasmTaskError("budget", "request text exceeds 64 KiB before UTF-8 encoding");
+    if (value.length > maximum) {
+      throw new WasmTaskError("budget", "request text exceeds its profile budget before UTF-8 encoding");
     }
     value = encoder.encode(value);
   }
   else if (!(value instanceof Uint8Array) && !(value instanceof ArrayBuffer)) {
     try {
       const json = JSON.stringify(value);
-      if (typeof json !== "string" || json.length > SCALAR_PROBE_LIMITS.messageBytes) {
-        throw new WasmTaskError("budget", "request JSON exceeds 64 KiB before UTF-8 encoding");
+      if (typeof json !== "string" || json.length > maximum) {
+        throw new WasmTaskError("budget", "request JSON exceeds its profile budget before UTF-8 encoding");
       }
       value = encoder.encode(json);
     }
     catch (error) { throw bridgeError("input", error); }
   }
-  return ownedBytes(value, SCALAR_PROBE_LIMITS.messageBytes, "request");
+  return ownedBytes(value, maximum, "request");
 }
 
 const exactKeys = (value, keys) => value && typeof value === "object" &&
@@ -169,6 +170,7 @@ export class WasmTaskExecutor {
   #preparing = new Set();
   #active = new Set();
   #staging = 0;
+  #typedStaging = 0;
   #outputTransportBytes = 0;
   #inputTransportBytes = 0;
   #outputReservedBytes = 0;
@@ -201,7 +203,7 @@ export class WasmTaskExecutor {
   get statistics() {
     return Object.freeze({ ...this.#counts, active: this.#active.size, queued: this.#taskQueue.length,
       preparing: this.#preparing.size, prepareQueued: this.#prepareQueue.length,
-      cacheEntries: this.#cache.size, cacheBytes: this.#cacheBytes, stagingBytes: this.#staging, outputTransportBytes: this.#outputTransportBytes, inputTransportBytes: this.#inputTransportBytes, outputReservedBytes: this.#outputReservedBytes,
+      cacheEntries: this.#cache.size, cacheBytes: this.#cacheBytes, stagingBytes: this.#staging, typedStagingBytes: this.#typedStaging, outputTransportBytes: this.#outputTransportBytes, inputTransportBytes: this.#inputTransportBytes, outputReservedBytes: this.#outputReservedBytes,
     });
   }
 
@@ -238,7 +240,9 @@ export class WasmTaskExecutor {
       bytesLength: bytes.length, validationMs: clock() - validationStarted }, signal);
   }
 
-  invoke(handle, functionId, request, { signal, onStarted } = {}) {
+  invoke(handle, functionId, request, options = {}) {return this.#invokeData(handle,functionId,request,options,false);}
+  invokeTyped(handle, functionId, request, options = {}) {return this.#invokeData(handle,functionId,request,options,true);}
+  #invokeData(handle, functionId, request, { signal, onStarted } = {}, typed) {
     if (this.#closed) return Promise.reject(new WasmTaskError("unavailable", "executor is closed"));
     if (signal?.aborted) return Promise.reject(new WasmTaskError("cancelled", "task cancelled"));
     if (this.#active.size >= this.#limits.active && this.#taskQueue.length >= this.#limits.queued) {
@@ -252,12 +256,13 @@ export class WasmTaskExecutor {
     let bytes, entryKey;
     const validationStarted = clock();
     try {
-      bytes = requestBytes(request);
-      entryKey = entry.wrapper.validate_request(functionId, bytes);
+      if (entry.descriptor.section.profile !== (typed ? "cell.typed.v1" : "cell.scalar.v1")) throw new WasmTaskError("input", "invocation profile differs from frozen module");
+      bytes = requestBytes(request, typed ? TYPED_TASK_LIMITS.messageBytes : this.#limits.messageBytes);
+      entryKey = typed ? entry.wrapper.validate_typed_request(functionId, bytes) : entry.wrapper.validate_request(functionId, bytes);
     } catch (error) { return Promise.reject(bridgeError("input", error)); }
     entry.users += 1; // queued calls also pin their exact contract/module
     this.#touch(entry);
-    return this.#admit("invoke", { entry, functionId, entryKey, bytes, onStarted,
+    return this.#admit("invoke", { entry, functionId, entryKey, bytes, onStarted, typed,
       requestValidationMs: clock() - validationStarted }, signal);
   }
 
@@ -393,6 +398,7 @@ export class WasmTaskExecutor {
       } else {
         job.worker.postMessage({ type: "invoke", id: job.id, module: job.entry.module,
           entry_key: job.entryKey, request: job.bytes.buffer,
+          ...(job.typed ? {profile: "cell.typed.v1"} : {}),
           ...(job.buffers ? {profile: "cell.buffer.v1", inputs: job.buffers, output_capacity: job.outputCapacity} : {}) },
           [job.bytes.buffer, ...(job.buffers ?? []).map(b => b.bytes)]);
         job.buffers = null;
@@ -506,13 +512,18 @@ export class WasmTaskExecutor {
     if (clock() >= job.deadline) {
       throw new WasmTaskError("timeout", "guest result missed the wall-clock deadline");
     }
-    const bytes = ownedBytes(data.response, this.#limits.messageBytes, "response staging", "protocol");
-    if (this.#staging + bytes.length > this.#limits.stagingBytes) {
+    const typed = job.typed === true;
+    const view = actualByteView(data.response);
+    const charge = typed ? TYPED_TASK_LIMITS.callStagingBytes : view.byteLength;
+    if (view.byteLength > (typed ? TYPED_TASK_LIMITS.messageBytes : this.#limits.messageBytes) ||
+        (typed ? this.#typedStaging + charge > TYPED_TASK_LIMITS.stagingBytes : this.#staging + charge > this.#limits.stagingBytes)) {
       throw new WasmTaskError("budget", "aggregate response staging is full");
     }
-    this.#staging += bytes.length;
+    if (typed) this.#typedStaging += charge; else this.#staging += charge;
+    let bytes;
     let retained = false;
     try {
+      bytes = ownedBytes(view, typed ? TYPED_TASK_LIMITS.messageBytes : this.#limits.messageBytes, "response staging", "protocol");
       const validationStarted = clock();
       let buffers;
       if (bufferProfile) {
@@ -527,14 +538,14 @@ export class WasmTaskExecutor {
         }
         buffers = data.buffers;
       }
-      if (bufferProfile) {
+      if (bufferProfile || typed) {
         // The synchronous guest returned and its Worker is terminated before
         // acceptance/Promise completion. No input table or guest memory survives.
         job.worker.onmessage = null; job.worker.onerror = null; job.worker.onmessageerror = null;
         job.worker.terminate(); job.worker = null;
       }
       const validated = bufferProfile ? job.entry.wrapper.validate_buffer_response(job.functionId, data.status, bytes, buffers) :
-        job.entry.wrapper.validate_response(job.functionId, data.status, bytes);
+        (typed ? job.entry.wrapper.validate_typed_response(job.functionId, data.status, bytes) : job.entry.wrapper.validate_response(job.functionId, data.status, bytes));
       const wire = freezeTree(JSON.parse(validated));
       if (clock() >= job.deadline) throw new WasmTaskError("timeout", "validated response arrived too late");
       const outputCapacity = (buffers ?? []).reduce((n,b) => n+b.bytes.byteLength,0);
@@ -559,7 +570,7 @@ export class WasmTaskExecutor {
       this.#outputTransportBytes += outputCapacity;
       this.#finish(job, result); retained = true;
     } finally {
-      this.#staging -= bytes.length;
+      if (typed) this.#typedStaging -= charge; else this.#staging -= charge;
       if (bufferProfile && !retained && Array.isArray(data.buffers)) {
         for (const buffer of data.buffers) if (buffer?.bytes instanceof ArrayBuffer && buffer.bytes.byteLength)
           buffer.bytes.transfer(0);
@@ -687,8 +698,8 @@ export async function runProbe({ executor, plan, loadModule, onCase = () => {} }
       plan.cases.length + (plan.fault_cases?.length ?? 0) === 0) {
     throw new WasmTaskError("validation", "expected bounded probe-vectors.json schema 1");
   }
-  const report = { schema_version: 1, profile: "cell.scalar.v1", configuration: "scalar-probe-1",
-    source: plan.source ?? null, browser: await browserIdentity(), limits: executor.limits,
+  const report = { schema_version: 1, profile: plan.profile ?? "cell.scalar.v1", configuration: plan.profile === "cell.typed.v1" ? "typed-task-1" : "scalar-probe-1",
+    source: plan.source ?? null, browser: await browserIdentity(), limits: plan.profile === "cell.typed.v1" ? {...executor.limits,...TYPED_TASK_LIMITS} : executor.limits,
     started_at: new Date().toISOString(), cases: [], lifecycle: [],
   };
   const prepared = new Map();
@@ -723,7 +734,7 @@ export async function runProbe({ executor, plan, loadModule, onCase = () => {} }
       const onStarted = test.cancel_after_ms === undefined ? undefined : () => {
         cancelTimer = setTimeout(() => { cancelRequested = clock(); controller.abort(); }, test.cancel_after_ms);
       };
-      const result = await executor.invoke(module, test.function_id, test.request_text ?? test.request,
+      const result = await (plan.profile === "cell.typed.v1" ? executor.invokeTyped.bind(executor) : executor.invoke.bind(executor))(module, test.function_id, test.request_text ?? test.request,
         { signal: controller.signal, onStarted });
       record.result = result;
       record.preparation = module.preparation;
@@ -752,7 +763,7 @@ export async function runProbe({ executor, plan, loadModule, onCase = () => {} }
     for (let index = 0; index < iterations; index += 1) {
       const started = clock();
       try {
-        const result = await executor.invoke(module, vector.function_id, vector.request_text ?? vector.request);
+        const result = await (plan.profile === "cell.typed.v1" ? executor.invokeTyped.bind(executor) : executor.invoke.bind(executor))(module, vector.function_id, vector.request_text ?? vector.request);
         const sample = { index, elapsed_ms: clock() - started, metrics: result.metrics,
           pass: equivalent(result.wire, vector.expected, vector.tolerance ?? 0) };
         pass &&= sample.pass;
@@ -785,13 +796,13 @@ export async function runProbe({ executor, plan, loadModule, onCase = () => {} }
       onCase(record);
     };
     await runLifecycle("guest-wall-timeout", async () => {
-      try { await executor.invoke(handle, loop.function_id, wire); return { pass: false }; }
+      try { await (plan.profile === "cell.typed.v1" ? executor.invokeTyped.bind(executor) : executor.invoke.bind(executor))(handle, loop.function_id, wire); return { pass: false }; }
       catch (error) { return { pass: error.kind === "timeout", error: bridgeError("worker", error).toJSON() }; }
     });
     await runLifecycle("running-cancel", async () => {
       const controller = new AbortController();
       let cancelled = null;
-      const task = executor.invoke(handle, loop.function_id, wire, { signal: controller.signal,
+      const task = (plan.profile === "cell.typed.v1" ? executor.invokeTyped.bind(executor) : executor.invoke.bind(executor))(handle, loop.function_id, wire, { signal: controller.signal,
         onStarted: () => { cancelled = clock(); controller.abort(); },
       });
       try { await task; return { pass: false }; }
@@ -805,12 +816,12 @@ export async function runProbe({ executor, plan, loadModule, onCase = () => {} }
       for (let index = 0; index < executor.limits.active + executor.limits.queued; index += 1) {
         const controller = new AbortController();
         controls.push(controller);
-        promises.push(executor.invoke(handle, loop.function_id, wire, { signal: controller.signal })
+        promises.push((plan.profile === "cell.typed.v1" ? executor.invokeTyped.bind(executor) : executor.invoke.bind(executor))(handle, loop.function_id, wire, { signal: controller.signal })
           .then(value => ({ value }), error => ({ error: bridgeError("worker", error).toJSON() })));
       }
       const full = executor.statistics;
       let overflow;
-      try { await executor.invoke(handle, loop.function_id, wire); }
+      try { await (plan.profile === "cell.typed.v1" ? executor.invokeTyped.bind(executor) : executor.invoke.bind(executor))(handle, loop.function_id, wire); }
       catch (error) { overflow = bridgeError("worker", error).toJSON(); }
       const cancelStarted = clock();
       // Cancel queued jobs first so releasing active slots cannot start them.

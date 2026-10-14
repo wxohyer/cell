@@ -196,12 +196,8 @@ impl LibraryImport {
                 ));
             }
             if let ImplementationRef::Wasm { profile, .. } = &reference.implementation {
-                if !self.library.types.is_empty() {
-                    return Err(invalid(
-                        "scalar/buffer WASM profiles reject nonempty type tables",
-                    ));
-                }
-                validate_wasm_callable(spec, profile).map_err(contract_error)?;
+                validate_wasm_callable_in_library(&self.library, spec, profile)
+                    .map_err(contract_error)?;
             }
         }
         Ok(())

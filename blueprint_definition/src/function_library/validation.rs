@@ -7,13 +7,24 @@ fn reject(code: LibraryErrorCode, path: &str, message: &str) -> LibraryValidatio
     LibraryValidationError::new(code, path, message)
 }
 
+/// Allocation-free predicate shared by runtime and const SDK metadata gates.
+pub const fn stable_key_valid(key: &str) -> bool {
+    let bytes = key.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 || bytes[0] < b'a' || bytes[0] > b'z' {
+        return false;
+    }
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if !((b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9') || b == b'_' || b == b'-') {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
 pub fn validate_key(key: &str, path: &str) -> Result {
-    if key.len() > 64
-        || !key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-        || !key
-            .bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(&c))
-    {
+    if !stable_key_valid(key) {
         return Err(reject(
             LibraryErrorCode::InvalidIdentity,
             path,
@@ -648,7 +659,10 @@ impl ExactCallableRef {
                 digest(package_digest, "implementation.package_digest")?;
                 digest(module_digest, "implementation.module_digest")?;
                 if *abi_version != 1
-                    || !matches!(profile.as_str(), SCALAR_WASM_PROFILE | BUFFER_WASM_PROFILE)
+                    || !matches!(
+                        profile.as_str(),
+                        SCALAR_WASM_PROFILE | BUFFER_WASM_PROFILE | TYPED_WASM_PROFILE
+                    )
                 {
                     return Err(reject(
                         LibraryErrorCode::InvalidImplementation,
@@ -686,39 +700,59 @@ impl ExactCallableRef {
                 "resolved library/function/contract does not match exact reference",
             ));
         }
-        let function = function.expect("checked function presence");
         if let ImplementationRef::Wasm { profile, .. } = &self.implementation {
-            if !library.types.is_empty() {
-                return Err(reject(
-                    LibraryErrorCode::InvalidImplementation,
-                    "types",
-                    "scalar/buffer WASM profiles cannot publish named type tables",
-                ));
-            }
-            validate_wasm_callable(function, profile)?;
+            validate_wasm_callable_in_library(
+                library,
+                function.expect("checked function presence"),
+                profile,
+            )?;
         }
         Ok(())
     }
 }
 
+/// Shared profile gate for an actual resolved callable and its owning type table.
+/// Other callables may have independent Native implementations.
+pub fn validate_wasm_callable_in_library(
+    library: &LibrarySpec,
+    function: &CallableSpec,
+    profile: &str,
+) -> Result {
+    if profile != TYPED_WASM_PROFILE && !library.types.is_empty() {
+        return Err(reject(
+            LibraryErrorCode::InvalidImplementation,
+            "types",
+            "scalar/buffer WASM profiles cannot publish named type tables",
+        ));
+    }
+    validate_wasm_callable(function, profile)
+}
+/// A static module publishes only WASM callables, so all its functions use this profile.
+pub fn validate_wasm_library_profile(library: &LibrarySpec, profile: &str) -> Result {
+    for function in &library.functions {
+        validate_wasm_callable_in_library(library, function, profile)?;
+    }
+    Ok(())
+}
 /// Author snapshots and exact resolved calls share the same profile semantics.
 pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> Result {
-    if function
-        .inputs
-        .iter()
-        .chain(&function.outputs)
-        .any(|field| {
-            matches!(
-                field.value_type,
-                ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
-            )
-        })
-        || function.parameters.iter().any(|field| {
-            matches!(
-                field.value_type,
-                ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
-            )
-        })
+    if profile != TYPED_WASM_PROFILE
+        && (function
+            .inputs
+            .iter()
+            .chain(&function.outputs)
+            .any(|field| {
+                matches!(
+                    field.value_type,
+                    ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
+                )
+            })
+            || function.parameters.iter().any(|field| {
+                matches!(
+                    field.value_type,
+                    ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
+                )
+            }))
     {
         return Err(reject(
             LibraryErrorCode::InvalidImplementation,
@@ -726,8 +760,10 @@ pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> 
             "named fields require a typed profile; scalar/buffer reject them",
         ));
     }
-    if !matches!(profile, SCALAR_WASM_PROFILE | BUFFER_WASM_PROFILE)
-        || function.call_kind != CallableKind::Task
+    if !matches!(
+        profile,
+        SCALAR_WASM_PROFILE | BUFFER_WASM_PROFILE | TYPED_WASM_PROFILE
+    ) || function.call_kind != CallableKind::Task
         || function.effect != CallableEffect::Compute
         || !function.capabilities.is_empty()
     {
@@ -737,7 +773,7 @@ pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> 
             "WASM profiles require host-free compute Task",
         ));
     }
-    if profile == SCALAR_WASM_PROFILE
+    if matches!(profile, SCALAR_WASM_PROFILE | TYPED_WASM_PROFILE)
         && function
             .inputs
             .iter()
@@ -747,7 +783,7 @@ pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> 
         return Err(reject(
             LibraryErrorCode::InvalidImplementation,
             "implementation.profile",
-            "scalar WASM profile cannot carry Bytes",
+            &format!("Bytes is unsupported by {profile}"),
         ));
     }
     Ok(())

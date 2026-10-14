@@ -97,7 +97,7 @@ SHA-256/长度和完整连续分块；归档按至多 4 个、每块至多 4 MiB
 | LibraryImportSourceKey / LibraryImplementationPublication | 不序列化的比较键，区分同库不同精确项目来源或实现发布；不授予读取或执行权限 |
 | FunctionPackageExecutionIntent | 现有 Automation Request 或 GUI 意图内的 grant/revoke 请求；携带原 session_generation、ProjectRevision 和确切 package source/digest |
 | VerifiedFunctionPackageExecution | 不可反序列化的本地授权证明，绑定原 Session；发布执行授权前再次验证，不随工程分发 |
-| Worker 完成回执与任务 metadata | 有界平台适配载荷；真实 guest 输入/输出仍由既有 scalar Wire 合同验证，不是新 Project 资源 |
+| Worker 完成回执与任务 metadata | 有界平台适配载荷；真实 guest 输入/输出分别由显式 scalar、buffer、typed Wire 合同验证，不是新 Project 资源 |
 
 来源声明和重绑定仍经 Project Command：客户端声明与授权读取的确切包描述比较，跨项目片段中的
 不可用来源只能变成保留合同的未解析状态，不能自动选择 latest 或静默授予执行。执行授权意图
@@ -138,3 +138,17 @@ SHA-256/长度和完整连续分块；归档按至多 4 个、每块至多 4 MiB
 当前架构与模块 README 以本基线和源码为准。带日期的历史设计、ADR 与验收日志保持当时的数字、
 版本和结果，不能作为当前支持声明。历史源码路径已删除时以 plain text 和真实基线提交标明；
 不存在的日志明确标记不可用，不补造验收证据。
+
+## Typed 函数客体消息
+
+`cell.typed_wire` 是显式 `cell.typed.v1` Task 的固定角色协议，版本字段为 `wire_version: 1`。
+整数使用规范十进制字符串；Record、List 和无载荷 Enum 携带源内稳定 TypeId、FieldId、VariantId，
+不携带 Runtime TypeSource 或执行授权。完整冻结 LibrarySpec.types 是声明权威，接纳输入和完整
+输出 tuple 时复用 Definition 数值与形状规则。JSON 在原始字节、深度、节点、字符串及树分配
+预算内解析，拒绝重复、未知和缺失字段；编码同样检查这些收紧限制。
+
+编译记录 `cell.blueprint.functions.raw.typed.v1` 使用 `CELLBTF1` magic 与小端 payload 长度。
+它只用于静态封包，const 门检查稳定键、显式闭合无环类型表及预算，动态解码再验证完整
+LibrarySpec；封包比较完整类型表，最终 section 与精确调用引用复用 Definition 的 profile 门。
+标量、buffer 与 typed 的消息和编译记录互不回退解析。项目资源继续使用既有 descriptor 与
+LibraryImport，typed 消息不形成新的作者正文或持久来源。

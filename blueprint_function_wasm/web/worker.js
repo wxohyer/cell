@@ -48,11 +48,13 @@ function range(pointer, length, memoryLength, label) {
 
 const overlap = (a, b) => a[0] < b[1] && b[0] < a[1];
 
-function prepareInvocation(module, entryKey, request) {
+function prepareInvocation(module, entryKey, request, profile) {
+  if (profile !== undefined && profile !== "cell.scalar.v1" && profile !== "cell.typed.v1") throw new AbiError("unsupported trusted data profile");
+  const messageBytes = profile === "cell.typed.v1" ? 1024 * 1024 : MAX_MESSAGE_BYTES;
   if (!(module instanceof WebAssembly.Module) ||
       !Number.isInteger(entryKey) || entryKey < 0 || entryKey > 0xffffffff ||
       !(request instanceof ArrayBuffer) || !request.byteLength ||
-      request.byteLength > MAX_MESSAGE_BYTES) {
+      request.byteLength > messageBytes) {
     throw new AbiError("invalid trusted invocation envelope");
   }
   const instantiateStarted = now();
@@ -63,10 +65,10 @@ function prepareInvocation(module, entryKey, request) {
     if (typeof exports[name] !== "function") throw new AbiError(`missing ABI export ${name}`);
   }
   memoryView(exports.memory);
-  return { exports, entryKey, request, instantiateMs: instantiated - instantiateStarted };
+  return { exports, entryKey, request, messageBytes, instantiateMs: instantiated - instantiateStarted };
 }
 
-function invoke({ exports, entryKey, request, instantiateMs }) {
+function invoke({ exports, entryKey, request, messageBytes, instantiateMs }) {
   const started = now();
   // This notification precedes every guest function, including version/alloc.
   self.postMessage({ type: "started", id: currentId, started });
@@ -91,7 +93,7 @@ function invoke({ exports, entryKey, request, instantiateMs }) {
   const descriptor = new DataView(memory.buffer, descriptorPointer, 8);
   const responsePointer = descriptor.getUint32(0, true);
   const responseLength = descriptor.getUint32(4, true);
-  if (responseLength > MAX_MESSAGE_BYTES) throw new AbiError("response exceeds 64 KiB", "budget");
+  if (responseLength > messageBytes) throw new AbiError("response exceeds its data profile budget", "budget");
   const responseRange = range(responsePointer, responseLength, memory.length, "response");
   if (overlap(responseRange, requestRange) || overlap(responseRange, descriptorRange)) {
     throw new AbiError("response aliases request or descriptor");
@@ -291,7 +293,7 @@ self.onmessage = async ({ data }) => {
       // here runs no guest export; wait for the supervisor's timed permit.
       pendingInvocation = data.profile === "cell.buffer.v1" ?
         prepareBufferInvocation(data.module, data.entry_key, data.request, data.inputs, data.output_capacity) :
-        prepareInvocation(data.module, data.entry_key, data.request);
+        prepareInvocation(data.module, data.entry_key, data.request, data.profile);
       phase = "awaiting_go";
       self.postMessage({ type: "ready", id: currentId });
     } else {

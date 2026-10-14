@@ -7,9 +7,11 @@ use blueprint_definition::{
 };
 use std::collections::BTreeMap;
 mod invocation;
+pub mod raw;
+pub mod wire;
 pub use crate::guest::StaticConstraints;
 pub use invocation::{CallArguments, DataLimits, OwnedOutputs, PreparedInputs, TypedInvoker};
-pub(crate) use invocation::{execute, typed_spec};
+pub(crate) use invocation::{execute, prepare, typed_spec, validate_outputs};
 /// A candidate DTO. Bindings and foreign author contexts are rejected by typed
 /// admission; a caller constructing this enum does not acquire runtime authority.
 pub type DataValue = AuthorValue;

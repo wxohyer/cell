@@ -1,6 +1,9 @@
 use cell_blueprint_function_wasm::{
     ValidatedModule,
-    native::{ENGINE_VERSION, NativeBackend, NativeError, NativeErrorKind, NativeOutput},
+    native::{
+        ENGINE_VERSION, NativeBackend, NativeError, NativeErrorKind, NativeOutput, NativeTask,
+        NativeTimings, NativeTypedOutput, NativeTypedTask,
+    },
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -17,10 +20,53 @@ use std::{
 type ProbeResult<T> = Result<T, Box<dyn Error>>;
 const PLAN_BYTES: usize = 1024 * 1024;
 const MODULE_BYTES: usize = 8 * 1024 * 1024;
-const REQUEST_BYTES: usize = 64 * 1024;
+const REQUEST_BYTES: usize = 1024 * 1024;
+enum ProbeOutput {
+    Scalar(NativeOutput),
+    Typed(NativeTypedOutput),
+}
+impl ProbeOutput {
+    fn wire(&self) -> &[u8] {
+        match self {
+            Self::Scalar(o) => &o.wire,
+            Self::Typed(o) => o.wire(),
+        }
+    }
+    fn timings(&self) -> &NativeTimings {
+        match self {
+            Self::Scalar(o) => &o.timings,
+            Self::Typed(o) => o.timings(),
+        }
+    }
+}
+enum ProbeTask {
+    Scalar(NativeTask),
+    Typed(NativeTypedTask),
+}
+impl ProbeTask {
+    fn try_recv(&self) -> Option<Result<ProbeOutput, NativeError>> {
+        match self {
+            Self::Scalar(t) => t.try_recv().map(|r| r.map(ProbeOutput::Scalar)),
+            Self::Typed(t) => t.try_recv().map(|r| r.map(ProbeOutput::Typed)),
+        }
+    }
+    fn cancel(&self) {
+        match self {
+            Self::Scalar(t) => t.cancel(),
+            Self::Typed(t) => t.cancel(),
+        }
+    }
+    fn is_running(&self) -> bool {
+        match self {
+            Self::Scalar(t) => t.is_running(),
+            Self::Typed(t) => t.is_running(),
+        }
+    }
+}
 #[derive(Deserialize)]
 struct Plan {
     schema_version: u32,
+    profile: Option<String>,
     module: Option<String>,
     module_digest: Option<String>,
     source: Option<Value>,
@@ -260,11 +306,12 @@ fn check_business(case: &Case, wire: &Value) -> bool {
         _ => false,
     }
 }
-fn timing(output: &NativeOutput, total: Duration) -> Value {
+fn timing(output: &ProbeOutput, total: Duration) -> Value {
+    let timings = output.timings();
     json!({
-        "queue_us":output.timings.queue.as_micros(),"preparation_us":output.timings.preparation.as_micros(),"preparation_queue_us":output.timings.preparation_queue.as_micros(),
-        "compile_or_lookup_us":output.timings.compilation_or_lookup.as_micros(),"instantiate_us":output.timings.instantiation.as_micros(),"abi_us":output.timings.execution.as_micros(),
-        "validate_us":output.timings.validation.as_micros(),"cache_hit":output.timings.cache_hit,"fuel_consumed":output.timings.fuel_consumed,"total_us":total.as_micros(),
+        "queue_us":timings.queue.as_micros(),"preparation_us":timings.preparation.as_micros(),"preparation_queue_us":timings.preparation_queue.as_micros(),
+        "compile_or_lookup_us":timings.compilation_or_lookup.as_micros(),"instantiate_us":timings.instantiation.as_micros(),"abi_us":timings.execution.as_micros(),
+        "validate_us":timings.validation.as_micros(),"cache_hit":timings.cache_hit,"fuel_consumed":timings.fuel_consumed,"total_us":total.as_micros(),
     })
 }
 fn run_case(backend: &NativeBackend, cache: &mut RawCache, plan: &Plan, case: &Case) -> Value {
@@ -272,12 +319,19 @@ fn run_case(backend: &NativeBackend, cache: &mut RawCache, plan: &Plan, case: &C
     let path = case.module.as_ref().or(plan.module.as_ref());
     let digest = case.module_digest.as_ref().or(plan.module_digest.as_ref());
     let mut record = json!({"name":case.name,"function_id":case.function_id,"module":path,"module_digest":digest,"pass":false,"direct_error_code":case.direct_error_code,"direct_error_kind":case.direct_error_kind});
-    let run = (|| -> ProbeResult<Result<NativeOutput, NativeError>> {
+    let run = (|| -> ProbeResult<Result<ProbeOutput, NativeError>> {
         validate_case(case)?;
         let module = cache.get(
             path.ok_or("missing module path")?,
             digest.ok_or("missing module digest")?,
         )?;
+        if plan
+            .profile
+            .as_ref()
+            .is_some_and(|profile| profile != &module.section().profile)
+        {
+            return Err("probe profile differs from actual sealed module".into());
+        }
         let entry = if let Some(function) = &case.function_id {
             let entry = module
                 .entry(function)
@@ -297,9 +351,18 @@ fn run_case(backend: &NativeBackend, cache: &mut RawCache, plan: &Plan, case: &C
             serde_json::to_vec(case.request.as_ref().unwrap())?
         };
         if request.len() > REQUEST_BYTES {
-            return Err("request exceeds 64 KiB".into());
+            return Err("request exceeds 1 MiB probe ceiling".into());
         }
-        let task = match backend.submit(module, entry, request) {
+        let submission = if module.section().profile == "cell.typed.v1" {
+            backend
+                .submit_typed(module, entry, request)
+                .map(ProbeTask::Typed)
+        } else {
+            backend
+                .submit(module, entry, request)
+                .map(ProbeTask::Scalar)
+        };
+        let task = match submission {
             Ok(task) => task,
             Err(error) => return Ok(Err(error)),
         };
@@ -330,7 +393,7 @@ fn run_case(backend: &NativeBackend, cache: &mut RawCache, plan: &Plan, case: &C
         }
     })();
     match run {
-        Ok(Ok(output)) => match serde_json::from_slice::<Value>(&output.wire) {
+        Ok(Ok(output)) => match serde_json::from_slice::<Value>(output.wire()) {
             Ok(reply) => {
                 record["pass"] = json!(case.expected.as_ref().is_some_and(|expected| equivalent(
                     &reply,
@@ -405,7 +468,7 @@ pub fn run() -> ProbeResult<bool> {
         .chain(&plan.fault_cases)
         .map(|case| run_case(&backend, &mut cache, &plan, case))
         .collect::<Vec<_>>();
-    let mut report = json!({"schema_version":1,"profile":"cell.scalar.v1","configuration":"scalar-probe-1","source":plan.source,"engine":"wasmtime","engine_version":ENGINE_VERSION,"limits":{"fuel":10_000_000,"wall_ms":2000,"preparation_ms":10000,"epoch_ms":10,"active":2,"queued":16,"cache_entries":8,"cache_raw_bytes":32*1024*1024},"cases":cases});
+    let mut report = json!({"schema_version":1,"profile":plan.profile.as_deref().unwrap_or("cell.scalar.v1"),"configuration":if plan.profile.as_deref()==Some("cell.typed.v1"){"typed-task-1"}else{"scalar-probe-1"},"source":plan.source,"engine":"wasmtime","engine_version":ENGINE_VERSION,"limits":{"fuel":10_000_000,"wall_ms":2000,"preparation_ms":10000,"epoch_ms":10,"active":2,"queued":16,"cache_entries":8,"cache_raw_bytes":32*1024*1024},"cases":cases});
     if let Some(performance) = &plan.performance {
         if !(1..=100).contains(&performance.iterations) {
             return Err("performance iterations must be 1..=100".into());

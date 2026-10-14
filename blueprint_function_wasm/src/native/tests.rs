@@ -139,6 +139,7 @@ fn occupied_backend() -> NativeBackend {
             buffer_controls: Mutex::new(vec![]),
             buffer_inputs: Arc::new(AtomicUsize::new(0)),
             buffer_outputs: Arc::new(AtomicUsize::new(0)),
+            typed_staging: Arc::new(AtomicUsize::new(0)),
             preparation_controls: Mutex::new(vec![]),
         }),
     }

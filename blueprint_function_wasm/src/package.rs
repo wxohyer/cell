@@ -369,6 +369,7 @@ pub(crate) fn same_library_header(left: &LibrarySpec, right: &LibrarySpec) -> bo
         && left.identity() == right.identity()
         && left.name == right.name
         && left.description == right.description
+        && blueprint_definition::library_type_tables_equivalent(&left.types, &right.types)
 }
 fn reject_nested_archive(path: &str, bytes: &[u8]) -> Result<(), PackageError> {
     if [".zip", ".gz", ".tgz", ".tar", ".7z", ".rar", ".bz2", ".xz"]

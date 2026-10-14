@@ -1,0 +1,8 @@
+    Blocking waiting for file lock on build directory
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 31.35s
+     Running `/Volumes/App/codex/cell/blueprint-function-library/build/debug/cell-function-pack seal /Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/release/cell_function_typed_fixture.wasm /Volumes/App/codex/cell/blueprint-function-library/m4c2b/scoped-final/cell_function_typed_fixture.wasm`
+module sha256:914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470
+functions 1

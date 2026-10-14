@@ -1,0 +1,20 @@
+[package]
+name = "cell_function_typed_fixture"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cell_blueprint_function = { workspace = true }
+serde_json = { workspace = true }
+
+[features]
+default = []
+vectors = []
+
+[[bin]]
+name = "cell-function-typed-vectors"
+path = "src/bin/vectors.rs"
+required-features = ["vectors"]

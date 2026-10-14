@@ -32,6 +32,12 @@ pub struct PreparedInputs<'a> {
     context: DataContext<'a>,
 }
 impl PreparedInputs<'_> {
+    pub(crate) fn into_arguments(self) -> CallArguments {
+        CallArguments {
+            inputs: self.inputs,
+            parameters: self.parameters,
+        }
+    }
     pub fn context(&self) -> &DataContext<'_> {
         &self.context
     }
@@ -509,14 +515,13 @@ fn default_value(value: &ScalarValue, limits: DataLimits) -> NodeResult<DataValu
         }
     })
 }
-pub(crate) fn execute(
-    library: &LibrarySpec,
-    callable: &NativeCallable,
+pub(crate) fn prepare<'a>(
+    library: &'a LibrarySpec,
+    spec: &'a CallableSpec,
     mut arguments: CallArguments,
     limits: DataLimits,
-) -> NodeResult<OwnedOutputs> {
-    typed_spec(library, callable.spec())?;
-    let spec = callable.spec();
+) -> NodeResult<PreparedInputs<'a>> {
+    typed_spec(library, spec)?;
     let budget = std::rc::Rc::new(std::cell::RefCell::new(Budget::new(limits)?));
     let context = DataContext::with_budget(library, budget.clone())?;
     if arguments
@@ -596,16 +601,25 @@ pub(crate) fn execute(
         normalize_field(&context, value, field.value_type, &field.constraints)
             .map_err(|e| e.with_field(&field.key))?;
     }
-    let crate::NativeInvoker::TypedCompute(invoke) = callable.invoker else {
-        return Err(NodeError::invalid_contract(
-            "typed callable requires its actual typed invoker",
-        ));
-    };
-    let prepared = PreparedInputs {
+    Ok(PreparedInputs {
         inputs: arguments.inputs,
         parameters: arguments.parameters,
         spec,
         context,
+    })
+}
+pub(crate) fn execute(
+    library: &LibrarySpec,
+    callable: &NativeCallable,
+    arguments: CallArguments,
+    limits: DataLimits,
+) -> NodeResult<OwnedOutputs> {
+    let spec = callable.spec();
+    let prepared = prepare(library, spec, arguments, limits)?;
+    let crate::NativeInvoker::TypedCompute(invoke) = callable.invoker else {
+        return Err(NodeError::invalid_contract(
+            "typed callable requires its actual typed invoker",
+        ));
     };
     let mut outputs = invoke(&prepared).map_err(|e| {
         crate::native::validate_error(
@@ -617,35 +631,7 @@ pub(crate) fn execute(
             },
         )
     })?;
-    if outputs.values.len() != spec.outputs.len()
-        || outputs
-            .values
-            .keys()
-            .any(|k| !spec.outputs.iter().any(|f| &f.key == k))
-    {
-        return Err(NodeError::invalid_output(
-            "typed output tuple must be complete and exact",
-        ));
-    }
-    for field in &spec.outputs {
-        let capacity = outputs
-            .values
-            .get_key_value(&field.key)
-            .ok_or_else(|| NodeError::invalid_output("typed output missing"))?
-            .0
-            .capacity();
-        let value = outputs.values.get_mut(&field.key).ok_or_else(|| {
-            NodeError::invalid_output("typed output missing").with_field(&field.key)
-        })?;
-        budget.borrow_mut().add(&field.key, capacity, value)?;
-        normalize_field(
-            prepared.context(),
-            value,
-            field.value_type,
-            &field.constraints,
-        )
-        .map_err(|e| NodeError::invalid_output(e.message()).with_field(&field.key))?;
-    }
+    validate_outputs_with_context(spec, &mut outputs, prepared.context())?;
     Ok(outputs)
 }
 
@@ -694,4 +680,54 @@ mod tests {
         assert_eq!(error.field(), Some("required"));
         assert_eq!(DEFAULT_COPIES.with(std::cell::Cell::get), 0);
     }
+}
+
+pub(crate) fn validate_outputs_with_context(
+    spec: &CallableSpec,
+    outputs: &mut OwnedOutputs,
+    context: &DataContext<'_>,
+) -> NodeResult<()> {
+    if outputs.values.len() != spec.outputs.len()
+        || outputs
+            .values
+            .keys()
+            .any(|k| !spec.outputs.iter().any(|f| &f.key == k))
+    {
+        return Err(NodeError::invalid_output(
+            "typed output tuple must be complete and exact",
+        ));
+    }
+    for field in &spec.outputs {
+        let capacity = outputs
+            .values
+            .get_key_value(&field.key)
+            .ok_or_else(|| NodeError::invalid_output("typed output missing"))?
+            .0
+            .capacity();
+        let value = outputs.values.get_mut(&field.key).ok_or_else(|| {
+            NodeError::invalid_output("typed output missing").with_field(&field.key)
+        })?;
+        context
+            .budget
+            .borrow_mut()
+            .add(&field.key, capacity, value)?;
+        normalize_field(context, value, field.value_type, &field.constraints)
+            .map_err(|e| NodeError::invalid_output(e.message()).with_field(&field.key))?;
+    }
+
+    Ok(())
+}
+pub(crate) fn validate_outputs(
+    library: &LibrarySpec,
+    spec: &CallableSpec,
+    mut outputs: OwnedOutputs,
+    limits: DataLimits,
+) -> NodeResult<OwnedOutputs> {
+    typed_spec(library, spec)?;
+    let context = DataContext::with_budget(
+        library,
+        std::rc::Rc::new(std::cell::RefCell::new(Budget::new(limits)?)),
+    )?;
+    validate_outputs_with_context(spec, &mut outputs, &context)?;
+    Ok(outputs)
 }

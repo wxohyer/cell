@@ -106,6 +106,7 @@ pub struct NativeTimings {
 pub struct NativeOutput {
     pub module_digest: String,
     pub outputs: OwnedOutputs,
+    typed_outputs: Option<cell_blueprint_function::typed::OwnedOutputs>,
     /// Exact validated guest bytes, useful for a same-byte Native/Web probe.
     pub wire: Vec<u8>,
     pub timings: NativeTimings,
@@ -226,6 +227,50 @@ impl Drop for NativeTask {
     }
 }
 
+#[derive(Debug)]
+pub struct NativeTypedOutput {
+    inner: NativeOutput,
+}
+impl NativeTypedOutput {
+    pub fn outputs(&self) -> &cell_blueprint_function::typed::OwnedOutputs {
+        self.inner
+            .typed_outputs
+            .as_ref()
+            .expect("typed task output")
+    }
+    pub fn wire(&self) -> &[u8] {
+        &self.inner.wire
+    }
+    pub fn module_digest(&self) -> &str {
+        &self.inner.module_digest
+    }
+    pub fn timings(&self) -> &NativeTimings {
+        &self.inner.timings
+    }
+}
+pub struct NativeTypedTask {
+    inner: NativeTask,
+    retired: Arc<AtomicBool>,
+}
+impl NativeTypedTask {
+    pub fn try_recv(&self) -> Option<Result<NativeTypedOutput, NativeError>> {
+        if !self.retired.load(Ordering::Acquire) {
+            return None;
+        }
+        self.inner
+            .try_recv()
+            .map(|result| result.map(|inner| NativeTypedOutput { inner }))
+    }
+    pub fn cancel(&self) {
+        self.inner.cancel()
+    }
+    pub fn is_finished(&self) -> bool {
+        self.retired.load(Ordering::Acquire) && self.inner.is_finished()
+    }
+    pub fn is_running(&self) -> bool {
+        self.inner.is_running()
+    }
+}
 struct Prepared {
     module: Option<Arc<Cached>>,
     info: PreparationInfo,
@@ -286,12 +331,21 @@ impl QueuedJob for Work {
         }
     }
 }
+struct TaskRetirement(Arc<AtomicBool>);
+impl Drop for TaskRetirement {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
 struct TaskJob {
     verified: Arc<ValidatedModule>,
     entry: u32,
     request: Vec<u8>,
     completion: Arc<Completion<NativeOutput>>,
     admitted: Instant,
+    typed_staging: Option<Arc<AtomicUsize>>,
+    // Declared last: receipt follows Store execution and all owned job fields.
+    _retirement: Option<TaskRetirement>,
 }
 #[derive(Clone)]
 pub struct NativeBackend {
@@ -310,6 +364,7 @@ struct BackendInner {
     buffer_controls: Mutex<Vec<Weak<Completion<NativeBufferOutput>>>>,
     buffer_inputs: Arc<AtomicUsize>,
     buffer_outputs: Arc<AtomicUsize>,
+    typed_staging: Arc<AtomicUsize>,
     preparation_controls: Mutex<Vec<Weak<Completion<Prepared>>>>,
 }
 impl Drop for BackendInner {
@@ -379,6 +434,7 @@ impl NativeBackend {
             buffer_controls: Mutex::new(vec![]),
             buffer_inputs: Arc::new(AtomicUsize::new(0)),
             buffer_outputs: Arc::new(AtomicUsize::new(0)),
+            typed_staging: Arc::new(AtomicUsize::new(0)),
             preparation_controls: Mutex::new(vec![]),
         });
         let compile_engine = engine.clone();
@@ -476,8 +532,55 @@ impl NativeBackend {
             request,
             completion: completion.clone(),
             admitted: Instant::now(),
+            typed_staging: None,
+            _retirement: None,
         }))?;
         Ok(NativeTask { completion })
+    }
+    pub fn submit_typed(
+        &self,
+        verified: Arc<ValidatedModule>,
+        entry: u32,
+        request: Vec<u8>,
+    ) -> Result<NativeTypedTask, NativeError> {
+        self.check_open()?;
+        if verified.section().profile != crate::section::TYPED_PROFILE {
+            return Err(NativeError::new(
+                NativeErrorKind::Abi,
+                "typed submit requires exact typed profile",
+            ));
+        }
+        if request.capacity() > 2 * 1024 * 1024 {
+            return Err(NativeError::new(
+                NativeErrorKind::Budget,
+                "typed request backing capacity exceeds 2 MiB",
+            ));
+        }
+        let spec = callable(&verified, entry)?;
+        cell_blueprint_function::typed::wire::decode_request(
+            &verified.section().library,
+            spec,
+            &request,
+            Default::default(),
+        )
+        .map_err(NativeError::wire)?;
+        let completion = Arc::new(Completion::new());
+        register(&self.inner.task_controls, &completion);
+        completion.bind_queue(&self.inner.tasks);
+        let retired = Arc::new(AtomicBool::new(false));
+        self.inner.tasks.push(Work::Scalar(TaskJob {
+            verified,
+            entry,
+            request,
+            completion: completion.clone(),
+            admitted: Instant::now(),
+            typed_staging: Some(self.inner.typed_staging.clone()),
+            _retirement: Some(TaskRetirement(retired.clone())),
+        }))?;
+        Ok(NativeTypedTask {
+            inner: NativeTask { completion },
+            retired,
+        })
     }
     fn check_open(&self) -> Result<(), NativeError> {
         if self.inner.shutdown.load(Ordering::Acquire) {
@@ -874,11 +977,16 @@ struct StagingPermit {
 }
 impl StagingPermit {
     fn reserve(counter: Arc<AtomicUsize>, bytes: usize) -> Result<Self, NativeError> {
+        Self::reserve_limited(counter, bytes, STAGING_BYTES)
+    }
+    fn reserve_limited(
+        counter: Arc<AtomicUsize>,
+        bytes: usize,
+        limit: usize,
+    ) -> Result<Self, NativeError> {
         counter
             .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-                current
-                    .checked_add(bytes)
-                    .filter(|total| *total <= STAGING_BYTES)
+                current.checked_add(bytes).filter(|total| *total <= limit)
             })
             .map_err(|_| {
                 NativeError::new(NativeErrorKind::Budget, "output staging budget exhausted")
@@ -978,6 +1086,7 @@ fn execute(
         .memories(1)
         .tables(1)
         .build();
+    job.completion.executing.store(true, Ordering::Release);
     let _execution_guard = ExecutionGuard(job.completion.clone());
     let mut store = Store::new(
         engine,
@@ -1014,7 +1123,6 @@ fn execute(
         .get_typed_func::<(i32, i32, i32, i32), i32>(&mut store, "cell_invoke")
         .map_err(|e| trap(e, store.data()))?;
     // Version, both allocations and invoke share these exact fuel/deadline values.
-    job.completion.executing.store(true, Ordering::Release);
     let started = Instant::now();
     store.data_mut().deadline = started + EXECUTION_DEADLINE;
     gate(store.data())?;
@@ -1072,7 +1180,13 @@ fn execute(
     let descriptor = &memory[metadata];
     let output_ptr = u32::from_le_bytes(descriptor[..4].try_into().unwrap());
     let output_len = u32::from_le_bytes(descriptor[4..].try_into().unwrap());
-    if output_len as usize > wire::WireLimits::default().response_bytes {
+    let typed = job.typed_staging.is_some();
+    let response_limit = if typed {
+        cell_blueprint_function::typed::wire::WireLimits::default().response_bytes
+    } else {
+        wire::WireLimits::default().response_bytes
+    };
+    if output_len as usize > response_limit {
         return Err(NativeError::new(
             NativeErrorKind::Budget,
             "response exceeds scalar wire limit",
@@ -1086,21 +1200,45 @@ fn execute(
         ));
     }
     // Reserve raw staging plus conservative decoded map/string overhead before copy.
-    let permit = StagingPermit::reserve(
-        staging,
-        (output_len as usize)
-            .saturating_mul(4)
-            .saturating_add(16 * 1024),
-    )?;
+    let permit = if let Some(counter) = &job.typed_staging {
+        StagingPermit::reserve_limited(
+            counter.clone(),
+            cell_blueprint_function::typed::wire::HOST_STAGING_BYTES,
+            64 * 1024 * 1024,
+        )?
+    } else {
+        StagingPermit::reserve(
+            staging,
+            (output_len as usize)
+                .saturating_mul(4)
+                .saturating_add(16 * 1024),
+        )?
+    };
     let bytes = memory[response].to_vec();
     let execution = started.elapsed();
     let validation_at = Instant::now();
-    let outputs = wire::decode_response(spec, status, &bytes, wire::WireLimits::default())
+    let (outputs, typed_outputs) = if typed {
+        let output = cell_blueprint_function::typed::wire::decode_response(
+            &job.verified.section().library,
+            spec,
+            status,
+            &bytes,
+            Default::default(),
+        )
         .map_err(NativeError::wire)?;
+        (OwnedOutputs::default(), Some(output))
+    } else {
+        (
+            wire::decode_response(spec, status, &bytes, wire::WireLimits::default())
+                .map_err(NativeError::wire)?,
+            None,
+        )
+    };
     gate(store.data())?;
     Ok(NativeOutput {
         module_digest: job.verified.digest().into(),
         outputs,
+        typed_outputs,
         wire: bytes,
         timings: NativeTimings {
             queue,

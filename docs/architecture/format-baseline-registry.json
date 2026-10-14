@@ -1121,6 +1121,38 @@
         "blueprint_function_wasm/src/pack.rs"
       ],
       "decode_policy": "compiler_only_fixed_buffer_custom_section_CELLBBF1_bounded_real_typed_static_records_explicit_profile_no_guest_execution"
+    },
+    {
+      "schema_id": "cell.typed_wire",
+      "schema_version": 1,
+      "owner": "blueprint_function/src/typed/wire.rs",
+      "type": null,
+      "version_field": "wire_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_literal": 1,
+      "codec_sources": [
+        "blueprint_function/src/typed/wire.rs",
+        "blueprint_function/src/guest/abi.rs",
+        "blueprint_function_wasm/src/native.rs",
+        "blueprint_function_wasm/src/web.rs"
+      ],
+      "decode_policy": "fixed_typed_abi_strict_unique_complete_nominal_id_candidates_frozen_library_numeric_validation_allocation_bounded_no_runtime_source"
+    },
+    {
+      "schema_id": "cell.blueprint.functions.raw.typed.v1",
+      "schema_version": 1,
+      "owner": "blueprint_function/src/typed/raw.rs",
+      "type": null,
+      "version_field": "magic_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "codec_sources": [
+        "blueprint_function/src/typed/raw.rs",
+        "blueprint_function_wasm/src/pack.rs"
+      ],
+      "decode_policy": "compiler_only_fixed_typed_section_CELLBTF1_const_keys_closed_acyclic_declarations_static_budget_dynamic_library_validation_no_guest_execution",
+      "version_constant": "RAW_RECORD_VERSION"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1561,6 +1593,16 @@
       "owner": "blueprint_function/src/guest/raw.rs",
       "format": "cell.blueprint.functions.raw.buffer.v1",
       "policy": "compiler_only_fixed_buffer_custom_section_CELLBBF1_bounded_real_typed_static_records_explicit_profile_no_guest_execution"
+    },
+    {
+      "owner": "blueprint_function/src/typed/wire.rs",
+      "format": "cell.typed_wire",
+      "policy": "fixed_typed_abi_strict_unique_complete_nominal_id_candidates_frozen_library_numeric_validation_allocation_bounded_no_runtime_source"
+    },
+    {
+      "owner": "blueprint_function/src/typed/raw.rs",
+      "format": "cell.blueprint.functions.raw.typed.v1",
+      "policy": "compiler_only_fixed_typed_section_CELLBTF1_const_keys_closed_acyclic_declarations_static_budget_dynamic_library_validation_no_guest_execution"
     }
   ],
   "serialization_boundary_audit": [
@@ -4451,10 +4493,11 @@
       "function": "flush",
       "serde_call": "serde_json::to_writer",
       "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload; bounded serialize_bounded writer after its nested Write::flush declaration; request or full response shares byte limits; the same bounded writer also encodes the distinct buffer control role, never binary payload",
+      "review": "owned_envelope_codec_or_nested_payload; bounded serialize_bounded writer after its nested Write::flush declaration; request or full response shares byte limits; the same bounded writer also encodes the distinct buffer control role, never binary payload; typed messages reuse this byte bounded writer after actual library validation and pass the same strict typed JSON node/depth/string/allocation gate after encoding",
       "families": [
         "cell.scalar_wire",
-        "cell.buffer_wire"
+        "cell.buffer_wire",
+        "cell.typed_wire"
       ]
     },
     {

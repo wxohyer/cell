@@ -1,7 +1,7 @@
 //! Compute-task guest adapter and compile-time metadata. The metadata decoder
 //! is available on Native and Web; raw pointer ABI helpers only exist in wasm32.
 
-mod raw;
+pub(crate) mod raw;
 pub use raw::{
     BUFFER_RAW_SECTION_NAME, GuestEntry, GuestLibraryDescription, RAW_RECORD_MAX_BYTES,
     RAW_SECTION_NAME, StaticCallable, StaticConstraints, StaticError, StaticField, StaticLibrary,
@@ -12,7 +12,7 @@ pub use raw::{
 #[cfg(target_arch = "wasm32")]
 mod abi;
 #[cfg(target_arch = "wasm32")]
-pub use abi::{allocate, invoke};
+pub use abi::{allocate, allocate_typed, invoke, invoke_typed};
 
 use crate::{
     native::{self, ValueBudget},
@@ -35,7 +35,7 @@ impl GuestLibrary {
         description: String,
         callables: Vec<NativeCallable>,
     ) -> NodeResult<Self> {
-        Self::new_profile(identity, name, description, callables, false)
+        Self::new_profile(identity, name, description, callables, false, None)
     }
     pub fn new_buffer(
         identity: LibraryIdentity,
@@ -43,7 +43,33 @@ impl GuestLibrary {
         description: String,
         callables: Vec<NativeCallable>,
     ) -> NodeResult<Self> {
-        Self::new_profile(identity, name, description, callables, true)
+        Self::new_profile(identity, name, description, callables, true, None)
+    }
+    pub fn new_typed(
+        identity: LibraryIdentity,
+        name: String,
+        description: String,
+        types: Vec<blueprint_definition::TypeDeclaration>,
+        callables: Vec<NativeCallable>,
+    ) -> NodeResult<Self> {
+        Self::new_profile(identity, name, description, callables, false, Some(types))
+    }
+    pub fn invoke_typed_task_body(
+        &self,
+        entry_key: u32,
+        arguments: crate::typed::CallArguments,
+        limits: crate::typed::DataLimits,
+    ) -> NodeResult<crate::typed::OwnedOutputs> {
+        let callable = self
+            .callables
+            .get(entry_key as usize)
+            .ok_or_else(|| NodeError::invalid_input("unknown typed entry_key"))?;
+        if callable.spec.call_kind != CallableKind::Task {
+            return Err(NodeError::invalid_contract(
+                "typed guest body requires actual Task",
+            ));
+        }
+        crate::typed::execute(&self.spec, callable, arguments, limits)
     }
     fn new_profile(
         identity: LibraryIdentity,
@@ -51,7 +77,9 @@ impl GuestLibrary {
         description: String,
         callables: Vec<NativeCallable>,
         buffer_profile: bool,
+        types: Option<Vec<blueprint_definition::TypeDeclaration>>,
     ) -> NodeResult<Self> {
+        let typed_profile = types.is_some();
         let spec = LibrarySpec {
             schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
             schema_version: FUNCTION_LIBRARY_SCHEMA_VERSION,
@@ -60,13 +88,15 @@ impl GuestLibrary {
             version: identity.version,
             name,
             description,
-            types: Vec::new(),
+            types: types.unwrap_or_default(),
             functions: callables
                 .iter()
                 .map(|callable| callable.spec.clone())
                 .collect(),
         };
-        native::require_untyped_library(&spec)?;
+        if !typed_profile {
+            native::require_untyped_library(&spec)?;
+        }
         spec.validate(Default::default())
             .map_err(|error| NodeError::invalid_contract(error.to_string()))?;
         if callables.is_empty() {
@@ -75,15 +105,26 @@ impl GuestLibrary {
             ));
         }
         for callable in &callables {
-            if buffer_profile {
+            if typed_profile {
+                crate::typed::typed_spec(&spec, &callable.spec)?;
+                if callable.spec.call_kind != CallableKind::Task {
+                    return Err(NodeError::invalid_contract(
+                        "typed guest requires compute Task",
+                    ));
+                }
+            } else if buffer_profile {
                 buffer::task_spec(&callable.spec)?;
             } else {
                 wire::task_spec(&callable.spec)?;
             }
-            if !matches!(
-                (buffer_profile, callable.invoker),
-                (false, NativeInvoker::Compute(_)) | (true, NativeInvoker::BufferCompute(_))
-            ) {
+            if !(if typed_profile {
+                matches!(callable.invoker, NativeInvoker::TypedCompute(_))
+            } else {
+                matches!(
+                    (buffer_profile, callable.invoker),
+                    (false, NativeInvoker::Compute(_)) | (true, NativeInvoker::BufferCompute(_))
+                )
+            }) {
                 return Err(NodeError::invalid_contract(
                     "guest can only invoke a compute Task adapter",
                 ));

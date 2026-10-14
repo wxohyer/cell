@@ -2,7 +2,7 @@
 //! This module never instantiates guest code; the JavaScript task host uses Workers.
 use crate::ValidatedModule;
 use cell_blueprint_function::buffer::{self, BufferLimits};
-use cell_blueprint_function::{CallableSpec, NodeError, wire};
+use cell_blueprint_function::{CallableSpec, NodeError, typed, wire};
 use std::{collections::BTreeMap, sync::Arc};
 use wasm_bindgen::prelude::*;
 
@@ -99,6 +99,37 @@ impl WebValidatedModule {
                 "cell.wasm.protocol",
                 "response status disagrees with validated body",
             ));
+        }
+        String::from_utf8(encoded).map_err(|failure| error("cell.wasm.protocol", failure))
+    }
+    /// Strict nominal data path, guarded by the actual frozen typed profile.
+    pub fn validate_typed_request(&self, function_id: &str, bytes: &[u8]) -> Result<u32, JsValue> {
+        self.require_profile(crate::section::TYPED_PROFILE)?;
+        let (entry, spec) = self.resolve(function_id)?;
+        typed::wire::decode_request(
+            &self.module.section().library,
+            spec,
+            bytes,
+            Default::default(),
+        )
+        .map_err(node_error)?;
+        Ok(entry)
+    }
+    pub fn validate_typed_response(
+        &self,
+        function_id: &str,
+        status: i32,
+        bytes: &[u8],
+    ) -> Result<String, JsValue> {
+        self.require_profile(crate::section::TYPED_PROFILE)?;
+        let (_, spec) = self.resolve(function_id)?;
+        let library = &self.module.section().library;
+        let result = typed::wire::decode_response(library, spec, status, bytes, Default::default());
+        let (validated_status, encoded) =
+            typed::wire::encode_response(library, spec, result, Default::default())
+                .map_err(node_error)?;
+        if validated_status != status {
+            return Err(error("cell.wasm.protocol", "typed response status differs"));
         }
         String::from_utf8(encoded).map_err(|failure| error("cell.wasm.protocol", failure))
     }

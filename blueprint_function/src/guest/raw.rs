@@ -309,13 +309,13 @@ pub const fn encode_buffer_raw_library<const N: usize>(library: &StaticLibrary) 
     assert!(N == writer.position, "buffer raw record length mismatch");
     writer.bytes
 }
-struct Writer<const N: usize> {
-    bytes: [u8; N],
-    position: usize,
-    buffer_profile: bool,
+pub(crate) struct Writer<const N: usize> {
+    pub(crate) bytes: [u8; N],
+    pub(crate) position: usize,
+    pub(crate) buffer_profile: bool,
 }
 impl<const N: usize> Writer<N> {
-    const fn bytes(&mut self, bytes: &[u8]) {
+    pub(crate) const fn bytes(&mut self, bytes: &[u8]) {
         let Some(end) = self.position.checked_add(bytes.len()) else {
             panic!("raw record size overflow")
         };
@@ -333,24 +333,24 @@ impl<const N: usize> Writer<N> {
         }
         self.position = end;
     }
-    const fn u8(&mut self, value: u8) {
+    pub(crate) const fn u8(&mut self, value: u8) {
         self.bytes(&[value]);
     }
-    const fn u32(&mut self, value: u32) {
+    pub(crate) const fn u32(&mut self, value: u32) {
         self.bytes(&value.to_le_bytes());
     }
-    const fn u64(&mut self, value: u64) {
+    pub(crate) const fn u64(&mut self, value: u64) {
         self.bytes(&value.to_le_bytes());
     }
-    const fn text(&mut self, value: &str) {
+    pub(crate) const fn text(&mut self, value: &str) {
         self.u32(value.len() as u32);
         self.bytes(value.as_bytes());
     }
-    const fn number(&mut self, value: f64) {
+    pub(crate) const fn number(&mut self, value: f64) {
         assert!(value.is_finite(), "static number must be finite");
         self.u64(if value == 0.0 { 0 } else { value.to_bits() });
     }
-    const fn optional_integer(&mut self, value: Option<i64>) {
+    pub(crate) const fn optional_integer(&mut self, value: Option<i64>) {
         match value {
             Some(value) => {
                 self.u8(1);
@@ -359,7 +359,7 @@ impl<const N: usize> Writer<N> {
             None => self.u8(0),
         }
     }
-    const fn optional_number(&mut self, value: Option<f64>) {
+    pub(crate) const fn optional_number(&mut self, value: Option<f64>) {
         match value {
             Some(value) => {
                 self.u8(1);
@@ -368,7 +368,7 @@ impl<const N: usize> Writer<N> {
             None => self.u8(0),
         }
     }
-    const fn scalar(&mut self, value: StaticScalar) {
+    pub(crate) const fn scalar(&mut self, value: StaticScalar) {
         match value {
             StaticScalar::Boolean(value) => {
                 self.u8(0);
@@ -553,14 +553,14 @@ const fn record<const N: usize>(library: &StaticLibrary, buffer_profile: bool) -
 fn invalid(message: impl Into<String>) -> NodeError {
     NodeError::invalid_contract(message)
 }
-struct Reader<'a> {
-    bytes: &'a [u8],
-    position: usize,
-    fields: usize,
-    buffer_profile: bool,
+pub(crate) struct Reader<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) position: usize,
+    pub(crate) fields: usize,
+    pub(crate) buffer_profile: bool,
 }
 impl<'a> Reader<'a> {
-    fn take(&mut self, length: usize) -> NodeResult<&'a [u8]> {
+    pub(crate) fn take(&mut self, length: usize) -> NodeResult<&'a [u8]> {
         let end = self
             .position
             .checked_add(length)
@@ -570,23 +570,23 @@ impl<'a> Reader<'a> {
         self.position = end;
         Ok(result)
     }
-    fn u8(&mut self) -> NodeResult<u8> {
+    pub(crate) fn u8(&mut self) -> NodeResult<u8> {
         Ok(self.take(1)?[0])
     }
-    fn flag(&mut self) -> NodeResult<bool> {
+    pub(crate) fn flag(&mut self) -> NodeResult<bool> {
         match self.u8()? {
             0 => Ok(false),
             1 => Ok(true),
             _ => Err(invalid("invalid raw record flag")),
         }
     }
-    fn u32(&mut self) -> NodeResult<u32> {
+    pub(crate) fn u32(&mut self) -> NodeResult<u32> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
-    fn u64(&mut self) -> NodeResult<u64> {
+    pub(crate) fn u64(&mut self) -> NodeResult<u64> {
         Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
     }
-    fn count(&mut self, maximum: usize) -> NodeResult<usize> {
+    pub(crate) fn count(&mut self, maximum: usize) -> NodeResult<usize> {
         let count = self.u32()? as usize;
         if count > maximum {
             Err(invalid("raw record count exceeds budget"))
@@ -594,37 +594,37 @@ impl<'a> Reader<'a> {
             Ok(count)
         }
     }
-    fn text(&mut self) -> NodeResult<String> {
+    pub(crate) fn text(&mut self) -> NodeResult<String> {
         self.text_limit(RAW_RECORD_MAX_BYTES)
     }
-    fn text_limit(&mut self, maximum: usize) -> NodeResult<String> {
+    pub(crate) fn text_limit(&mut self, maximum: usize) -> NodeResult<String> {
         let length = self.count(maximum)?;
         Ok(std::str::from_utf8(self.take(length)?)
             .map_err(|_| invalid("raw guest text is not UTF-8"))?
             .to_owned())
     }
-    fn number(&mut self) -> NodeResult<f64> {
+    pub(crate) fn number(&mut self) -> NodeResult<f64> {
         let number = f64::from_bits(self.u64()?);
         if !number.is_finite() {
             return Err(invalid("raw record number is not finite"));
         }
         Ok(if number == 0.0 { 0.0 } else { number })
     }
-    fn optional_integer(&mut self) -> NodeResult<Option<i64>> {
+    pub(crate) fn optional_integer(&mut self) -> NodeResult<Option<i64>> {
         if self.flag()? {
             Ok(Some(self.u64()? as i64))
         } else {
             Ok(None)
         }
     }
-    fn optional_number(&mut self) -> NodeResult<Option<f64>> {
+    pub(crate) fn optional_number(&mut self) -> NodeResult<Option<f64>> {
         if self.flag()? {
             Ok(Some(self.number()?))
         } else {
             Ok(None)
         }
     }
-    fn scalar(&mut self) -> NodeResult<ScalarValue> {
+    pub(crate) fn scalar(&mut self) -> NodeResult<ScalarValue> {
         match self.u8()? {
             0 => Ok(ScalarValue::Boolean(self.flag()?)),
             1 => Ok(ScalarValue::Integer(self.u64()? as i64)),

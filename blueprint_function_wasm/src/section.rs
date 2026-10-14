@@ -1,15 +1,16 @@
 //! Static, canonical callable metadata. Parsing never instantiates a guest.
 use crate::profile::{ModuleError, ModuleErrorKind};
 use cell_blueprint_function::{
-    CallableEffect, CallableKind, CallableStateModel, LibrarySpec, ScalarType, contract_digest,
+    CallableEffect, CallableKind, CallableStateModel, LibrarySpec, contract_digest,
 };
 use serde::{Deserialize, Deserializer};
 use std::{collections::BTreeSet, fmt, marker::PhantomData};
 
 pub const PROFILE: &str = blueprint_definition::function_library::SCALAR_WASM_PROFILE;
 pub const BUFFER_PROFILE: &str = blueprint_definition::function_library::BUFFER_WASM_PROFILE;
+pub const TYPED_PROFILE: &str = blueprint_definition::function_library::TYPED_WASM_PROFILE;
 pub fn supported_profile(profile: &str) -> bool {
-    matches!(profile, PROFILE | BUFFER_PROFILE)
+    matches!(profile, PROFILE | BUFFER_PROFILE | TYPED_PROFILE)
 }
 pub const SECTION_NAME: &str = "cell.blueprint.functions.v1";
 pub const MAX_SECTION_BYTES: usize = 1024 * 1024;
@@ -109,23 +110,11 @@ impl ModuleSection {
         self.library
             .validate(Default::default())
             .map_err(|error| invalid(error.to_string()))?;
-        if self.profile == PROFILE
-            && self.library.functions.iter().any(|function| {
-                function
-                    .inputs
-                    .iter()
-                    .chain(&function.outputs)
-                    .any(|field| field.value_type == ScalarType::Bytes)
-                    || function
-                        .parameters
-                        .iter()
-                        .any(|field| field.value_type == ScalarType::Bytes)
-            })
-        {
-            return Err(invalid(
-                "bytes requires a buffer context and is unsupported by cell.scalar.v1".into(),
-            ));
-        }
+        blueprint_definition::function_library::validate_wasm_library_profile(
+            &self.library,
+            &self.profile,
+        )
+        .map_err(|error| invalid(error.to_string()))?;
         if self.library.functions.is_empty() || self.entries.len() != self.library.functions.len() {
             return Err(invalid(
                 "entries must exactly cover a nonempty module function set".into(),

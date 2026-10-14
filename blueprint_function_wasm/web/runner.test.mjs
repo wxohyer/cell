@@ -15,7 +15,7 @@ const success = { wire_version: 1, outputs: { value: { kind: "integer", value: "
 class Validator {
   static instances = [];
   constructor(_bytes, expected) { this.digest = expected; this.freed = false; Validator.instances.push(this); }
-  descriptor_json() { return JSON.stringify({ module_digest: this.digest, section: {} }); }
+  descriptor_json() { return JSON.stringify({ module_digest: this.digest, section: {profile: "cell.scalar.v1"} }); }
   validate_request(functionId, bytes) {
     assert.equal(this.freed, false);
     if (functionId === "invalid") throw "request failed the shared validator";
@@ -552,4 +552,19 @@ test('shadowed Uint8Array and ArrayBuffer length getters cannot underreport inpu
   assert.equal(invocations()[0].message.inputs[0].bytes.byteLength,10);
   controller.abort();await assert.rejects(pending,{kind:'cancelled'});
   assert.equal(executor.statistics.inputTransportBytes,0);executor.close();
+});
+
+class TypedValidator extends Validator {
+ descriptor_json(){return JSON.stringify({module_digest:this.digest,section:{profile:"cell.typed.v1"}});}
+ validate_typed_request(functionId,bytes){return super.validate_request(functionId,bytes);}
+ validate_typed_response(id,status,bytes){assert.equal(invocations().at(-1).terminated,true,"actual Worker is terminated before typed acceptance");return super.validate_response(id,status,bytes);}
+}
+test("typed explicit profile uses shared lifecycle and terminates before strict acceptance",async()=>{
+ fixture();const executor=new WasmTaskExecutor({validator:{WebValidatedModule:TypedValidator}});const handle=await executor.prepare(bytes,digest("a"));
+ await assert.rejects(executor.invoke(handle,"f",request),error=>error.kind==="input");
+ const pending=executor.invokeTyped(handle,"f",request);const worker=invocations()[0];assert.equal(worker.message.profile,"cell.typed.v1");worker.start();worker.result();const result=await pending;
+ assert.equal(result.wire.outputs.value.value,"9223372036854775807");assert.equal(executor.statistics.typedStagingBytes,0);assert.equal(executor.statistics.active,0);executor.close();
+});
+test("typed cancellation retires queued and active jobs without accepting a late output",async()=>{
+ fixture();const executor=new WasmTaskExecutor({validator:{WebValidatedModule:TypedValidator},limits:{active:1}});const handle=await executor.prepare(bytes,digest("a"));const controller=new AbortController();const first=executor.invokeTyped(handle,"f",request,{signal:controller.signal}).catch(error=>error);const queued=executor.invokeTyped(handle,"f",request).catch(error=>error);const worker=invocations()[0];worker.start();const stale=worker.onmessage;controller.abort();assert.equal((await first).kind,"cancelled");executor.close();assert.equal((await queued).kind,"cancelled");stale({data:{type:"result",id:worker.message.id}});assert.equal(executor.statistics.accepted,0);assert.equal(executor.statistics.typedStagingBytes,0);
 });

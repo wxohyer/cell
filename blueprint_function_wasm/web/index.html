@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'">
-  <title>Cell 标量 WASM 双宿主探针</title>
+  <title>Cell WASM 函数双宿主探针</title>
   <style>
     :root { color-scheme: dark; font-family: ui-sans-serif, system-ui, sans-serif; background: #141820; color: #e4eaf4; }
     body { max-width: 1120px; margin: 40px auto; padding: 0 24px; }
@@ -23,7 +23,7 @@
   </style>
 </head>
 <body>
-  <h1>Cell 标量 WASM 双宿主探针</h1>
+  <h1>Cell WASM 函数双宿主探针</h1>
   <p>运行实际 Rust 编译的客体，与同一份直接 Rust 结果逐项比较。静态模块与 Wire 校验使用共享 Rust 规则，客体编译和执行均在专用 Worker 中。</p>
   <fieldset>
     <legend>探针输入</legend>

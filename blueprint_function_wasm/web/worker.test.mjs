@@ -10,7 +10,7 @@ const source = await readFile(new URL("./worker.js", import.meta.url), "utf8");
 const module = new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
 const reply = new TextEncoder().encode('{"wire_version":1,"outputs":{}}');
 
-async function run({ version = 1, allocation, invocation, grow = false, hostMemoryFailure = false, autoGo = true } = {}) {
+async function run({ version = 1, allocation, invocation, grow = false, hostMemoryFailure = false, autoGo = true, profile } = {}) {
   const memory = new WebAssembly.Memory({ initial: 1, maximum: 512 });
   let calls = 0;
   let exportCalls = 0;
@@ -46,7 +46,7 @@ async function run({ version = 1, allocation, invocation, grow = false, hostMemo
     },
   });
   vm.runInContext(source, realm, { filename: "worker.js" });
-  await self.onmessage({ data: { id: 1, type: "invoke", module, entry_key: 0,
+  await self.onmessage({ data: { id: 1, type: "invoke", module, entry_key: 0, profile,
     request: new TextEncoder().encode('{"wire_version":1,"inputs":{},"parameters":{}}').buffer } });
   if (autoGo && messages.at(-1)?.type === "ready") await self.onmessage({ data: { type: "go", id: 1 } });
   return { messages, memory, self, exportCalls: () => exportCalls };
@@ -238,4 +238,12 @@ test('per-call output capacity accepts exact capacity and zero, rejects before o
   const two=await runBuffer(h=>{assert.equal(h.output_create(8388608),1);
     assert.equal(h.output_create(8388608),-1);return 2;},undefined,8388608);
   assert.equal(two.at(-1).kind,'budget');assert.ok(two.every(m=>m.type!=='result'));
+});
+
+test("typed data Worker has explicit 1 MiB response ceiling and keeps scalar ceiling",async()=>{
+ for(const [profile,length,accepted] of [["cell.typed.v1",70000,true],["cell.scalar.v1",70000,false],["cell.typed.v1",1048577,false]]){
+  const {messages}=await run({profile,invocation:(memory,descriptor)=>{memory.grow(20);const view=new DataView(memory.buffer);view.setUint32(descriptor,1024,true);view.setUint32(descriptor+4,length,true);return 0;}});
+  assert.equal(messages.at(-1).type,accepted?"result":"host_error");if(!accepted)assert.equal(messages.at(-1).kind,"budget");
+ }
+ const {messages}=await run({profile:"unknown"});assert.equal(messages.at(-1).type,"host_error");
 });

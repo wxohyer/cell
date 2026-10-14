@@ -273,6 +273,38 @@ blueprint_library!{id:"test.typed_hygiene",namespace:"8e5b814c-0e90-47a2-ae2a-d0
         "renamed SDK / shadow prelude typed consumer failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let typed_closure_cases = [
+        (
+            "typed_duplicate_type",
+            r#"#[derive(renamed_sdk::BlueprintData)]#[blueprint(list,key="samples",max_items=4)]struct Samples(Vec<f64>);
+#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="task",deterministic,typed=true,inputs(input(id="input")),outputs(result(id="result")))]fn x(input:Samples)->Samples {input}
+renamed_sdk::blueprint_library!{id:"test.typed",namespace:"51419c36-9808-45d2-a76d-83bfda45b3d5",version:"1.0.0",profile:"cell.typed.v1",guest:true,types:[Samples,Samples],functions:[x]}"#,
+            "duplicate typed declaration key",
+        ),
+        (
+            "typed_missing_type",
+            r#"#[derive(renamed_sdk::BlueprintData)]#[blueprint(list,key="samples",max_items=4)]struct Samples(Vec<f64>);
+#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="task",deterministic,typed=true,inputs(input(id="input")),outputs(result(id="result")))]fn x(input:Samples)->Samples {input}
+renamed_sdk::blueprint_library!{id:"test.typed",namespace:"51419c36-9808-45d2-a76d-83bfda45b3d5",version:"1.0.0",profile:"cell.typed.v1",guest:true,types:[],functions:[x]}"#,
+            "missing type",
+        ),
+        (
+            "typed_recursive_type",
+            r#"#[derive(renamed_sdk::BlueprintData)]#[blueprint(list,key="samples",max_items=4)]struct Samples(Vec<Samples>);
+#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="task",deterministic,typed=true,inputs(input(id="input")),outputs(result(id="result")))]fn x(input:Samples)->Samples {input}
+renamed_sdk::blueprint_library!{id:"test.typed",namespace:"51419c36-9808-45d2-a76d-83bfda45b3d5",version:"1.0.0",profile:"cell.typed.v1",guest:true,types:[Samples],functions:[x]}"#,
+            "recursive typed closure",
+        ),
+    ];
+    for (name, source, diagnostic) in typed_closure_cases {
+        let output = compile(&directory, &dependencies, &sdk, name, source);
+        assert!(!output.status.success(), "{name} unexpectedly compiled");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(diagnostic),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
     let cases = [
         (
             "typed_shadow_assert_cannot_hide_wrong_return_slots",

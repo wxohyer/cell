@@ -14,8 +14,10 @@ mod integer_serde;
 pub(crate) mod strict_serde;
 mod validation;
 pub use validation::validate_catalog_identities;
-pub use validation::validate_key;
-pub(crate) use validation::validate_wasm_callable;
+pub use validation::{
+    stable_key_valid, validate_key, validate_wasm_callable_in_library,
+    validate_wasm_library_profile,
+};
 
 pub const FUNCTION_LIBRARY_SCHEMA_ID: &str = "cell.blueprint_function_library";
 pub const FUNCTION_LIBRARY_SCHEMA_VERSION: u32 = 1;
@@ -24,6 +26,7 @@ pub const MAX_FUNCTION_BYTES: u32 = 8 * 1024 * 1024;
 pub const SCALAR_WASM_PROFILE: &str = "cell.scalar.v1";
 /// A distinct host-free Task ABI for call-scoped buffer transport.
 pub const BUFFER_WASM_PROFILE: &str = "cell.buffer.v1";
+pub const TYPED_WASM_PROFILE: &str = "cell.typed.v1";
 
 strict_map_struct! {
 #[derive(Clone, Debug, PartialEq, Serialize)]

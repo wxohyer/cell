@@ -382,3 +382,26 @@ no-heap验证、公开tuple转换入口以及宏卫生/规范default审计项已
 Native SDK60/Macro9/Definition76/Core196、Editor255/Frontend272/Runtime183通过；
 实际Core Chrome组件1、App run_compile14与workspace/SDK-App wasm门通过。
 详情见 [M4C2A验收](../evidence/blueprint-function-library-m4c2a-2026-10-15/README.md)。typed guest/raw/profile/Wire/双宿主与App/GUI未实现，M4C未完成。
+
+## M4C2B typed raw / Wire / 双宿主执行器（本阶段门禁完成）
+
+2026-10-15，基线 `9ddcb7d9706bf5603e997d5770a2ec3906b6e7b3`。显式 `guest:true` 从
+同一 typed 函数/类型 static 表导出 `CELLBTF1` 编译记录和零 imports ABI，静态封包生成
+最终 JCS section。共用 Definition profile 门、完整类型表等价检查、JSON 分配预算、
+规范 i64 字符串和完整 tuple 接纳已接入，旧 scalar/buffer 的类型与字节边界保持。
+
+Native submit_typed 与 Web invokeTyped 复用原缓存/队列/新实例/取消/截止；Native
+staging 与输出同寿命，typed 取消 receipt 等实际 Store/Job 退出；Web 在 typed response
+验证前 terminate Worker，其后 JS 返回值由 Runtime 另行收费。raw 关键闭包/重复键
+const 负例、消息预算与编码对称、完整类型表篡改和真实 ABI/lifecycle 回归通过。
+
+真实 Rust guest 的直接 Rust 对照、Native Wasmtime 与实际 Chrome Worker 执行同一
+封包字节，6 个向量与热调用10次通过。包括嵌套 Record/List/Enum、Color/Vector、f32/+0、
+i64::MAX、声明业务错误及拒绝向量；阶段证据见
+[M4C2B 验收](../evidence/blueprint-function-library-m4c2b-2026-10-15/README.md)。
+
+本提交尚未接入 App typed Task bridge；现 App 仍明确只 dispatch scalar/buffer。
+M4C2C 应从 Core 共用候选投影与 Runtime 实际 ticket/manifest/credit 接入，不能仅放宽
+profile 字符串或沿用 scalar 1 MiB reservation。M4D 的单 AuthorValue default/parameter/
+override、public constructor 持久归一、实际 typed GUI author/run/冷重开与 M5 发行/故障/
+性能/完整 App 门继续推进，M4C、M4、M5 均未完成。

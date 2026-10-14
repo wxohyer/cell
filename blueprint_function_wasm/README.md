@@ -13,7 +13,7 @@ WASM 函数库的静态包校验、打包工具与有界 Native/Web 执行器。
 ## 静态入口
 
 - `ValidatedModule::validate` 先限制原始字节和解析预算，再执行 Core WASM/profile 验证，
-  校验最终 JCS section、完整合同和 entry 映射，返回不可变模块。标量 profile 拒绝 imports；buffer profile 仅允许精确八个受控传输 imports。两个 profile 均拒绝 start、
+  校验最终 JCS section、完整合同、完整类型表和 entry 映射，返回不可变模块。标量与 typed profile 拒绝 imports；buffer profile 仅允许精确八个受控传输 imports。三个 profile 均拒绝 start、
   非白名单 exports、未限制的 memory/table 与禁用提案。
 - `pack::seal_module` 读取 SDK 的固定静态 raw 记录，生成最终
   `cell.blueprint.functions.v1` section，再重验最终模块。全程不实例化、不调用客体。
@@ -111,3 +111,25 @@ Backend 另有各 32 MiB 的累计输入 transport 与 output staging 预算；�
 测试入口为 `cargo test --locked -p cell_blueprint_function_wasm` 和
 `node --test blueprint_function_wasm/web/runner.test.mjs`；实际浏览器、执行性能与平台支持
 以阶段证据为准，单元测试不替代双端运行。
+
+## Typed Native / Web Task
+
+`cell.typed.v1` 是显式 host-free Task profile，沿 scalar 的三个 ABI exports 与零 imports，
+使用独立 SDK typed Wire 和静态 raw 记录，支持有限 Record/List/无载荷 Enum、Color/Vector
+及声明中的 f32/窄整数。Definition 的 `validate_wasm_callable_in_library` 是精确调用引用与 LibraryImport 的同一门，
+Section 经 `validate_wasm_library_profile` 对本模块全部函数使用它；scalar/buffer 拒绝非空类型表和 compound，typed 拒绝 Bytes。
+多模块封包与 nodes.json 必须保持完整类型表等价，不能只比同 namespace/TypeId/函数字段。
+
+`NativeBackend::submit_typed` 和 Web `invokeTyped` 复用既有编译缓存、2 并发/16 排队、
+新实例、fuel/截止/取消和完整接纳路径。Native 请求的 backing capacity 在入队前限制为
+2 MiB，响应复制前预约 SDK 固定 36 MiB，累计 64 MiB；输出借用期间保留费用。
+NativeTypedTask 的取消终态在实际 TaskJob 与 Store 退出后才可接收，迟到结果不发布。
+Web 在 typed 验证前终止实际 Worker，按相同 36 MiB 费用预约同步解析阶段；返回 JS 值
+不继续保留 host staging，必须由 App/Runtime 对后续候选和运行值计费。
+这些守卫不隔离任意 Native 业务私有分配，也不代表浏览器进程 RSS 上限。
+
+实际 [typed Rust guest](../examples/blueprint/typed_functions/README.md) 生成同一封包供 Native/
+Chrome 对照；[阶段进展](../docs/development/blueprint-function-library-progress.md) 分开报告
+执行器、App 接入与编辑器验收。`native_typed` 覆盖真实 WASM ABI 故障、fresh Store、
+staging output drop与取消退出；`typed_profile_package` 验证声明布局篡改和排序等价。
+`typed_web` 是显式 HTTP fixture 的实际 Chrome Worker 门，Node doubles 仅验证宿主生命周期。

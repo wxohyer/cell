@@ -1,4 +1,4 @@
-# Scalar WASM Web task host
+# WASM Web task host
 
 `runner.js` exports `WasmTaskExecutor`; `worker.js` is its trusted, same-origin worker script.
 Neither module depends on the editor, ProjectSession or Blueprint Widgets. The composition root owns
@@ -284,3 +284,22 @@ Caller subclasses, own `length`/`byteLength`/`buffer` properties and proxies can
 underreport a copy reservation. The public Rust bridge independently reads actual
 intrinsic extents. The same intrinsic normalization protects bounded control and
 module copies before allocation.
+
+## Typed Task
+
+`invokeTyped(handle, functionId, request, options)` 是显式 `cell.typed.v1` 入口。它使用冻结
+Rust `validate_typed_request/response`，沿同一排队、缓存、Worker 许可、取消与截止路径。
+Worker 中无 imports，仍用 `cell_abi_version/cell_alloc/cell_invoke`；请求/响应独立限制 1 MiB，
+scalar 的 64 KiB 门不扩大。integer 保留十进制字符串，名义候选只携带源内稳定 IDs，
+不接受 Runtime Source 或执行授权。完整 tuple 与已声明业务错误在共享 SDK 接纳后才发布。
+
+受控 Worker 返回后先 terminate，再进入 Rust typed response 校验。JSON 分配预算为
+16 MiB；主控在复制前按 SDK 定义预约固定 36 MiB（JSON、DTO、原始消息和 scratch），
+累计 transient typed staging 为 64 MiB。所有失败路径在 finally 归还费用，statistics 的
+`typedStagingBytes` 应回到零。Promise 后 JS 返回值属于调用方，须由 App/Runtime 独立计费；
+这与 NativeTypedOutput 持有 host staging 直到 drop 的规则不同。浏览器调度与 RSS 限制
+继续采用上述边界，不能把 terminate 请求说成硬实时调度。
+
+`runProbe` 通过 plan 的显式 `profile: "cell.typed.v1"` 选择该入口，记录同一真实 module digest
+和 typed 限制。实际 Chrome 门使用 `tests/typed_web.rs` 的 `--include-ignored`，服务需与
+测试 iframe 的 COEP 配置一致，report postMessage 必须定向到实际 parent origin。

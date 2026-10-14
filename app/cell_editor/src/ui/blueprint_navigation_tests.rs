@@ -342,6 +342,10 @@ fn blueprint_reference_navigation_three_levels_return_and_stale_keys_are_view_on
     let leaf = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
     let parent_ref = reference(&mut app, parent, child);
     let child_ref = reference(&mut app, child, leaf);
+    // Compare view-only navigation against a published setup, so the ordinary
+    // autosave clock cannot change the dirty flag or project revision mid-case.
+    let saved = app.project_controller.save_project();
+    settle(&mut app, Some(saved));
     let mut before = BTreeMap::new();
     for asset in [parent, child, leaf] {
         open(&mut app, asset);

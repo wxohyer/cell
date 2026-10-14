@@ -7,7 +7,7 @@ fn reject(code: LibraryErrorCode, path: &str, message: &str) -> LibraryValidatio
     LibraryValidationError::new(code, path, message)
 }
 
-pub(crate) fn validate_key(key: &str, path: &str) -> Result {
+pub fn validate_key(key: &str, path: &str) -> Result {
     if key.len() > 64
         || !key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         || !key
@@ -383,7 +383,10 @@ impl CallableSpec {
             )?;
         }
         for field in &self.parameters {
-            if matches!(field.value_type, ScalarType::Bytes | ScalarType::Named(_)) {
+            if matches!(
+                field.value_type,
+                ScalarType::Bytes | ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
+            ) {
                 return Err(reject(
                     LibraryErrorCode::InvalidSemantics,
                     &path,
@@ -437,7 +440,11 @@ fn validate_field(
         error.path = path.clone();
         error
     })?;
-    if matches!(ty, ScalarType::Bytes | ScalarType::Named(_)) && default.is_some() {
+    if matches!(
+        ty,
+        ScalarType::Bytes | ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
+    ) && default.is_some()
+    {
         return Err(reject(
             LibraryErrorCode::InvalidSemantics,
             &path,
@@ -700,11 +707,18 @@ pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> 
         .inputs
         .iter()
         .chain(&function.outputs)
-        .any(|field| matches!(field.value_type, ScalarType::Named(_)))
-        || function
-            .parameters
-            .iter()
-            .any(|field| matches!(field.value_type, ScalarType::Named(_)))
+        .any(|field| {
+            matches!(
+                field.value_type,
+                ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
+            )
+        })
+        || function.parameters.iter().any(|field| {
+            matches!(
+                field.value_type,
+                ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
+            )
+        })
     {
         return Err(reject(
             LibraryErrorCode::InvalidImplementation,

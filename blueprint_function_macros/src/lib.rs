@@ -3,8 +3,17 @@
 use proc_macro::TokenStream;
 
 mod args;
+mod data;
 mod expand;
 mod signature;
+mod typed_expand;
+#[proc_macro_derive(BlueprintData, attributes(blueprint))]
+pub fn blueprint_data(input: TokenStream) -> TokenStream {
+    syn::parse::<syn::DeriveInput>(input)
+        .and_then(data::derive)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
 
 /// Publish one ordinary Rust function through a typed Blueprint adapter.
 #[proc_macro_attribute]

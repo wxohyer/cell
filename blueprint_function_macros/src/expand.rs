@@ -7,7 +7,7 @@ use crate::{
     signature,
 };
 
-fn sdk_path() -> syn::Result<TokenStream> {
+pub(crate) fn sdk_path() -> syn::Result<TokenStream> {
     use proc_macro_crate::{FoundCrate, crate_name};
     match crate_name("cell_blueprint_function") {
         Ok(FoundCrate::Itself) => Ok(quote!(::cell_blueprint_function)),
@@ -34,6 +34,9 @@ pub(crate) fn function_with_sdk(
     shape: signature::Signature,
     sdk: TokenStream,
 ) -> syn::Result<TokenStream> {
+    if args.typed {
+        return crate::typed_expand::function(args, item, shape, sdk);
+    }
     let name = &item.sig.ident;
     let helper = generated_ident(name, "__cell_blueprint_");
     let id_const = generated_ident(name, "__cell_blueprint_id_");
@@ -400,6 +403,9 @@ pub(crate) fn library(args: LibraryArgs) -> syn::Result<TokenStream> {
 }
 
 pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Result<TokenStream> {
+    if args.typed_profile {
+        return crate::typed_expand::library(args, sdk);
+    }
     let LibraryArgs {
         id,
         namespace,
@@ -410,6 +416,8 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
         functions,
         guest,
         buffer_profile,
+        typed_profile: _,
+        types: _,
     } = args;
     let name = name.unwrap_or_else(|| id.clone());
     let description = description.unwrap_or_else(|| LitStr::new("", Span::call_site()));

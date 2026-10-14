@@ -1,0 +1,26 @@
+   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+warning: unnecessary braces around block return value
+   --> blueprint_function/src/typed/invocation.rs:115:392
+    |
+115 | ...efore clone"));}{#[cfg(test)] DEFAULT_COPIES.with(|count|count.set(count.get()+1));DataValue::String(v.clone())}}})
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^                            ^
+    |
+    = note: `#[warn(unused_braces)]` (part of `#[warn(unused)]`) on by default
+help: remove these braces
+    |
+115 -     Ok(match value {ScalarValue::Boolean(v)=>DataValue::Boolean(*v),ScalarValue::Integer(v)=>DataValue::Integer(*v),ScalarValue::Number(v)=>DataValue::Number(*v),ScalarValue::String(v)=> {if v.len()>limits.string_bytes || v.len()+std::mem::size_of::<DataValue>()+128>limits.total_bytes {return Err(NodeError::sdk(NodeErrorKind::BudgetExceeded,"typed default budget exceeded before clone"));}{#[cfg(test)] DEFAULT_COPIES.with(|count|count.set(count.get()+1));DataValue::String(v.clone())}}})
+115 +     Ok(match value {ScalarValue::Boolean(v)=>DataValue::Boolean(*v),ScalarValue::Integer(v)=>DataValue::Integer(*v),ScalarValue::Number(v)=>DataValue::Number(*v),ScalarValue::String(v)=> {if v.len()>limits.string_bytes || v.len()+std::mem::size_of::<DataValue>()+128>limits.total_bytes {return Err(NodeError::sdk(NodeErrorKind::BudgetExceeded,"typed default budget exceeded before clone"));}DataValue::String(v.clone())}})
+    |
+
+warning: `cell_blueprint_function` (lib) generated 1 warning (run `cargo fix --lib -p cell_blueprint_function` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.17s
+     Running tests/typed_data.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/typed_data-69254073f8f9be3f)
+
+running 5 tests
+test typed_invalid_member_and_wrong_identity_are_rejected_before_business ... ok
+test typed_manual_invalid_metadata_returns_error_instead_of_panicking_and_preserves_legacy_raw ... ok
+test typed_metadata_and_decode_credit_are_admitted_before_rust_business ... ok
+test typed_native_uses_actual_member_contract_and_matches_ordinary_rust ... ok
+test typed_output_key_inventory_is_checked_before_any_conversion_or_key_copy ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

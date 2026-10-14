@@ -9,6 +9,7 @@ mod error;
 pub mod guest;
 mod native;
 mod scalar;
+pub mod typed;
 pub mod wire;
 
 pub mod definition {
@@ -29,4 +30,4 @@ pub use native::{
 pub use scalar::{BlueprintOutputs, BlueprintScalar};
 
 #[cfg(feature = "macros")]
-pub use cell_blueprint_function_macros::{blueprint_function, blueprint_library};
+pub use cell_blueprint_function_macros::{BlueprintData, blueprint_function, blueprint_library};

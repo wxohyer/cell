@@ -786,7 +786,9 @@ fn library_row(field: Field, descriptor: LibraryField<'_>) -> Result<FieldSpec, 
         ScalarType::Integer => FieldEditorKind::Integer,
         ScalarType::Number | ScalarType::Number32 => FieldEditorKind::Decimal,
         ScalarType::String => FieldEditorKind::Text,
-        ScalarType::Bytes | ScalarType::Named(_) => FieldEditorKind::ReadOnly,
+        ScalarType::Bytes | ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector => {
+            FieldEditorKind::ReadOnly
+        }
     };
     let value = match value {
         Some(ScalarValue::Boolean(value)) => value.to_string(),
@@ -795,7 +797,7 @@ fn library_row(field: Field, descriptor: LibraryField<'_>) -> Result<FieldSpec, 
         Some(ScalarValue::String(value)) => value,
         None if matches!(
             descriptor.value_type,
-            ScalarType::Bytes | ScalarType::Named(_)
+            ScalarType::Bytes | ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
         ) =>
         {
             "仅连线输入".into()
@@ -909,7 +911,7 @@ pub fn parse_field_with_context(
                 .ok_or_else(|| "请输入有限数值".to_owned())?,
         ),
         ScalarType::String => V::Text(text.into()),
-        ScalarType::Bytes | ScalarType::Named(_) => {
+        ScalarType::Bytes | ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector => {
             return Err("字节或库类型输入只能通过运行时连线提供".into());
         }
     };

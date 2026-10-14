@@ -324,67 +324,7 @@ impl BlueprintDefinition {
         ty: PinType,
         limits: DefinitionLimits,
     ) -> Result<(), DefinitionError> {
-        self.validate_author_value(value, ty, limits)?;
-        fn walk(
-            definition: &BlueprintDefinition,
-            value: &mut AuthorValue,
-            expected: PinType,
-            numeric: Option<&NumericContract>,
-        ) -> Result<(), DefinitionError> {
-            if let Some(numeric) = numeric {
-                use crate::function_library::ScalarValue as S;
-                let scalar = match value {
-                    AuthorValue::Integer(v) => S::Integer(*v),
-                    AuthorValue::Number(v) => S::Number(*v),
-                    _ => return Err(DefinitionError::InvalidValue),
-                };
-                match numeric.normalize(&scalar)? {
-                    S::Integer(v) => *value = AuthorValue::Integer(v),
-                    S::Number(v) => *value = AuthorValue::Number(v),
-                    _ => unreachable!("numeric contract"),
-                }
-            }
-            match value {
-                AuthorValue::Array { ty, items } => {
-                    let TypeDeclarationKind::Array {
-                        element,
-                        element_numeric,
-                        ..
-                    } = &definition.type_declaration(expected)?.body
-                    else {
-                        return Err(DefinitionError::InvalidValue);
-                    };
-                    for item in items {
-                        walk(
-                            definition,
-                            item,
-                            qualify_child(*element, *ty),
-                            element_numeric.as_ref(),
-                        )?;
-                    }
-                }
-                AuthorValue::Struct { ty, fields } => {
-                    let TypeDeclarationKind::Struct { fields: declared } =
-                        &definition.type_declaration(expected)?.body
-                    else {
-                        return Err(DefinitionError::InvalidValue);
-                    };
-                    for field in declared {
-                        walk(
-                            definition,
-                            fields
-                                .get_mut(&field.id)
-                                .ok_or(DefinitionError::InvalidValue)?,
-                            qualify_child(field.data_type, *ty),
-                            field.numeric.as_ref(),
-                        )?;
-                    }
-                }
-                _ => {}
-            }
-            Ok(())
-        }
-        walk(self, value, ty, None)
+        normalize_author_value_with_context(value, ty, limits, AuthorTypeContext::Definition(self))
     }
     pub fn type_declaration(&self, ty: PinType) -> Result<&TypeDeclaration, DefinitionError> {
         let (table, id) = match ty {
@@ -426,94 +366,7 @@ impl BlueprintDefinition {
         ty: PinType,
         limits: DefinitionLimits,
     ) -> Result<(), DefinitionError> {
-        let mut work = vec![(value, ty, 0usize, false, None::<&NumericContract>)];
-        let mut count = 0usize;
-        let mut bytes = 0usize;
-        while let Some((value, expected, depth, nested, numeric)) = work.pop() {
-            count = count.saturating_add(1);
-            if depth > MAX_TYPE_DEPTH || count > limits.ports {
-                return Err(DefinitionError::Budget);
-            }
-            if nested && matches!(value, AuthorValue::Binding(_)) {
-                return Err(invalid("compound author literals cannot contain bindings"));
-            }
-            if let Some(numeric) = numeric {
-                let scalar = match value {
-                    AuthorValue::Integer(v) => crate::function_library::ScalarValue::Integer(*v),
-                    AuthorValue::Number(v) => crate::function_library::ScalarValue::Number(*v),
-                    _ => return Err(DefinitionError::InvalidValue),
-                };
-                numeric.normalize(&scalar)?;
-            }
-            match value {
-                AuthorValue::Array { ty, items } => {
-                    if *ty != expected {
-                        return Err(DefinitionError::InvalidValue);
-                    }
-                    let declaration = self.type_declaration(*ty)?;
-                    let TypeDeclarationKind::Array {
-                        element,
-                        max_items,
-                        element_numeric,
-                    } = &declaration.body
-                    else {
-                        return Err(DefinitionError::InvalidValue);
-                    };
-                    if items.len() > *max_items as usize {
-                        return Err(DefinitionError::Budget);
-                    }
-                    let element = qualify_child(*element, *ty);
-                    for item in items {
-                        work.push((item, element, depth + 1, true, element_numeric.as_ref()));
-                    }
-                }
-                AuthorValue::Struct { ty, fields } => {
-                    if *ty != expected {
-                        return Err(DefinitionError::InvalidValue);
-                    }
-                    let declaration = self.type_declaration(*ty)?;
-                    let TypeDeclarationKind::Struct {
-                        fields: expected_fields,
-                    } = &declaration.body
-                    else {
-                        return Err(DefinitionError::InvalidValue);
-                    };
-                    if fields.len() != expected_fields.len() {
-                        return Err(DefinitionError::InvalidValue);
-                    }
-                    for field in expected_fields {
-                        let value = fields.get(&field.id).ok_or(DefinitionError::InvalidValue)?;
-                        work.push((
-                            value,
-                            qualify_child(field.data_type, *ty),
-                            depth + 1,
-                            true,
-                            field.numeric.as_ref(),
-                        ));
-                    }
-                }
-                AuthorValue::Enum { ty, variant } => {
-                    if *ty != expected {
-                        return Err(DefinitionError::InvalidValue);
-                    }
-                    let declaration = self.type_declaration(*ty)?;
-                    let TypeDeclarationKind::Enum { variants } = &declaration.body else {
-                        return Err(DefinitionError::InvalidValue);
-                    };
-                    if !variants.iter().any(|v| v.id == *variant) {
-                        return Err(DefinitionError::InvalidValue);
-                    }
-                }
-                _ => {
-                    value.validate_type(expected)?;
-                    bytes = bytes.saturating_add(value.text_bytes());
-                    if bytes > limits.text_bytes {
-                        return Err(DefinitionError::Budget);
-                    }
-                }
-            }
-        }
-        Ok(())
+        validate_author_value_with_context(value, ty, limits, AuthorTypeContext::Definition(self))
     }
 }
 pub fn qualify_child(child: PinType, parent: PinType) -> PinType {
@@ -875,4 +728,213 @@ pub fn library_type_tables_equivalent(left: &[TypeDeclaration], right: &[TypeDec
                 }
         })
     })
+}
+
+/// Pure declaration-directed validation, shared by author contexts and source-less
+/// SDK transport candidates. The resolver carries no runtime source or permission.
+pub fn validate_author_value_with_context<'a>(
+    value: &AuthorValue,
+    ty: PinType,
+    limits: DefinitionLimits,
+    context: AuthorTypeContext<'a>,
+) -> Result<(), DefinitionError> {
+    fn walk(
+        value: &AuthorValue,
+        expected: PinType,
+        depth: usize,
+        nested: bool,
+        numeric: Option<&NumericContract>,
+        limits: DefinitionLimits,
+        context: AuthorTypeContext<'_>,
+        count: &mut usize,
+        bytes: &mut usize,
+    ) -> Result<(), DefinitionError> {
+        *count = count.saturating_add(1);
+        if depth > MAX_TYPE_DEPTH || *count > limits.ports {
+            return Err(DefinitionError::Budget);
+        }
+        if nested && matches!(value, AuthorValue::Binding(_)) {
+            return Err(invalid("compound author literals cannot contain bindings"));
+        }
+        if let Some(numeric) = numeric {
+            let scalar = match value {
+                AuthorValue::Integer(v) => crate::function_library::ScalarValue::Integer(*v),
+                AuthorValue::Number(v) => crate::function_library::ScalarValue::Number(*v),
+                _ => return Err(DefinitionError::InvalidValue),
+            };
+            numeric.normalize(&scalar)?;
+        }
+        match value {
+            AuthorValue::Array { ty, items } => {
+                if *ty != expected {
+                    return Err(DefinitionError::InvalidValue);
+                }
+                let TypeDeclarationKind::Array {
+                    element,
+                    max_items,
+                    element_numeric,
+                } = &context.declaration(*ty)?.body
+                else {
+                    return Err(DefinitionError::InvalidValue);
+                };
+                if items.len() > *max_items as usize {
+                    return Err(DefinitionError::Budget);
+                }
+                for item in items {
+                    walk(
+                        item,
+                        qualify_child(*element, *ty),
+                        depth + 1,
+                        true,
+                        element_numeric.as_ref(),
+                        limits,
+                        context,
+                        count,
+                        bytes,
+                    )?;
+                }
+            }
+            AuthorValue::Struct { ty, fields } => {
+                if *ty != expected {
+                    return Err(DefinitionError::InvalidValue);
+                }
+                let TypeDeclarationKind::Struct { fields: declared } =
+                    &context.declaration(*ty)?.body
+                else {
+                    return Err(DefinitionError::InvalidValue);
+                };
+                if fields.len() != declared.len() {
+                    return Err(DefinitionError::InvalidValue);
+                }
+                for field in declared {
+                    let value = fields.get(&field.id).ok_or(DefinitionError::InvalidValue)?;
+                    walk(
+                        value,
+                        qualify_child(field.data_type, *ty),
+                        depth + 1,
+                        true,
+                        field.numeric.as_ref(),
+                        limits,
+                        context,
+                        count,
+                        bytes,
+                    )?;
+                }
+            }
+            AuthorValue::Enum { ty, variant } => {
+                if *ty != expected {
+                    return Err(DefinitionError::InvalidValue);
+                }
+                let TypeDeclarationKind::Enum { variants } = &context.declaration(*ty)?.body else {
+                    return Err(DefinitionError::InvalidValue);
+                };
+                if !variants.iter().any(|v| v.id == *variant) {
+                    return Err(DefinitionError::InvalidValue);
+                }
+            }
+            _ => {
+                value.validate_type(expected)?;
+                *bytes = bytes.saturating_add(value.text_bytes());
+                if *bytes > limits.text_bytes {
+                    return Err(DefinitionError::Budget);
+                }
+            }
+        }
+        Ok(())
+    }
+    walk(value, ty, 0, false, None, limits, context, &mut 0, &mut 0)
+}
+
+/// Validate the whole candidate before changing any numeric member.
+pub fn normalize_author_value_with_context<'a>(
+    value: &mut AuthorValue,
+    ty: PinType,
+    limits: DefinitionLimits,
+    context: AuthorTypeContext<'a>,
+) -> Result<(), DefinitionError> {
+    validate_author_value_with_context(value, ty, limits, context)?;
+    fn walk<'a>(
+        context: AuthorTypeContext<'a>,
+        value: &mut AuthorValue,
+        expected: PinType,
+        numeric: Option<&NumericContract>,
+    ) -> Result<(), DefinitionError> {
+        if let Some(numeric) = numeric {
+            use crate::function_library::ScalarValue as S;
+            let scalar = match value {
+                AuthorValue::Integer(v) => S::Integer(*v),
+                AuthorValue::Number(v) => S::Number(*v),
+                _ => return Err(DefinitionError::InvalidValue),
+            };
+            match numeric.normalize(&scalar)? {
+                S::Integer(v) => *value = AuthorValue::Integer(v),
+                S::Number(v) => *value = AuthorValue::Number(v),
+                _ => unreachable!("numeric contract"),
+            }
+        }
+        match value {
+            AuthorValue::Array { ty, items } => {
+                let TypeDeclarationKind::Array {
+                    element,
+                    element_numeric,
+                    ..
+                } = &context.declaration(expected)?.body
+                else {
+                    return Err(DefinitionError::InvalidValue);
+                };
+                for item in items {
+                    walk(
+                        context,
+                        item,
+                        qualify_child(*element, *ty),
+                        element_numeric.as_ref(),
+                    )?;
+                }
+            }
+            AuthorValue::Struct { ty, fields } => {
+                let TypeDeclarationKind::Struct { fields: declared } =
+                    &context.declaration(expected)?.body
+                else {
+                    return Err(DefinitionError::InvalidValue);
+                };
+                for field in declared {
+                    walk(
+                        context,
+                        fields
+                            .get_mut(&field.id)
+                            .ok_or(DefinitionError::InvalidValue)?,
+                        qualify_child(field.data_type, *ty),
+                        field.numeric.as_ref(),
+                    )?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    walk(context, value, ty, None)
+}
+
+/// An immutable view of the one declaration authority. A user callback cannot
+/// change the resolver between whole-value validation and normalization.
+#[derive(Clone, Copy)]
+pub enum AuthorTypeContext<'a> {
+    Definition(&'a BlueprintDefinition),
+    Library(&'a [TypeDeclaration]),
+}
+impl<'a> AuthorTypeContext<'a> {
+    pub fn declaration(self, ty: PinType) -> Result<&'a TypeDeclaration, DefinitionError> {
+        match self {
+            Self::Definition(definition) => definition.type_declaration(ty),
+            Self::Library(types) => {
+                let PinType::NamedType(id) = ty else {
+                    return Err(DefinitionError::InvalidValue);
+                };
+                types
+                    .iter()
+                    .find(|d| d.id == id)
+                    .ok_or(DefinitionError::InvalidValue)
+            }
+        }
+    }
 }

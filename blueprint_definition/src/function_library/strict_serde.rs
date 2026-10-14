@@ -112,10 +112,13 @@ impl<'de> Deserialize<'de> for ScalarType {
                     "number32" => Ok(ScalarType::Number32),
                     "string" => Ok(ScalarType::String),
                     "bytes" => Ok(ScalarType::Bytes),
+                    "color" => Ok(ScalarType::Color),
+                    "vector" => Ok(ScalarType::Vector),
                     _ => Err(E::unknown_variant(
                         value,
                         &[
-                            "boolean", "integer", "number", "number32", "string", "bytes",
+                            "boolean", "integer", "number", "number32", "string", "bytes", "color",
+                            "vector",
                         ],
                     )),
                 }

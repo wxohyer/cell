@@ -370,3 +370,15 @@ Runtime183；实际Chrome数值专项Core4/Definition6/Editor1/Runtime5，真实
 回执见 [M4C1验收](../evidence/blueprint-function-library-m4c1-2026-10-14/README.md)。UI公开constructor的source-aware持久归一
 仍须在M4D补齐；其现校验/Runtime归一不作为持久canonical证明。
 M4C2 typed derive、Color/Vector SDK、新raw/profile/Wire及真实双宿主尚未实现，M4/M5未完成。
+
+
+## M4C2A Native typed SDK基础（基础门禁完成）
+
+2026-10-15，基线`82237e1e`。实现显式数据derive、typed函数/库表、Native注册/调用与
+Color/Vector适配，复用AuthorValue候选、TypeDeclaration和Definition唯一派生helpers，
+不伪造Definition或授予来源。复制预算、完整默认tuple预检、metadata费用、immutable context、
+no-heap验证、公开tuple转换入口以及宏卫生/规范default审计项已修。
+
+Native SDK60/Macro9/Definition76/Core196、Editor255/Frontend272/Runtime183通过；
+实际Core Chrome组件1、App run_compile14与workspace/SDK-App wasm门通过。
+详情见 [M4C2A验收](../evidence/blueprint-function-library-m4c2a-2026-10-15/README.md)。typed guest/raw/profile/Wire/双宿主与App/GUI未实现，M4C未完成。

@@ -476,6 +476,8 @@ pub fn library_scalar_pin_type(ty: ScalarType) -> Result<PinType, DefinitionErro
         ScalarType::Number | ScalarType::Number32 => Ok(PinType::Number),
         ScalarType::String => Ok(PinType::String),
         ScalarType::Bytes => Ok(PinType::Bytes),
+        ScalarType::Color => Ok(PinType::Color),
+        ScalarType::Vector => Ok(PinType::Vector),
     }
 }
 pub fn library_field_pin_type(import: LibraryImportId, ty: ScalarType) -> PinType {
@@ -486,6 +488,8 @@ pub fn library_field_pin_type(import: LibraryImportId, ty: ScalarType) -> PinTyp
         ScalarType::Number | ScalarType::Number32 => PinType::Number,
         ScalarType::String => PinType::String,
         ScalarType::Bytes => PinType::Bytes,
+        ScalarType::Color => PinType::Color,
+        ScalarType::Vector => PinType::Vector,
     }
 }
 

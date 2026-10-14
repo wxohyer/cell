@@ -249,7 +249,56 @@ blueprint_library!{id:"org.example.numeric",namespace:"8e5b814c-0e90-47a2-ae2a-d
         String::from_utf8_lossy(&output.stderr)
     );
 
+    let typed_hygiene = r#"
+#![allow(non_upper_case_globals,dead_code,unused_macros)]
+use renamed_sdk::{blueprint_function,blueprint_library};
+const Some:u8=0;const None:u8=0;const Ok:u8=0;const Err:u8=0;
+macro_rules! assert {($($tt:tt)*)=>{()};}
+#[derive(renamed_sdk::BlueprintData)]
+#[blueprint(record,key="sample",name="Sample")]
+struct Sample {#[blueprint(key="gain",min=0.0,max=2.0)] gain:f32}
+#[blueprint_function(id="identity",version="1.0.0",pure,call="function",deterministic,typed=true,inputs(input(id="input")),outputs(result(id="result")))]
+fn __cell_inputs(input:Sample)->Sample {input}
+blueprint_library!{id:"test.typed_hygiene",namespace:"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",version:"1.0.0",profile:"cell.typed.v1",types:[Sample],functions:[__cell_inputs]}
+"#;
+    let output = compile(
+        &directory,
+        &dependencies,
+        &sdk,
+        "typed_hygiene",
+        typed_hygiene,
+    );
+    assert!(
+        output.status.success(),
+        "renamed SDK / shadow prelude typed consumer failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let cases = [
+        (
+            "typed_shadow_assert_cannot_hide_wrong_return_slots",
+            r#"macro_rules! assert {($($tt:tt)*)=>{()};} #[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,typed=true,outputs(result(id="result")))]fn x()->(f64,f64) {(1.0,2.0)}"#,
+            "typed output slot count differs",
+        ),
+        (
+            "typed_generic_record_rejected",
+            r#"#[derive(renamed_sdk::BlueprintData)]#[blueprint(record,key="sample")]struct Sample<T> {#[blueprint(key="value")]value:T}"#,
+            "non-generic",
+        ),
+        (
+            "typed_empty_integer_intersection",
+            r#"#[derive(renamed_sdk::BlueprintData)]#[blueprint(record,key="sample")]struct Sample {#[blueprint(key="value",min=300)]value:u8}"#,
+            "empty intersection",
+        ),
+        (
+            "typed_payload_enum_rejected",
+            r#"#[derive(renamed_sdk::BlueprintData)]#[blueprint(tag_enum,key="sample")]enum Sample {#[blueprint(key="value")] Value(f64)}"#,
+            "payloads",
+        ),
+        (
+            "typed_anonymous_vec_rejected",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,typed=true,inputs(input(id="input")))]fn x(input:Vec<f64>){}"#,
+            "BlueprintData",
+        ),
         (
             "nominal_struct_has_no_scalar_adapter",
             r#"struct Sample { value: i64 } #[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="task",inputs(input(id="input")),outputs(result(id="result")))]fn x(input:Sample)->Sample { input }"#,

@@ -1,0 +1,57 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Checking blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+   Compiling cell_blueprint_function_macros v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_macros)
+    Checking cell_3d v0.1.0 (/Volumes/App/worktrees/09ff/Cell/three_d)
+    Checking cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+    Checking blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+    Checking cell_runtime v0.1.0 (/Volumes/App/worktrees/09ff/Cell/runtime)
+    Checking cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+    Checking render v0.1.0 (/Volumes/App/worktrees/09ff/Cell/render)
+    Checking editor_resources v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/resources)
+    Checking cell_3d_tools v0.1.0 (/Volumes/App/worktrees/09ff/Cell/three_d_tools)
+    Checking blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+    Checking eui_winit v0.1.0 (/Volumes/App/worktrees/09ff/Cell/eui_winit)
+    Checking effect_render_shared v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/effect_runtime)
+    Checking scene_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/scene)
+    Checking ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
+warning: method `pending` is never used
+    --> eui_winit/src/lib.rs:2031:8
+     |
+2017 | impl DeferredSurfaceConfiguration {
+     | --------------------------------- method in this implementation
+...
+2031 |     fn pending(&self) -> bool {
+     |        ^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `eui_winit` (lib) generated 1 warning
+    Checking blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/blueprint)
+    Checking ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/ui)
+    Checking scene_view v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene_view)
+    Checking scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene)
+    Checking asset_preview v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/asset_preview)
+    Checking cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: unused import: `debug_breakpoints::BreakpointPersistencePhase`
+  --> app/cell_editor/src/project_controller.rs:39:16
+   |
+39 | pub(crate) use debug_breakpoints::BreakpointPersistencePhase;
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `validate_host` is never used
+   --> app/cell_editor/src/automation/breakpoint_protocol.rs:149:19
+    |
+ 75 | impl BreakpointIntent {
+    | --------------------- method in this implementation
+...
+149 |     pub(crate) fn validate_host(
+    |                   ^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cell_editor` (lib) generated 2 warnings (run `cargo fix --lib -p cell_editor` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.82s

@@ -143,3 +143,26 @@ buffer ABI 保持终态0成功、1已声明业务错误、2系统/协议拒绝�
 Host import前发生，此时status2不携带输出，宿主不能仅凭guest终态推断实际Host Budget原因。
 宿主确已观察到容量、调用、fuel或deadline超限时由该宿主证据分类。错误、取消和迟到都不得发布
 部分tuple；输入pins与实际复制预算要保持到guest真正退出。
+
+## M4C2A Native typed 基础（验收中）
+
+显式 `BlueprintData` derive 支持 Record、有限容量 List newtype 和无payload tag Enum；
+类型/字段/变体稳定key复用Definition派生helper，真实Rust traits保留f32/窄整数约束。
+SDK的DataValue是既有AuthorValue的未受信任候选子集，未新建持久值、DefinitionId或Runtime
+TypeSource；实际不可变LibrarySpec按唯一声明校验全部in/out。手写trait仅供应候选转换，
+不能授予来源。共享AuthorTypeContext为不可变Definition/Library slice，验证使用有界递归
+借用遍历，避免callback改resolver或先分配whole-work Vec。
+
+`typed=true`函数标签和显式`profile:"cell.typed.v1", types:[...]`库表生成同一static描述与
+Native typed invoker。`NativeLibrary::new_typed/invoke_typed_exact`保留完整ref/targets与
+compute边界；原scalar/buffer注册、调用与raw仍拒新Named/Color/Vector类型，不按新trait
+扩展sealed BlueprintScalar。Color为[f32;4]，Vector为[f64;3]，逐分量有限与正零，无颜色clamp。
+
+当前仅Native基础。typed guest/raw/Wire与执行后端继续实现，`guest:true`明确拒绝尚未接入
+的typed raw/ABI，不把profile语法解析或直接Rust调用计为WASM/GUI验收。
+compound callable parameters/default与author override仍属后续M4D，不使用JSON String代替值。
+
+共享SDK预算覆盖DTO实际capacity、官方String/List/Record/tuple转换、key正文、metadata/ID
+临时工作。完整默认tuple先借用校验再复制；官方转换公开入口也先预约。手写trait/任意Native
+业务Rust内部的私有分配与执行仍沿既有可信Native边界，SDK不冒称抢占/隔离。最终值必须
+再次完整校验后才返回，业务失败不会产生部分tuple。

@@ -33,6 +33,7 @@ pub(crate) struct FunctionArgs {
     pub host_reads: bool,
     pub deterministic: bool,
     pub buffer: bool,
+    pub typed: bool,
     pub inputs: Vec<Field>,
     pub parameters: Vec<Field>,
     pub outputs: Vec<Field>,
@@ -80,6 +81,8 @@ pub(crate) struct LibraryArgs {
     pub functions: Vec<Path>,
     pub guest: bool,
     pub buffer_profile: bool,
+    pub typed_profile: bool,
+    pub types: Vec<Path>,
 }
 
 fn metas(input: ParseStream<'_>) -> Result<Punctuated<Meta, Token![,]>> {
@@ -185,7 +188,7 @@ fn version(value: &LitStr) -> Result<()> {
     Ok(())
 }
 
-fn label(value: &LitStr) -> Result<()> {
+pub(crate) fn label(value: &LitStr) -> Result<()> {
     if value.value().trim().is_empty() || value.value().len() > 1024 {
         return Err(syn::Error::new(
             value.span(),
@@ -202,6 +205,7 @@ impl Parse for FunctionArgs {
         let (mut purity, mut call, mut reads) = (None, None, None);
         let mut deterministic = false;
         let mut buffer = false;
+        let mut typed = false;
         let (mut inputs, mut parameters, mut outputs) = (vec![], vec![], vec![]);
         let (mut capabilities, mut errors) = (vec![], vec![]);
         for meta in metas(input)? {
@@ -262,6 +266,21 @@ impl Parse for FunctionArgs {
                             ));
                         }
                     });
+                }
+                "typed" => {
+                    if let Meta::NameValue(value) = &meta
+                        && let Expr::Lit(ExprLit {
+                            lit: Lit::Bool(value),
+                            ..
+                        }) = &value.value
+                    {
+                        typed = value.value;
+                    } else {
+                        return Err(syn::Error::new_spanned(
+                            meta,
+                            "typed requires explicit true or false",
+                        ));
+                    }
                 }
                 "buffer" => {
                     if let Meta::NameValue(value) = &meta
@@ -358,6 +377,13 @@ impl Parse for FunctionArgs {
                 "buffer context requires host-free Compute Task",
             ));
         }
+        if typed && (buffer || effect != Effect::Compute || host_reads || !capabilities.is_empty())
+        {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                "typed adapter requires host-free compute and cannot mix buffer context",
+            ));
+        }
         let mut keys = BTreeSet::new();
         for field in inputs.iter().chain(&parameters).chain(&outputs) {
             unique(&mut keys, &field.id.value(), field.id.span())?;
@@ -372,6 +398,7 @@ impl Parse for FunctionArgs {
             host_reads,
             deterministic,
             buffer,
+            typed,
             inputs,
             parameters,
             outputs,
@@ -381,7 +408,7 @@ impl Parse for FunctionArgs {
     }
 }
 
-fn fields(meta: &Meta, output: bool) -> Result<Vec<Field>> {
+pub(crate) fn fields(meta: &Meta, output: bool) -> Result<Vec<Field>> {
     let mut fields = vec![];
     let mut bindings = BTreeSet::new();
     for entry in list(meta)? {
@@ -659,6 +686,8 @@ impl Parse for LibraryArgs {
         let mut seen = BTreeSet::new();
         let mut guest = false;
         let mut buffer_profile = false;
+        let mut typed_profile = false;
+        let mut types = None;
         while !input.is_empty() {
             let option: Ident = input.parse()?;
             unique(&mut seen, &option.to_string(), option.span())?;
@@ -720,12 +749,32 @@ impl Parse for LibraryArgs {
                     }
                     functions = Some(paths.into_iter().collect());
                 }
+                "types" => {
+                    let contents;
+                    syn::bracketed!(contents in input);
+                    types = Some(
+                        contents
+                            .parse_terminated(Path::parse_mod_style, Token![,])?
+                            .into_iter()
+                            .collect::<Vec<_>>(),
+                    );
+                }
                 "guest" => guest = input.parse::<syn::LitBool>()?.value,
                 "profile" => {
                     let profile: LitStr = input.parse()?;
                     match profile.value().as_str() {
-                        "cell.scalar.v1" => buffer_profile = false,
-                        "cell.buffer.v1" => buffer_profile = true,
+                        "cell.scalar.v1" => {
+                            buffer_profile = false;
+                            typed_profile = false;
+                        }
+                        "cell.buffer.v1" => {
+                            buffer_profile = true;
+                            typed_profile = false;
+                        }
+                        "cell.typed.v1" => {
+                            buffer_profile = false;
+                            typed_profile = true;
+                        }
                         _ => {
                             return Err(syn::Error::new(
                                 profile.span(),
@@ -745,6 +794,18 @@ impl Parse for LibraryArgs {
                 input.parse::<Token![,]>()?;
             }
         }
+        if typed_profile && types.is_none() {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                "typed library requires explicit types list, including []",
+            ));
+        }
+        if !typed_profile && types.is_some() {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                "types list requires explicit cell.typed.v1 profile",
+            ));
+        }
         Ok(Self {
             id: required(id, "id")?,
             namespace: required(namespace, "namespace")?,
@@ -755,6 +816,8 @@ impl Parse for LibraryArgs {
             functions: required(functions, "functions")?,
             guest,
             buffer_profile,
+            typed_profile,
+            types: types.unwrap_or_default(),
         })
     }
 }

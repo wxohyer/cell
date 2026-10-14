@@ -1,0 +1,5 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_blueprint_function_macros v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_macros)
+    Checking blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+    Checking cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 21.03s

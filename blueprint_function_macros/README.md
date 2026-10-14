@@ -104,3 +104,16 @@ SDK Bytes；别名、tuple、NodeResult 仍取真实 Rust trait。Bytes 参数�
 仍拒 Bytes。buffer guest 导出 cell_buffer_abi_version/cell_buffer_invoke，栈内有限 Context 使用
 严格窄 buffer imports，没有新的 global/TLS arena。实际编译和算法 fixture 见
 [buffer_functions](../examples/blueprint/buffer_functions/README.md)。
+
+## M4C2A typed Native 标签与 derive（验收中）
+
+`#[derive(BlueprintData)]`要求显式`#[blueprint(record/list/tag_enum,key="...")]`；每个Record
+字段/Enum变体均有稳定key，List必须有限max_items与一个Vec<T>新类型字段。f32 alias和窄
+整数取实际trait而非拼写。泛型/where、payload、错shape、多个List字段拒绝；缺失/重复/递归
+类型闭包由正式LibrarySpec工厂校验，不把Rust编译成功当发布成功。
+
+函数标签显式`typed=true`，库显式`profile:"cell.typed.v1",types:[...]`，当前Native compute
+Function与descriptor Task分开；actual Task guest/raw尚未接入。静态默认值消费共用检查器
+规范结果；Result/Option/assert展开使用绝对路径，caller遮蔽不能关闭编译门。
+真实consumer harness已覆盖SDK依赖改名、shadow Prelude/assert与函数名__cell_inputs，
+以及错slots、泛型、空整数交集、payload Enum和匿名Vec的编译拒绝。

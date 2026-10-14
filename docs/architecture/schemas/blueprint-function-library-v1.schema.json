@@ -244,7 +244,9 @@
                 "number",
                 "number32",
                 "string",
-                "bytes"
+                "bytes",
+                "color",
+                "vector"
               ]
             },
             {

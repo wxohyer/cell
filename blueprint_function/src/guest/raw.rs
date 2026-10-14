@@ -108,7 +108,10 @@ impl StaticField {
     /// ```
     pub const fn checked(mut self) -> Self {
         assert!(
-            !matches!(self.value_type, ScalarType::Named(_)),
+            !matches!(
+                self.value_type,
+                ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
+            ),
             "named fields are unsupported by the scalar/buffer static/raw profiles"
         );
         assert!(
@@ -411,7 +414,9 @@ impl<const N: usize> Writer<N> {
                     assert!(self.buffer_profile, "Bytes unsupported by scalar raw");
                     5
                 }
-                ScalarType::Named(_) => panic!("named fields require a typed raw profile"),
+                ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector => {
+                    panic!("structured fields require a typed raw profile")
+                }
             });
             match field.default {
                 Some(value) => {

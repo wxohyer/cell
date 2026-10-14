@@ -1,0 +1,120 @@
+{
+  "baseline": "82237e1e03a5d4c0c5d0bb0168d4651be3129b9d",
+  "copy_policy": "logs strip trailing blank lines; audit absolute links rewritten to portable repo/evidence targets; originals retained",
+  "entries": [
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/native-sdk-final.log",
+      "evidence": "root-native-sdk-final.log.txt",
+      "source_sha256": "aa46e66574680ac3d1dea5a0e2de24e964374b7275a9189795a6711770ab4692",
+      "evidence_sha256": "8d4319fa5043058f243d98be970b6704697c83b68d17708fce37f6c08307d2cd"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/typed-real-compile-first.log",
+      "evidence": "root-typed-real-compile-first.log.txt",
+      "source_sha256": "7a7c74cc43e7cbfa67be430f6efcbc787b35066161d220ac45f57893812fc537",
+      "evidence_sha256": "6f524441bf6def0bac8de684cdc60c2e9e6d5546c295ff1b6082df4394cb31af"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/typed-canonical-defaults-first.log",
+      "evidence": "root-typed-canonical-defaults-first.log.txt",
+      "source_sha256": "8ff37d71a2867910670d3d9c41eca56d4db28403200f25aa304cd6f700302b9b",
+      "evidence_sha256": "94b4e782687af48fbea63a97f586c8cb88894ec388c4a45349ad93994783105c"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/typed-copy-gates-first.log",
+      "evidence": "root-typed-copy-gates-first.log.txt",
+      "source_sha256": "16b6aa58528fc4dd278cc4231f980d42da93b24ec46133e421ae074ad008a730",
+      "evidence_sha256": "9a6c6e0de7bd998d1edbf829bd86a59582e5779a09702951dbab7eccdd610fc3"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/typed-default-preflight-first.log",
+      "evidence": "root-typed-default-preflight-first.log.txt",
+      "source_sha256": "84e10e8c6f13599a44ef002675af7b4270a5552f58d59be79ab1b8b1bbd08ff8",
+      "evidence_sha256": "3718133499bc18734cf9c51b20ed655fb2498b121e67a017102607c4fac31a0e"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/typed-noheap-validation-first.log",
+      "evidence": "root-typed-noheap-validation-first.log.txt",
+      "source_sha256": "3742ac6291f2baac0ad4641cb142acabb35553146abec96da13143bfe2fd9277",
+      "evidence_sha256": "926ec830766e70298ca5429142c46b4d9ef196f557fd5620c747b1cc0bbc2977"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/core-native-frozen.log",
+      "evidence": "root-core-native-frozen.log.txt",
+      "source_sha256": "76d0cf438bd8760333ba33e65c82d17cf367224dddb006b18a8a3455011537d1",
+      "evidence_sha256": "3aa9b21e078a0d14d2203d48c2581d9fe7e5b3225be113bd819d940bb8b35aa6"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/core-component-chrome-frozen.log",
+      "evidence": "root-core-component-chrome-frozen.log.txt",
+      "source_sha256": "454598275281527f9ee4fcf149c663f0510daeb2ef0668cad6c0ffdfe240bd77",
+      "evidence_sha256": "c60fa453192045513e9dd7a6b04be105bd2e86d649495a84e001b93a8e3295b4"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/definition-native-frozen.log",
+      "evidence": "root-definition-native-frozen.log.txt",
+      "source_sha256": "f121a177ec3389351d6b7e85f315b59038da289d77de95f50297062ad41a768f",
+      "evidence_sha256": "c717089e02a2ed78aa9bcd0e7a7c6776cf148408fc4162330e78864af0fff6eb"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/consumers-native-final.log",
+      "evidence": "root-consumers-native-final.log.txt",
+      "source_sha256": "f15150cad27680fbc084a1fa81455a87095acd7fdc1bd0381456530b5643115e",
+      "evidence_sha256": "6e8d92c2f8dc685abafec0cd881bfc9a726143f242ebab8f38710ff8f0d695cf"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/native-foundation-workspace-check.log",
+      "evidence": "root-native-foundation-workspace-check.log.txt",
+      "source_sha256": "239f3594d8d38480bd5b55d77a562d903f7057828216ee938051f8d7741955b5",
+      "evidence_sha256": "239f3594d8d38480bd5b55d77a562d903f7057828216ee938051f8d7741955b5"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/sdk-wasm-final.log",
+      "evidence": "root-sdk-wasm-final.log.txt",
+      "source_sha256": "5ec8d229a68c5766ec011bb960c38641cd8035125e5b0aeeb4dc8fc949d7eb9c",
+      "evidence_sha256": "5ec8d229a68c5766ec011bb960c38641cd8035125e5b0aeeb4dc8fc949d7eb9c"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/app-wasm-final.log",
+      "evidence": "root-app-wasm-final.log.txt",
+      "source_sha256": "b901fd3716f2d75d6a6acd38f561474515d1065f5b7202c9d11adbd904fe3bd2",
+      "evidence_sha256": "b901fd3716f2d75d6a6acd38f561474515d1065f5b7202c9d11adbd904fe3bd2"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/app-native-compile-final.log",
+      "evidence": "root-app-native-compile-final.log.txt",
+      "source_sha256": "0cbee661536513be8dd2422ac66ae097a2a1e8266a2fab90492d2ae850ab19c4",
+      "evidence_sha256": "5c88e716cd4f9529dd4c8424641c62edc552e02d4a8a97114a13ba5d25913a2c"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/docs-native-current.log",
+      "evidence": "root-docs-native-current.log.txt",
+      "source_sha256": "df5ac827ae94fbac1373dc5540e9dffa5624d3e9c38ff7131a3887d6cb754470",
+      "evidence_sha256": "df5ac827ae94fbac1373dc5540e9dffa5624d3e9c38ff7131a3887d6cb754470"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/format-native-current.log",
+      "evidence": "root-format-native-current.log.txt",
+      "source_sha256": "a6e753cd6c71d47d6142da479bf8ec594db96b854a066c268b534e8cceb7d0f3",
+      "evidence_sha256": "a6e753cd6c71d47d6142da479bf8ec594db96b854a066c268b534e8cceb7d0f3"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/sdk-native-boundary-audit.md",
+      "evidence": "sdk-native-boundary-audit.md",
+      "source_sha256": "b1fc6bdca4b4bb4c1b22317b24e5b16c82b6449608e8113daa551d31ac9d962f",
+      "evidence_sha256": "b1fc6bdca4b4bb4c1b22317b24e5b16c82b6449608e8113daa551d31ac9d962f"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/derive-macro-audit.md",
+      "evidence": "derive-macro-audit.md",
+      "source_sha256": "db4674be9e700be48de18a856d805b4f2da71b60918194cf4230f5590b03186d",
+      "evidence_sha256": "8d5a70fd7826b7b66dcb72bba8c429704f6dc7fae67c73e70d4386311a775fea"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2/root/docs-native-final-fixed.log",
+      "evidence": "root-docs-native-final-fixed.log.txt",
+      "source_sha256": "3cab0a527690517217061c07c67dfe23b54cec29365993592c2354c14ee04d12",
+      "evidence_sha256": "3cab0a527690517217061c07c67dfe23b54cec29365993592c2354c14ee04d12"
+    }
+  ]
+}

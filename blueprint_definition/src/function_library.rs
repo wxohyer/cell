@@ -14,7 +14,7 @@ mod integer_serde;
 pub(crate) mod strict_serde;
 mod validation;
 pub use validation::validate_catalog_identities;
-pub(crate) use validation::validate_key;
+pub use validation::validate_key;
 pub(crate) use validation::validate_wasm_callable;
 
 pub const FUNCTION_LIBRARY_SCHEMA_ID: &str = "cell.blueprint_function_library";
@@ -113,6 +113,8 @@ pub enum ScalarType {
     Number32,
     String,
     Bytes,
+    Color,
+    Vector,
     Named(TypeId),
 }
 impl Serialize for ScalarType {
@@ -124,6 +126,8 @@ impl Serialize for ScalarType {
             Self::Number32 => s.serialize_str("number32"),
             Self::String => s.serialize_str("string"),
             Self::Bytes => s.serialize_str("bytes"),
+            Self::Color => s.serialize_str("color"),
+            Self::Vector => s.serialize_str("vector"),
             Self::Named(id) => {
                 use serde::ser::SerializeStruct;
                 let mut object = s.serialize_struct("NamedFieldType", 2)?;
@@ -162,7 +166,10 @@ impl ScalarValue {
     /// Descriptor-directed normalization. Number32 retains Number(f64) transport
     /// while declaring IEEE binary32 rounding before any field constraints.
     pub fn normalized_for(&self, value_type: ScalarType) -> Result<Self, LibraryValidationError> {
-        if matches!(value_type, ScalarType::Bytes | ScalarType::Named(_)) {
+        if matches!(
+            value_type,
+            ScalarType::Bytes | ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
+        ) {
             return Err(LibraryValidationError::new(
                 LibraryErrorCode::InvalidType,
                 "value",

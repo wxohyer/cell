@@ -333,6 +333,22 @@ impl CompiledLibraryCall {
                 )
                 .map_err(|e| bad(&e))?;
             }
+            ScalarType::Color => {
+                let Value::Color(values) = value else {
+                    return Err(bad("expected exact Color"));
+                };
+                if values.iter().any(|v| !v.is_finite()) {
+                    return Err(bad("Color must be finite binary32"));
+                }
+            }
+            ScalarType::Vector => {
+                let Value::Vector(values) = value else {
+                    return Err(bad("expected exact Vector"));
+                };
+                if values.iter().any(|v| !v.is_finite()) {
+                    return Err(bad("Vector must be finite binary64"));
+                }
+            }
             ScalarType::String => {
                 let Value::Str(s) = value else {
                     return Err(bad("expected exact String"));
@@ -499,6 +515,22 @@ impl CompiledLibraryCall {
                     )
                     .map_err(&bad)?;
                 }
+                ScalarType::Color => {
+                    let Value::Color(values) = value else {
+                        return Err(bad("library Color requires exact Color".to_owned()));
+                    };
+                    if values.iter().any(|v| !v.is_finite()) {
+                        return Err(bad("library Color must be finite binary32".to_owned()));
+                    }
+                }
+                ScalarType::Vector => {
+                    let Value::Vector(values) = value else {
+                        return Err(bad("library Vector requires exact Vector".to_owned()));
+                    };
+                    if values.iter().any(|v| !v.is_finite()) {
+                        return Err(bad("library Vector must be finite binary64".to_owned()));
+                    }
+                }
                 ScalarType::String => {
                     let Value::Str(value) = value else {
                         return Err(bad("library String requires exact String".to_owned()));
@@ -546,6 +578,28 @@ impl CompiledLibraryCall {
             }
             let p = &ports[id];
             if matches!(p.value_type, ScalarType::Named(_)) {
+                continue;
+            }
+            if p.value_type == ScalarType::Color {
+                let Value::Color(values) = value else {
+                    return Err(bad("library Color requires exact Color".to_owned()));
+                };
+                for value in values {
+                    if *value == 0.0 {
+                        *value = 0.0;
+                    }
+                }
+                continue;
+            }
+            if p.value_type == ScalarType::Vector {
+                let Value::Vector(values) = value else {
+                    return Err(bad("library Vector requires exact Vector".to_owned()));
+                };
+                for value in values {
+                    if *value == 0.0 {
+                        *value = 0.0;
+                    }
+                }
                 continue;
             }
             if p.value_type == ScalarType::String {
@@ -646,6 +700,8 @@ pub fn runtime_scalar_type(ty: ScalarType) -> Result<ValueType, LibraryCallError
         ScalarType::Number | ScalarType::Number32 => ValueType::Float,
         ScalarType::String => ValueType::Str,
         ScalarType::Bytes => ValueType::Bytes,
+        ScalarType::Color => ValueType::Color,
+        ScalarType::Vector => ValueType::Vector,
         ScalarType::Named(_) => {
             return Err(LibraryCallError::new(
                 LibraryCallErrorKind::Protocol,
@@ -964,5 +1020,120 @@ mod typed_tests {
             fields[0].data_type = blueprint_definition::PinType::NamedType(id);
         }
         assert!(crate::compile_library_type_table(&source, &declarations).is_err());
+    }
+}
+#[cfg(test)]
+mod typed_component_tests {
+    use super::*;
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn color_vector_ports_preserve_width_reject_nonfinite_and_normalize_signed_zero() {
+        let mut library: LibrarySpec = component_fixture();
+        let function = &mut library.functions[0];
+        function.inputs = vec![
+            CallablePortSpec {
+                key: "color".into(),
+                name: "Color".into(),
+                value_type: ScalarType::Color,
+                default: None,
+                constraints: ScalarConstraints::None,
+            },
+            CallablePortSpec {
+                key: "vector".into(),
+                name: "Vector".into(),
+                value_type: ScalarType::Vector,
+                default: None,
+                constraints: ScalarConstraints::None,
+            },
+        ];
+        function.outputs = function.inputs.clone();
+        for output in &mut function.outputs {
+            output.key = format!("out_{}", output.key);
+        }
+        function.parameters.clear();
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let function_id = function.id.clone();
+        let function_version = function.version.clone();
+        let reference = ExactCallableRef {
+            identity: CallableIdentity {
+                library: library.identity(),
+                function_id,
+                contract_version: function_version,
+                contract_digest: digest.clone(),
+            },
+            implementation: ImplementationRef::Builtin {
+                implementation_release: "typed-components-1".into(),
+                targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+            },
+        };
+        let call =
+            CompiledLibraryCall::new(reference, &library, &digest, Default::default()).unwrap();
+        let color = *call
+            .inputs
+            .iter()
+            .find(|(_, field)| field.value_type == ScalarType::Color)
+            .unwrap()
+            .0;
+        let vector = *call
+            .inputs
+            .iter()
+            .find(|(_, field)| field.value_type == ScalarType::Vector)
+            .unwrap()
+            .0;
+        let values = call
+            .validate_inputs(
+                NamedValues::from([
+                    (color, Value::Color([-0.0, 0.1, 1.0, 1.0])),
+                    (vector, Value::Vector([-0.0, 0.1, 1.0])),
+                ]),
+                1024,
+            )
+            .unwrap();
+        let Value::Color(c) = &values[&color] else {
+            unreachable!()
+        };
+        let Value::Vector(v) = &values[&vector] else {
+            unreachable!()
+        };
+        assert_eq!(c[0].to_bits(), 0.0f32.to_bits());
+        assert_eq!(v[0].to_bits(), 0.0f64.to_bits());
+        assert_eq!(c[1], 0.1f32);
+        assert_eq!(v[1], 0.1f64);
+        let mut bad = values.clone();
+        bad.insert(color, Value::Color([f32::INFINITY, 0.0, 0.0, 0.0]));
+        assert!(call.validate_inputs(bad, 1024).is_err());
+        let mut bad = values;
+        bad.insert(vector, Value::Vector([f64::NAN, 0.0, 0.0]));
+        assert!(call.validate_inputs(bad, 1024).is_err());
+    }
+    fn component_fixture() -> LibrarySpec {
+        use cell_id::IdGenerator;
+        LibrarySpec {
+            schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
+            schema_version: 1,
+            id: "test.components".into(),
+            namespace: cell_id::SystemIdGenerator.next_raw(),
+            version: "1.0.0".into(),
+            name: "Components".into(),
+            description: String::new(),
+            types: vec![],
+            functions: vec![CallableSpec {
+                id: "pass".into(),
+                version: "1.0.0".into(),
+                name: "pass".into(),
+                category: "test".into(),
+                description: String::new(),
+                effect: CallableEffect::Compute,
+                call_kind: CallableKind::Function,
+                determinism: CallableDeterminism::InputDeterministic,
+                query_epoch: QueryEpoch::None,
+                state_model: CallableStateModel::Invocation,
+                inputs: vec![],
+                parameters: vec![],
+                outputs: vec![],
+                capabilities: vec![],
+                errors: vec![],
+            }],
+        }
     }
 }

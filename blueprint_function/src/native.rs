@@ -132,6 +132,7 @@ pub enum NativeCallContext<'a> {
 #[derive(Clone, Copy)]
 pub enum NativeInvoker {
     Compute(fn(&PreparedInputs) -> NodeResult<OwnedOutputs>),
+    TypedCompute(crate::typed::TypedInvoker),
     BufferCompute(
         for<'a> fn(
             &buffer::PreparedInputs,
@@ -197,6 +198,7 @@ impl NativeLibrary {
             implementation_release,
             targets,
             false,
+            None,
         )
     }
     pub fn new_buffer(
@@ -215,6 +217,27 @@ impl NativeLibrary {
             implementation_release,
             targets,
             true,
+            None,
+        )
+    }
+    pub fn new_typed(
+        identity: LibraryIdentity,
+        name: String,
+        description: String,
+        types: Vec<blueprint_definition::TypeDeclaration>,
+        callables: Vec<NativeCallable>,
+        implementation_release: String,
+        targets: Vec<LibraryTarget>,
+    ) -> NodeResult<Self> {
+        Self::new_profile(
+            identity,
+            name,
+            description,
+            callables,
+            implementation_release,
+            targets,
+            false,
+            Some(types),
         )
     }
     fn new_profile(
@@ -225,7 +248,9 @@ impl NativeLibrary {
         implementation_release: String,
         targets: Vec<LibraryTarget>,
         buffer_profile: bool,
+        types: Option<Vec<blueprint_definition::TypeDeclaration>>,
     ) -> NodeResult<Self> {
+        let typed_profile = types.is_some();
         let spec = LibrarySpec {
             schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
             schema_version: FUNCTION_LIBRARY_SCHEMA_VERSION,
@@ -234,15 +259,19 @@ impl NativeLibrary {
             version: identity.version,
             name,
             description,
-            types: Vec::new(),
+            types: types.unwrap_or_default(),
             functions: callables
                 .iter()
                 .map(|callable| callable.spec.clone())
                 .collect(),
         };
-        require_untyped_library(&spec)?;
+        if !typed_profile {
+            require_untyped_library(&spec)?;
+        }
         for callable in &spec.functions {
-            if buffer_profile {
+            if typed_profile {
+                crate::typed::typed_spec(&spec, callable)?;
+            } else if buffer_profile {
                 buffer::task_spec(callable)?;
             } else {
                 require_scalar_contract(callable)?;
@@ -258,23 +287,32 @@ impl NativeLibrary {
         let mut references = BTreeMap::new();
         for callable in callables {
             let correct = match callable.invoker {
+                NativeInvoker::TypedCompute(_) => {
+                    typed_profile
+                        && callable.spec.effect == CallableEffect::Compute
+                        && callable.spec.capabilities.is_empty()
+                }
                 NativeInvoker::BufferCompute(_) => {
-                    buffer_profile
+                    !typed_profile
+                        && buffer_profile
                         && callable.spec.call_kind == CallableKind::Task
                         && callable.spec.effect == CallableEffect::Compute
                 }
 
                 NativeInvoker::Compute(_) => {
-                    !buffer_profile
+                    !typed_profile
+                        && !buffer_profile
                         && callable.spec.effect == CallableEffect::Compute
                         && callable.spec.capabilities.is_empty()
                 }
                 NativeInvoker::Query(_) => {
-                    callable.spec.effect == CallableEffect::Query
+                    !typed_profile
+                        && callable.spec.effect == CallableEffect::Query
                         && callable.spec.call_kind == CallableKind::Function
                 }
                 NativeInvoker::Effect(_) => {
-                    callable.spec.effect == CallableEffect::Write
+                    !typed_profile
+                        && callable.spec.effect == CallableEffect::Write
                         && callable.spec.call_kind == CallableKind::Function
                 }
             };
@@ -347,6 +385,46 @@ impl NativeLibrary {
     }
     pub fn spec(&self) -> &LibrarySpec {
         &self.spec
+    }
+    pub fn invoke_typed_exact(
+        &self,
+        reference: &ExactCallableRef,
+        arguments: crate::typed::CallArguments,
+        limits: crate::typed::DataLimits,
+    ) -> NodeResult<crate::typed::OwnedOutputs> {
+        let id = &reference.identity.function_id;
+        if self.references.get(id) != Some(reference) {
+            return Err(NodeError::sdk(
+                NodeErrorKind::IdentityMismatch,
+                "typed contract/implementation differs from registration",
+            ));
+        }
+        let callable = &self.callables[id];
+        if callable.spec.call_kind != CallableKind::Function
+            || !matches!(callable.invoker, NativeInvoker::TypedCompute(_))
+        {
+            return Err(NodeError::sdk(
+                NodeErrorKind::UnsupportedCall,
+                "typed synchronous call requires its actual Function adapter",
+            ));
+        }
+        let ImplementationRef::Builtin { targets, .. } = &reference.implementation else {
+            return Err(NodeError::invalid_contract(
+                "direct typed call requires builtin registration",
+            ));
+        };
+        let current = if cfg!(target_arch = "wasm32") {
+            LibraryTarget::Web
+        } else {
+            LibraryTarget::Native
+        };
+        if !targets.contains(&current) {
+            return Err(NodeError::sdk(
+                NodeErrorKind::UnsupportedCall,
+                "typed target unavailable",
+            ));
+        }
+        crate::typed::execute(&self.spec, callable, arguments, limits)
     }
 
     pub fn exact_ref(&self, function_id: &str) -> NodeResult<ExactCallableRef> {
@@ -590,16 +668,17 @@ fn primitive_callable_with_type_metadata_is_refused_by_legacy_registration_gate(
 }
 
 pub(crate) fn require_non_named_contract(spec: &CallableSpec) -> NodeResult<()> {
-    if spec
-        .inputs
-        .iter()
-        .chain(&spec.outputs)
-        .any(|field| matches!(field.value_type, ScalarType::Named(_)))
-        || spec
-            .parameters
-            .iter()
-            .any(|field| matches!(field.value_type, ScalarType::Named(_)))
-    {
+    if spec.inputs.iter().chain(&spec.outputs).any(|field| {
+        matches!(
+            field.value_type,
+            ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
+        )
+    }) || spec.parameters.iter().any(|field| {
+        matches!(
+            field.value_type,
+            ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
+        )
+    }) {
         return Err(NodeError::invalid_contract(
             "named fields require a typed SDK/profile",
         ));

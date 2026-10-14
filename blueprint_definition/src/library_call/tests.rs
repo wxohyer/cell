@@ -1,5 +1,5 @@
 use super::*;
-use cell_id::{CellId, IdGeneratorExt, NamespacedIdGenerator, SequenceIdGenerator};
+use cell_id::{CellId, IdGenerator, IdGeneratorExt, NamespacedIdGenerator, SequenceIdGenerator};
 
 fn fixture() -> BlueprintDefinition {
     let mut ids = SequenceIdGenerator::new(1_701_000);
@@ -23,6 +23,7 @@ fn fixture() -> BlueprintDefinition {
     let mut definition = BlueprintDefinition::new(ids.generate());
     let import_id = ids.generate();
     definition.library_imports.push(LibraryImport {
+        package_source: None,
         id: import_id,
         library,
         callables: vec![reference],
@@ -407,4 +408,196 @@ fn blueprint_library_current_schema_rejects_schema_two_and_utility_host_calls() 
     assert!(document.validate(Default::default()).is_err());
     document.requirements.host_kind = LibraryHostKind::Ui;
     document.validate(Default::default()).unwrap();
+}
+
+#[test]
+fn package_sources_are_complete_and_builtin_cannot_claim_one() {
+    let mut definition = fixture();
+    let mut ids = SequenceIdGenerator::new(9_101_000);
+    let source = LibraryPackageSource {
+        project: ids.next_raw(),
+        asset: ids.next_raw(),
+        revision: ids.next_raw(),
+    };
+    definition.library_imports[0].package_source = Some(source);
+    assert!(definition.validate(Default::default()).is_err());
+    let encoded = serde_json::to_value(source).unwrap();
+    for key in ["project", "asset", "revision"] {
+        let mut value = encoded.clone();
+        value.as_object_mut().unwrap().remove(key);
+        assert!(serde_json::from_value::<LibraryPackageSource>(value).is_err());
+    }
+    let mut value = serde_json::to_value(&fixture().library_imports[0]).unwrap();
+    value.as_object_mut().unwrap().remove("package_source");
+    assert_eq!(
+        serde_json::from_value::<LibraryImport>(value)
+            .unwrap()
+            .package_source,
+        None
+    );
+}
+
+#[test]
+fn wasm_imports_keep_one_package_and_never_mix_builtin_references() {
+    let mut import = fixture().library_imports.remove(0);
+    import.library.functions[0].call_kind = CallableKind::Task;
+    let implementation = ImplementationRef::Wasm {
+        package_digest: format!("sha256:{}", "1".repeat(64)),
+        module_digest: format!("sha256:{}", "2".repeat(64)),
+        entry_key: 0,
+        abi_version: 1,
+        profile: "cell.scalar.v1".into(),
+    };
+    import.callables[0].implementation = implementation;
+    import.validate(Default::default()).unwrap();
+    let mut ids = SequenceIdGenerator::new(9_102_000);
+    import.package_source = Some(LibraryPackageSource {
+        project: ids.next_raw(),
+        asset: ids.next_raw(),
+        revision: ids.next_raw(),
+    });
+    import.validate(Default::default()).unwrap();
+    let mut function = import.library.functions[0].clone();
+    function.id = "other".into();
+    import.library.functions.push(function);
+    let mut reference = import.callables[0].clone();
+    reference.identity.function_id = "other".into();
+    if let ImplementationRef::Wasm { package_digest, .. } = &mut reference.implementation {
+        *package_digest = format!("sha256:{}", "3".repeat(64));
+    }
+    import.callables.push(reference);
+    assert!(import.validate(Default::default()).is_err());
+    import.callables[1].implementation = ImplementationRef::Builtin {
+        implementation_release: "release".into(),
+        targets: vec![LibraryTarget::Native],
+    };
+    import.package_source = None;
+    assert!(import.validate(Default::default()).is_err());
+}
+
+#[test]
+fn exact_import_sources_coexist_without_relaxing_namespace_or_duplicate_guards() {
+    let mut definition = fixture();
+    let mut import = definition.library_imports.remove(0);
+    import.library.functions[0].call_kind = CallableKind::Task;
+    import.callables[0].implementation = ImplementationRef::Wasm {
+        package_digest: format!("sha256:{}", "1".repeat(64)),
+        module_digest: format!("sha256:{}", "2".repeat(64)),
+        entry_key: 0,
+        abi_version: 1,
+        profile: "cell.scalar.v1".into(),
+    };
+    let mut ids = SequenceIdGenerator::new(9_103_000);
+    let source = LibraryPackageSource {
+        project: ids.next_raw(),
+        asset: ids.next_raw(),
+        revision: ids.next_raw(),
+    };
+    import.package_source = Some(source);
+    definition.library_imports.push(import.clone());
+    let mut other_asset = import.clone();
+    other_asset.id = ids.generate();
+    other_asset.package_source.as_mut().unwrap().asset = ids.next_raw();
+    let mut other_revision = import.clone();
+    other_revision.id = ids.generate();
+    other_revision.package_source.as_mut().unwrap().revision = ids.next_raw();
+    let mut other_package = import.clone();
+    other_package.id = ids.generate();
+    if let ImplementationRef::Wasm {
+        package_digest,
+        module_digest,
+        ..
+    } = &mut other_package.callables[0].implementation
+    {
+        *package_digest = format!("sha256:{}", "3".repeat(64));
+        *module_digest = format!("sha256:{}", "4".repeat(64));
+    }
+    let mut unresolved = import.clone();
+    unresolved.id = ids.generate();
+    unresolved.package_source = None;
+    definition
+        .library_imports
+        .extend([other_asset, other_revision, other_package, unresolved]);
+    definition
+        .validate_library_imports(Default::default())
+        .unwrap();
+    let roundtrip: BlueprintDefinition =
+        serde_json::from_slice(&serde_json::to_vec(&definition).unwrap()).unwrap();
+    assert_eq!(roundtrip.library_imports, definition.library_imports);
+    let mut duplicate = import.clone();
+    duplicate.id = ids.generate();
+    definition.library_imports.push(duplicate);
+    assert!(
+        definition
+            .validate_library_imports(Default::default())
+            .is_err()
+    );
+    definition.library_imports.pop();
+    let mut renamed_namespace = import;
+    renamed_namespace.id = ids.generate();
+    renamed_namespace.library.namespace = ids.next_raw();
+    renamed_namespace.callables[0].identity.library = renamed_namespace.library.identity();
+    definition.library_imports.push(renamed_namespace);
+    assert!(
+        definition
+            .validate_library_imports(Default::default())
+            .is_err()
+    );
+}
+
+#[test]
+fn publication_keys_group_modules_but_distinguish_builtin_releases_and_platform_sets() {
+    let mut import = fixture().library_imports.remove(0);
+    let original = import.source_key().unwrap();
+    let mut reordered = import.callables[0].implementation.clone();
+    if let ImplementationRef::Builtin { targets, .. } = &mut reordered {
+        targets.reverse();
+    }
+    assert_eq!(
+        original,
+        LibraryImportSourceKey::for_callable(&import.library, None, &reordered)
+    );
+    let mut other = import.clone();
+    if let ImplementationRef::Builtin {
+        implementation_release,
+        ..
+    } = &mut other.callables[0].implementation
+    {
+        *implementation_release = "another-release".into();
+    }
+    assert_ne!(original, other.source_key().unwrap());
+    if let ImplementationRef::Builtin { targets, .. } = &mut other.callables[0].implementation {
+        targets.pop();
+    }
+    assert_ne!(original, other.source_key().unwrap());
+    let mut function = import.library.functions[0].clone();
+    function.id = "other".into();
+    import.library.functions.push(function);
+    let mut callable = import.callables[0].clone();
+    callable.identity.function_id = "other".into();
+    if let ImplementationRef::Builtin {
+        implementation_release,
+        ..
+    } = &mut callable.implementation
+    {
+        *implementation_release = "another-release".into();
+    }
+    import.callables.push(callable);
+    assert!(
+        import.validate(Default::default()).is_err(),
+        "one import must not mix builtin publications"
+    );
+    for (index, callable) in import.callables.iter_mut().enumerate() {
+        callable.implementation = ImplementationRef::Wasm {
+            package_digest: format!("sha256:{}", "1".repeat(64)),
+            module_digest: format!("sha256:{}", if index == 0 { "2" } else { "3" }.repeat(64)),
+            entry_key: index as u32,
+            abi_version: 1,
+            profile: "cell.scalar.v1".into(),
+        };
+    }
+    for function in &mut import.library.functions {
+        function.call_kind = CallableKind::Task;
+    }
+    import.validate(Default::default()).unwrap();
 }

@@ -22,8 +22,19 @@ pub mod behavior;
 mod fragment;
 pub mod function_layout;
 pub mod function_library;
+pub mod function_package_adapter;
+pub mod function_package_document;
+pub mod function_package_import;
 pub use blueprint_definition::function_library as function_library_contract;
 pub use function_library::LibraryCatalogEntry;
+pub use function_package_adapter::FunctionPackageProjectAdapter;
+pub use function_package_document::{
+    FunctionPackageDocument, decode_function_package_document, encode_function_package_document,
+    function_package_kind,
+};
+pub use function_package_import::{
+    FunctionPackageImportCandidate, prepare_function_package_import,
+};
 pub mod graph_address;
 pub mod inspector_schema;
 pub mod program_compiler;
@@ -52,8 +63,8 @@ pub use semantics::{
 
 pub use blueprint_definition::{
     BehaviorSlot, BindingId, BlueprintDefinition, ConnectionData, DefinitionError, DefinitionId,
-    DefinitionLimits, GraphAddress, GraphData, GraphDefinition, GraphId, GraphTarget, NodeData,
-    PinDataType,
+    DefinitionLimits, GraphAddress, GraphData, GraphDefinition, GraphId, GraphTarget,
+    LibraryPackageSource, NodeData, PinDataType,
 };
 pub use blueprint_definition::{
     CollapsedGroup, CommentBox, GraphPresentation, GroupPin, NodePresentation, PresentationId,

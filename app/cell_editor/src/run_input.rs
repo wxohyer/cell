@@ -97,6 +97,9 @@ fn domain_adapter(kind: &AssetKind) -> Option<Box<dyn ProjectDomainAdapter>> {
         AssetKind::Custom(name) if name == "blueprint_library" => {
             Box::new(blueprint_editor::BlueprintLibraryProjectAdapter::new())
         }
+        AssetKind::Custom(name) if name == "blueprint_function_package" => {
+            Box::new(blueprint_editor::FunctionPackageProjectAdapter)
+        }
         AssetKind::Custom(name) if name == "ui" => Box::new(ui_editor::UiProjectAdapter::new()),
         AssetKind::Model | AssetKind::Material | AssetKind::Texture | AssetKind::Animation => {
             Box::new(scene_editor::ThreeDResourceAdapter::new())

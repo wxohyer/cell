@@ -72,6 +72,38 @@ ProjectSession 是作品唯一权威。连续交互先 Draft；确认后一次 C
 取消与无变化不增加历史。失败与未知写结果沿现行恢复/回执处理，不能以删除旧格式支持为由
 删除新作品的恢复能力。
 
+## 外部函数包的项目描述与来源
+
+外部 `.cellfn` ZIP 使用既有 `cell.blueprint_function_package` manifest、固定角色的
+`cell.function_package_index` 和 `cell.blueprint_function_library` 节点目录。项目接纳后的
+描述文件另属 `cell.blueprint_function_package_document`，版本为 1，正式 codec 位于
+[function_package_document.rs](../../editor/blueprint/src/function_package_document.rs)。两种包身份不可混用：
+ZIP manifest 描述可分发的包，Project descriptor 描述同一包在资源系统中的确切归档与 blob 布局。
+
+FunctionPackageDocument 必须显式提供 schema_id/schema_version；不含格式代际字段。
+读取先限制描述字节，再以 object-only、拒未知/重复字段的结构解析并验证；写入先验证完整描述，
+编码后再次检查实际字节预算。描述保存库合同、排序的模块/入口列表、package_digest、原始归档
+SHA-256/长度和完整连续分块；归档按至多 4 个、每块至多 4 MiB 的 Project blob 保存，总量最多
+16 MiB。模块条目须覆盖库函数，chunk 的范围和 blob 身份须完整；这些元数据验证不等于执行授权。
+执行准备还通过同一描述重新校验保留归档的长度、SHA、各块以及真实包/模块/合同闭包，不以
+文件名、display name 或单独一个合法摘要字符串代替内容验证。
+
+以下对象属于既有正文或协议内部 DTO，不新增独立文件格式，也不补伪造 schema 头：
+
+| 对象 | 当前归属与含义 |
+| --- | --- |
+| FunctionPackageModule / FunctionPackageChunk | 描述文件内部的模块 ABI/profile、入口与 blob 分区；由完整 descriptor 校验 |
+| LibraryPackageSource | 作者 LibraryImport 中的确切 Project/Asset/AssetRevision 来源；revision 是资源身份，不是文档 schema 版本 |
+| LibraryImportSourceKey / LibraryImplementationPublication | 不序列化的比较键，区分同库不同精确项目来源或实现发布；不授予读取或执行权限 |
+| FunctionPackageExecutionIntent | 现有 Automation Request 或 GUI 意图内的 grant/revoke 请求；携带原 session_generation、ProjectRevision 和确切 package source/digest |
+| VerifiedFunctionPackageExecution | 不可反序列化的本地授权证明，绑定原 Session；发布执行授权前再次验证，不随工程分发 |
+| Worker 完成回执与任务 metadata | 有界平台适配载荷；真实 guest 输入/输出仍由既有 scalar Wire 合同验证，不是新 Project 资源 |
+
+来源声明和重绑定仍经 Project Command：客户端声明与授权读取的确切包描述比较，跨项目片段中的
+不可用来源只能变成保留合同的未解析状态，不能自动选择 latest 或静默授予执行。执行授权意图
+不改变上述资源正文格式。上述新 codec 与具体 Serde 调用登记在同一机器目录；Automation
+继续公开 `format_registry::current_inventory()`，不维护另一份能力端格式清单。
+
 ## 相机组件与预演
 
 同一 Entity 使用 Transform、Camera 和至多一个 Orbit/PlanarMove/Fly 控制器。控制器存储配置，

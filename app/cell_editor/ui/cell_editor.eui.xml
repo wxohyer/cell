@@ -9,6 +9,7 @@
               <MenuItem key="file.new-project" icon-ref="cell/actions/file-new" label="创建项目" extra="Ctrl+Shift+N"/>
               <MenuItem key="file.open-project" icon-ref="cell/navigation/folder-open" label="打开项目" extra="Ctrl+O"/>
               <MenuItem key="file.import-project" icon-ref="cell/navigation/folder-open" label="导入项目…"/>
+              <MenuItem key="file.import-function-package" icon-ref="cell/actions/add" label="导入函数包…"/>
               <MenuItem key="file.save-project" icon-ref="cell/actions/save" label="保存项目" extra="Ctrl+S"/>
               <MenuItem key="file.project-settings" label="项目设置…" icon-ref="cell/editor/settings"/>
               <MenuItem key="file.create-checkpoint" icon-ref="cell/actions/save" label="创建检查点"/>
@@ -53,6 +54,7 @@
               <MenuItem key="run.pause" label="暂停运行" icon-ref="cell/actions/pause"/>
               <MenuItem key="run.resume" label="继续运行" icon-ref="cell/actions/play"/>
               <MenuItem key="run.stop" label="终止运行" icon-ref="cell/actions/stop"/>
+              <MenuItem key="run.function-library-authorization" label="函数包执行授权…"/>
             </SubMenu>
             <SubMenu key="menu.view" label="视图">
               <MenuItem key="view.scene-hierarchy" icon-ref="cell/editor/scene-hierarchy" label="场景层级"/>
@@ -146,6 +148,7 @@
   </Content>
   <GlobalOverlays>
     <RecoveryLayer id="session-recovery-panel"/>
+    <RecoveryLayer id="function-library-panel"/>
     <Modal id="shared-event-modal" open="false" dismiss-on-background="false" dismiss-on-escape="true"><Label text="历史蓝图库 · 只读"/></Modal>
     <Modal id="project-modal" class="ce-project-modal" open="false" dismiss-on-background="true" dismiss-on-escape="true">
       <SizeBox width="560" height="500" padding="0">

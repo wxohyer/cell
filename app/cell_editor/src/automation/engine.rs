@@ -1,6 +1,10 @@
 use super::{RuntimeAccess, RuntimeIntent, native::Server, protocol::*};
 #[path = "breakpoint_engine.rs"]
 mod breakpoint_engine;
+#[path = "function_package_engine.rs"]
+mod function_package_engine;
+#[path = "function_package_source.rs"]
+mod function_package_source;
 #[path = "import_engine.rs"]
 mod import_engine;
 #[path = "lifecycle_engine.rs"]
@@ -102,6 +106,10 @@ impl SourceLease {
     }
 }
 enum PreparedPlan {
+    Import {
+        plan: ProjectPreparedCommand,
+        expected_edit: Option<cell_project::ProjectEditCursor>,
+    },
     Durable(ProjectPreparedCommand),
     #[cfg(feature = "memory-authoring-test")]
     Author(Box<cell_project::ProjectPreparedSessionEdit>),
@@ -111,7 +119,7 @@ enum PreparedPlan {
 impl PreparedPlan {
     fn preview(&self) -> &cell_project::ProjectCommandPreview {
         match self {
-            Self::Durable(plan) => plan.preview(),
+            Self::Durable(plan) | Self::Import { plan, .. } => plan.preview(),
             #[cfg(feature = "memory-authoring-test")]
             Self::Author(plan) => plan.preview(),
             #[cfg(feature = "memory-authoring-test")]
@@ -120,7 +128,9 @@ impl PreparedPlan {
     }
     fn authorization_requirements(&self) -> Result<&[AuthorizationRequirement], BridgeError> {
         match self {
-            Self::Durable(plan) => plan.authorization_requirements().map_err(Into::into),
+            Self::Durable(plan) | Self::Import { plan, .. } => {
+                plan.authorization_requirements().map_err(Into::into)
+            }
             #[cfg(feature = "memory-authoring-test")]
             Self::Author(plan) => Ok(plan.authorization_requirements()),
             #[cfg(feature = "memory-authoring-test")]
@@ -157,6 +167,25 @@ impl PreparedPlan {
     }
     fn apply(self, session: &ProjectSessionHandle) -> Result<CompletedProjectOutcome, BridgeError> {
         match self {
+            Self::Import {
+                plan,
+                expected_edit,
+            } => {
+                #[cfg(feature = "memory-authoring-test")]
+                if let Some(cursor) = expected_edit {
+                    return pollster::block_on(session.accept_prepared_session_edit(plan, cursor))
+                        .map(CompletedProjectOutcome::SessionEdit)
+                        .map_err(Into::into);
+                }
+                if expected_edit.is_some() {
+                    return Err(BridgeError::unsupported(
+                        "import author acceptance is unavailable in this build",
+                    ));
+                }
+                pollster::block_on(session.apply_prepared(plan))
+                    .map(CompletedProjectOutcome::Command)
+                    .map_err(Into::into)
+            }
             Self::Durable(plan) => pollster::block_on(session.apply_prepared(plan))
                 .map(CompletedProjectOutcome::Command)
                 .map_err(Into::into),
@@ -181,6 +210,21 @@ struct Prepared {
 }
 
 enum Finished {
+    FunctionImportPrepared {
+        source: SourceLease,
+        result: Result<blueprint_editor::FunctionPackageImportCandidate, BridgeError>,
+    },
+    FunctionExecution {
+        source: SourceLease,
+        result: Result<
+            crate::function_package_execution::VerifiedFunctionPackageExecution,
+            BridgeError,
+        >,
+    },
+    FunctionCatalog {
+        source: SourceLease,
+        result: Reply,
+    },
     PrivateReadback {
         header: PrivateDebugReceipt,
         response: SyncSender<Reply>,
@@ -410,6 +454,36 @@ impl Automation {
             let state = match completion.result {
                 Finished::PrivateReadback { .. } => {
                     unreachable!("private reads never replace original receipts")
+                }
+                Finished::FunctionImportPrepared { source, result } => {
+                    self.complete_function_import(&completion.id, source, result, &ctx)
+                }
+                Finished::FunctionExecution { source, result } => {
+                    terminal(result.and_then(|proof| {
+                        source.check(&ctx)?;
+                        if ctx.busy {
+                            return Err(BridgeError::new(
+                                "busy",
+                                "Host became busy during execution verification",
+                            ));
+                        }
+                        if !(ctx.authorize)(&completion.operation, &[]) {
+                            return denied();
+                        }
+                        proof
+                            .recheck(&source.session, ctx.session_generation)
+                            .map_err(BridgeError::from)?;
+                        view(ViewIntent::VerifiedFunctionPackageExecution { proof })
+                    }))
+                }
+                Finished::FunctionCatalog { source, result } => {
+                    terminal(result.and_then(|value| {
+                        source.check(&ctx)?;
+                        if !(ctx.authorize)("function_package.catalog", &[]) {
+                            return denied();
+                        }
+                        Ok(value)
+                    }))
                 }
                 Finished::ImportPrepared(result) => {
                     self.complete_import(&completion.id, completion.generation, *result, &ctx)
@@ -735,6 +809,35 @@ impl Automation {
                 self.dispatch_breakpoints(intent, request_id, ctx, _view)
             }
             Request::Runtime { intent } => self.start_runtime(intent, request_id, ctx),
+            Request::FunctionPackagePrepare {
+                path,
+                destination,
+                resource_path,
+                display_name,
+                expected_revision,
+            } => self.start_function_import(
+                path,
+                destination,
+                resource_path,
+                display_name,
+                expected_revision,
+                request_id,
+                ctx,
+            ),
+            Request::FunctionPackageCancel { prepared } => self.cancel_import_for_operation(
+                prepared,
+                request_id,
+                ctx,
+                "resource.function_package.cancel",
+                "resource.function_package.prepare",
+            ),
+            Request::FunctionPackageExecution { intent } => {
+                self.start_function_execution(intent, request_id, ctx)
+            }
+            Request::FunctionPackageCatalog {
+                project,
+                expected_revision,
+            } => self.start_function_catalog(project, expected_revision, request_id, ctx),
             Request::Import3dPrepare {
                 path,
                 destination,
@@ -787,7 +890,8 @@ impl Automation {
             Request::View { intent } => {
                 if matches!(
                     intent,
-                    ViewIntent::PreviewObserve { .. }
+                    ViewIntent::VerifiedFunctionPackageExecution { .. }
+                        | ViewIntent::PreviewObserve { .. }
                         | ViewIntent::Breakpoints { .. }
                         | ViewIntent::PreviewPerform { .. }
                         | ViewIntent::Runtime { .. }
@@ -920,7 +1024,8 @@ impl Automation {
             .clone()
             .ok_or_else(|| BridgeError::new("not_found", "editor has no open project"))?;
         let asset = match &intent {
-            ViewIntent::Breakpoints { .. }
+            ViewIntent::VerifiedFunctionPackageExecution { .. }
+            | ViewIntent::Breakpoints { .. }
             | ViewIntent::Runtime { .. }
             | ViewIntent::RuntimePoll { .. }
             | ViewIntent::Project { .. }

@@ -1740,6 +1740,38 @@ pub fn apply_behavior_request<R: Clone + Serialize, L: Clone + Serialize>(
     request: &SemanticActionRequest,
     host: &impl BehaviorHost<R, L>,
 ) -> Result<BehaviorApplyResult<R, L>, ProjectCommandError> {
+    apply_behavior_request_with_sources(
+        document,
+        current_revision,
+        current,
+        request,
+        host,
+        &Default::default(),
+    )
+}
+pub fn apply_behavior_request_with_sources<R: Clone + Serialize, L: Clone + Serialize>(
+    document: CellId,
+    current_revision: u64,
+    current: Option<&EmbeddedBehavior<R, L>>,
+    request: &SemanticActionRequest,
+    host: &impl BehaviorHost<R, L>,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+) -> Result<BehaviorApplyResult<R, L>, ProjectCommandError> {
+    let normalized_request;
+    let request = if request.operation.as_str() == "blueprint.fragment_paste" {
+        let mut normalized = request.clone();
+        if let Some(SemanticValue::Text(payload)) = normalized
+            .arguments
+            .get_mut(&"blueprint.payload".parse().unwrap())
+        {
+            *payload = crate::fragment::package_context_payload(payload, descriptors.project())?;
+        }
+        normalized_request = normalized;
+        &normalized_request
+    } else {
+        request
+    };
+    crate::function_library::validate_request_source(request, descriptors)?;
     cell_project::validate_domain_request(behavior_operation_schema_ref(), request)?;
     if request.dry_run {
         return Err(failure(
@@ -1779,6 +1811,16 @@ pub fn apply_behavior_request<R: Clone + Serialize, L: Clone + Serialize>(
             }
         }
         "behavior.remove" => candidate = None,
+        "blueprint.library_call_rebind" => {
+            let behavior = candidate
+                .as_mut()
+                .ok_or_else(|| failure("behavior does not exist"))?;
+            crate::function_library::rebind_from_request(
+                &mut behavior.definition,
+                request,
+                descriptors,
+            )?;
+        }
         "behavior.event_handler_ensure" => {
             if candidate.is_none() {
                 candidate = Some(fresh_author_behavior());

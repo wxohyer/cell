@@ -19,6 +19,7 @@ use std::{
 };
 #[path = "application_runtime_host/blueprint.rs"]
 mod blueprint_children;
+mod function_tasks;
 use blueprint_children::{BlueprintInstance, BlueprintPlan, BlueprintPlanKind};
 
 /// Host identity is captured while the owner is alive; `message.source` remains
@@ -37,6 +38,7 @@ impl Deref for RuntimeOutput {
 
 pub(crate) struct ApplicationRuntimeHost {
     input: Arc<PreparedRunInput>,
+    function_tasks: function_tasks::FunctionTaskHost,
     pub(crate) scene_preview: bool,
     ui: RuntimeUiHost,
     pub(crate) scene_host: RuntimeSceneHost,
@@ -67,6 +69,7 @@ impl ApplicationRuntimeHost {
         }
         scene_host.validate_camera_pose_drivers()?;
         Ok(Self {
+            function_tasks: function_tasks::FunctionTaskHost::new(input.function_libraries.clone()),
             input,
             scene_preview: false,
             ui,
@@ -79,7 +82,13 @@ impl ApplicationRuntimeHost {
         })
     }
     pub(crate) fn pending_len(&self) -> usize {
-        self.ui.pending_len() + self.scene_host.pending_len() + self.blueprint_pending.len()
+        self.ui.pending_len()
+            + self.scene_host.pending_len()
+            + self.blueprint_pending.len()
+            + self.function_tasks.len()
+    }
+    pub(crate) fn pending_library_tasks(&self) -> usize {
+        self.function_tasks.len()
     }
     pub(crate) fn take_outputs(&mut self) -> Vec<RuntimeOutput> {
         self.message_bytes = 0;
@@ -134,6 +143,7 @@ impl ApplicationRuntimeHost {
         &mut self,
         state: RunState,
     ) -> Result<(), crate::runtime_ui_host::RuntimeUiHostError> {
+        self.function_tasks.synchronize_gate(state);
         self.ui.synchronize_gate(state)?;
         self.scene_host.synchronize_gate(state);
         Ok(())
@@ -151,6 +161,7 @@ impl ApplicationRuntimeHost {
             })
             .collect::<Vec<_>>();
         for owner in closed {
+            self.function_tasks.retire_owner(owner);
             self.scene_host.retire_owner(owner);
             self.owners.remove(&owner);
         }
@@ -207,6 +218,15 @@ impl ApplicationRuntimeHost {
             }
         }
         result
+    }
+    /// Accept async algorithm receipts even while Paused; never advances the VM.
+    pub(crate) fn drain_library_completions(
+        &mut self,
+        session: &mut RunSession,
+    ) -> Result<(), String> {
+        self.function_tasks
+            .synchronize_gate(session.observe().state);
+        self.function_tasks.drain(session)
     }
     pub(crate) fn pump(&mut self, session: &mut RunSession) -> Result<(), String> {
         self.synchronize_gate(session.observe().state)
@@ -680,7 +700,14 @@ impl HostDispatcher for ApplicationRuntimeHost {
                 "library caller is not live",
             ));
         }
-        crate::builtin_function_libraries::authorize(&self.input.library_catalog, binding)
+        match binding.reference().implementation {
+            cell_blueprint_function::ImplementationRef::Builtin { .. } => {
+                crate::builtin_function_libraries::authorize(&self.input.library_catalog, binding)
+            }
+            cell_blueprint_function::ImplementationRef::Wasm { .. } => {
+                self.function_tasks.authorize(binding)
+            }
+        }
     }
     fn library_function(
         &mut self,
@@ -698,7 +725,28 @@ impl HostDispatcher for ApplicationRuntimeHost {
                 "library effect identity differs from caller",
             ));
         }
+        if matches!(
+            binding.reference().implementation,
+            cell_blueprint_function::ImplementationRef::Wasm { .. }
+        ) {
+            return Err(LibraryCallError::new(
+                LibraryCallErrorKind::Protocol,
+                "cell.library.call_kind",
+                "external WASM requires Task dispatch",
+            ));
+        }
         crate::builtin_function_libraries::invoke(&self.input.library_catalog, binding, arguments)
+    }
+
+    fn begin_library_task(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        arguments: NamedValues,
+    ) -> Result<HostTaskHandle, LibraryCallError> {
+        self.authorize_library_call(scope, binding)?;
+        self.function_tasks.begin(scope, call, binding, arguments)
     }
 
     fn debug_step_enter(&mut self, scope: &InvocationScope) -> Result<(), String> {
@@ -707,9 +755,11 @@ impl HostDispatcher for ApplicationRuntimeHost {
             self.ui.debug_step_leave(scope);
             return Err(error);
         }
+        self.function_tasks.debug_enter(*scope);
         Ok(())
     }
     fn debug_step_leave(&mut self, scope: &InvocationScope) {
+        self.function_tasks.debug_leave(*scope);
         self.ui.debug_step_leave(scope);
         self.scene_host.debug_step_leave(scope);
     }
@@ -785,6 +835,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
         ticket: HostTaskHandle,
         disposition: cell_runtime::CancelDisposition,
     ) {
+        self.function_tasks.cancel(scope, ticket, disposition);
         self.blueprint_pending
             .retain(|p| !(p.identity.scope == *scope && p.identity.ticket == Some(ticket)));
         self.ui
@@ -828,6 +879,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
         }
     }
     fn retire_owner(&mut self, owner: OwnerHandle) {
+        self.function_tasks.retire_owner(owner);
         self.retire_blueprint(owner);
         self.ui.retire_owner(owner);
         self.scene_host.retire_owner(owner);
@@ -891,6 +943,8 @@ impl HostDispatcher for ApplicationRuntimeHost {
         }
     }
     fn cancel_task(&mut self, scope: &InvocationScope, ticket: HostTaskHandle) {
+        self.function_tasks
+            .cancel(scope, ticket, cell_runtime::CancelDisposition::CancelWork);
         self.blueprint_pending
             .retain(|p| !(p.identity.scope == *scope && p.identity.ticket == Some(ticket)));
         self.ui.cancel_task(scope, ticket);

@@ -105,6 +105,7 @@ pub fn secondary_label(kind: &ProjectEntryKind) -> Option<&'static str> {
             AssetKind::Image => "Image",
             AssetKind::Presentation => "Presentation",
             AssetKind::Binary => "Binary",
+            AssetKind::Custom(name) if name == "blueprint_function_package" => "函数包",
             AssetKind::Custom(_) => "Custom",
         }),
         _ => None,

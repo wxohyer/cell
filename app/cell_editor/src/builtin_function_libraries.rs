@@ -171,6 +171,7 @@ pub(crate) fn catalog() -> &'static [blueprint_editor::LibraryCatalogEntry] {
             .functions
             .iter()
             .map(|function| blueprint_editor::LibraryCatalogEntry {
+                package_source: None,
                 library: library.clone(),
                 reference: registered
                     .exact_ref(&function.id)

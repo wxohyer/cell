@@ -97,8 +97,10 @@ libc = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster = { workspace = true }
+cell_blueprint_function_wasm = { workspace = true, features = ["native-backend"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+cell_blueprint_function_wasm = { workspace = true, features = ["web-backend"] }
 console_error_panic_hook = "0.1"
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
@@ -106,6 +108,7 @@ web-sys = { workspace = true, features = ["UrlSearchParams", "HtmlInputElement",
 js-sys = { workspace = true }
 
 [dev-dependencies]
+wasm-encoder = { workspace = true }
 asset_preview = { path = "../../frontend/asset_preview", features = ["gpu-acceptance"] }
 tempfile = { workspace = true }
 winit = { workspace = true }

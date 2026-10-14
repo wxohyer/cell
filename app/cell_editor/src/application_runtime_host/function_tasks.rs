@@ -1,0 +1,434 @@
+//! External algorithms use the existing VM HostTask continuation. This store
+//! owns only bounded platform work/results and never advances the VM itself.
+use crate::frozen_function_input::{FunctionExecutionGrant, PreparedFunctionLibraries};
+use blueprint::*;
+use cell_blueprint_function::{
+    CallArguments, ImplementationRef, OwnedOutputs, derive_parameter_id, wire,
+};
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use cell_runtime::{CancelDisposition, RunSession, RunState, RuntimeErrorKind};
+use std::{collections::BTreeMap, sync::Arc};
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+#[cfg(not(target_arch = "wasm32"))]
+use native as platform;
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
+use web as platform;
+
+// Logical owned allocations, not an engine/JS process RSS guarantee. One slot
+// reserves 16 * 64 KiB: request/raw Wire, JS UTF-16/JSON, validated scalar maps,
+// NativeOutput + App result + Runtime admission clone, and bounded metadata.
+// The reservation exists BEFORE submit, including unpolled Promise results.
+const RESULT_RESERVATION: usize = 1024 * 1024;
+const RETAINED_LIMIT: usize = 8 * RESULT_RESERVATION;
+const TASK_LIMIT: usize = RETAINED_LIMIT / RESULT_RESERVATION;
+
+type Completion = Result<HostValues, LibraryCallError>;
+struct Pending {
+    scope: InvocationScope,
+    call: EffectCallId,
+    binding: CompiledLibraryCall,
+    grant: FunctionExecutionGrant,
+    task: platform::Task,
+    completed: Option<Completion>,
+    // Keeps NativeOutput's staging permit alive through admission/cancellation.
+    output: Option<platform::Output>,
+}
+pub(super) struct FunctionTaskHost {
+    libraries: Arc<PreparedFunctionLibraries>,
+    backend: Option<platform::Backend>,
+    pending: BTreeMap<HostTaskHandle, Pending>,
+    retained: usize,
+    state: RunState,
+    debug_scope: Option<InvocationScope>,
+}
+impl FunctionTaskHost {
+    pub(super) fn new(libraries: Arc<PreparedFunctionLibraries>) -> Self {
+        Self {
+            libraries,
+            backend: None,
+            pending: BTreeMap::new(),
+            retained: 0,
+            state: RunState::Preparing,
+            debug_scope: None,
+        }
+    }
+    pub(super) fn len(&self) -> usize {
+        self.pending.len()
+    }
+    pub(super) fn authorize(&self, binding: &CompiledLibraryCall) -> Result<(), LibraryCallError> {
+        self.libraries.resolve(binding).map(|_| ())
+    }
+    pub(super) fn synchronize_gate(&mut self, state: RunState) {
+        self.state = state;
+        if matches!(
+            state,
+            RunState::Stopped | RunState::Faulted | RunState::Completed
+        ) {
+            self.close();
+        }
+    }
+    pub(super) fn debug_enter(&mut self, scope: InvocationScope) {
+        self.debug_scope = Some(scope);
+    }
+    pub(super) fn debug_leave(&mut self, scope: InvocationScope) {
+        if self.debug_scope == Some(scope) {
+            self.debug_scope = None;
+        }
+    }
+    pub(super) fn begin(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        arguments: NamedValues,
+    ) -> Result<HostTaskHandle, LibraryCallError> {
+        scope
+            .validate()
+            .map_err(|message| failure(LibraryCallErrorKind::Protocol, "scope", message))?;
+        if call.invocation != scope.invocation {
+            return Err(failure(
+                LibraryCallErrorKind::Protocol,
+                "scope",
+                "foreign effect invocation",
+            ));
+        }
+        if self.state != RunState::Running && self.debug_scope != Some(*scope) {
+            return Err(failure(
+                LibraryCallErrorKind::Permission,
+                "paused",
+                "run does not permit this task",
+            ));
+        }
+        if self.pending.len() >= TASK_LIMIT || self.retained > RETAINED_LIMIT - RESULT_RESERVATION {
+            return Err(failure(
+                LibraryCallErrorKind::Budget,
+                "staging",
+                "external task retention slots are full",
+            ));
+        }
+        if self
+            .pending
+            .values()
+            .any(|pending| pending.scope == *scope && pending.call == *call)
+        {
+            return Err(failure(
+                LibraryCallErrorKind::Protocol,
+                "duplicate",
+                "effect already owns an external task",
+            ));
+        }
+        // Cap copied contract text/containers as well as Wire payloads. Frozen
+        // module bytes are separately capped at 8 MiB per task by the profile:
+        // App-to-JS submission buffers total at most 64 MiB. Executor copies,
+        // validation and compiled-module retention obey M2's own limits; this
+        // result reservation is not their combined engine-memory accounting.
+        let metadata =
+            serde_json::to_vec(&(binding.reference(), binding.spec())).map_err(|error| {
+                failure(
+                    LibraryCallErrorKind::Protocol,
+                    "contract",
+                    error.to_string(),
+                )
+            })?;
+        if metadata.len() > 64 * 1024 || binding.parameter_bytes() > 64 * 1024 {
+            return Err(failure(
+                LibraryCallErrorKind::Budget,
+                "contract",
+                "task contract exceeds copied metadata budget",
+            ));
+        }
+        let implementation = self.libraries.resolve(binding)?;
+        let module = implementation.module.clone();
+        let grant = implementation.grant.clone();
+        let ImplementationRef::Wasm {
+            module_digest,
+            entry_key,
+            ..
+        } = &binding.reference().implementation
+        else {
+            return Err(failure(
+                LibraryCallErrorKind::Protocol,
+                "implementation",
+                "WASM Task implementation required",
+            ));
+        };
+        if module.digest() != module_digest
+            || module
+                .entry(&binding.spec().id)
+                .is_none_or(|entry| entry.entry_key != *entry_key)
+        {
+            return Err(failure(
+                LibraryCallErrorKind::Protocol,
+                "identity_mismatch",
+                "frozen module/entry differs",
+            ));
+        }
+        let request = request(binding, arguments)?;
+        if self.backend.is_none() {
+            self.backend = Some(platform::Backend::new()?);
+        }
+        self.retained += RESULT_RESERVATION;
+        let task = match self.backend.as_mut().unwrap().submit(
+            module,
+            *entry_key,
+            &binding.spec().id,
+            request,
+        ) {
+            Ok(task) => task,
+            Err(error) => {
+                self.retained -= RESULT_RESERVATION;
+                return Err(error);
+            }
+        };
+        let ticket = HostTaskHandle {
+            instance: scope.instance,
+            task: SystemIdGenerator.generate(),
+            generation: 1,
+        };
+        self.pending.insert(
+            ticket,
+            Pending {
+                scope: *scope,
+                call: call.clone(),
+                binding: binding.clone(),
+                grant,
+                task,
+                completed: None,
+                output: None,
+            },
+        );
+        Ok(ticket)
+    }
+    /// Safe in Paused. Only queue admission occurs; this never ticks a VM/clock.
+    pub(super) fn drain(&mut self, session: &mut RunSession) -> Result<(), String> {
+        let run = session.observe().run;
+        let limits = session.limits();
+        let mut removed = Vec::new();
+        let mut fatal = None;
+        for (ticket, pending) in &mut self.pending {
+            if pending.scope.run != run
+                || session
+                    .validate_handle(RuntimeHandle::Instance(ticket.instance))
+                    .is_err()
+            {
+                pending.task.cancel();
+                removed.push(*ticket);
+                continue;
+            }
+            if !pending.grant.is_active() {
+                pending.task.cancel();
+                pending.output = None;
+                pending.completed = Some(Err(failure(
+                    LibraryCallErrorKind::Permission,
+                    "execution_grant",
+                    "external package execution grant was revoked",
+                )));
+            }
+            if pending.completed.is_none() {
+                if let Some(output) = pending.task.poll() {
+                    match output {
+                        Ok(output) => {
+                            pending.completed = Some(
+                                output
+                                    .values(&pending.binding)
+                                    .and_then(|values| outputs(&pending.binding, values)),
+                            );
+                            pending.output = Some(output);
+                        }
+                        Err(error) => pending.completed = Some(Err(error)),
+                    }
+                } else {
+                    continue;
+                }
+            }
+            let result = pending.completed.as_mut().unwrap();
+            // Runtime attributes errors with another bounded identity allocation.
+            // Estimate exactly through its public Value visitor for scalar success.
+            if completion_bytes(result) > limits.event_bytes
+                || completion_bytes(result) > limits.live_bytes
+            {
+                pending.output = None;
+                *result = Err(failure(
+                    LibraryCallErrorKind::Budget,
+                    "completion",
+                    "external task result exceeds this Run's completion budget",
+                ));
+            }
+            if completion_bytes(result) > limits.event_bytes
+                || completion_bytes(result) > limits.live_bytes
+            {
+                fatal = Some(
+                    "Run completion limits cannot admit a bounded external-task failure".to_owned(),
+                );
+                break;
+            }
+            match session.complete_library_task(*ticket, result.clone()) {
+                Ok(()) => removed.push(*ticket),
+                Err(error) if error.kind == RuntimeErrorKind::Budget => {}
+                Err(error) if error.kind == RuntimeErrorKind::InvalidHandle => {
+                    removed.push(*ticket)
+                }
+                Err(error) => {
+                    fatal = Some(format!("external task completion protocol failed: {error}"));
+                    break;
+                }
+            }
+        }
+        for ticket in removed {
+            self.remove(ticket);
+        }
+        if let Some(error) = fatal {
+            self.close();
+            return Err(error);
+        }
+        Ok(())
+    }
+    fn remove(&mut self, ticket: HostTaskHandle) {
+        if self.pending.remove(&ticket).is_some() {
+            self.retained -= RESULT_RESERVATION;
+        }
+    }
+    pub(super) fn cancel(
+        &mut self,
+        scope: &InvocationScope,
+        ticket: HostTaskHandle,
+        disposition: CancelDisposition,
+    ) {
+        // Scalar tasks are invocation owned, never Application service work.
+        if disposition == CancelDisposition::CancelWork
+            && self.pending.get(&ticket).is_some_and(|p| p.scope == *scope)
+        {
+            if let Some(pending) = self.pending.get(&ticket) {
+                pending.task.cancel();
+            }
+            self.remove(ticket);
+        }
+    }
+    pub(super) fn retire_owner(&mut self, owner: OwnerHandle) {
+        let tickets = self
+            .pending
+            .iter()
+            .filter_map(|(ticket, p)| (p.scope.owner == owner).then_some(*ticket))
+            .collect::<Vec<_>>();
+        for ticket in tickets {
+            if let Some(pending) = self.pending.get(&ticket) {
+                pending.task.cancel();
+            }
+            self.remove(ticket);
+        }
+    }
+    fn close(&mut self) {
+        for pending in self.pending.values() {
+            pending.task.cancel();
+        }
+        self.pending.clear();
+        self.retained = 0;
+        self.backend.take();
+        self.debug_scope = None;
+    }
+}
+impl Drop for FunctionTaskHost {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+fn failure(
+    kind: LibraryCallErrorKind,
+    suffix: &str,
+    message: impl Into<String>,
+) -> LibraryCallError {
+    LibraryCallError::new(kind, &format!("cell.wasm.{suffix}"), message)
+}
+fn request(
+    binding: &CompiledLibraryCall,
+    values: NamedValues,
+) -> Result<Vec<u8>, LibraryCallError> {
+    let mut inputs = BTreeMap::new();
+    for (id, value) in binding.validate_inputs(values, 64 * 1024)? {
+        let port = binding
+            .inputs()
+            .get(&id)
+            .ok_or_else(LibraryCallError::unavailable)?;
+        inputs.insert(port.key.clone(), scalar_from_value(value)?);
+    }
+    let mut parameters = BTreeMap::new();
+    for parameter in &binding.spec().parameters {
+        let id = derive_parameter_id(
+            binding.reference().identity.library.namespace,
+            &binding.spec().id,
+            &parameter.key,
+        )
+        .map_err(|error| {
+            failure(
+                LibraryCallErrorKind::Protocol,
+                "parameter",
+                error.to_string(),
+            )
+        })?;
+        parameters.insert(
+            parameter.key.clone(),
+            binding
+                .parameters()
+                .get(&id)
+                .ok_or_else(LibraryCallError::unavailable)?
+                .clone(),
+        );
+    }
+    wire::encode_request(
+        binding.spec(),
+        &CallArguments { inputs, parameters },
+        wire::WireLimits::default(),
+    )
+    .map_err(crate::builtin_function_libraries::sdk_error)
+}
+fn outputs(binding: &CompiledLibraryCall, output: OwnedOutputs) -> Completion {
+    let output = output.into_values();
+    let named = binding
+        .outputs()
+        .iter()
+        .map(|(id, port)| {
+            output
+                .get(&port.key)
+                .cloned()
+                .map(|value| (*id, value_from_scalar(value)))
+                .ok_or_else(|| {
+                    failure(
+                        LibraryCallErrorKind::Output,
+                        "output",
+                        "complete output tuple is missing a declared port",
+                    )
+                })
+        })
+        .collect::<Result<NamedValues, _>>()?;
+    let named = binding.validate_outputs(named, 64 * 1024)?;
+    Ok(named
+        .into_iter()
+        .map(|(id, value)| (id.to_string(), value))
+        .collect())
+}
+fn completion_bytes(result: &Completion) -> usize {
+    match result {
+        Ok(values) => values
+            .iter()
+            .try_fold(0usize, |total, (key, value)| {
+                total.checked_add(key.len())?.checked_add(
+                    visit_value(value, Default::default(), |_| Ok(()))
+                        .ok()?
+                        .bytes,
+                )
+            })
+            .unwrap_or(usize::MAX),
+        // Attributed errors may retain up to 4KiB text and exact ref/source.
+        Err(error) => error
+            .to_string()
+            .len()
+            .saturating_add(error.retained_bytes())
+            .saturating_add(2048),
+    }
+}
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;

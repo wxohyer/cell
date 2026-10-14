@@ -69,7 +69,7 @@ cell_runtime = { path = "runtime" }
 blueprint_definition = { path = "blueprint_definition" }
 cell_blueprint_function = { path = "blueprint_function" }
 cell_blueprint_function_macros = { path = "blueprint_function_macros" }
-cell_blueprint_function_wasm = { path = "blueprint_function_wasm" }
+cell_blueprint_function_wasm = { path = "blueprint_function_wasm", default-features = false }
 wasmtime = { version = "=49.0.2", default-features = false, features = ["std", "runtime", "cranelift", "gc"] }
 wasmparser = { version = "=0.258.3", default-features = false, features = ["std", "validate", "features", "simd"] }
 wasm-encoder = { version = "=0.258.3", default-features = false, features = ["std"] }
@@ -204,6 +204,18 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.math]
+opt-level = 3
+
+# External Rust guests are compiled under a bounded preparation deadline even in
+# editor development runs. Optimize the compiler itself so cold preparation does
+# not spend the guest's budget interpreting unoptimized compiler internals.
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+
+[profile.dev.package.regalloc2]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-cranelift]
 opt-level = 3
 
 # Same locked wgpu version, with a formal WebGPU async compute-pipeline constructor.

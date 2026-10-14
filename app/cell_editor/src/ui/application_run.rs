@@ -297,6 +297,9 @@ impl CellEditor {
             RunPurpose::UiTest(asset) => Some(asset),
             _ => None,
         };
+        if self.function_libraries.is_visible() {
+            return Err("请先关闭函数包执行授权窗口，再启动运行".into());
+        }
         if [
             self.ids.project_modal,
             self.ids.effect_binding_modal,
@@ -442,6 +445,7 @@ impl CellEditor {
         });
         let specs = ::blueprint::builtin_operation_specs();
         let cache = self.project_controller.application_resource_cache();
+        let function_grants = self.function_execution_approvals.for_project(project);
         let result = self.application_run_ui.tasks.dispatch(move || async move {
             let result = async {
                 // Only immutable reads may retry Busy. Every attempt retains the original
@@ -503,6 +507,15 @@ impl CellEditor {
                 } else {
                     crate::run_compile::prepare_run(Arc::new(input), &specs)?
                 };
+                prepared.function_libraries = Arc::new(
+                    crate::frozen_function_input::prepare_functions(
+                        &prepared,
+                        session.as_ref(),
+                        &function_grants,
+                        context.clone(),
+                    )
+                    .await?,
+                );
                 if matches!(
                     prepared.entry,
                     crate::run_compile::RunEntryKind::Scene
@@ -970,6 +983,22 @@ impl CellEditor {
                 }
                 live.platform = Default::default();
                 live.flush_input = false;
+            }
+            if live.authorized
+                && matches!(
+                    live.run.observe().state,
+                    RunState::Running | RunState::Paused
+                )
+                && let Err(error) = live.host.drain_library_completions(live.run.session_mut())
+            {
+                retain_application_failure(
+                    &mut self.run_output,
+                    &mut visible_diagnostic,
+                    Some(live.run.observe().run),
+                    "外部函数结果接纳失败",
+                    error,
+                );
+                live.run.stop(&mut live.host);
             }
             if live.authorized && live.run.observe().state == RunState::Running {
                 live.host

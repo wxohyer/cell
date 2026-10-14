@@ -59,6 +59,24 @@ pub struct Envelope {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    FunctionPackagePrepare {
+        path: String,
+        #[serde(deserialize_with = "super::import_protocol::strict_destination")]
+        destination: cell_project::ProjectEntryRef,
+        resource_path: db::AssetPath,
+        display_name: String,
+        expected_revision: ProjectRevision,
+    },
+    FunctionPackageCancel {
+        prepared: String,
+    },
+    FunctionPackageExecution {
+        intent: crate::function_package_execution::FunctionPackageExecutionIntent,
+    },
+    FunctionPackageCatalog {
+        project: db::ProjectId,
+        expected_revision: ProjectRevision,
+    },
     Breakpoints {
         intent: super::BreakpointIntent,
     },
@@ -134,6 +152,11 @@ pub enum Request {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "intent", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ViewIntent {
+    /// Internal verified delivery only; the wire decoder cannot construct a proof.
+    #[serde(skip)]
+    VerifiedFunctionPackageExecution {
+        proof: crate::function_package_execution::VerifiedFunctionPackageExecution,
+    },
     Breakpoints {
         control: super::BreakpointIntent,
     },
@@ -353,7 +376,7 @@ pub enum OperationState {
     Unknown,
 }
 pub fn capabilities() -> Value {
-    let mut value = serde_json::json!({"schema_id":"cell.automation_capabilities","protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["editor.state","editor.capabilities","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","operation.ack","project.entrypoint","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform","resource.import3d.prepare","resource.import3d.cancel","project.create","project.open","run.start","run.test_ui","run.cancel_start","run.pause","run.resume","run.stop","run.observe","run.ui.observe","run.ui.perform","run.interfaces"],"limits":{"import_staging_jobs":2,"import_staging_output_bytes":512_u64*1024*1024,"import3d_root_bytes":64_u64*1024*1024,"import3d_input_bytes":128_u64*1024*1024,"import3d_standard_output_bytes":128_u64*1024*1024,"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"tombstones":MAX_TOMBSTONES,"tombstone_ttl_seconds":TOMBSTONE_TTL_SECONDS,"tombstone_summary_bytes":MAX_TOMBSTONE_SUMMARY_BYTES,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":true,"binding_operations_scope":"formal typed behavior commands; free author binding attributes are unavailable","typed_behavior_operations":"declared by the owner domain adapter; free behavior attributes remain unavailable"});
+    let mut value = serde_json::json!({"schema_id":"cell.automation_capabilities","protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["resource.function_package.prepare","resource.function_package.cancel","function_package.execution.grant","function_package.execution.revoke","function_package.catalog","editor.state","editor.capabilities","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","operation.ack","project.entrypoint","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform","resource.import3d.prepare","resource.import3d.cancel","project.create","project.open","run.start","run.test_ui","run.cancel_start","run.pause","run.resume","run.stop","run.observe","run.ui.observe","run.ui.perform","run.interfaces"],"limits":{"function_package_archive_bytes":16_u64*1024*1024,"function_package_catalog_libraries":32,"function_package_catalog_descriptor_bytes":16_u64*1024*1024,"import_staging_jobs":2,"import_staging_output_bytes":512_u64*1024*1024,"import3d_root_bytes":64_u64*1024*1024,"import3d_input_bytes":128_u64*1024*1024,"import3d_standard_output_bytes":128_u64*1024*1024,"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"tombstones":MAX_TOMBSTONES,"tombstone_ttl_seconds":TOMBSTONE_TTL_SECONDS,"tombstone_summary_bytes":MAX_TOMBSTONE_SUMMARY_BYTES,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":true,"binding_operations_scope":"formal typed behavior commands; free author binding attributes are unavailable","typed_behavior_operations":"declared by the owner domain adapter; free behavior attributes remain unavailable"});
     if let Some(features) = value["features"].as_array_mut() {
         for (name, ..) in super::breakpoint_protocol::inputs() {
             features.push(serde_json::json!(name));

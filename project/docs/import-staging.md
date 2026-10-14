@@ -61,12 +61,26 @@ ProjectSession 从 CommandId 与局部 key 确定性分配 AssetId/RevisionId；
 资源类型/版本归属与读取权限。未实现导入 hook 的 Adapter 默认 Unsupported。
 此处验证直接资源引用和新候选图；具体格式的历史引用展开由领域 resolver 负责。
 
+需要跨块验证的领域可实现可选 `begin_import_blob_validation`，返回拥有本次状态的
+`ProjectImportBlobValidator`。每个 canonical candidate 与每个 package saved image 独立执行
+begin → push → finish，包括没有辅助块的镜像和 saved-current 版本复用路径。
+`push` 接收确切 `BlobReference` 及已通过摘要校验的单块借用；既有
+`validate_import_blob` 仍在每个 role 上先执行，不会被新 hook 替代。`finish` 消费校验器，
+必须在候选正文／Revision 插入及 saved-current 复用前成功；任何失败都拒绝整个准备，
+不接受部分作者状态、不推进 Head 或历史。读取失败、push 失败、取消及 future 丢弃通过
+Drop 释放尚未结束的校验器状态。默认 begin 返回 None，现有 Adapter 保持原逐块合同。
+
+Core 仍逐块读取并借用，不为新 hook 收集整图或全包 bytes。领域如需跨块保留字节，必须
+自行声明并执行独立的累计保留预算与计算预算，不能将暂存／Core 流式读取预算当作领域
+驻留内存保证；领域保留内存应另计，超限拒绝并在 Drop 中释放。该通用端口不依赖具体
+领域格式、执行引擎或平台。
+
 `prepare_import_graph` 不写 manifest/CAS/Content/Head，返回不可序列化的 Prepared。
 准备与应用均重新验证 Seal 的 Session 实例、principal、完整 Head、phase 和全部暂存对象；
 准备后取消、换会话、权限变化或块损坏不能绕过应用检查。应用消费令牌，只推进一次 Revision。
 导入 marker 不能作为普通 `execute_command` 或 JSON 请求跳过这些步骤。
 
-上限为 2048 个候选资源、单描述 1 MiB、输入/输出描述各 16 MiB、16384 个块/绑定引用，
+上限为 2048 个候选资源、单描述 2 MiB、输入/输出描述各 16 MiB、16384 个块/绑定引用，
 真实正文引用在两轮校验中累计计费，同样最多 16384 次；路径深度最多 32，新增目录最多 4096，候选文本元数据及
 展开目录路径各最多 4 MiB。准备还预检 History 容量。已有版本校验最多 16384 个块引用
 （同一版本只计一次，块摘要去重不减免引用数量）、

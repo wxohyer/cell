@@ -161,6 +161,19 @@ impl ProjectDocumentIdentityMap {
     }
 }
 
+/// Domain-owned validation state for exactly one canonical imported image.
+/// Core lends one hash-verified block at a time; retained bytes and validation
+/// work must have explicit domain budgets. Drop releases state on any failure
+/// or cancellation, and consuming `finish` checks the complete image.
+pub trait ProjectImportBlobValidator: Send {
+    fn push(
+        &mut self,
+        reference: &db::BlobReference,
+        bytes: &[u8],
+    ) -> Result<(), ProjectCommandError>;
+    fn finish(self: Box<Self>) -> Result<(), ProjectCommandError>;
+}
+
 pub trait ProjectDomainAdapter: Send + Sync {
     /// Stable codec key. Changing adapter configuration may disable/reinitialize typed work.
     fn working_state_schema(&self) -> Option<&str> {
@@ -254,6 +267,18 @@ pub trait ProjectDomainAdapter: Send + Sync {
             "domain does not support candidate graph import",
         ))
     }
+    /// Begin optional cross-block validation for one canonical candidate or saved image.
+    /// Each image gets independent state, including saved-current reuse. Returning
+    /// None preserves the existing per-block validation contract below.
+    fn begin_import_blob_validation(
+        &self,
+        _kind: &AssetKind,
+        _canonical_document: &[u8],
+        _context: &crate::ImportDocumentContext<'_>,
+    ) -> Result<Option<Box<dyn ProjectImportBlobValidator>>, ProjectCommandError> {
+        Ok(None)
+    }
+
     /// Validate one already hash-verified data block against its canonical descriptor.
     /// Called for every role, even when the same bytes are shared by several candidates.
     fn validate_import_blob(

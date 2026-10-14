@@ -120,7 +120,11 @@ impl Fixture {
         let node = blueprint_editor::function_library::create_call(
             &mut definition,
             graph,
-            LibraryCatalogEntry { library, reference },
+            LibraryCatalogEntry {
+                library,
+                reference,
+                package_source: None,
+            },
             [10.0, 10.0],
         )
         .unwrap();

@@ -1,0 +1,21 @@
+{
+  "baseline_head": "8bf7e4d9",
+  "native_reopen_complete_author_result_equal": true,
+  "native_import_undo_complete_author_result_equal": true,
+  "prepare_execution_granted": false,
+  "cancel_staging_cleaned": true,
+  "apply_status": "accepted_in_session",
+  "apply_one_author_transaction": true,
+  "undo_same_asset": "asset:66168685-d5eb-5c94-b45c-b733f86fe25c",
+  "published_revision": 29,
+  "original_document_revision": 10,
+  "evidence_sha256": {
+    "native-cold-reopen-proof.json": "01c1d78332b97f95b65bd7b60d230663535d75fdd2bd1d2ffcd6d5798dbbc59a",
+    "native-cli-prepare-apply.json": "07656f7452e5bbecf05b48b1d6f5ad17c8f6b37f820d63a274cbbafeb7cdbc4b",
+    "native-cli-apply.json": "3a9f94fda6b1a32211355e6f2c6a3aab97e31c5a089f6cb0d8e6aff6e419ef4f",
+    "native-cli-import-undo.json": "df23c7f938ed365dbd317f1dd612007be7231225155791cb09bb5ae65b9da7aa",
+    "native-cli-cancel.json": "8e880bf869f592a0b5ffe259e456976eb10f7280a4313cf9046fdf0c8d7913bb",
+    "native-author-before-reopen.json": "956efac3c20a90336ff570a50a160ea74c14059fb746cdd65e122bb27f5bc7a2",
+    "native-cli-author-after-import-undo.json": "71bb025384e5c396b437519520d71f58eb61d196dacca7618a7ec7e26e909aaf"
+  }
+}

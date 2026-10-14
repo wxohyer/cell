@@ -107,7 +107,7 @@ pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{
     ProjectDocumentIdentityMap, ProjectDomainActionContext, ProjectDomainAdapter,
     ProjectDomainApplyResult, ProjectDomainAssetReference, ProjectDomainDeltaResult,
-    ProjectDomainWorkingState,
+    ProjectDomainWorkingState, ProjectImportBlobValidator,
 };
 pub use domain_extraction::*;
 pub use domain_query::{

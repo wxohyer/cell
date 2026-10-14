@@ -47,6 +47,20 @@ Null 清除覆盖。细粒度覆盖复用稀疏 NodeDelta 和借用库声明的�
 函数库片段必填 `library_imports` 依赖闭包；复制、克隆、粘贴保留精确实现引用和库端口身份，
 重新分配本地导入/节点/Pin 身份。相同发布身份的不同契约或实现原子拒绝，缺字段载荷不迁移。
 
+外部函数包的 Project 描述由 `FunctionPackageProjectAdapter` 管理，schema 为
+`cell.blueprint_function_package_document`、版本 1，内部资源扩展名 `.cellfunclib`。
+`prepare_function_package_import` 静态验证原 `.cellfn` 后沿 sealed import 保留原归档；
+领域聚合校验全部分块，Project Core 不执行 guest。来源由 Project/asset/revision 完整身份绑定。
+正式 `query_domain` 返回严格验证后的单个只读包摘要，根身份包含真实 Project/Asset，
+保留原文档 revision；查询不读 blob 或执行 guest，不产生作者历史或写操作。
+`LibraryImportSourceKey` 同时包含库 namespace、版本、来源和实现发布，允许不同精确来源共存。
+跨项目没有来源映射时保留函数节点为不可执行占位，不能静默换到当前同名库。
+
+`blueprint.library_call_rebind` 在原作者基线上恢复精确来源或切换兼容实现，一次更新
+整个所属导入。恢复保持完整 ExactCallableRef，兼容升级要求全部已用 CallableSpec 相同，
+保留 Node/Pin/覆盖/连接/布局；接口变化原子拒绝。应用交互及授权边界见
+[项目函数库](../../app/cell_editor/docs/function-libraries.md)。
+
 ## 当前行为和编译
 
 Inline/Shared attachment、Slot 初值/绑定、抽取 Library、来源重绑定、完整公开接口和受控类型

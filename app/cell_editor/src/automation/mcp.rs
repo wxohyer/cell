@@ -189,7 +189,13 @@ pub fn tools() -> Value {
         tools.as_array_mut().unwrap().push(entry);
     }
     for (name, description, input) in super::import_protocol::inputs() {
-        let mut entry = tool(name, description, json!({}), &[], false);
+        let mut entry = tool(
+            name,
+            description,
+            json!({}),
+            &[],
+            name == "function_package.catalog",
+        );
         entry["inputSchema"] = input;
         tools.as_array_mut().unwrap().push(entry);
     }
@@ -305,7 +311,10 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
             args["timeout_ms"].as_u64().unwrap_or(30000),
         );
     }
-    if name.starts_with("resource.import3d.") {
+    if name.starts_with("resource.import3d.")
+        || name.starts_with("resource.function_package.")
+        || name.starts_with("function_package.")
+    {
         return request(&instance, super::import_protocol::tool_request(name, args)?);
     }
     if name.starts_with("project.debug.breakpoints.") {

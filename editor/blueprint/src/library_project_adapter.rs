@@ -268,6 +268,18 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
             ProjectDomainRelationCheck::RequireAuthor(author),
         ]))
     }
+    fn action_source_requirements(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        request: &SemanticActionRequest,
+        sources: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
+        Ok(crate::public_interface::merge_relation_checks([
+            self.query_source_requirements(asset, bytes, sources)?,
+            crate::function_library::request_source_requirements(request, sources)?,
+        ]))
+    }
     fn query_snapshot_with_sources(
         &self,
         project: db::ProjectId,
@@ -539,6 +551,16 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        self.apply_action_with_sources(asset, bytes, revision, request, &Default::default())
+    }
+    fn apply_action_with_sources(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        descriptors: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
         let mut document = library_document::decode_library(bytes)?;
         let before = self.snapshot(asset, revision, &document)?;
         let target = before
@@ -591,8 +613,14 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
             };
             body.definition.main_event_graph = Some(main);
         }
-        let applied =
-            apply_behavior_request(asset.into_raw(), revision, Some(&body), request, &host)?;
+        let applied = crate::behavior::apply_behavior_request_with_sources(
+            asset.into_raw(),
+            revision,
+            Some(&body),
+            request,
+            &host,
+            descriptors,
+        )?;
         document.definition = applied
             .behavior
             .ok_or_else(|| error("Library body cannot be removed by host action"))?

@@ -43,7 +43,7 @@ pub fn validate_source(
 pub fn inputs() -> Vec<(&'static str, &'static str, Value)> {
     use super::schema::{object, typed_id};
     let destination = json!({"oneOf":[object(json!({"entry":{"const":"project"},"id":typed_id::<db::ProjectId>()}),&["entry","id"]),object(json!({"entry":{"const":"folder"},"path":{"type":"string","minLength":1,"description":"Exact project-relative folder from authorized browser/catalog."}}),&["entry","path"])]});
-    vec![
+    let mut inputs = vec![
         (
             "resource.import3d.prepare",
             "Prepare a real native glTF/GLB source using the sole formal Scene converter and Project staging. Exact destination/project revision required; native regular source and package-local dependencies are byte bounded. Standard profile only (root64MiB/input128MiB/output128MiB); at most2 opaque staging jobs/512MiB. Returns full review, unique imported Prefab and opaque prepared handle. Review then command.apply exactly once; Unknown never cleanup or retry. No source/candidate author file injection.",
@@ -60,12 +60,50 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value)> {
                 &["prepared"],
             ),
         ),
-    ]
+    ];
+    inputs.extend(function_package_inputs());
+    inputs
 }
 pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
+    if matches!(
+        name,
+        "function_package.execution.grant" | "function_package.execution.revoke"
+    ) {
+        let mut intent = args.as_object().cloned().ok_or_else(|| {
+            BridgeError::new("invalid_request", "execution arguments must be an object")
+        })?;
+        if intent.contains_key("action") || intent.contains_key("method") {
+            return Err(BridgeError::new(
+                "invalid_request",
+                "tool selects execution action",
+            ));
+        }
+        intent.insert(
+            "action".into(),
+            json!(if name.ends_with(".grant") {
+                "grant"
+            } else {
+                "revoke"
+            }),
+        );
+        let intent = serde_json::from_value::<
+            crate::function_package_execution::FunctionPackageExecutionIntent,
+        >(Value::Object(intent))
+        .map_err(|_| {
+            BridgeError::new(
+                "invalid_request",
+                "execution arguments do not match the strict schema",
+            )
+        })?;
+        intent.validate().map_err(BridgeError::from)?;
+        return Ok(Request::FunctionPackageExecution { intent });
+    }
     let method = match name {
         "resource.import3d.prepare" => "import3d_prepare",
         "resource.import3d.cancel" => "import3d_cancel",
+        "resource.function_package.prepare" => "function_package_prepare",
+        "resource.function_package.cancel" => "function_package_cancel",
+        "function_package.catalog" => "function_package_catalog",
         _ => return Err(BridgeError::unsupported("unknown import tool")),
     };
     let mut object = args
@@ -107,4 +145,162 @@ pub fn strict_destination<'de, D: serde::Deserializer<'de>>(
     }
     serde_json::from_value(value)
         .map_err(|_| serde::de::Error::custom("invalid import destination"))
+}
+
+pub fn validate_function_source(
+    path: &str,
+    destination: &cell_project::ProjectEntryRef,
+    resource_path: &db::AssetPath,
+    display_name: &str,
+) -> Result<(), BridgeError> {
+    let p = std::path::Path::new(path);
+    if path.is_empty()
+        || path.len() > 4096
+        || path.chars().any(char::is_control)
+        || !p.is_absolute()
+        || p.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::CurDir | std::path::Component::ParentDir
+            )
+        })
+        || p.extension()
+            .and_then(|s| s.to_str())
+            .is_none_or(|s| !s.eq_ignore_ascii_case("cellfn"))
+    {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "source must be a normalized absolute .cellfn path",
+        ));
+    }
+    if matches!(destination, cell_project::ProjectEntryRef::Asset { .. })
+        || !resource_path.as_str().ends_with(".cellfunclib")
+        || resource_path.as_str().len() > 1024
+        || display_name.is_empty()
+        || display_name.len() > 1024
+        || display_name.chars().any(char::is_control)
+    {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "function package requires a project/folder destination, relative .cellfunclib path and bounded display name",
+        ));
+    }
+    Ok(())
+}
+fn function_package_inputs() -> Vec<(&'static str, &'static str, Value)> {
+    use super::schema::{object, typed_id};
+    let revision = json!({"type":"integer","minimum":0});
+    let project = typed_id::<db::ProjectId>();
+    let destination = json!({"oneOf":[object(json!({"entry":{"const":"project"},"id":project}),&["entry","id"]),object(json!({"entry":{"const":"folder"},"path":{"type":"string","minLength":1,"maxLength":1024}}),&["entry","path"])]});
+    let execution = object(
+        json!({"project":project,"session_generation":{"type":"integer","minimum":0},"expected_revision":revision,
+        "source":{"type":"object","properties":{"project":{"type":"string","format":"uuid"},"asset":{"type":"string","format":"uuid"},"revision":{"type":"string","format":"uuid"}},"required":["project","asset","revision"],"additionalProperties":false},
+        "package_digest":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"}}),
+        &[
+            "project",
+            "session_generation",
+            "expected_revision",
+            "source",
+            "package_digest",
+        ],
+    );
+    vec![
+        (
+            "resource.function_package.prepare",
+            "Prepare a native regular .cellfn file (1..16 MiB, no symlinks) using the shared formal function-package validator and Project staging. Captures the exact author cursor and project revision. Returns opaque review; command.apply accepts one session edit when memory authoring is active. Does not grant execution. Unknown must never be replayed or cancelled.",
+            object(
+                json!({"path":{"type":"string","minLength":1,"maxLength":4096},"destination":destination,"resource_path":{"type":"string","minLength":1,"maxLength":1024,"pattern":"\\.cellfunclib$"},"display_name":{"type":"string","minLength":1,"maxLength":1024},"expected_revision":revision}),
+                &[
+                    "path",
+                    "destination",
+                    "resource_path",
+                    "display_name",
+                    "expected_revision",
+                ],
+            ),
+        ),
+        (
+            "resource.function_package.cancel",
+            "Cancel only an unconsumed opaque function-package preparation and await original staging cleanup; never cancels AcceptedInSession, Applied or Unknown.",
+            object(
+                json!({"prepared":{"type":"string","minLength":1,"maxLength":128}}),
+                &["prepared"],
+            ),
+        ),
+        (
+            "function_package.catalog",
+            "Read at most 32 authorized function-package descriptors (16 MiB total) at an exact project revision and author cursor. Returns exact source identities and static contracts; grants no execution permission.",
+            object(
+                json!({"project":project,"expected_revision":revision}),
+                &["project", "expected_revision"],
+            ),
+        ),
+        (
+            "function_package.execution.grant",
+            "Explicitly permit one exact package digest in this project for this application session. Requires Host automation-write opt-in and current writable project; reauthorizes the exact saved or accepted package descriptor. Does not execute guest code or write author state. Import and run-start never imply this permission.",
+            execution.clone(),
+        ),
+        (
+            "function_package.execution.revoke",
+            "Explicitly revoke this project's local execution permission for the exact verified package digest, including cloned execution leases. Requires the same Host write grant and exact source verification; no Project history change.",
+            execution,
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod function_package_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    #[test]
+    fn function_source_protocol_is_strict_and_rejects_candidate_injection() {
+        let mut ids = SequenceIdGenerator::new(799_100);
+        let project: db::ProjectId = ids.generate();
+        let destination = cell_project::ProjectEntryRef::Project { id: project };
+        let resource = db::AssetPath::new("Math.cellfunclib").unwrap();
+        assert!(
+            validate_function_source("/source/Math.cellfn", &destination, &resource, "Math")
+                .is_ok()
+        );
+        for path in [
+            "Math.cellfn",
+            "/source/../Math.cellfn",
+            "/source/Math.wasm",
+            "/source/Math.cellfn\n",
+        ] {
+            assert!(validate_function_source(path, &destination, &resource, "Math").is_err());
+        }
+        let input = json!({"path":"/source/Math.cellfn","destination":destination,"resource_path":"Math.cellfunclib","display_name":"Math","expected_revision":0});
+        assert!(matches!(
+            tool_request("resource.function_package.prepare", input.clone()).unwrap(),
+            Request::FunctionPackagePrepare { .. }
+        ));
+        for (field, value) in [
+            ("candidate", json!({})),
+            ("principal", json!("admin")),
+            ("bytes", json!([1, 2])),
+        ] {
+            let mut forged = input.clone();
+            forged[field] = value;
+            assert!(tool_request("resource.function_package.prepare", forged).is_err());
+        }
+        assert!(serde_json::from_value::<Request>(json!({"method":"view","intent":{"intent":"verified_function_package_execution","proof":{}}})).is_err());
+    }
+    #[test]
+    fn execution_tools_select_action_and_reject_action_override() {
+        let mut ids = SequenceIdGenerator::new(799_200);
+        let project: db::ProjectId = ids.generate();
+        let source = blueprint_editor::LibraryPackageSource {
+            project: project.into_raw(),
+            asset: ids.generate::<db::AssetId>().into_raw(),
+            revision: ids.generate::<db::AssetRevisionId>().into_raw(),
+        };
+        let mut input = json!({"project":project,"session_generation":4,"expected_revision":2,"source":source,"package_digest":format!("sha256:{}","a".repeat(64))});
+        let request = tool_request("function_package.execution.grant", input.clone()).unwrap();
+        assert!(
+            matches!(request, Request::FunctionPackageExecution { intent } if intent.action == crate::function_package_execution::FunctionPackageExecutionAction::Grant)
+        );
+        input["action"] = json!("revoke");
+        assert!(tool_request("function_package.execution.grant", input).is_err());
+    }
 }

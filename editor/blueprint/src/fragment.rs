@@ -364,6 +364,89 @@ pub(crate) fn paste_blueprint_fragment(
     paste_graph(document, decoded.graph, offset_x, offset_y)
 }
 
+/// A clipboard cannot confer access to a foreign project's package. Keep the
+/// author contract as an unresolved placeholder until an explicit authorized bind.
+pub(crate) fn package_context_payload(
+    payload: &str,
+    project: Option<db::ProjectId>,
+) -> Result<String, ProjectCommandError> {
+    decode_fragment(payload)?;
+    let mut fragment: BlueprintFragment =
+        serde_json::from_str(payload).map_err(|e| invalid(e.to_string()))?;
+    for import in &mut fragment.library_imports {
+        if import
+            .package_source
+            .is_some_and(|source| project.map(|p| p.into_raw()) != Some(source.project))
+        {
+            import.package_source = None;
+        }
+    }
+    // Distinct foreign assets can carry the same immutable package. Once their
+    // unavailable Project provenance is cleared they share one unresolved key.
+    // Fold only exact compatible snapshots and rewrite fragment-local import IDs;
+    // source node/Pin IDs and retained callable references remain untouched.
+    let mut imports: Vec<blueprint_definition::LibraryImport> = Vec::new();
+    let mut remapped = BTreeMap::new();
+    for import in std::mem::take(&mut fragment.library_imports) {
+        let key = import.source_key().map_err(|e| invalid(e.to_string()))?;
+        let mut matching = None;
+        for (index, existing) in imports.iter().enumerate() {
+            if existing.source_key().map_err(|e| invalid(e.to_string()))? == key {
+                matching = Some(index);
+                break;
+            }
+        }
+        if let Some(index) = matching {
+            let existing = &mut imports[index];
+            if existing.library != import.library {
+                return Err(invalid("unresolved fragment source contracts conflict"));
+            }
+            remapped.insert(import.id, existing.id);
+            for callable in import.callables {
+                if let Some(previous) = existing
+                    .callables
+                    .iter()
+                    .find(|previous| previous.identity.function_id == callable.identity.function_id)
+                {
+                    if previous != &callable {
+                        return Err(invalid(
+                            "unresolved fragment source implementations conflict",
+                        ));
+                    }
+                } else {
+                    existing.callables.push(callable);
+                }
+            }
+        } else {
+            remapped.insert(import.id, import.id);
+            imports.push(import);
+        }
+    }
+    for node in &mut fragment.nodes {
+        if let NodeProperty::LibraryCall(property) = &mut node.property {
+            if let Some(import) = property.import {
+                property.import = Some(
+                    *remapped
+                        .get(&import)
+                        .ok_or_else(|| invalid("fragment import mapping missing"))?,
+                );
+            }
+        }
+    }
+    fragment.library_imports = imports;
+    serde_json::to_string(&fragment).map_err(|e| invalid(e.to_string()))
+}
+pub(crate) fn package_source_requirements(
+    payload: &str,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+    let normalized = package_context_payload(payload, descriptors.project())?;
+    let decoded = decode_fragment(&normalized)?;
+    let mut definition = crate::BlueprintDefinition::new(SystemIdGenerator.generate());
+    definition.library_imports = decoded.imports;
+    crate::function_library::definition_source_requirements(&definition, descriptors)
+}
+
 /// Atomic author operation used by the existing Project Command adapter.
 pub(crate) fn paste_blueprint_fragment_for_definition(
     definition: &mut crate::BlueprintDefinition,
@@ -379,11 +462,25 @@ pub(crate) fn paste_blueprint_fragment_for_definition(
     let mut mapping = BTreeMap::new();
     for mut import in decoded.imports {
         let old = import.id;
-        if let Some(existing) = candidate.library_imports.iter_mut().find(|existing| {
-            existing.library.id == import.library.id
-                && existing.library.version == import.library.version
-        }) {
-            if existing.library != import.library {
+        let source_key = import
+            .source_key()
+            .map_err(|error| invalid(error.to_string()))?;
+        let mut matching = None;
+        for (index, existing) in candidate.library_imports.iter().enumerate() {
+            if existing
+                .source_key()
+                .map_err(|error| invalid(error.to_string()))?
+                == source_key
+            {
+                matching = Some(index);
+                break;
+            }
+        }
+        if let Some(index) = matching {
+            let existing = &mut candidate.library_imports[index];
+            if existing.library != import.library
+                || existing.package_source != import.package_source
+            {
                 return Err(invalid(
                     "pasted library release differs from destination contract",
                 ));
@@ -621,8 +718,8 @@ mod tests {
                         "changed retained contract".into()
                 }
                 "implementation" => {
-                    value["library_imports"][0]["callables"][0]["implementation"]["implementation_release"] =
-                        "other-release".into()
+                    value["library_imports"][0]["callables"][0]["identity"]["contract_digest"] =
+                        format!("sha256:{}", "b".repeat(64)).into()
                 }
                 "old" => {
                     value.as_object_mut().unwrap().remove("library_imports");

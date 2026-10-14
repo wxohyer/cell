@@ -918,13 +918,19 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                 target: graph_ref,
                 label: None,
             }],
-            affordances: vec![
-                explain_node_action(),
-                move_node_action(),
-                clone_node_action(),
-                set_property_action(),
-                delete_node_action(),
-            ],
+            affordances: {
+                let mut actions = vec![
+                    explain_node_action(),
+                    move_node_action(),
+                    clone_node_action(),
+                    set_property_action(),
+                    delete_node_action(),
+                ];
+                if node.template == NodeTemplate::LibraryCall {
+                    actions.push(rebind_library_call_action());
+                }
+                actions
+            },
             origin: Some(SemanticOrigin {
                 source_kind: semantic_name("editor.blueprint_node"),
                 document: Some(self.document),
@@ -1297,6 +1303,13 @@ fn create_library_call_action() -> SemanticActionDescriptor {
     );
     reference.description =
         Some("ExactCallableRef JSON, at most 4096 bytes; must match the supplied library.".into());
+    let mut source = parameter(
+        "blueprint.package_source",
+        "精确函数包来源",
+        SemanticValueKind::Text,
+    );
+    source.schema.required = false;
+    source.description = Some("Optional LibraryPackageSource JSON (project, asset, revision), at most 512 bytes; Project authorizes the exact descriptor. Omitted WASM source retains a non-executable placeholder.".into());
     action(
         "blueprint.library_call_create",
         "创建函数库节点",
@@ -1305,10 +1318,49 @@ fn create_library_call_action() -> SemanticActionDescriptor {
         vec![
             spec,
             reference,
+            source,
             fragment_offset_parameter("blueprint.position_x", "X"),
             fragment_offset_parameter("blueprint.position_y", "Y"),
         ],
     )
+}
+
+fn rebind_library_call_action() -> SemanticActionDescriptor {
+    let mut mode = parameter(
+        "blueprint.rebind_mode",
+        "重绑定方式",
+        SemanticValueKind::Text,
+    );
+    mode.schema.allowed = vec![
+        SemanticValue::Text("restore_exact".into()),
+        SemanticValue::Text("compatible_upgrade".into()),
+    ];
+    let mut result = action(
+        "blueprint.library_call_rebind",
+        "重绑定精确函数包来源",
+        ActionRisk::Reversible,
+        true,
+        vec![
+            parameter(
+                "blueprint.previous_callable_ref",
+                "预期旧函数引用 JSON",
+                SemanticValueKind::Text,
+            ),
+            parameter(
+                "blueprint.previous_package_source",
+                "预期旧来源 JSON 或 null",
+                SemanticValueKind::Text,
+            ),
+            parameter(
+                "blueprint.package_source",
+                "目标精确包来源 JSON",
+                SemanticValueKind::Text,
+            ),
+            mode,
+        ],
+    );
+    result.description=Some("Atomically rebind every node using the selected node's import. Restore requires the original exact implementation; compatible upgrade preserves every used function specification, NodeId, PinId, override and connection. Interface changes require a separate explicit migration plan. Project validates the exact target descriptor and frozen old baseline.".into());
+    result
 }
 
 fn set_property_action() -> SemanticActionDescriptor {
@@ -1679,7 +1731,7 @@ impl IntoSemanticValue for &str {
 }
 
 pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
-    let operations = [(create_library_call_action(), "blueprint.graph"), (extract_function_action(), "blueprint.graph"), (organization_action(), "blueprint.graph"), (create_node_action(), "blueprint.graph"), (move_nodes_action(), "blueprint.graph"), (delete_nodes_action(), "blueprint.graph"), (duplicate_nodes_action(), "blueprint.graph"), (paste_fragment_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"), (clone_node_action(), "blueprint.node"),
+    let operations = [(create_library_call_action(), "blueprint.graph"), (rebind_library_call_action(), "blueprint.node"), (extract_function_action(), "blueprint.graph"), (organization_action(), "blueprint.graph"), (create_node_action(), "blueprint.graph"), (move_nodes_action(), "blueprint.graph"), (delete_nodes_action(), "blueprint.graph"), (duplicate_nodes_action(), "blueprint.graph"), (paste_fragment_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"), (clone_node_action(), "blueprint.node"),
         (set_property_action(), "blueprint.node"), (delete_node_action(), "blueprint.node"), (connect_port_action(), "blueprint.pin"), (disconnect_port_action(), "blueprint.pin")]
         .into_iter().map(|(mut action, kind)| {
             for parameter in &mut action.parameters {

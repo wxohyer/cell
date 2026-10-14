@@ -232,7 +232,12 @@ pub fn relations(
 }
 pub fn references(bytes: &[u8]) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
     let document = decode_program(bytes)?;
-    let mut references: Vec<_> = document.attachment.slot.resources.into_values().collect();
+    let mut references = document
+        .attachment
+        .inline_definition()
+        .map(public_interface::definition_referenced_assets)
+        .unwrap_or_default();
+    references.extend(document.attachment.slot.resources.into_values());
     if let BehaviorSource::Shared { resource, .. } = document.attachment.source {
         references.push(resource);
     }

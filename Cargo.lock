@@ -485,6 +485,8 @@ version = "0.1.0"
 dependencies = [
  "blueprint",
  "blueprint_definition",
+ "cell_blueprint_function",
+ "cell_blueprint_function_wasm",
  "cell_id",
  "cell_permission",
  "cell_project",
@@ -496,7 +498,9 @@ dependencies = [
  "pollster",
  "serde",
  "serde_json",
+ "serde_json_canonicalizer",
  "wasm-bindgen-test",
+ "wasm-encoder",
 ]
 
 [[package]]
@@ -736,6 +740,7 @@ dependencies = [
  "cell_3d_tools",
  "cell_audio",
  "cell_blueprint_function",
+ "cell_blueprint_function_wasm",
  "cell_graphics",
  "cell_icons",
  "cell_id",
@@ -776,6 +781,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
+ "wasm-encoder",
  "web-sys",
  "web-time",
  "wgpu",

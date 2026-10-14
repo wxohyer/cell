@@ -333,3 +333,301 @@ fn production_library_call_command_undo_save_reopen_and_real_application_executi
             .any(|text| text == "12.5")
     );
 }
+
+fn prepare_external_program(
+    controller: &ProjectController,
+    asset: AssetId,
+    approved: bool,
+) -> Result<Arc<crate::run_compile::PreparedRunInput>, String> {
+    let session = controller.session.as_ref().ok_or("missing project")?;
+    let snapshot = controller.blueprint_snapshot().ok_or("missing graph")?;
+    let frozen = pollster::block_on(crate::run_input::resolve_asset(
+        session.as_ref(),
+        asset,
+        snapshot.project_revision,
+        crate::run_input::RunReadPolicy::ConfirmedAuthor,
+        Default::default(),
+        OperationContext::default(),
+    ))
+    .map_err(|error| error.to_string())?;
+    assert!(
+        frozen
+            .assets
+            .values()
+            .any(|asset| asset.kind == blueprint_editor::function_package_kind())
+    );
+    let mut prepared =
+        crate::run_compile::prepare_run(Arc::new(frozen), &blueprint::builtin_operation_specs())?;
+    let mut grants = BTreeMap::new();
+    if approved {
+        for entry in prepared.library_catalog.iter() {
+            if let cell_blueprint_function::ImplementationRef::Wasm { package_digest, .. } =
+                &entry.reference.implementation
+            {
+                grants
+                    .entry(package_digest.clone())
+                    .or_insert_with(crate::frozen_function_input::FunctionExecutionGrant::approved);
+            }
+        }
+    }
+    prepared.function_libraries = Arc::new(pollster::block_on(
+        crate::frozen_function_input::prepare_functions(
+            &prepared,
+            session.as_ref(),
+            &grants,
+            OperationContext::default(),
+        ),
+    )?);
+    Ok(Arc::new(prepared))
+}
+fn execute_external_program(prepared: Arc<crate::run_compile::PreparedRunInput>) -> Vec<String> {
+    let ui = crate::runtime_ui_host::RuntimeUiHost::new(
+        prepared.clone(),
+        eui::WidgetFactoryRegistry::default(),
+        eui::FontAtlas::default_shared(),
+        eui::UiTextureAtlas::default_shared(),
+        eui::Theme::default(),
+    );
+    let mut host =
+        crate::application_runtime_host::ApplicationRuntimeHost::new(prepared.clone(), ui).unwrap();
+    let mut run = crate::application_run::ApplicationRun::start(prepared, &mut host).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        host.drain_library_completions(run.session_mut()).unwrap();
+        host.pump(run.session_mut()).unwrap();
+        run.tick(Duration::ZERO, &mut host).unwrap();
+        let observation = run.observe();
+        assert!(
+            observation.diagnostics.is_empty(),
+            "{:?}",
+            observation.diagnostics
+        );
+        if observation.tasks == 0
+            && observation.queued_events == 0
+            && host.pending_library_tasks() == 0
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "actual Rust guest did not complete"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let messages = host.take_outputs();
+    assert_eq!(
+        messages.len(),
+        2,
+        "one Print effect emits one Console and one Screen message"
+    );
+    assert_eq!(messages[0].message.scope, messages[1].message.scope);
+    assert_eq!(messages[0].message.call, messages[1].message.call);
+    let outputs = messages
+        .into_iter()
+        .filter(|output| output.message.channel == blueprint::RuntimeMessageChannel::Console)
+        .map(|output| output.message.text)
+        .collect();
+    run.stop(&mut host);
+    outputs
+}
+
+#[test]
+fn external_function_package_command_and_actual_rust_guest_save_cold_reopen() {
+    let (directory, mut controller, asset) = fixture();
+    let project = controller.current_project_id().unwrap();
+    let (_, revision, _) = controller.application_run_source().unwrap();
+    let imported = controller.import_function_package(
+        crate::function_package_picker::SelectedFunctionPackage {
+            project,
+            destination: ProjectEntryRef::Project { id: project },
+            revision,
+            name: "Probe.cellfn".into(),
+            bytes: include_bytes!("../../fixtures/function-library-probe.cellfn").to_vec(),
+        },
+    );
+    assert!(imported.error_code.is_none(), "{imported:?}");
+    settle(&mut controller);
+    let session = controller.session.as_ref().unwrap();
+    let (_, revision, _) = controller.application_run_source().unwrap();
+    let packages = pollster::block_on(
+        crate::function_library_catalog::read_project_function_catalog(
+            session.as_ref(),
+            project,
+            revision,
+            OperationContext::default(),
+        ),
+    )
+    .unwrap();
+    assert_eq!(packages.len(), 1);
+    assert_eq!(
+        packages[0].descriptor.package_digest,
+        "sha256:dd83971ba6a1ac204b576df1caa3558e29fe8bbe7ab9193d588a8812fcb60fbd"
+    );
+    let entry = packages[0]
+        .entries
+        .iter()
+        .find(|entry| entry.reference.identity.function_id == "lerp")
+        .unwrap()
+        .clone();
+    let source = entry.package_source.unwrap();
+    let before = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .map(|node| node.id)
+        .collect::<Vec<_>>();
+    edit(
+        &mut controller,
+        BlueprintEditKind::CreateLibraryCall {
+            entry: entry.clone(),
+            position: math::Vec2::new(220., 140.),
+        },
+    );
+    let call = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .find(|node| !before.contains(&node.id))
+        .unwrap()
+        .id;
+    let begin = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .find(|node| node.template == blueprint_editor::NodeTemplate::BeginPlay)
+        .unwrap()
+        .id;
+    let print = create(&mut controller, blueprint_editor::NodeTemplate::PrintString);
+    for (from, from_key, to, to_key) in [
+        (begin, "then", call, "exec"),
+        (call, "completed", print, "exec"),
+    ] {
+        let from_pin = static_pin(&controller, from, from_key);
+        let to_pin = static_pin(&controller, to, to_key);
+        edit(
+            &mut controller,
+            BlueprintEditKind::Connect {
+                from_node: from,
+                from_pin,
+                to_node: to,
+                to_pin,
+            },
+        );
+    }
+    for (key, value) in [("a", 10.), ("b", 20.), ("t", 0.25)] {
+        let port = derive_port_id(
+            entry.library.namespace,
+            "lerp",
+            CallablePortRole::Input,
+            key,
+        )
+        .unwrap();
+        set_library_input(&mut controller, call, port, Some(value));
+    }
+    let output = derive_port_id(
+        entry.library.namespace,
+        "lerp",
+        CallablePortRole::Output,
+        "result",
+    )
+    .unwrap();
+    let node = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .node(call)
+        .unwrap();
+    let index = node
+        .dynamic_pins
+        .iter()
+        .position(|pin| pin.port == Some(output))
+        .unwrap();
+    let from_pin = node.pin_id(index).unwrap();
+    let to_pin = static_pin(&controller, print, "value");
+    edit(
+        &mut controller,
+        BlueprintEditKind::Connect {
+            from_node: call,
+            from_pin,
+            to_node: print,
+            to_pin,
+        },
+    );
+    assert!(
+        prepare_external_program(&controller, asset, false)
+            .err()
+            .unwrap()
+            .contains("批准")
+    );
+    let prepared = prepare_external_program(&controller, asset, true).unwrap();
+    assert!(!prepared.function_libraries.is_empty());
+    assert_eq!(execute_external_program(prepared), vec!["12.5"]);
+    let graph = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .to_graph_data()
+        .unwrap();
+    let saved = controller.save_project();
+    assert!(saved.error_code.is_none(), "{saved:?}");
+    settle(&mut controller);
+    drop(controller);
+    let mut reopened = ProjectController::new();
+    let opened = reopened.open_project(ProjectSelection::NativePath(
+        directory
+            .path()
+            .join("Blueprint.cell")
+            .to_string_lossy()
+            .into_owned(),
+    ));
+    assert!(opened.error_code.is_none(), "{opened:?}");
+    settle(&mut reopened);
+    reopened.open_document(project, asset);
+    settle(&mut reopened);
+    assert_eq!(
+        reopened
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .to_graph_data()
+            .unwrap(),
+        graph
+    );
+    let snapshot = reopened.blueprint_snapshot().unwrap();
+    let author = pollster::block_on(reopened.session.as_ref().unwrap().read_author_document(
+        cell_project::ProjectAuthorDocumentRequest {
+            project,
+            asset,
+            expected_project_revision: snapshot.project_revision,
+            max_bytes: 32 * 1024 * 1024,
+        },
+        OperationContext::default(),
+    ))
+    .unwrap();
+    let document = blueprint_editor::decode_program(&author.document.bytes).unwrap();
+    assert_eq!(
+        document
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .library_imports[0]
+            .package_source,
+        Some(source)
+    );
+    assert!(
+        prepare_external_program(&reopened, asset, false)
+            .err()
+            .unwrap()
+            .contains("批准")
+    );
+    assert_eq!(
+        execute_external_program(prepare_external_program(&reopened, asset, true).unwrap()),
+        vec!["12.5"]
+    );
+}

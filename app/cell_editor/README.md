@@ -1,5 +1,8 @@
 # Cell Editor
 
+项目外部函数包的导入、Task 使用、来源恢复、升级和本次执行授权见
+[项目函数库](docs/function-libraries.md)。
+
 `cell_editor` 是 Blueprint、UI、Scene 的统一正式组合根。它拥有独立 XML/CSS 与页面布局；
 系统层只创建一个平台 ProjectSession、一个 ProjectBrowser、一个全局 History 和
 一个 EditorRegistry。现有 `ProjectExplorer` 是 Project Browser 复用的树组件，不能作为

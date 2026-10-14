@@ -10,8 +10,8 @@ pub mod section;
 pub use profile::{ModuleError, ModuleErrorKind, ValidatedModule, scalar_features};
 pub use section::{ModuleEntry, ModuleSection};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]
 pub mod native;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web-backend"))]
 pub mod web;

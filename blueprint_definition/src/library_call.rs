@@ -9,13 +9,80 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 strict_map_struct! {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryPackageSource {
+    pub project: cell_id::CellId,
+    pub asset: cell_id::CellId,
+    pub revision: cell_id::CellId,
+}
+}
+
+strict_map_struct! {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LibraryImport {
     pub id: LibraryImportId,
     pub library: LibrarySpec,
     pub callables: Vec<ExactCallableRef>,
+    #[serde(default)]
+    pub package_source: Option<LibraryPackageSource>,
 }
+}
+
+/// Identity of one retained import, independent of its local LibraryImportId.
+/// Several exact Project sources or implementation publications may coexist for
+/// one library release. A module is not a package: different functions in one
+/// import may be implemented by different modules of the same immutable package.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct LibraryImportSourceKey<'a> {
+    library_id: &'a str,
+    namespace: cell_id::CellId,
+    library_version: &'a str,
+    package_source: Option<(cell_id::CellId, cell_id::CellId, cell_id::CellId)>,
+    publication: LibraryImplementationPublication<'a>,
+}
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum LibraryImplementationPublication<'a> {
+    Builtin { release: &'a str, targets: u8 },
+    Wasm { package_digest: &'a str },
+}
+impl<'a> LibraryImportSourceKey<'a> {
+    /// This is a comparison key, not an admission or authorization check.
+    /// The owning import and real implementation still require full validation.
+    pub fn for_callable(
+        library: &'a LibrarySpec,
+        source: Option<LibraryPackageSource>,
+        implementation: &'a ImplementationRef,
+    ) -> Self {
+        let publication = match implementation {
+            ImplementationRef::Builtin {
+                implementation_release,
+                targets,
+            } => {
+                let targets = targets.iter().fold(0, |mask, target| {
+                    mask | match target {
+                        LibraryTarget::Native => 1,
+                        LibraryTarget::Web => 2,
+                    }
+                });
+                LibraryImplementationPublication::Builtin {
+                    release: implementation_release,
+                    targets,
+                }
+            }
+            ImplementationRef::Wasm { package_digest, .. } => {
+                LibraryImplementationPublication::Wasm { package_digest }
+            }
+        };
+        Self {
+            library_id: &library.id,
+            namespace: library.namespace,
+            library_version: &library.version,
+            package_source: source.map(|source| (source.project, source.asset, source.revision)),
+            publication,
+        }
+    }
 }
 
 strict_map_struct! {
@@ -43,6 +110,32 @@ fn contract_error(error: LibraryValidationError) -> DefinitionError {
 }
 
 impl LibraryImport {
+    /// All callables in one import share one implementation publication and one
+    /// Project provenance. Exact per-function/module references remain separate.
+    pub fn source_key(&self) -> Result<LibraryImportSourceKey<'_>, DefinitionError> {
+        let first = self
+            .callables
+            .first()
+            .ok_or_else(|| invalid("library import requires an exact callable"))?;
+        let key = LibraryImportSourceKey::for_callable(
+            &self.library,
+            self.package_source,
+            &first.implementation,
+        );
+        if self.callables.iter().skip(1).any(|reference| {
+            LibraryImportSourceKey::for_callable(
+                &self.library,
+                self.package_source,
+                &reference.implementation,
+            ) != key
+        }) {
+            return Err(invalid(
+                "one library import cannot mix implementation publications",
+            ));
+        }
+        Ok(key)
+    }
+
     pub fn callable(
         &self,
         function_id: &str,
@@ -79,9 +172,15 @@ impl LibraryImport {
                 "library import requires a bounded nonempty exact callable set",
             ));
         }
+        self.source_key()?;
         let mut functions = BTreeSet::new();
         for reference in &self.callables {
             reference.validate().map_err(contract_error)?;
+            if matches!(reference.implementation, ImplementationRef::Builtin { .. })
+                && self.package_source.is_some()
+            {
+                return Err(invalid("Builtin imports cannot have package sources"));
+            }
             if !functions.insert(&reference.identity.function_id) {
                 return Err(DefinitionError::DuplicateIdentity);
             }
@@ -255,7 +354,7 @@ impl BlueprintDefinition {
     ) -> Result<(), DefinitionError> {
         let mut ids = BTreeMap::new();
         let mut namespaces = BTreeMap::new();
-        let mut versions = BTreeSet::new();
+        let mut sources = BTreeSet::new();
         let mut fields = 0usize;
         for import in &self.library_imports {
             import.validate(limits)?;
@@ -269,8 +368,8 @@ impl BlueprintDefinition {
             {
                 return Err(invalid("library identity/namespace relationship changed"));
             }
-            if !versions.insert((identity.id, identity.version)) {
-                return Err(invalid("duplicate library release import"));
+            if !sources.insert(import.source_key()?) {
+                return Err(invalid("duplicate exact library source import"));
             }
             fields = fields.saturating_add(import.field_count());
         }

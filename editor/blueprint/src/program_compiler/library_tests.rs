@@ -20,6 +20,7 @@ pub(crate) fn fixture() -> (BlueprintDefinition, crate::LibraryCatalogEntry, Nod
         },
     };
     let entry = crate::LibraryCatalogEntry {
+        package_source: None,
         library: Arc::new(library),
         reference,
     };
@@ -209,4 +210,70 @@ fn library_semantic_gate_rejects_task_in_function_and_write_in_pure_function() {
     );
     definition.interfaces[0].purity = FunctionPurity::Impure;
     assert!(validate_sync_entries(&definition).is_ok());
+}
+
+#[test]
+fn wasm_resolution_requires_same_exact_author_package_source() {
+    let (_, mut entry, _) = fixture();
+    Arc::make_mut(&mut entry.library).functions[0].call_kind = CallableKind::Task;
+    entry.reference.implementation = ImplementationRef::Wasm {
+        package_digest: format!("sha256:{}", "b".repeat(64)),
+        module_digest: format!("sha256:{}", "c".repeat(64)),
+        entry_key: 1,
+        abi_version: 1,
+        profile: "cell.scalar.v1".into(),
+    };
+    let mut definition = BlueprintDefinition::new(SystemIdGenerator.generate());
+    let graph = SystemIdGenerator.generate();
+    definition.graphs.push(GraphDefinition {
+        id: graph,
+        name: "Main".into(),
+        locals: vec![],
+        data: GraphData::default(),
+    });
+    let id = crate::function_library::create_call(&mut definition, graph, entry.clone(), [1., 2.])
+        .unwrap();
+    let node = definition.graphs[0]
+        .data
+        .nodes
+        .iter()
+        .find(|n| n.id == id)
+        .unwrap()
+        .clone();
+    definition.validate(Default::default()).unwrap();
+    assert!(
+        crate::function_library::resolve_call(&definition, &node, &[entry.clone()])
+            .unwrap_err()
+            .contains("尚未绑定")
+    );
+    let source = blueprint_definition::LibraryPackageSource {
+        project: SystemIdGenerator.next_raw(),
+        asset: SystemIdGenerator.next_raw(),
+        revision: SystemIdGenerator.next_raw(),
+    };
+    definition.library_imports[0].package_source = Some(source);
+    entry.package_source = Some(source);
+    assert!(crate::function_library::resolve_call(&definition, &node, &[entry.clone()]).is_ok());
+    let payload =
+        crate::fragment::copy_blueprint_fragment_for_definition(&definition, graph, &[id]).unwrap();
+    let same_project = crate::fragment::package_context_payload(
+        &payload,
+        Some(db::ProjectId::from_raw(source.project)),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&same_project).unwrap()["library_imports"][0]["package_source"],
+        serde_json::to_value(source).unwrap()
+    );
+    let foreign =
+        crate::fragment::package_context_payload(&payload, Some(SystemIdGenerator.generate()))
+            .unwrap();
+    let foreign: serde_json::Value = serde_json::from_str(&foreign).unwrap();
+    assert!(foreign["library_imports"][0]["package_source"].is_null());
+    assert_eq!(
+        foreign["nodes"],
+        serde_json::from_str::<serde_json::Value>(&payload).unwrap()["nodes"]
+    );
+    entry.package_source.as_mut().unwrap().revision = SystemIdGenerator.next_raw();
+    assert!(crate::function_library::resolve_call(&definition, &node, &[entry]).is_err());
 }

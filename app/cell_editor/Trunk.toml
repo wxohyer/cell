@@ -16,6 +16,6 @@ watch = [
     "../../eui_winit", "../../render", "../../vendor/wgpu", "../../editor", "../../frontend",
     "../../three_d", "../../three_d_tools",
     "../../blueprint", "../../blueprint_definition", "../../blueprint_function",
-    "../../blueprint_function_macros", "../../runtime", "../../console", "../../perf",
+    "../../blueprint_function_macros", "../../blueprint_function_wasm", "../../runtime", "../../console", "../../perf",
 ]
 ignore = ["dist"]

@@ -627,6 +627,7 @@ fn browser_state_controller(
         session: Some(session),
         access_presentation: Default::default(),
         session_binding_generation: 0,
+        function_package_stamp: Vec::new(),
         external_command_pending: false,
         recovery_pending: false,
         author_interaction_active: false,
@@ -1162,6 +1163,7 @@ fn assert_editor_domains(session: &dyn ProjectSessionPort) {
     let expected: std::collections::BTreeSet<_> = [
         "cell.blueprint",
         "cell.blueprint_library",
+        "cell.blueprint_function_package",
         "cell.ui",
         "cell.scene",
         "cell.prefab",
@@ -1234,6 +1236,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         session: Some(session),
         access_presentation: Default::default(),
         session_binding_generation: 0,
+        function_package_stamp: Vec::new(),
         external_command_pending: false,
         recovery_pending: false,
         author_interaction_active: false,

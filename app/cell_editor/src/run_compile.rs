@@ -21,6 +21,7 @@ pub enum RunEntryKind {
 }
 pub struct PreparedRunInput {
     pub library_catalog: Arc<Vec<blueprint_editor::LibraryCatalogEntry>>,
+    pub function_libraries: Arc<crate::frozen_function_input::PreparedFunctionLibraries>,
     pub frozen: Arc<FrozenRunInput>,
     pub entry: RunEntryKind,
     pub programs: BTreeMap<FrozenAssetKey, Arc<CompiledProgram>>,
@@ -256,7 +257,9 @@ fn prepare_run_internal(
         AssetKind::Custom(ref name) if name == "ui" => RunEntryKind::Ui,
         _ => return Err("运行入口类型不支持".into()),
     };
-    let library_catalog = Arc::new(crate::builtin_function_libraries::catalog().to_vec());
+    let mut catalog = crate::builtin_function_libraries::catalog().to_vec();
+    catalog.extend(crate::frozen_function_input::catalog_from_frozen(&input)?);
+    let library_catalog = Arc::new(catalog);
     let mut programs = BTreeMap::new();
     let mut binding_plans = BTreeMap::new();
     let mut code_cache = BTreeMap::new();
@@ -419,6 +422,7 @@ fn prepare_run_internal(
     })).map_err(|e|e.to_string())?);
     Ok(PreparedRunInput {
         library_catalog,
+        function_libraries: Arc::default(),
         frozen: input,
         entry,
         programs,

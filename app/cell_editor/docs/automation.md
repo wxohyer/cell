@@ -135,6 +135,14 @@ CLI 查询 Failed/Unknown 或 rejected/conflict/unsupported 结果时返回非�
 同 startup 的旧 ID 在保留期内仍不能重提交，跨 generation 不披露原 payload。
 期满后的 Unknown 不表示之前未执行，不能据此重放。
 
+## 外部函数包
+
+Native `.cellfn` 使用 `function-package-prepare` / `function-package-cancel`，
+函数目录及本地执行权限分别使用 `function-package-catalog`、
+`function-package-grant` / `function-package-revoke`。这些接口与 GUI 共用正式包导入和
+精确来源验证，导入不隐含执行权限；输入字段、预算、准备与 Unknown 边界见
+[项目函数库](function-libraries.md#gui-与-native-无窗口入口)。
+
 ## 内嵌行为的资产与版本边界
 
 1. `project.catalog` 获取宿主资源；`capabilities.discover` 以原宿主 asset 查询完整公开能力。

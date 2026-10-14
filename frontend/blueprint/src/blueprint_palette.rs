@@ -1445,7 +1445,11 @@ mod tests {
                 targets: vec![LibraryTarget::Native, LibraryTarget::Web],
             },
         };
-        LibraryCatalogEntry { library, reference }
+        LibraryCatalogEntry {
+            library,
+            reference,
+            package_source: None,
+        }
     }
 
     #[test]

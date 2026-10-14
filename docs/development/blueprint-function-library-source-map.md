@@ -23,8 +23,10 @@
 | 运行协议 | `CompiledProgram` / `Host` / `HostTaskHandle` / `ResumePayload`，[program.rs](../../blueprint/src/program.rs) | LibraryFunction/LibraryTask 的精确绑定、结构化错误和冻结结果 schema；不把库函数塞入封闭 HostOperation |
 | VM | `NodeKind`，[graph.rs](../../blueprint/src/graph.rs)；`ProgramInvocation`，[invocation.rs](../../blueprint/src/invocation.rs) | 数据求值、执行到达、多输出、调用帧、取消、调试源定位接入同一协议 |
 | Runtime | `HostDispatcher`，[host.rs](../../runtime/src/host.rs)；`RuntimeHost`，[bridge.rs](../../runtime/src/bridge.rs)；`RunSession::complete_host_task`，[scheduler.rs](../../runtime/src/scheduler.rs) | 库调用窄入口、scope 授权、结果接纳与错误归类；复用唯一调度器 |
-| 应用准备 | `FrozenRunInput` / `resolve_asset`，[run_input.rs](../../app/cell_editor/src/run_input.rs)；`prepare_run`，[run_compile.rs](../../app/cell_editor/src/run_compile.rs)；[shared.rs](../../app/cell_editor/src/run_compile/shared.rs) | 内置发布清单注册、库锁冻结及目录传入；M2A 再纳入外部包/blob 与后端准备 |
-| 外部导入 | `ProjectSessionPort` 的 begin/stage/seal/prepare，[session_port.rs](../../project/src/session_port.rs)；`prepare_import_graph`，[import_prepare.rs](../../project/src/import_prepare.rs) | M2A 新库 Adapter 消费 sealed import；Project 核心不识别引擎或执行 guest |
+| 应用准备 | `FrozenRunInput` / `resolve_asset`，[run_input.rs](../../app/cell_editor/src/run_input.rs)；`prepare_run`，[run_compile.rs](../../app/cell_editor/src/run_compile.rs)；[shared.rs](../../app/cell_editor/src/run_compile/shared.rs) | 内置发布清单与精确外部包描述组成冻结目录；[frozen_function_input.rs](../../app/cell_editor/src/frozen_function_input.rs) 核验授权、blob、archive 和模块闭包 |
+| 外部导入 | `ProjectSessionPort` 的 begin/stage/seal/prepare，[session_port.rs](../../project/src/session_port.rs)；`prepare_import_graph`，[import_prepare.rs](../../project/src/import_prepare.rs) | [FunctionPackageProjectAdapter](../../editor/blueprint/src/function_package_adapter.rs) 消费 sealed import；Project 提供领域无关聚合校验，不识别引擎或执行 guest |
+| 目录与执行权限 | [function_library_catalog.rs](../../app/cell_editor/src/function_library_catalog.rs)、[function_package_execution.rs](../../app/cell_editor/src/function_package_execution.rs)、[function_library_integration.rs](../../app/cell_editor/src/ui/function_library_integration.rs) | 授权 Query 形成静态目录；精确来源 proof 在原 Session/generation/cursor 的 Host 安全点应用，权限不进作品 |
+| 异步执行 bridge | [function_tasks.rs](../../app/cell_editor/src/application_runtime_host/function_tasks.rs)、[function-tasks.js](../../app/cell_editor/web/function-tasks.js) | 真实 Native/Web guest、scope/ticket、完整结果、暂停 FIFO、取消与预算；只交付原 Runtime，不推进第二份 VM |
 
 所有作者写入仍由 owning Domain Adapter 经 Project Command 接受；保留完整图目标、Revision、Principal、
 取消和迟到回执合同。内置注册表不等于作品锁，前端目录也不成为第二份可编辑签名。
@@ -119,7 +121,7 @@ M3 Bytes 对 [value.rs](../../blueprint/src/value.rs)、[controlled_value.rs](..
 | cell.ui.fragment | 1 | [fragment.rs](../../editor/ui/src/layout_document/fragment.rs)，版本 literal 1 | 当前仅 nodes/stylesheet/public_slots，不含文档级 attachment；无新增载荷则保持 1，并回归不夹带库依赖 |
 | cell.scene_fragment | 1 | [fragment.rs](../../editor/scene/src/fragment.rs)，版本 literal 1 | 嵌套 SceneDocument 需跟随新 scene codec；目前显式拒绝 owner-level behavior，外壳无新语义则保持 1 |
 | cell.session / cell.publication_journal / cell.recovery | 各 1 | [session_refs.rs](../../project/src/session_refs.rs)、[publication.rs](../../project/src/publication.rs)、[session_recovery.rs](../../project/src/session_recovery.rs) | 重建/重放/验证新领域正文；外壳没有新字段不机械升级，领域工作状态 schema 另核对 |
-| 外部函数库包及 Wire/profile | 尚未登记 | M0 fixture/契约，未来新增正式 owner | M2/M2A 独立版本；不把蓝图 Library 的 schema_id 复用于 WASM 包 |
+| 外部函数库包及 Wire/profile | 当前统一版本 1，已登记 | [WASM 包与 Wire](../../blueprint_function_wasm/README.md)、[项目包描述](../../editor/blueprint/src/function_package_document.rs) | M2/M2A 由各自正式 owner 校验；不复用蓝图 Library 的 schema_id |
 
 当前完整模型同批更新机器登记的 formats、related_types、codec_sources、serde call inventory 和公开自动化 inventory。
 不修改无关 model/material/texture 等版本。旧作者正文不受支持、失败保留原字节，不提供转换或迁移入口；

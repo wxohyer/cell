@@ -11,6 +11,9 @@ pub enum LibraryCallErrorKind {
     Input,
     Business,
     Budget,
+    Trap,
+    Timeout,
+    Cancelled,
     Output,
     Protocol,
 }

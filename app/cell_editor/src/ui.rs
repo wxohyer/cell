@@ -66,6 +66,12 @@ mod debug_inspection;
 mod debugger;
 #[path = "ui/debugger_host.rs"]
 mod debugger_host;
+#[path = "ui/function_libraries.rs"]
+mod function_libraries;
+#[path = "ui/function_library_integration.rs"]
+mod function_library_integration;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod function_library_integration_tests;
 #[path = "ui/graph_navigation.rs"]
 mod graph_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -205,6 +211,7 @@ struct CellEditorIds {
     behavior_reuse_panel: WidgetId,
     blueprint_variables_panel: WidgetId,
     blueprint_functions_panel: WidgetId,
+    function_library_panel: WidgetId,
     #[cfg(feature = "memory-first-authoring")]
     session_recovery_panel: WidgetId,
     ui_test_layer: WidgetId,
@@ -306,6 +313,11 @@ pub struct CellEditor {
     )>,
     scene_gltf_picker: crate::scene_file_picker::GltfPicker,
     package_picker: crate::resource_package_picker::ResourcePackagePicker,
+    function_package_picker: crate::function_package_picker::FunctionPackagePicker,
+    function_execution_approvals: crate::frozen_function_input::FunctionExecutionApprovals,
+    function_libraries: function_libraries::FunctionLibraryUi,
+    function_catalog_scope: Option<(db::ProjectId, u64, Vec<(db::AssetId, String)>)>,
+    function_catalog_retries: u8,
     effect_picker: crate::effect_file_picker::EffectPicker,
     scene_import_feedback_pending: bool,
     image_picker: crate::image_file_picker::ImagePicker,
@@ -648,6 +660,11 @@ impl CellEditor {
             pending_ui_entry_focus: None,
             scene_gltf_picker: crate::scene_file_picker::GltfPicker::default(),
             package_picker: Default::default(),
+            function_package_picker: Default::default(),
+            function_execution_approvals: Default::default(),
+            function_libraries: function_libraries::FunctionLibraryUi::new(),
+            function_catalog_scope: None,
+            function_catalog_retries: 0,
             effect_picker: Default::default(),
             scene_import_feedback_pending: false,
             image_picker: crate::image_file_picker::ImagePicker::default(),
@@ -922,6 +939,28 @@ impl CellEditor {
     }
 
     fn handle_explorer_action(&mut self, source_id: &str, action: ProjectExplorerAction) {
+        let function_package = source_id == "project"
+            && match &action {
+                ProjectExplorerAction::OpenPreview { key }
+                | ProjectExplorerAction::OpenPinned { key } => {
+                    key.parse::<db::AssetId>().ok().is_some_and(|asset| {
+                        self.project_controller
+                            .function_package_stamp()
+                            .iter()
+                            .any(|(id, _)| *id == asset)
+                    })
+                }
+                _ => false,
+            };
+        if function_package {
+            self.function_catalog_retries = 0;
+            self.capture_function_rebind_target();
+            self.function_libraries.show();
+            if let Err(error) = self.refresh_function_catalog() {
+                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+            }
+            return;
+        }
         let document = match &action {
             ProjectExplorerAction::Select { key }
             | ProjectExplorerAction::OpenPreview { key }
@@ -955,6 +994,9 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        // Retire disposable package projections at the lifecycle completion,
+        // before a following close/open request can reuse the same project path.
+        self.retire_function_library_scope();
         self.consume_blueprint_member_outcome(&outcome);
         if outcome.scene_residency_only
             && outcome.error_code.is_none()
@@ -2523,6 +2565,37 @@ impl CellEditor {
         let mut execution =
             self.commands
                 .execute(command, context.clone(), &mut self.project_controller);
+        if execution == CellEditorCommandExecution::OpenFunctionLibraries {
+            self.function_catalog_retries = 0;
+            self.capture_function_rebind_target();
+            self.function_libraries.show();
+            if let Err(error) = self.refresh_function_catalog() {
+                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+            }
+            return true;
+        }
+        if execution == CellEditorCommandExecution::NeedsFunctionPackageSelection {
+            let target = self
+                .project_controller
+                .image_import_target(context.destination.as_ref());
+            match target {
+                Ok((project, destination)) => {
+                    match self.project_controller.application_run_source() {
+                        Ok((_, revision, _)) => {
+                            self.function_package_picker
+                                .pick(project, destination, revision)
+                        }
+                        Err(error) => {
+                            self.with_workbench_mut(|workbench| {
+                                workbench.chrome_mut().status_left = error
+                            });
+                        }
+                    }
+                }
+                Err(error) => self.apply_project_outcome(error),
+            }
+            return true;
+        }
         if execution == CellEditorCommandExecution::NeedsProjectSettings {
             if let Err(error) = self.open_project_settings() {
                 self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
@@ -2702,6 +2775,7 @@ impl CellEditor {
                     | CellEditorCommand::PauseProject
                     | CellEditorCommand::ResumeProject
                     | CellEditorCommand::OutputConsole
+                    | CellEditorCommand::ManageFunctionLibraries
             )
         {
             return false;
@@ -2764,6 +2838,8 @@ impl CellEditor {
             && !(command == CellEditorCommand::ImportHdrTexture
                 && self.hdr_texture_picker.is_pending())
             && !(command == CellEditorCommand::ImportAudio && self.audio_picker.is_pending())
+            && !(command == CellEditorCommand::ImportFunctionPackage
+                && self.function_package_picker.is_pending())
             && !(command == CellEditorCommand::ImportGaussian && self.gaussian_picker.is_pending())
             && !(command == CellEditorCommand::ImportGlb && self.scene_gltf_picker.is_pending())
             && !(self.text_editor_focused()
@@ -3194,6 +3270,7 @@ impl EuiApplication for CellEditor {
         #[cfg(feature = "memory-first-authoring")]
         self.set_recovery_reconciliation_waker(wake.clone());
         self.run_output.set_waker(wake.clone());
+        self.function_libraries.set_waker(wake.clone());
         self.ui_resource_author.set_completion_waker(wake.clone());
         self.application_run_ui
             .scene_tasks
@@ -3344,7 +3421,10 @@ impl EuiApplication for CellEditor {
     }
 
     fn needs_continuous_redraw(&self) -> bool {
-        if self.package_picker.is_pending() {
+        if self.package_picker.is_pending()
+            || self.function_package_picker.is_pending()
+            || self.function_libraries.is_pending()
+        {
             return true;
         }
         #[cfg(target_arch = "wasm32")]
@@ -3475,6 +3555,7 @@ impl EuiApplication for CellEditor {
         self.poll_blueprint_reference_navigation();
         self.poll_display_panel_preferences();
         self.poll_recovery_prompt();
+        self.poll_function_libraries();
         self.poll_behavior_reuse();
         let _ = self.refresh_blueprint_variables(false);
         let _ = self.refresh_blueprint_functions(false);
@@ -3709,6 +3790,14 @@ impl EuiApplication for CellEditor {
             let outcome = match result {
                 Ok(Some(selected)) => self.project_controller.import_selected_audio(selected),
                 Ok(None) => crate::scene_ui::status("已取消导入声音"),
+                Err(error) => crate::scene_ui::status(error),
+            };
+            self.apply_project_outcome(outcome);
+        }
+        if let Some(result) = self.function_package_picker.poll() {
+            let outcome = match result {
+                Ok(Some(selected)) => self.project_controller.import_function_package(selected),
+                Ok(None) => crate::scene_ui::status("已取消导入函数包"),
                 Err(error) => crate::scene_ui::status(error),
             };
             self.apply_project_outcome(outcome);
@@ -4083,6 +4172,10 @@ impl EuiApplication for CellEditor {
                 continue;
             }
             if self.handle_blueprint_functions_action(action) {
+                changed = true;
+                continue;
+            }
+            if self.handle_function_library_action(action) {
                 changed = true;
                 continue;
             }
@@ -4664,6 +4757,7 @@ impl CellEditorIds {
             behavior_reuse_panel: id("behavior-reuse-panel")?,
             blueprint_variables_panel: id("blueprint-variables-panel")?,
             blueprint_functions_panel: id("blueprint-functions-panel")?,
+            function_library_panel: id("function-library-panel")?,
             #[cfg(feature = "memory-first-authoring")]
             session_recovery_panel: id("session-recovery-panel")?,
             ui_test_layer: id("ui-test-layer")?,

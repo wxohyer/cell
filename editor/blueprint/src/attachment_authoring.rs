@@ -370,7 +370,7 @@ pub fn requested_attachment_source_requirements<R, L>(
     reference: impl Fn(&R) -> cell_project::ProjectDomainAssetReference,
 ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
     if request.operation.as_str() != "behavior.source_set" {
-        return Ok(cell_project::ProjectDomainRelationCheck::Complete);
+        return crate::function_library::request_source_requirements(request, descriptors);
     }
     let value = request
         .arguments
@@ -450,7 +450,15 @@ pub fn apply_attachment_request_with_sources<R: Clone + Serialize, L: Clone + Se
         definition: &s.definition,
     });
     if request.operation.as_str() != "behavior.source_set" {
-        return apply_attachment_request(document, revision, current, request, resolved, host);
+        return apply_attachment_request_resolved_sources(
+            document,
+            revision,
+            current,
+            request,
+            resolved,
+            host,
+            descriptors,
+        );
     }
     if request.expected_revision != Some(revision) || request.dry_run {
         return Err(fail(
@@ -707,6 +715,25 @@ pub fn apply_attachment_request<R: Clone + Serialize, L: Clone + Serialize>(
     resolved: Option<ResolvedAttachmentDefinition<'_>>,
     host: &impl BehaviorHost<R, L>,
 ) -> Result<AttachmentApplyResult<R, L>, ProjectCommandError> {
+    apply_attachment_request_resolved_sources(
+        document,
+        revision,
+        current,
+        request,
+        resolved,
+        host,
+        &Default::default(),
+    )
+}
+fn apply_attachment_request_resolved_sources<R: Clone + Serialize, L: Clone + Serialize>(
+    document: CellId,
+    revision: u64,
+    current: Option<&BehaviorAttachment<R, L>>,
+    request: &SemanticActionRequest,
+    resolved: Option<ResolvedAttachmentDefinition<'_>>,
+    host: &impl BehaviorHost<R, L>,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+) -> Result<AttachmentApplyResult<R, L>, ProjectCommandError> {
     cell_project::validate_domain_request(&attachment_operation_schema(), request)?;
     if request.expected_revision != Some(revision) {
         return Err(ProjectCommandError::new(
@@ -745,20 +772,27 @@ pub fn apply_attachment_request<R: Clone + Serialize, L: Clone + Serialize>(
                 definition: a.inline_definition().unwrap().clone(),
                 slot: a.slot.clone(),
             };
-            let applied = crate::behavior::apply_behavior_request(
+            let applied = crate::behavior::apply_behavior_request_with_sources(
                 document,
                 revision,
                 Some(&body),
                 request,
                 host,
+                descriptors,
             )?;
             applied
                 .behavior
                 .map(|b| BehaviorAttachment::from_inline(a.slot_id, b))
         }
         None => {
-            let applied =
-                crate::behavior::apply_behavior_request(document, revision, None, request, host)?;
+            let applied = crate::behavior::apply_behavior_request_with_sources(
+                document,
+                revision,
+                None,
+                request,
+                host,
+                descriptors,
+            )?;
             let behavior = applied.behavior;
             behavior.map(|body| BehaviorAttachment::from_inline(SystemIdGenerator.generate(), body))
         }

@@ -19,6 +19,15 @@ pub(super) fn references(doc: &LayoutDocument) -> Vec<Ref> {
         if let BehaviorSource::Shared { resource, .. } = &a.source {
             refs.push(resource.clone());
         }
+        if let Some(definition) = a.source.inline_definition() {
+            for reference in
+                blueprint_editor::public_interface::definition_referenced_assets(definition)
+            {
+                if !refs.contains(&reference) {
+                    refs.push(reference);
+                }
+            }
+        }
     }
     for signature in doc
         .nodes

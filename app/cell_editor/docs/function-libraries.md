@@ -1,0 +1,89 @@
+# 项目函数包与本次执行授权
+
+函数节点共用 Blueprint 的作者 Command、参数 Draft、编译器和运行时 continuation。
+内置标量 Function 在正式 Rust 目录中注册；外部 `.cellfn` 中的标量函数作为 Task 运行，
+提供 `exec` 和 `completed` 执行引脚。外部目录来自项目中保存的精确包描述，节点不会
+按库名称或最新版本寻找替代代码。
+
+## 导入与使用
+
+1. 在“文件”菜单选择“导入函数包…”，选择 `.cellfn`。单包最多 16 MiB；静态校验失败
+   不创建作品资源。成功准备沿 sealed import 接入 Project，确认一次事务，项目资源扩展名为
+   `.cellfunclib`。当前默认会话先接受导入，手动保存或已开启的项目自动保存才发布。
+2. 节点库包含内置及当前项目函数。创建节点会同时保存声明、精确 callable 和包来源；
+   Inspector 的输入与独立属性继续使用临时 Draft，确认后才形成 Command。
+3. 在“运行”菜单打开“函数包执行授权…”，核对包名、路径、版本、摘要和函数，选择
+   “允许本次执行”。导入、浏览、创建节点和运行准备均不隐含此权限。授权只属于当前应用
+   会话、项目和精确 digest，不写作者正文、Undo 或发行作品。
+4. 将事件执行输出连接到 Task 的 `exec`，将 `completed` 连接到后续流程，再连接实际
+   结果数据引脚。运行准备从同一冻结依赖闭包读取包和 WASM，核对每个 blob、模块和入口，
+   未授权、错误摘要或缺实现会明确拒绝。
+5. 保存、关闭应用或页面后重新打开。来源、Pin、参数及连线由 Project 恢复；
+   执行权限需要重新授予，旧会话的授权 proof 不能转移。
+
+“撤销执行授权”使尚未接纳的工作或成功结果失效。暂停期间仍可收集 guest 的有界完成结果
+到 Runtime FIFO，VM 和 active clock 保持暂停；恢复后接纳一次。已进入该 FIFO 的结果
+已经完成接纳，后续撤销不改写其既有结果，后续调用需要新的有效授权。
+停止 Run、关闭 Owner 或切换项目会退役原工作和 ticket，迟到结果不能恢复旧图。
+
+## 缺失来源与显式恢复
+
+跨项目复制且没有明确资源映射时，外部节点保留声明、精确实现、参数、Pin 和布局，
+仅将 Project 包来源清为未绑定占位。该占位可保存和编辑，运行拒绝。先导入正确包，
+选中一个函数节点，再打开函数库窗口，使用对应包的“用此包恢复选中函数库”。
+恢复要求完整 ExactCallableRef 相同，不能用同名的新实现替代旧实现。
+
+“将选中函数库升级到此包”显式切换该节点所属 LibraryImport 的所有使用节点。
+目标库 ID/namespace 以及全部已用 CallableSpec 必须一致；它可更换实现发布和来源，
+但不改变默认值、类型、端口或效果。接口改变需要独立迁移计划，当前操作原子拒绝。
+两种操作保留原作者基线，一次事务并支持 Undo/Redo；窗口打开后作者状态改变时旧请求拒绝。
+
+已绑定资源被作品引用时删除会由 Project 拒绝。若原 Catalog、content descriptor 或 blob
+真的缺失、损坏，应使用 Project 的完整资源恢复边界；来源重绑不能掩盖持久完整性损坏。
+当前 GUI 目录展示现行项目包，历史 pin 的精确授权可通过下述无窗口入口请求。
+
+## GUI 与 Native 无窗口入口
+
+本机 Bridge 使用原运行窗口的 Session。调用者须有显式 `automation-write` 和对应 operation
+授权；项目及会话身份从 Host 取得，不能自报 Principal 或注入 candidate。Native 文件路径读取
+在获得原 source lease 后进行，逐级拒绝软链接与特殊文件，读取最多 16 MiB。
+
+| CLI | 正式操作 | 输入 |
+| --- | --- | --- |
+| `function-package-prepare` | `resource.function_package.prepare` | `path, destination, resource_path, display_name, expected_revision` |
+| `function-package-cancel` | `resource.function_package.cancel` | 原 `prepared` |
+| `function-package-catalog` | `function_package.catalog` | `project, expected_revision` |
+| `function-package-grant` | `function_package.execution.grant` | `project, session_generation, expected_revision, source, package_digest` |
+| `function-package-revoke` | `function_package.execution.revoke` | 同上 |
+
+Prepare 返回 operation，读取终态中的完整 review 和 opaque prepared 后再调用 `command.apply`。
+Session 模式的 `AcceptedInSession` 和 durable 模式的 `Applied` 分别保留正式含义；Unknown
+保留原 staging、预算和回执，不取消、重试或重新准备。完整协议及 stdin JSON 约定见
+[本机自动化](automation.md)。Web 使用有界文件选择器，共用同一导入 helper；没有新增
+传输大文件的远程协议。
+
+执行权限请求先读取指定 Project/asset/revision 的授权描述，核对 kind、内容摘要、合同和
+package digest，再交给 GUI/Host 安全点。Proof 不可反序列化，必须仍属于原 Session 指针、
+generation 和作者游标；GUI 和 Automation 在同一个本地授权服务中应用。
+
+## 所有权与预算
+
+`FunctionPackageProjectAdapter` 属于 `blueprint_editor`，拥有不可变包描述和 sealed import
+聚合校验；Project Core 只提供领域无关的 blob 流式校验接口。定义与作品中只有声明和
+来源身份。平台执行器由 `cell_editor` 按 Native/Web 目标组合，纯定义和 Editor 静态校验
+不链接 Wasmtime 执行后端。
+
+函数包提供正式项目语义查询：严格验证描述后投影单个只读摘要节点，根身份包含真实
+Project/Asset，沿用原 document revision。查询不读取归档、不执行 guest、不授予运行权限，
+也不改变不可变写入规则；已物化的函数包仍须经过正式恢复核对。
+
+当前应用目录最多 32 包、描述累计 16 MiB；冻结准备最多 4096 个外部 callable，
+归档及模块各累计 64 MiB。每个 Run 的应用桥最多保留 8 个 Task，提交前各预留 1 MiB
+逻辑完成空间；它涵盖请求、Wire、Scalar 映射及接纳复制，不能当作引擎或浏览器 RSS 上限。
+Native 后端继续使用 M2 的编译、队列、fuel、截止和缓存限额。
+Web runner 与 Worker 作为同源静态资源随应用分发；动态 import、静态准备共享同一次
+10 秒准备期限，取消及迟到 import 不会重新启动 guest。运行截止和暂停相互独立。
+
+开发构建对 Cranelift 编译器相关依赖开启优化，使真实 Rust guest 冷编译能在既定准备期限内
+完成；该配置不放宽期限、profile 或 fuel。阶段验证、实际运行、视觉与发行能力分别以
+[函数库进展](../../../docs/development/blueprint-function-library-progress.md)和对应证据为准。

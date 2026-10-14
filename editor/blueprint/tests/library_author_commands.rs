@@ -21,6 +21,7 @@ fn catalog() -> LibraryCatalogEntry {
         constraints: ScalarConstraints::None,
     });
     LibraryCatalogEntry {
+        package_source: None,
         reference: ExactCallableRef {
             identity: CallableIdentity {
                 library: library.identity(),
@@ -180,10 +181,9 @@ fn library_creation_is_one_complete_author_change_with_exact_scope_and_reopen() 
             .is_err()
     );
     let mut changed = entry;
-    changed.reference.implementation = ImplementationRef::Builtin {
-        implementation_release: "different-release".into(),
-        targets: vec![LibraryTarget::Native],
-    };
+    // A new implementation publication is a distinct import. Within the same
+    // publication, however, changing the exact function contract remains invalid.
+    changed.reference.identity.contract_digest = format!("sha256:{}", "b".repeat(64));
     let rebind = request(
         plan(
             asset,

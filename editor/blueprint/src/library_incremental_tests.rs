@@ -13,6 +13,7 @@ fn library_override_draft_history_and_reset_never_encode_or_clone_the_library() 
     ))
     .unwrap();
     let entry = LibraryCatalogEntry {
+        package_source: None,
         reference: ExactCallableRef {
             identity: CallableIdentity {
                 library: library.identity(),

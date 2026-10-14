@@ -89,11 +89,13 @@ flowchart LR
     p5 -->|"normal"| p21
     p6 -->|"normal"| p4
     p6 -->|"normal"| p5
+    p6 -->|"dev"| p11
+    p6 -->|"normal"| p13
     p6 -->|"normal"| p21
     p6 -->|"dev"| p23
     p6 -->|"normal"| p24
     p6 -->|"normal"| p26
-    p6 -->|"dev"| p27
+    p6 -->|"normal"| p27
     p6 -->|"normal"| p29
     p6 -->|"normal"| p42
     p7 -->|"normal"| p4
@@ -137,6 +139,8 @@ flowchart LR
     p16 -->|"normal"| p9
     p16 -->|"normal"| p10
     p16 -->|"normal"| p11
+    p16 -->|"normal target: cfg(not(target_arch = 'wasm32'))"| p13
+    p16 -->|"normal target: cfg(target_arch = 'wasm32')"| p13
     p16 -->|"normal"| p19
     p16 -->|"normal"| p20
     p16 -->|"normal"| p21
@@ -339,7 +343,10 @@ flowchart LR
 ## Reviewed edge reasons
 
 - `asset_preview -> cell_semantics`: Material Inspector emits typed semantic requests with complete frozen author identity; ProjectSession remains the only writer.
+- `blueprint_editor -> cell_blueprint_function_wasm`: Immutable function-package author adapters reuse static archive/profile validation with backend features disabled; no engine execution enters editor authoring.
+- `blueprint_editor -> cell_storage`: Shared sealed-import orchestration carries only OperationContext cancellation/budget values through ProjectSessionPort and does not use a Storage implementation.
 - `cell_blueprint_function_wasm -> blueprint_definition`: Static module sections and package manifests consume the single pure LibrarySpec and exact callable identity DTOs; platform execution does not define another function signature schema.
 - `cell_blueprint_function_wasm -> cell_blueprint_function`: WASM hosts reuse the strict scalar wire and validated SDK invocation contract; the adapter owns profile/package validation and bounded platform execution, without Project or Editor dependencies.
 - `cell_editor -> cell_audio`: Application composition binds authorized frozen audio bytes to device output, audition and runtime Owner lifecycle; author and project crates do not own devices.
+- `cell_editor -> cell_blueprint_function_wasm`: The application composition root selects target-specific bounded executors for exact frozen compute Tasks and routes completion through the existing Runtime gate.
 - `scene_editor_frontend -> cell_semantics`: Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain.

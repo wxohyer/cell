@@ -300,6 +300,14 @@ impl CellEditor {
     ) -> crate::automation::Reply {
         use crate::automation::{BridgeError, EditorMode, ViewIntent};
         match &intent {
+            ViewIntent::VerifiedFunctionPackageExecution { proof } => {
+                let status = self
+                    .apply_verified_function_package_execution(proof.clone())
+                    .map_err(|message| BridgeError::new("invalid_request", message))?;
+                return Ok(
+                    serde_json::json!({"status":"completed","message":status,"project":proof.intent().project,"source":proof.intent().source,"package_digest":proof.intent().package_digest,"action":proof.intent().action}),
+                );
+            }
             ViewIntent::Breakpoints { control } => {
                 return self.automation_breakpoint_intent(control.clone());
             }
@@ -329,7 +337,8 @@ impl CellEditor {
             ));
         }
         match intent {
-            ViewIntent::Breakpoints { .. }
+            ViewIntent::VerifiedFunctionPackageExecution { .. }
+            | ViewIntent::Breakpoints { .. }
             | ViewIntent::Project { .. }
             | ViewIntent::ProjectPoll { .. }
             | ViewIntent::Runtime { .. }
@@ -516,6 +525,7 @@ fn authorize_delegation(
     if matches!(
         operation,
         "project.catalog"
+            | "function_package.catalog"
             | "project.entrypoint"
             | "document.query"
             | "capabilities.discover"
@@ -563,6 +573,10 @@ fn authorize_delegation(
                 | "run.stop"
                 | "run.cancel_start"
                 | "run.ui.perform"
+                | "resource.function_package.prepare"
+                | "resource.function_package.cancel"
+                | "function_package.execution.grant"
+                | "function_package.execution.revoke"
                 | "resource.import3d.prepare"
                 | "resource.import3d.cancel"
         )
@@ -586,8 +600,10 @@ fn authorize_delegation(
                     | "project.resource.duplicate"
                     | "project.resource.restore"
                     | "project.resource.set_entrypoint"
-            ) || (matches!(operation, "resource.import3d.prepare" | "command.apply")
-                && requirement.capability.as_str() == "project.resource.import"))
+            ) || (matches!(
+                operation,
+                "resource.import3d.prepare" | "resource.function_package.prepare" | "command.apply"
+            ) && requirement.capability.as_str() == "project.resource.import"))
     })
 }
 
@@ -602,6 +618,72 @@ mod delegation_tests {
             capability: capability.parse().unwrap(),
             scope: scope.parse().unwrap(),
         }
+    }
+
+    #[test]
+    fn function_operations_require_explicit_writes_and_complete_project_scope() {
+        let scope: ScopePath = "project/p1".parse().unwrap();
+        for operation in [
+            "resource.function_package.prepare",
+            "resource.function_package.cancel",
+            "function_package.execution.grant",
+            "function_package.execution.revoke",
+        ] {
+            assert!(!authorize_host_operation(
+                operation,
+                &[],
+                Some(&scope),
+                false,
+                true
+            ));
+            assert!(!authorize_host_operation(
+                operation,
+                &[],
+                Some(&scope),
+                true,
+                false
+            ));
+            assert!(!authorize_host_operation(operation, &[], None, true, true));
+            assert!(authorize_host_operation(
+                operation,
+                &[],
+                Some(&scope),
+                true,
+                true
+            ));
+        }
+        assert!(authorize_host_operation(
+            "function_package.catalog",
+            &[],
+            Some(&scope),
+            false,
+            false
+        ));
+        let required = [
+            requirement("project.resource.import", "project/p1"),
+            requirement("project.resource.create", "project/p1"),
+        ];
+        assert!(authorize_host_operation(
+            "resource.function_package.prepare",
+            &required,
+            Some(&scope),
+            true,
+            true
+        ));
+        assert!(!authorize_host_operation(
+            "resource.function_package.prepare",
+            &[requirement("project.resource.import", "project/p2")],
+            Some(&scope),
+            true,
+            true
+        ));
+        assert!(!authorize_host_operation(
+            "resource.function_package.prepare",
+            &[requirement("policy.write", "project/p1")],
+            Some(&scope),
+            true,
+            true
+        ));
     }
 
     #[test]

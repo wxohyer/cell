@@ -1,0 +1,245 @@
+// App bridge lifecycle tests with a deterministic clock and controlled loading /
+// executor. These do not replace actual browser, Rust validator or guest tests.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+
+const source = await fs.readFile(new URL("./function-tasks.js", import.meta.url), "utf8");
+assert.equal(source.split("import(url.href)").length, 2, "one controlled module-loading seam");
+// Evaluate the production body with only its ESM loading/platform surfaces
+// replaced. Each test gets an isolated environment; no real timers or globals.
+const instantiate = new Function("load", "performance", "setTimeout", "clearTimeout", "document", "location",
+  source.replace("import(url.href)", "load(url.href)").replace(/^export /gm, "") +
+  "\nreturn {createFunctionTasks,submitFunctionTask,takeFunctionTask,cancelFunctionTask,closeFunctionTasks};");
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((a, b) => { resolve = a; reject = b; });
+  return {promise, resolve, reject};
+}
+const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+function harness() {
+  let now = 0, timerId = 0;
+  const timers = new Map();
+  const metrics = {loads:0, continuations:0, constructors:0, factories:0, closed:0, preparations:[], invocations:[]};
+  const loading = deferred();
+  const controlled = (records, data, signal) => {
+    const pending = deferred();
+    const record = {...data, ...pending, aborted:false};
+    records.push(record);
+    signal.addEventListener("abort", () => {
+      record.aborted = true;
+      pending.reject({kind:"cancelled", message:"cancelled by controller"});
+    }, {once:true});
+    return pending.promise;
+  };
+  class Executor {
+    constructor({validator}) { metrics.constructors++; this.validator = validator; }
+    prepare(bytes, digest, {signal}) {
+      new this.validator.WebValidatedModule(bytes, digest);
+      return controlled(metrics.preparations, {digest}, signal);
+    }
+    invoke(handle, functionId, request, {signal}) {
+      return controlled(metrics.invocations, {digest:handle.digest, functionId}, signal);
+    }
+    close() { metrics.closed++; }
+  }
+  const bridge = instantiate(url => {
+    metrics.loads++;
+    assert.equal(url, "https://cell.example/app/cell-function-wasm/runner.js");
+    return {then(callback) { metrics.continuations++; return loading.promise.then(callback); }};
+  }, {now:() => now}, (fn, delay) => {
+    const id = ++timerId;
+    timers.set(id, {fn, at:now+delay});
+    return id;
+  }, id => timers.delete(id), {baseURI:"https://cell.example/app/"}, {origin:"https://cell.example"});
+  const host = bridge.createFunctionTasks(() => { metrics.factories++; return {}; });
+  const submit = () => bridge.submitFunctionTask(host, new Uint8Array([1]), "digest", "function", new Uint8Array([1]));
+  const advance = (ms, runTimers = true) => {
+    now += ms;
+    if (!runTimers) return;
+    for (;;) {
+      const due = [...timers].filter(([, timer]) => timer.at <= now).sort((a,b) => a[1].at-b[1].at)[0];
+      if (!due) break;
+      timers.delete(due[0]); due[1].fn();
+    }
+  };
+  const load = async () => { loading.resolve({WasmTaskExecutor:Executor}); await flush(); };
+  const prepare = async (index=0) => { const p = metrics.preparations[index]; p.resolve({digest:p.digest}); await flush(); };
+  const complete = async (index=0) => {
+    const p = metrics.invocations[index];
+    p.resolve({status:"ok", module_digest:p.digest, function_id:p.functionId,
+      wire:{wire_version:1, outputs:{value:{kind:"integer",value:"9223372036854775807"}}}});
+    await flush();
+  };
+  const take = task => { const value = bridge.takeFunctionTask(task); return value === undefined ? undefined : JSON.parse(value); };
+  const timeout = task => { const result = take(task); assert.equal(result.error.kind,"timeout"); assert.equal(result.error.code,"cell.wasm.timeout"); assert.equal(take(task),undefined); };
+  return {bridge, host, submit, advance, load, prepare, complete, take, timeout, timers, metrics, loading};
+}
+
+test("eight cancelled loading tasks release slots, payloads and timers", async () => {
+  const h = harness();
+  const tasks = Array.from({length:8}, h.submit);
+  assert.throws(h.submit, /admission budget/);
+  for (const task of tasks) h.bridge.cancelFunctionTask(task);
+  assert.equal(h.timers.size,0);
+  assert.equal(h.host.tasks.size,0);
+  assert(tasks.every(task => task.bytes === null && task.request === null && task.outcome === null));
+  await h.load();
+  assert.equal(h.metrics.factories,0);
+  assert.equal(h.metrics.preparations.length,0);
+  h.bridge.closeFunctionTasks(h.host);
+});
+
+test("a completed result retains its slot until one Rust take and preserves i64 text", async () => {
+  const h = harness();
+  const task = h.submit();
+  await h.load(); await h.prepare(); await h.complete();
+  assert.equal(h.timers.size,0);
+  assert.equal(h.host.tasks.size,1);
+  const result = h.take(task);
+  assert.equal(result.status,0);
+  assert.equal(JSON.parse(result.wire).outputs.value.value,"9223372036854775807");
+  assert.equal(h.host.tasks.size,0);
+  assert.equal(h.take(task),undefined);
+  h.bridge.closeFunctionTasks(h.host);
+});
+
+test("close before loading retires factory and timers before the late import", async () => {
+  const h = harness();
+  const task = h.submit();
+  h.bridge.closeFunctionTasks(h.host);
+  assert.equal(h.timers.size,0);
+  assert.equal(h.host.factory,null);
+  await h.load();
+  assert.equal(h.metrics.constructors,0);
+  assert.equal(h.metrics.factories,0);
+  assert.equal(h.take(task),undefined);
+});
+
+test("hung loading times out all eight slots once; late import cannot start any guest", async () => {
+  const h = harness();
+  const tasks = Array.from({length:8}, h.submit);
+  h.advance(9999);
+  assert(tasks.every(task => h.take(task) === undefined));
+  h.advance(1);
+  assert.equal(h.host.loadState,"failed");
+  assert.equal(h.host.factory,null);
+  assert.equal(h.timers.size,0);
+  // Keep retained outcomes bounded until Rust receives them, then reclaim slots.
+  assert.equal(h.host.tasks.size,8);
+  assert.throws(h.submit,/admission budget/);
+  tasks.forEach(h.timeout);
+  assert.equal(h.host.tasks.size,0);
+  assert(tasks.every(task => task.bytes === null && task.request === null));
+  await h.load();
+  assert.equal(h.metrics.constructors,0);
+  assert.equal(h.metrics.factories,0);
+  assert.equal(h.metrics.invocations.length,0);
+  const rejected = h.submit();
+  h.timeout(rejected);
+  assert.equal(h.metrics.loads,1,"failed host does not restart module loading");
+  assert.equal(h.timers.size,0);
+  h.bridge.closeFunctionTasks(h.host);
+});
+
+test("late import is rejected by monotonic deadline even if browser timer delivery is delayed", async () => {
+  const h = harness();
+  const task = h.submit();
+  h.advance(10001,false);
+  await h.load();
+  h.timeout(task);
+  assert.equal(h.timers.size,0);
+  assert.equal(h.metrics.constructors,0);
+  assert.equal(h.metrics.factories,0);
+  h.bridge.closeFunctionTasks(h.host);
+});
+
+test("nine seconds of loading leave only one second for preparation", async () => {
+  const h = harness();
+  const task = h.submit();
+  h.advance(9000);
+  await h.load();
+  assert.equal(h.metrics.preparations.length,1);
+  h.advance(1000);
+  h.timeout(task);
+  assert.equal(h.metrics.preparations[0].aborted,true);
+  await h.prepare();
+  assert.equal(h.metrics.invocations.length,0);
+  assert.equal(h.timers.size,0);
+  assert.equal(h.host.tasks.size,0);
+  h.bridge.closeFunctionTasks(h.host);
+});
+
+test("preparation acceptance checks the original deadline before guest submission", async () => {
+  const h = harness();
+  const task = h.submit();
+  await h.load();
+  h.advance(10001,false);
+  await h.prepare();
+  h.timeout(task);
+  assert.equal(h.metrics.invocations.length,0);
+  assert.equal(h.timers.size,0);
+  h.bridge.closeFunctionTasks(h.host);
+});
+
+test("ready host uses each submission's own deadline and leaves guest deadlines to M2", async () => {
+  const h = harness();
+  await h.load();
+  const first = h.submit();
+  h.advance(5000);
+  const second = h.submit();
+  h.advance(5000);
+  h.timeout(first);
+  assert.equal(h.take(second),undefined);
+  h.advance(4999);
+  await h.prepare(1);
+  assert.equal(h.timers.size,0);
+  h.advance(5000);
+  await h.complete();
+  assert.equal(h.take(second).status,0);
+  assert.equal(h.metrics.invocations.length,1);
+  h.bridge.closeFunctionTasks(h.host);
+});
+
+test("repeated submit/cancel during one hung load adds no hidden per-task import continuations", async () => {
+  const h = harness();
+  for (let i = 0; i < 200; i++) {
+    const task = h.submit();
+    h.bridge.cancelFunctionTask(task);
+  }
+  assert.equal(h.metrics.loads,1);
+  assert.equal(h.metrics.continuations,1);
+  assert.equal(h.host.tasks.size,0);
+  assert.equal(h.timers.size,0);
+  h.bridge.closeFunctionTasks(h.host);
+  await h.load();
+  assert.equal(h.metrics.factories,0);
+  assert.equal(h.metrics.constructors,0);
+});
+
+test("close during preparation aborts it and cannot reenter a dropped factory", async () => {
+  const h = harness();
+  const task = h.submit();
+  await h.load();
+  assert.equal(h.metrics.factories,1);
+  h.bridge.closeFunctionTasks(h.host);
+  assert.equal(h.timers.size,0);
+  assert.equal(h.metrics.preparations[0].aborted,true);
+  await h.prepare();
+  assert.equal(h.take(task),undefined);
+  assert.equal(h.metrics.invocations.length,0);
+  assert.equal(h.metrics.factories,1);
+  assert.equal(h.metrics.closed,1);
+});
+
+test("module loading rejection produces one bounded failure and releases all timers", async () => {
+  const h = harness();
+  const tasks = [h.submit(),h.submit()];
+  h.loading.reject(new Error("module unavailable"));
+  await flush();
+  assert.equal(h.timers.size,0);
+  for (const task of tasks) { assert.equal(h.take(task).error.kind,"protocol"); assert.equal(h.take(task),undefined); }
+  assert.equal(h.host.tasks.size,0);
+  assert.equal(h.host.factory,null);
+  h.bridge.closeFunctionTasks(h.host);
+});

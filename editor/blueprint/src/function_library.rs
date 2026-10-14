@@ -1,8 +1,8 @@
 //! Read-only catalog entries and shared author helpers for library call nodes.
 pub use blueprint_definition::function_library::*;
 use blueprint_definition::{
-    BlueprintDefinition, GraphId, LibraryCallProperty, LibraryImport, NodeData, NodeProperty,
-    NodeTemplate,
+    BlueprintDefinition, GraphId, LibraryCallProperty, LibraryImport, LibraryPackageSource,
+    NodeData, NodeProperty, NodeTemplate,
 };
 use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
 use cell_project::{ProjectCommandError, ProjectErrorCode};
@@ -15,12 +15,21 @@ use std::{collections::BTreeMap, sync::Arc};
 pub struct LibraryCatalogEntry {
     pub library: Arc<LibrarySpec>,
     pub reference: ExactCallableRef,
+    pub package_source: Option<LibraryPackageSource>,
 }
 
 impl LibraryCatalogEntry {
     /// Structural consistency only. The composition root verifies the actual
     /// implementation and digest before publishing an executable catalog.
     pub fn validate(&self) -> Result<(), String> {
+        if self.package_source.is_some()
+            && matches!(
+                self.reference.implementation,
+                ImplementationRef::Builtin { .. }
+            )
+        {
+            return Err("Builtin callable cannot have a package source".into());
+        }
         self.reference
             .validate_against_library(
                 &self.library,
@@ -31,8 +40,387 @@ impl LibraryCatalogEntry {
     }
 }
 
+/// Explicit author choice. Restoration cannot change an implementation digest;
+/// compatible upgrade may change implementation publication, never node interfaces.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LibraryRebindMode {
+    RestoreExact,
+    CompatibleUpgrade,
+}
+impl LibraryRebindMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RestoreExact => "restore_exact",
+            Self::CompatibleUpgrade => "compatible_upgrade",
+        }
+    }
+}
+
 fn fail(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
+}
+
+/// Exact package provenance is optional only for an unresolved author placeholder.
+pub fn request_package_source(
+    request: &SemanticActionRequest,
+) -> Result<Option<LibraryPackageSource>, ProjectCommandError> {
+    match request
+        .arguments
+        .get(&"blueprint.package_source".parse().unwrap())
+    {
+        None | Some(SemanticValue::Null) => Ok(None),
+        Some(SemanticValue::Text(value)) if value.len() <= 512 => serde_json::from_str(value)
+            .map(Some)
+            .map_err(|e| fail(format!("invalid exact package source: {e}"))),
+        _ => Err(fail(
+            "package source requires bounded LibraryPackageSource JSON",
+        )),
+    }
+}
+pub fn package_source_reference(
+    source: LibraryPackageSource,
+) -> cell_project::ProjectDomainAssetReference {
+    cell_project::ProjectDomainAssetReference {
+        asset: db::AssetId::from_raw(source.asset),
+        pinned_revision: Some(db::AssetRevisionId::from_raw(source.revision)),
+        expected_kind: Some(crate::function_package_document::function_package_kind()),
+    }
+}
+fn source_document(
+    source: LibraryPackageSource,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+) -> Result<Option<crate::function_package_document::FunctionPackageDocument>, ProjectCommandError>
+{
+    if descriptors.project().map(|p| p.into_raw()) != Some(source.project) {
+        return Err(fail(
+            "function package source project differs from authorized project",
+        ));
+    }
+    let Some(descriptor) = descriptors.get(
+        db::AssetId::from_raw(source.asset),
+        Some(db::AssetRevisionId::from_raw(source.revision)),
+    ) else {
+        return Ok(None);
+    };
+    if descriptor.asset.into_raw() != source.asset
+        || descriptor.revision.into_raw() != source.revision
+        || descriptor.kind != crate::function_package_document::function_package_kind()
+    {
+        return Err(fail(
+            "function package exact descriptor identity/kind mismatch",
+        ));
+    }
+    crate::function_package_document::decode_function_package_document(&descriptor.bytes).map(Some)
+}
+fn validate_package_callable(
+    document: &crate::function_package_document::FunctionPackageDocument,
+    library: &LibrarySpec,
+    reference: &ExactCallableRef,
+) -> Result<(), ProjectCommandError> {
+    let ImplementationRef::Wasm {
+        package_digest,
+        module_digest,
+        entry_key,
+        abi_version,
+        profile,
+    } = &reference.implementation
+    else {
+        return Err(fail("Builtin callable cannot bind a package source"));
+    };
+    if &document.library != library
+        || &document.package_digest != package_digest
+        || !document.modules.iter().any(|module| {
+            &module.sha256 == module_digest
+                && &module.abi_version == abi_version
+                && &module.profile == profile
+                && module.entries.iter().any(|entry| {
+                    entry.entry_key == *entry_key
+                        && entry.function_id == reference.identity.function_id
+                        && entry.contract_version == reference.identity.contract_version
+                        && entry.contract_digest == reference.identity.contract_digest
+                })
+        })
+    {
+        return Err(fail(
+            "client function contract or package/module/entry identity differs from authorized descriptor",
+        ));
+    }
+    Ok(())
+}
+pub fn request_source_requirements(
+    request: &SemanticActionRequest,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+    if request.operation.as_str() == "blueprint.fragment_paste" {
+        return match request.arguments.get(&"blueprint.payload".parse().unwrap()) {
+            Some(SemanticValue::Text(payload)) => {
+                crate::fragment::package_source_requirements(payload, descriptors)
+            }
+            _ => Err(fail("fragment payload required")),
+        };
+    }
+    let rebind = request.operation.as_str() == "blueprint.library_call_rebind";
+    if request.operation.as_str() != "blueprint.library_call_create" && !rebind {
+        return Ok(cell_project::ProjectDomainRelationCheck::Complete);
+    }
+    let Some(source) = request_package_source(request)? else {
+        return if rebind {
+            Err(fail(
+                "rebinding requires an authorized exact package source",
+            ))
+        } else {
+            Ok(cell_project::ProjectDomainRelationCheck::Complete)
+        };
+    };
+    if source_document(source, descriptors)?.is_none() {
+        return Ok(cell_project::ProjectDomainRelationCheck::Require(vec![
+            package_source_reference(source),
+        ]));
+    }
+    validate_request_source(request, descriptors)?;
+    Ok(cell_project::ProjectDomainRelationCheck::Complete)
+}
+pub fn validate_request_source(
+    request: &SemanticActionRequest,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+) -> Result<(), ProjectCommandError> {
+    if request.operation.as_str() == "blueprint.fragment_paste" {
+        return if request_source_requirements(request, descriptors)?
+            == cell_project::ProjectDomainRelationCheck::Complete
+        {
+            Ok(())
+        } else {
+            Err(fail("exact fragment package source is unavailable"))
+        };
+    }
+    if request.operation.as_str() == "blueprint.library_call_rebind" {
+        let source = request_package_source(request)?
+            .ok_or_else(|| fail("rebinding requires an authorized exact package source"))?;
+        source_document(source, descriptors)?
+            .ok_or_else(|| fail("authorized exact function package descriptor is unavailable"))?;
+        return Ok(());
+    }
+    if request.operation.as_str() != "blueprint.library_call_create" {
+        return Ok(());
+    }
+    let Some(source) = request_package_source(request)? else {
+        return Ok(());
+    };
+    let document = source_document(source, descriptors)?
+        .ok_or_else(|| fail("authorized exact function package descriptor is unavailable"))?;
+    let text = |name: &str, max| match request.arguments.get(&name.parse().unwrap()) {
+        Some(SemanticValue::Text(s)) if s.len() <= max => Ok(s.as_str()),
+        _ => Err(fail("bounded library JSON required")),
+    };
+    let library = serde_json::from_str(text("blueprint.library_spec", 1024 * 1024)?)
+        .map_err(|e| fail(format!("invalid library contract: {e}")))?;
+    let reference = serde_json::from_str(text("blueprint.callable_ref", 4096)?)
+        .map_err(|e| fail(format!("invalid callable: {e}")))?;
+    validate_package_callable(&document, &library, &reference)
+}
+pub fn definition_source_requirements(
+    definition: &BlueprintDefinition,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+    let mut required = Vec::new();
+    for import in &definition.library_imports {
+        if let Some(source) = import.package_source {
+            if let Some(document) = source_document(source, descriptors)? {
+                for reference in &import.callables {
+                    validate_package_callable(&document, &import.library, reference)?;
+                }
+            } else {
+                let reference = package_source_reference(source);
+                if !required.contains(&reference) {
+                    required.push(reference);
+                }
+            }
+        }
+    }
+    Ok(if required.is_empty() {
+        cell_project::ProjectDomainRelationCheck::Complete
+    } else {
+        cell_project::ProjectDomainRelationCheck::Require(required)
+    })
+}
+pub fn remap_package_sources(
+    definition: &mut BlueprintDefinition,
+    identities: &cell_project::ProjectDocumentIdentityMap,
+) {
+    for import in &mut definition.library_imports {
+        let Some(source) = import.package_source else {
+            continue;
+        };
+        let asset = db::AssetId::from_raw(source.asset);
+        let revision = db::AssetRevisionId::from_raw(source.revision);
+        if let Some(mapped) = identities.assets.get(&asset) {
+            import.package_source = identities
+                .destination_project
+                .zip(identities.revisions.get(&(asset, revision)))
+                .map(|(project, revision)| LibraryPackageSource {
+                    project: project.into_raw(),
+                    asset: mapped.into_raw(),
+                    revision: revision.into_raw(),
+                });
+        } else if identities
+            .destination_project
+            .is_some_and(|p| p.into_raw() != source.project)
+        {
+            import.package_source = None;
+        }
+    }
+}
+
+/// Rebind the selected node's retained import as one author transaction. All
+/// nodes using that import keep their NodeId, PinId, overrides and connections.
+/// The target contract comes only from a Project-authorized exact descriptor.
+pub(crate) fn rebind_from_request(
+    definition: &mut BlueprintDefinition,
+    request: &SemanticActionRequest,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+) -> Result<(), ProjectCommandError> {
+    let text = |name: &str, max: usize| match request.arguments.get(&name.parse().unwrap()) {
+        Some(SemanticValue::Text(value)) if value.len() <= max => Ok(value.as_str()),
+        _ => Err(fail(format!("bounded {name} text is required"))),
+    };
+    let expected: ExactCallableRef =
+        serde_json::from_str(text("blueprint.previous_callable_ref", 4096)?)
+            .map_err(|e| fail(e.to_string()))?;
+    let expected_source: Option<LibraryPackageSource> =
+        serde_json::from_str(text("blueprint.previous_package_source", 512)?)
+            .map_err(|e| fail(e.to_string()))?;
+    let mode = match text("blueprint.rebind_mode", 32)? {
+        "restore_exact" => LibraryRebindMode::RestoreExact,
+        "compatible_upgrade" => LibraryRebindMode::CompatibleUpgrade,
+        _ => return Err(fail("unknown library rebind mode")),
+    };
+    let (_, target, node) = crate::parse_node_target(&request.target)
+        .ok_or_else(|| fail("rebind requires a complete library node reference"))?;
+    let crate::GraphTarget::Definition {
+        definition: owner,
+        graph,
+    } = target;
+    if owner != definition.id {
+        return Err(fail("rebind targets a foreign definition"));
+    }
+    let node = definition
+        .graph(graph)
+        .and_then(|g| g.nodes.iter().find(|n| n.id == node))
+        .ok_or_else(|| fail("library rebind node is absent"))?;
+    let NodeProperty::LibraryCall(property) = &node.property else {
+        return Err(fail("rebind target is not a library call"));
+    };
+    let (old, _, reference) = definition
+        .library_callable(property)
+        .map_err(|e| fail(e.to_string()))?;
+    if reference != &expected || old.package_source != expected_source {
+        return Err(fail("library rebind old exact baseline changed"));
+    }
+    if !matches!(reference.implementation, ImplementationRef::Wasm { .. }) {
+        return Err(fail(
+            "external package rebinding requires a retained WASM call",
+        ));
+    }
+    let source = request_package_source(request)?
+        .ok_or_else(|| fail("rebinding requires an exact target source"))?;
+    let document = source_document(source, descriptors)?
+        .ok_or_else(|| fail("authorized target package is unavailable"))?;
+    if document.library.id != old.library.id || document.library.namespace != old.library.namespace
+    {
+        return Err(fail(
+            "library rebinding cannot change its logical ID or namespace",
+        ));
+    }
+    let catalog = document.catalog_entries(source)?;
+    let mut replacement = LibraryImport {
+        id: old.id,
+        library: document.library,
+        callables: Vec::with_capacity(old.callables.len()),
+        package_source: Some(source),
+    };
+    for previous in &old.callables {
+        let old_spec = old
+            .callable(&previous.identity.function_id)
+            .map_err(|e| fail(e.to_string()))?
+            .0;
+        let entry=catalog.iter().find(|entry|entry.reference.identity.function_id==previous.identity.function_id).ok_or_else(||fail("upgrade removes a used function; an explicit interface migration plan is required"))?;
+        let actual = entry
+            .library
+            .functions
+            .iter()
+            .find(|spec| spec.id == previous.identity.function_id)
+            .ok_or_else(|| fail("target callable contract is absent"))?;
+        // No pin/override/connection migration is hidden in this narrow command.
+        // Presentation or declaration order changes also require their own map.
+        if actual != old_spec {
+            return Err(fail(
+                "upgrade changes a used contract; an explicit interface migration plan is required",
+            ));
+        }
+        if mode == LibraryRebindMode::RestoreExact && &entry.reference != previous {
+            return Err(fail(
+                "restoration requires the original exact package/module/contract digest",
+            ));
+        }
+        replacement.callables.push(entry.reference.clone());
+    }
+    let old_id = old.id;
+    let mut merge = None;
+    for import in &definition.library_imports {
+        if import.id != old_id
+            && import.source_key().map_err(|e| fail(e.to_string()))?
+                == replacement.source_key().map_err(|e| fail(e.to_string()))?
+        {
+            if import.library != replacement.library {
+                return Err(fail("target import retained contract conflicts"));
+            }
+            for reference in &import.callables {
+                if let Some(existing) = replacement.callables.iter().find(|existing| {
+                    existing.identity.function_id == reference.identity.function_id
+                }) {
+                    if existing != reference {
+                        return Err(fail("target import exact callable conflicts"));
+                    }
+                } else {
+                    replacement.callables.push(reference.clone());
+                }
+            }
+            merge = Some(import.id);
+            break;
+        }
+    }
+    let mut candidate = definition.clone();
+    if let Some(target_id) = merge {
+        replacement.id = target_id;
+        candidate
+            .library_imports
+            .retain(|import| import.id != old_id);
+        *candidate
+            .library_imports
+            .iter_mut()
+            .find(|import| import.id == target_id)
+            .unwrap() = replacement;
+        for graph in &mut candidate.graphs {
+            for node in &mut graph.data.nodes {
+                if let NodeProperty::LibraryCall(property) = &mut node.property {
+                    if property.import == Some(old_id) {
+                        property.import = Some(target_id);
+                    }
+                }
+            }
+        }
+    } else {
+        *candidate
+            .library_imports
+            .iter_mut()
+            .find(|import| import.id == old_id)
+            .unwrap() = replacement;
+    }
+    candidate
+        .validate(Default::default())
+        .map_err(|e| fail(e.to_string()))?;
+    *definition = candidate;
+    Ok(())
 }
 
 pub(crate) fn create_from_request(
@@ -52,6 +440,7 @@ pub(crate) fn create_from_request(
         return Err(fail("library creation request exceeds byte budget"));
     }
     let entry = LibraryCatalogEntry {
+        package_source: request_package_source(request)?,
         library: Arc::new(
             serde_json::from_str(library_json)
                 .map_err(|error| fail(format!("invalid library contract: {error}")))?,
@@ -94,10 +483,25 @@ pub fn create_call(
     if candidate.graph(graph).is_none() {
         return Err(fail("library node graph is absent"));
     }
-    let import_id = if let Some(import) = candidate.library_imports.iter_mut().find(|import| {
-        import.library.id == entry.library.id && import.library.version == entry.library.version
-    }) {
-        if import.library != *entry.library {
+    let source_key = blueprint_definition::LibraryImportSourceKey::for_callable(
+        &entry.library,
+        entry.package_source,
+        &entry.reference.implementation,
+    );
+    let mut existing = None;
+    for (index, import) in candidate.library_imports.iter().enumerate() {
+        if import
+            .source_key()
+            .map_err(|error| fail(error.to_string()))?
+            == source_key
+        {
+            existing = Some(index);
+            break;
+        }
+    }
+    let import_id = if let Some(index) = existing {
+        let import = &mut candidate.library_imports[index];
+        if import.library != *entry.library || import.package_source != entry.package_source {
             return Err(fail(
                 "library release differs from retained snapshot; explicitly rebind first",
             ));
@@ -120,6 +524,7 @@ pub fn create_call(
             id,
             library: entry.library.as_ref().clone(),
             callables: vec![entry.reference.clone()],
+            package_source: entry.package_source,
         });
         id
     };
@@ -398,7 +803,14 @@ pub(crate) fn resolve_call(
     let (import, snapshot, reference) = definition
         .library_callable(property)
         .map_err(|error| error.to_string())?;
-    let mut matches = catalog.iter().filter(|entry| &entry.reference == reference);
+    if matches!(reference.implementation, ImplementationRef::Wasm { .. })
+        && import.package_source.is_none()
+    {
+        return Err("WASM 函数尚未绑定精确项目包来源".into());
+    }
+    let mut matches = catalog.iter().filter(|entry| {
+        &entry.reference == reference && entry.package_source == import.package_source
+    });
     let entry = matches.next().ok_or_else(|| {
         format!(
             "函数库 {} / {} 的精确实现不可用",

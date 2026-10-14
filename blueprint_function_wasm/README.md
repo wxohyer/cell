@@ -2,8 +2,9 @@
 
 标量 WASM 函数库的静态包校验、打包工具与有界 Native/Web 执行器。它消费
 `blueprint_definition` 的唯一函数合同和 `cell_blueprint_function` 的共享 Wire，不拥有项目
-作者状态、权限权威、编辑器节点或 Blueprint VM。当前范围是 M2 双宿主探针；项目导入、
-运行 ticket 接入与作品冷重开由 M2A 继续完成。
+作者状态、权限权威、编辑器节点或 Blueprint VM。M2 提供双宿主探针；M2A 的
+项目导入、冻结准备、执行权限和运行 ticket 由 `blueprint_editor` / `cell_editor` 接入，
+当前验证状态见阶段进展，使用边界见[项目函数库](../app/cell_editor/docs/function-libraries.md)。
 
 设计入口：[统一设计](../docs/architecture/blueprint-function-library-design.md)、
 [标量契约](../docs/architecture/blueprint-function-library-contract-v1.md)、
@@ -27,6 +28,14 @@
 目录 CLI 要求调用方提供稳定目录：检查后再打开路径不能防御恶意并发替换。正式项目导入
 应读取已取得的包字节或受控快照，不能把该便利目录入口当作 rooted/no-follow 安全边界。
 `pack-dir` 的 I/O 失败可能留下未完成的新输出目录；Project 发布必须另走 sealed import。
+
+## 后端 feature
+
+静态包、section、profile 与打包 API 不要求执行后端。`native-backend` 只在非 wasm32
+目标引入 Wasmtime，`web-backend` 只在 wasm32 目标提供浏览器绑定；独立 crate 默认启用
+两种能力以保留探针命令。Workspace 依赖默认关闭这两项，Editor 只消费静态校验，
+应用按目标显式选择后端。`native_backend` 回归与 Native probe examples 同样受 feature 守卫，
+静态使用方不链接 Native 执行器。
 
 ## 执行与所有权
 

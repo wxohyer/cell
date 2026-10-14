@@ -1,4 +1,4 @@
-#![cfg(not(target_arch = "wasm32"))]
+#![cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]
 #[path = "support/native_faults.rs"]
 mod faults;
 use cell_blueprint_function::{CallArguments, ScalarValue, wire};

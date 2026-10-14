@@ -13,10 +13,35 @@ pub(super) enum ImportStatus {
     Applying(String),
     Unknown,
 }
+#[derive(Clone)]
+pub(super) enum ImportCleanup {
+    Gltf(Arc<scene_editor::GltfImportCleanup>),
+    FunctionPackage(cell_project::ImportRun),
+}
+impl ImportCleanup {
+    pub(super) async fn cancel(
+        &self,
+        session: &dyn cell_project::ProjectSessionPort,
+    ) -> Result<(), BridgeError> {
+        match self {
+            Self::Gltf(cleanup) => cleanup.cancel(session).await.map_err(|_| {
+                BridgeError::new(
+                    "storage_unavailable",
+                    "import cleanup failed; reservation retained",
+                )
+            }),
+            Self::FunctionPackage(run) => session
+                .cancel_import(run, cell_storage::OperationContext::default())
+                .await
+                .map_err(Into::into),
+        }
+    }
+}
 pub(super) struct ImportLease {
+    pub operation: &'static str,
     pub session: ProjectSessionHandle,
     pub generation: u64,
-    pub cleanup: Option<Arc<scene_editor::GltfImportCleanup>>,
+    pub cleanup: Option<ImportCleanup>,
     pub budget: u64,
     pub created: Instant,
     pub status: ImportStatus,
@@ -96,6 +121,7 @@ impl Automation {
         self.imports.insert(
             id.clone(),
             ImportLease {
+                operation: "resource.import3d.prepare",
                 session: session.clone(),
                 generation: ctx.session_generation,
                 cleanup: None,
@@ -205,7 +231,7 @@ impl Automation {
             Ok(imported) => {
                 let (plan, cleanup, prefab) = imported.into_parts();
                 lease.budget = cleanup.output_budget_bytes();
-                lease.cleanup = Some(Arc::new(cleanup));
+                lease.cleanup = Some(ImportCleanup::Gltf(Arc::new(cleanup)));
                 let check = (|| {
                     if generation != ctx.session_generation {
                         return Err(BridgeError::new(
@@ -303,7 +329,8 @@ impl Automation {
             self.imports.get_mut(&key).unwrap().status = ImportStatus::Unknown;
             return;
         }
-        if matches!(result,Ok(value) if value["status"]=="applied") {
+        if matches!(result,Ok(value) if (value["status"]=="applied" || value["status"]=="accepted_in_session"))
+        {
             self.imports.remove(&key);
         } else {
             self.imports.get_mut(&key).unwrap().status = ImportStatus::CleanupQueued;
@@ -314,6 +341,22 @@ impl Automation {
         handle: String,
         id: String,
         ctx: &HostContext<'_>,
+    ) -> Reply {
+        self.cancel_import_for_operation(
+            handle,
+            id,
+            ctx,
+            "resource.import3d.cancel",
+            "resource.import3d.prepare",
+        )
+    }
+    pub(super) fn cancel_import_for_operation(
+        &mut self,
+        handle: String,
+        id: String,
+        ctx: &HostContext<'_>,
+        operation: &'static str,
+        prepared_operation: &'static str,
     ) -> Reply {
         if self.receipts.contains_key(&id) || self.tombstones.contains_key(&id) {
             return Err(
@@ -340,7 +383,7 @@ impl Automation {
                 "operation registry is full",
             ));
         }
-        if !(ctx.authorize)("resource.import3d.cancel", &[]) {
+        if !(ctx.authorize)(operation, &[]) {
             return denied();
         }
         let lease = self.imports.get_mut(&handle).ok_or_else(|| {
@@ -349,6 +392,12 @@ impl Automation {
                 "import ticket is unavailable; inspect original receipt",
             )
         })?;
+        if lease.operation != prepared_operation {
+            return Err(BridgeError::new(
+                "invalid_target",
+                "import handle belongs to a different declared source operation",
+            ));
+        }
         if lease.generation != ctx.session_generation {
             return Err(BridgeError::new(
                 "instance_changed",

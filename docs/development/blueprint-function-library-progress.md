@@ -130,3 +130,60 @@ ABI/静态故障和非法请求。两端成功/业务错误 Wire 一致；各完
 [M2 双宿主验收](../evidence/blueprint-function-library-m2-2026-10-13/README.md)。
 下一阶段 M2A 将外部包接入 sealed Project import、正式资源依赖、冻结运行与真实 Task。
 当前 M2 探针不代表编辑器外部插件产品闭环完成，也不包含 Bytes、复合类型和发布验收。
+
+
+## M2A 项目外部包闭环（完成）
+
+2026-10-14，基线为 M2 提交 `8bf7e4d9`，本阶段源码与精选验收证据一并提交。已接入不可变函数包 Domain
+Adapter、sealed import 的聚合 blob 校验、完整来源与实现发布比较键、资源复制映射、
+正式来源恢复/兼容升级 Command、冻结 archive/module 闭包及实际 Application Host Task。
+执行权限属于当前应用会话/项目/精确 digest，由 GUI 和 Native Automation 共用原 Session
+核验 proof 后应用，不写作品。静态 Editor 依赖不启用 Native/Web 引擎后端。
+
+自动化已验证真实 Rust guest 的正式 Controller 导入、作者创建与连线、无授权拒绝、
+运行 12.5、保存冷重开和重新授权执行；暂停 FIFO 不消费 VM/clock、背压、撤销、迟到结果、
+Stop/Owner 退休有独立实际 guest 回归。函数目录对 Busy 使用固定基线的有界只读重试，
+不重放已经完成的目录、不回退 trusted Catalog、不重试权限错误或作者写入。
+新来源/恢复与坏包的共享作者回归在 Native 和 Chrome headless WASM 各通过 9 项。
+
+Native 实际 GUI 已通过选择 `.cellfn`、目录与授权、Palette 外部 Task 创建、创建 Undo/Redo、
+a=10/b=20/t=0.25、三根连线和真实 12.5 输出。新 Native 进程完整作者查询与关闭前逐值相等，
+无授权试跑明确拒绝，正式 CLI 重新授权后同图再次输出 12.5。真实键盘逐字符 1→0 与 Enter
+保留完整 10；此前批量自动化输入有截断观察，未据此虚构产品根因或修改输入路径。
+
+Native 正式 CLI 已完成同一窗口 Session 的 prepare/cancel 和 prepare/apply：取消确认 staging
+已清理，准备不隐含执行授权；apply 返回 AcceptedInSession，一次事务只创建一个函数包资源。
+随后正式 Undo 移除同一资源，原蓝图完整作者查询与导入前逐值相等，项目目录恢复原包集合。
+这里的会话接受未被记为新的持久发布。
+
+Editor 全量首轮为 1120 通过、10 失败、26 个既有显式跳过。失败证据保留在
+`app-all-tests.log`：四项旧 Domain/浮层集合断言未纳入新增入口，五项只读重开被目录视图
+持有的旧 Session 阻挡，另一项 UI 资源作者测试遇到共享 Session 的 Busy。
+已同步集合断言，并将完成目录投影与执行授权 proof 改为原 Session 的弱身份引用；
+关闭/切换项目立即退休旧目录和授权，完整授权 Explorer 快照确认无函数包时不另开目录读任务。
+原 10 项失败逐条复验全部通过，最终函数相关测试 46 项通过，包含真实包保存、关闭、
+只读重开及旧 proof 拒绝，以及空项目投影不启动后台读取且不改作者状态。
+本阶段未将定向复验冒充重新运行完整 Editor 全量；源码审查和实际 GUI 状态分别记录。
+
+Web 实际界面已通过文件选择器导入、目录授权、外部 Task 创建 Undo/Redo、参数和三根手工
+连接，真实执行得到 12.5。保存后关闭原页面，新页面和新 WASM 实例重开原 IndexedDB 项目，
+恢复三节点、三连接、相对布局和 10/20/0.25。未授权试跑明确拒绝，重新授权后再次输出 12.5。
+本项是 GUI 可见字段/连接/来源比较，不宣称完整 Web 作者 JSON 逐值比较或 Chrome 进程重启。
+新增导入项原位于长菜单末尾、默认高度下不可见；已移到文件菜单上方，实际页面和窗口菜单测试通过。
+
+最终 Native 签名包和 Web Trunk 均构建通过并完成实际复验。Native 正式恢复核对后可以试跑，
+GUI 重新授权输出 12.5；正常退出后由新进程重开，完整作者查询与退出前逐值相等，
+再次拒绝旧授权并在 GUI 重新授权后输出 12.5。恢复自动保存使 ProjectRevision 29→30，
+蓝图 document revision 保持 10，其余完整作者字段与原值一致，不能将 publication stamp 差异隐去。
+Web 最终新页面重开同一个 IndexedDB ProjectId，原参数、三根连接和来源恢复，重新授权后输出 12.5。
+
+本轮还取得真实函数包语义查询的 Unsupported 回执，补齐严格校验后的只读摘要快照；
+只读查询不改作者游标/历史/正文，完整身份、权限、不可变和保存冷重开 Native 8 项通过，
+共享 WASM 作者与查询最终 11 项通过。Restore Applied 后隐藏核对重试入口的问题已用相同输入
+先复现失败再修复，25 项恢复窗口回归通过。恢复 fence 仍须原 Session/项目/generation 的
+完整授权核对完成才释放，不跳过领域验证，也不重发已成功 Restore。
+系统锁屏和可移动卷权限由用户处理后已解除，精选证据见
+[M2A 作者与运行验收](../evidence/blueprint-function-library-m2a-2026-10-14/README.md)。
+完整使用方式见[项目函数库](../../app/cell_editor/docs/function-libraries.md)。
+原始日志、截图与 QA 项目在 `/Volumes/App/codex/cell/blueprint-function-library/m2a/`；
+本阶段门禁已完成，源码、文档与收据一并提交；后续继续 M3/M4/M5。

@@ -1014,6 +1014,20 @@
       "decode_policy": "strict_object_unique_keys_budgeted_exact_index_module_contract_closure"
     },
     {
+      "schema_id": "cell.blueprint_function_package_document",
+      "schema_version": 1,
+      "owner": "editor/blueprint/src/function_package_document.rs",
+      "type": "FunctionPackageDocument",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "codec_sources": [
+        "editor/blueprint/src/function_package_document.rs"
+      ],
+      "decode_policy": "strict_object_required_identity_version_bounded_descriptor_full_library_module_entry_chunk_partition_validation; execution_revalidates_exact_retained_archive"
+    },
+    {
       "schema_id": "cell.function_package_index",
       "schema_version": 1,
       "owner": "blueprint_function_wasm/src/package.rs",
@@ -1500,6 +1514,11 @@
       "owner": "blueprint_function/src/guest/raw.rs",
       "format": "cell.blueprint.functions.raw.v1",
       "policy": "compiler_only_fixed_custom_section_CELLBPF_magic_version_digit_bounded_typed_records_no_guest_execution"
+    },
+    {
+      "owner": "editor/blueprint/src/function_package_document.rs",
+      "format": "cell.blueprint_function_package_document",
+      "policy": "current_project_asset_descriptor_decode_then_validate_and_validate_before_encode; immutable_archive_chunks_are_project_blobs_not_embedded_guest_execution"
     }
   ],
   "serialization_boundary_audit": [
@@ -1627,9 +1646,11 @@
       "owner": "app/cell_editor/src/automation/import_protocol.rs",
       "function": "tool_request",
       "serde_call": "serde_json::from_value",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
+      "count": 2,
+      "review": "nested_command_dto; object-only tool arguments select a fixed import Request or explicit grant/revoke action, reject caller action/method overrides and validate FunctionPackageExecutionIntent before dispatch",
+      "families": [
+        "cell.automation_request"
+      ]
     },
     {
       "owner": "app/cell_editor/src/automation/lifecycle_engine.rs",
@@ -1809,10 +1830,10 @@
       "owner": "app/cell_editor/src/bin/cell_editor_bridge.rs",
       "function": "run",
       "serde_call": "serde_json::to_value",
-      "count": 3,
-      "review": "owned_envelope_codec_or_nested_payload",
+      "count": 4,
+      "review": "nested_request_projection; serializes validated function-package, 3D import, lifecycle and runtime tool requests before sending the existing automation request envelope; does not create author files",
       "families": [
-        "cell.automation_cli_reply"
+        "cell.automation_request"
       ]
     },
     {
@@ -2361,8 +2382,8 @@
       "owner": "editor/blueprint/src/author_commands.rs",
       "function": "from_kind_for_graph",
       "serde_call": "serde_json::to_string",
-      "count": 3,
-      "review": "bounded_author_intent_dto_and_validated_function_library_selection_no_execution",
+      "count": 7,
+      "review": "bounded_author_intent_dto; encodes organization plus exact retained library/reference/source and rebind baseline arguments for the existing Project Command; no guest execution or independent envelope",
       "families": []
     },
     {
@@ -4421,6 +4442,97 @@
       "serde_call": "serde_json::to_string",
       "count": 1,
       "review": "owned_envelope_codec_or_nested_payload; read-only projection of an already validated immutable module; not an executable implementation or author command",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/application_runtime_host/function_tasks.rs",
+      "function": "begin",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto; encodes already frozen exact callable reference and scalar spec solely to meter copied task metadata before backend submission; no author or package publication",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/application_runtime_host/function_tasks/web.rs",
+      "function": "poll",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested_worker_receipt_dto; bounds the trusted bridge JSON string before parsing status or adapter error and retained guest Wire; the shared scalar Wire codec separately validates complete frozen outputs",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/function_package_engine.rs",
+      "function": "complete_function_import",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_review_projection; parses the bounded typed prepared import review after original source and authorization checks into an existing automation result payload; no replay or new document codec",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/function_package_document.rs",
+      "function": "decode_function_package_document",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec; bounds descriptor bytes before object-only strict deserialization then validates required schema identity/version, library, module entry coverage and contiguous archive chunk metadata",
+      "families": [
+        "cell.blueprint_function_package_document"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/function_package_document.rs",
+      "function": "encode_function_package_document",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec; validates complete current descriptor before two-space JSON serialization and rejects actual encoded bytes above descriptor budget",
+      "families": [
+        "cell.blueprint_function_package_document"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/fragment.rs",
+      "function": "package_context_payload",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "owned_fragment_nested_context; decode_fragment first validates current bounded fragment, then parses its full DTO to clear unavailable foreign Project provenance and coalesce only exact compatible unresolved import keys",
+      "families": [
+        "cell.blueprint_fragment"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/fragment.rs",
+      "function": "package_context_payload",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "owned_fragment_nested_context; serializes normalized fragment-local import mappings while retaining stable node/Pin identities and exact callable snapshots; returned candidate still enters formal paste validation and Project Command",
+      "families": [
+        "cell.blueprint_fragment"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/function_library.rs",
+      "function": "request_package_source",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested_exact_source_dto; at most 512 bytes decoded as strict LibraryPackageSource with real Project/Asset/AssetRevision identities; absence only denotes unresolved retained provenance",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/function_library.rs",
+      "function": "validate_request_source",
+      "serde_call": "serde_json::from_str",
+      "count": 2,
+      "review": "nested_author_contract_dto; bounded library and exact reference are compared against the authorized exact function-package descriptor, including package/module/entry ABI and contract identities",
+      "families": [
+        "cell.blueprint_function_library",
+        "cell.blueprint_function_package_document"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/function_library.rs",
+      "function": "rebind_from_request",
+      "serde_call": "serde_json::from_str",
+      "count": 2,
+      "review": "nested_rebind_baseline_dto; bounded old exact callable reference and optional Project package source must match the actual owning node before restore/upgrade candidate planning",
       "families": []
     }
   ]

@@ -32,7 +32,7 @@ fn run() -> Result<(), BridgeError> {
     }
     if command == "help" || command == "--help" {
         println!(
-            "cell_editor_bridge [--instance ID] instances|attach|state|discover|catalog|query|prepare|apply|operation|ack|entrypoint|wait|saveall|save|undo|redo|view|observe|perform|import3d-prepare|import3d-cancel|project-create|project-open|run-start|run-test-ui|run-cancel-start|run-pause|run-resume|run-stop|run-observe|run-ui-observe|run-ui-perform|run-interfaces|request|mcp\nCommands with parameters read one JSON object from stdin; request reads the full typed protocol Request.\nWrites return an operation ID. Query operation/wait before continuing; never replay Unknown.\nMCP mode uses protocol-only stdout. This bridge always connects to the running editor."
+            "cell_editor_bridge [--instance ID] instances|attach|state|discover|catalog|query|prepare|apply|operation|ack|entrypoint|wait|saveall|save|undo|redo|view|observe|perform|import3d-prepare|import3d-cancel|function-package-prepare|function-package-cancel|function-package-catalog|function-package-grant|function-package-revoke|project-create|project-open|run-start|run-test-ui|run-cancel-start|run-pause|run-resume|run-stop|run-observe|run-ui-observe|run-ui-perform|run-interfaces|request|mcp\nCommands with parameters read one JSON object from stdin; request reads the full typed protocol Request.\nWrites return an operation ID. Query operation/wait before continuing; never replay Unknown.\nMCP mode uses protocol-only stdout. This bridge always connects to the running editor."
         );
         return Ok(());
     }
@@ -76,7 +76,27 @@ fn run() -> Result<(), BridgeError> {
                 return exit_if_failed(&result);
             }
             if command != "request" {
-                if matches!(command.as_str(), "import3d-prepare" | "import3d-cancel") {
+                if command.starts_with("function-package-") {
+                    let name = match command.as_str() {
+                        "function-package-prepare" => "resource.function_package.prepare",
+                        "function-package-cancel" => "resource.function_package.cancel",
+                        "function-package-catalog" => "function_package.catalog",
+                        "function-package-grant" => "function_package.execution.grant",
+                        "function-package-revoke" => "function_package.execution.revoke",
+                        _ => {
+                            return Err(BridgeError::new(
+                                "invalid_request",
+                                "unknown function-package command",
+                            ));
+                        }
+                    };
+                    value = serde_json::to_value(automation::import_protocol::tool_request(
+                        name, value,
+                    )?)
+                    .map_err(|_| {
+                        BridgeError::new("invalid_request", "function package serialization failed")
+                    })?;
+                } else if matches!(command.as_str(), "import3d-prepare" | "import3d-cancel") {
                     value = serde_json::to_value(automation::import_protocol::tool_request(
                         &format!("resource.{}", command.replace('-', ".")),
                         value,

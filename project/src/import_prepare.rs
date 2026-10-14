@@ -490,12 +490,21 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     "domain import omitted or changed a resolved binding",
                 ));
             }
+            let mut blob_validator =
+                adapter.begin_import_blob_validation(&node.kind, &bytes, &import_context)?;
             for blob in &blobs {
                 let data = publisher
                     .object_bounded(blob.blob, blob.len, context)
                     .await
                     .map_err(|error| import_error(error.into()))?;
                 adapter.validate_import_blob(&node.kind, &bytes, &blob.role, &data)?;
+                if let Some(validator) = &mut blob_validator {
+                    validator.push(blob, &data)?;
+                }
+            }
+            context.check(0).map_err(storage_error)?;
+            if let Some(validator) = blob_validator {
+                validator.finish()?;
             }
             let content = BlobId::for_bytes(&bytes);
             blobs.insert(
@@ -615,12 +624,21 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     {
                         return Err(budget("historical canonical descriptors exceed budget"));
                     }
+                    let mut blob_validator =
+                        adapter.begin_import_blob_validation(&node.kind, &bytes, &ctx)?;
                     for blob in &blobs {
                         let data = publisher
                             .object_bounded(blob.blob, blob.len, context)
                             .await
                             .map_err(|e| import_error(e.into()))?;
                         adapter.validate_import_blob(&node.kind, &bytes, &blob.role, &data)?;
+                        if let Some(validator) = &mut blob_validator {
+                            validator.push(blob, &data)?;
+                        }
+                    }
+                    context.check(0).map_err(storage_error)?;
+                    if let Some(validator) = blob_validator {
+                        validator.finish()?;
                     }
                     bytes
                 };

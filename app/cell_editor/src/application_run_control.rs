@@ -153,12 +153,16 @@ impl ApplicationRunUi {
             || self.scene_tasks.is_pending()
             || !self.scene_read_queue.is_empty()
             || self.shared.borrow().as_ref().is_some_and(|live| {
-                live.run.observe().state == cell_runtime::RunState::Running
-                    && (live.run.observe().tasks > 0
-                        || live.run.observe().queued_events > 0
-                        || live.host.pending_len() > 0
-                        || live.host.scene_host.animations_active()
-                        || live.platform.animations_active)
+                matches!(
+                    live.run.observe().state,
+                    cell_runtime::RunState::Running | cell_runtime::RunState::Paused
+                ) && live.host.pending_library_tasks() > 0
+                    || live.run.observe().state == cell_runtime::RunState::Running
+                        && (live.run.observe().tasks > 0
+                            || live.run.observe().queued_events > 0
+                            || live.host.pending_len() > 0
+                            || live.host.scene_host.animations_active()
+                            || live.platform.animations_active)
                     || (live.authorized
                         && live.surface_visible
                         && live.host.scene_host.active_scene().is_some()

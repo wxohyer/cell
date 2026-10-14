@@ -65,7 +65,12 @@ fn validate_interface_imports_parts_checked<R, L>(
     reference: impl Fn(&R) -> ProjectDomainAssetReference,
     template: bool,
 ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
-    let mut saved = Vec::new();
+    let libraries =
+        crate::function_library::definition_source_requirements(definition, descriptors)?;
+    let mut saved = match libraries {
+        ProjectDomainRelationCheck::Require(refs) => refs,
+        _ => Vec::new(),
+    };
     let mut author = Vec::new();
     for import in &definition.imports {
         let resource = slot
@@ -163,6 +168,7 @@ pub fn remap_interface_imports(
     definition: &mut BlueprintDefinition,
     identities: &ProjectDocumentIdentityMap,
 ) -> Result<(), ProjectCommandError> {
+    crate::function_library::remap_package_sources(definition, identities);
     remap_imported_definition_symbols(definition, identities)?;
     for import in &mut definition.imports {
         remap_public_signature(&mut import.signature, identities)?;
@@ -1065,6 +1071,16 @@ pub fn definition_referenced_assets(
     definition: &BlueprintDefinition,
 ) -> Vec<cell_project::ProjectDomainAssetReference> {
     let mut refs = Vec::new();
+    for source in definition
+        .library_imports
+        .iter()
+        .filter_map(|import| import.package_source)
+    {
+        let reference = crate::function_library::package_source_reference(source);
+        if !refs.contains(&reference) {
+            refs.push(reference);
+        }
+    }
     for import in &definition.imports {
         if let Some(source) = import.signature.declaration_source {
             let reference = cell_project::ProjectDomainAssetReference {

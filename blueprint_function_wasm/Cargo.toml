@@ -6,6 +6,11 @@ edition = "2024"
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[features]
+default = ["native-backend", "web-backend"]
+native-backend = ["dep:wasmtime"]
+web-backend = ["dep:wasm-bindgen", "dep:js-sys"]
+
 [dependencies]
 blueprint_definition = { workspace = true }
 cell_blueprint_function = { workspace = true }
@@ -19,14 +24,22 @@ zip = { workspace = true }
 flate2 = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-wasmtime = { workspace = true }
+wasmtime = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = { workspace = true }
-js-sys = { workspace = true }
+wasm-bindgen = { workspace = true, optional = true }
+js-sys = { workspace = true, optional = true }
 
 [dev-dependencies]
 cell_id = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }
+
+[[example]]
+name = "native_probe"
+required-features = ["native-backend"]
+
+[[example]]
+name = "native_vector_probe"
+required-features = ["native-backend"]

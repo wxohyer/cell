@@ -413,3 +413,37 @@ ScreenCaptureKit录音41.6秒，三个主爆破位于23.6825／31.6725／39.6725
 逐字节核验，浏览器PR50同步与重开继续单独验收，不使用旧PR48画面替代。
 证据位于`newwork/native-batch-acceptance/`、`recording/native-ignition-pr50-analysis.json`
 及`web-batch/build-result.json`。
+
+### PR50 新音轨的 Web 与正式 Native 重开回验
+
+通用批量授权阶段已提交为 `9b869baf`。Native 与 Web 构建使用上述候选树；
+已逐项核对该阶段9个文件与提交后的生产源码相同，不能把构建时的4e基线元数据
+改称当时已经从9b提交构建。此后新增文档不改变已测试的生产代码。
+
+新Web origin18485经macOS目录选择器导入PR50副本的完整1257个文件，包含隐藏`.cell`，
+只排除运行租约。实际Chrome窗口的鼠标做功点击读到360°，机械与橙色体积气体可见；
+Play后角度与机械、进排气画面持续变化，Pause／Resume和0.5×／2×控件响应。
+Browser截图未完整反映WebGPU合成，部分CDP坐标试验未改变实际控件；改用实际窗口
+原始像素鼠标和系统窗口截图，不把工具观测差异推定为WASM死锁。
+
+Chrome按应用过滤的系统录音31.16秒（48kHz stereo PCM16）记录三次主5ms RMS爆破峰
+14.5175／22.5125／30.5425秒，间隔7.995／8.030秒。已检查的其它YouTube／X media均暂停。
+40ms爆破模板与输出的相关系数约0.51～0.61，未达到完整波形等同证明，不隐去该边界。
+声学周期、按钮响应与静态360°画面是分立证据，未完成硬件DAC输出与连续点火画面的
+逐帧同时采样，不能宣称0.146ms实际音画误差或所有设备绝对同时。
+
+第一张Pause后截图仍属命令收敛过程，后续画面为713°；不把较早679°截图当成稳定终态。
+正式菜单Stop后Save Project返回`no changes to save`。刷新WASM，打开Web项目列表中的
+同一EngineLesson ProjectId，确认后再次Run Main.eui、鼠标做功得到360°与橙色体积气体。
+此项是新PR50保存来源的浏览器持久重开，不是复用旧PR48页面，也没有修改正式默认参数。
+新的截图、录音、分析与原始边界保存在`web-batch/acceptance/`。
+
+正式Native重开读取到PR50、Scene dirty=false与三音轨Clean；SaveAll为Validated、
+Diff空、PR50→50。首次重开后的实际0°机械画面恢复；接下来工具报告应用更改，
+进程退出且没有对应系统崩溃报告，该次鼠标尝试不计成功。随后用同一正式包与相同Startup
+参数启动，记录stdout／stderr和RUST_BACKTRACE，重新启动公开Run。
+实际鼠标做功的公开UI观察确认焦点与Slider360，四个Owner全部Ready、source_stale=false、
+零诊断；系统窗口截图确认橙色体积燃烧。证据为
+`newwork/native-reopened-final/logged-lifecycle/reopened-power-360.png`与02／03运行回执。
+该进程之后退出码0、日志为空、租约正常释放，退出发起者未确认，不把它写作已证实崩溃。
+末尾HEAD仍50、无存活租约；作者作品与新clip保存状态保持。

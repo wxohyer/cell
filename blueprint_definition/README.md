@@ -100,9 +100,10 @@ cargo run --locked -p blueprint_definition --example function_library_contract -
 类型和成员名进入库累计字节预算。
 
 现函数字段类型新增 Named(TypeId)，其 wire 是严格 `{kind:"named",type_id:"bptype:…"}`；
-原 primitive 字符串与 ScalarValue 编码保持。Named 本阶段只接 inputs/outputs，函数参数、默认值
-及 ScalarValue override 明确拒绝。scalar/buffer WASM profile 同样拒绝 Named 或非空类型表；
-SDK typed guest 执行与 compound 参数/default 属于后续阶段。
+原 primitive 字符串与 ScalarValue 编码保持。M4D 使用同一 AuthorValue 支持 Named 默认、
+参数和作者覆盖；LibrarySpec 内的本地 Named 与作品中的完整 LibraryImport 地址分别验证。
+scalar/buffer WASM profile 仍拒绝 Named 或非空类型表，复合值只进入 typed profile。
+SDK、Core/Runtime、Command/Inspector 与实际窗口验收各自保留证据。
 
 作者引用使用 LibraryType（真实LibraryImportId）或 ImportedLibraryType（公开ImportId +实际库
 ImportId），不制造 DefinitionId/FrozenResourceRef。子类型 qualification、Collection签名、作者值、

@@ -1006,24 +1006,36 @@ pub fn compile_definition_with_types(
             let mut defaults: Vec<(String, Value)> = match (&node.template, &node.property) {
                 (NodeTemplate::LibraryCall, NodeProperty::LibraryCall(property)) => {
                     let call = library_call.as_ref().expect("library binding resolved");
-                    call.inputs()
-                        .iter()
-                        .filter_map(|(id, field)| {
-                            property
-                                .input_overrides
-                                .get(id)
-                                .or(field.default.as_ref())
-                                .map(|value| {
-                                    blueprint_definition::function_library::ScalarValue::try_from(
+                    let mut defaults = Vec::new();
+                    for (id, field) in call.inputs() {
+                        let value = if let Some(value) = property.input_overrides.get(id) {
+                            Some(
+                                definition
+                                    .library_call_value_local(
+                                        property.import.expect("selected import"),
+                                        field.value_type,
+                                        &field.constraints,
                                         value,
                                     )
-                                    .map(|value| {
-                                        (id.to_string(), blueprint::value_from_scalar(value))
-                                    })
-                                    .map_err(|e| error(e.to_string()))
-                                })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?
+                                    .map_err(|e| error(e.to_string()))?,
+                            )
+                        } else {
+                            None
+                        };
+                        if let Some(value) = value.as_ref().or(field.default.as_ref()) {
+                            defaults.push((
+                                id.to_string(),
+                                call.project_input_default(
+                                    &program.types,
+                                    id,
+                                    value,
+                                    Default::default(),
+                                )
+                                .map_err(|e| error(e.to_string()))?,
+                            ));
+                        }
+                    }
+                    defaults
                 }
                 (NodeTemplate::Branch, NodeProperty::Boolean(v)) => {
                     vec![("condition".into(), Value::Bool(*v))]

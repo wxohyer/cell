@@ -67,8 +67,14 @@ pub(crate) fn library_type_references(
                 let (import, spec, _) = definition
                     .library_callable(property)
                     .map_err(|e| e.to_string())?;
-                for field in spec.inputs.iter().chain(&spec.outputs) {
-                    if let ScalarType::Named(type_id) = field.value_type {
+                for ty in spec
+                    .inputs
+                    .iter()
+                    .chain(&spec.outputs)
+                    .map(|f| f.value_type)
+                    .chain(spec.parameters.iter().map(|f| f.value_type))
+                {
+                    if let ScalarType::Named(type_id) = ty {
                         include(PinType::LibraryType {
                             import: import.id,
                             type_id,
@@ -97,6 +103,24 @@ pub(crate) fn library_type_references(
                 .flat_map(|g| g.locals.iter().map(|v| &v.default)),
         )
         .collect();
+    values.extend(
+        definition
+            .graphs
+            .iter()
+            .flat_map(|g| &g.data.nodes)
+            .filter_map(|n| {
+                if let NodeProperty::LibraryCall(p) = &n.property {
+                    Some(p)
+                } else {
+                    None
+                }
+            })
+            .flat_map(|p| {
+                p.input_overrides
+                    .values()
+                    .chain(p.parameter_overrides.values())
+            }),
+    );
     let mut visited = 0usize;
     while let Some(value) = values.pop() {
         visited += 1;
@@ -689,6 +713,49 @@ pub(crate) fn rebind_from_request(
                 if let NodeProperty::LibraryCall(property) = &mut node.property {
                     if property.import == Some(old_id) {
                         property.import = Some(target_id);
+                        fn remap(
+                            value: &mut AuthorValue,
+                            old: crate::LibraryImportId,
+                            target: crate::LibraryImportId,
+                        ) {
+                            match value {
+                                AuthorValue::Array { ty, items } => {
+                                    if let crate::PinType::LibraryType { import, .. } = ty {
+                                        if *import == old {
+                                            *import = target;
+                                        }
+                                    }
+                                    for value in items {
+                                        remap(value, old, target);
+                                    }
+                                }
+                                AuthorValue::Struct { ty, fields } => {
+                                    if let crate::PinType::LibraryType { import, .. } = ty {
+                                        if *import == old {
+                                            *import = target;
+                                        }
+                                    }
+                                    for value in fields.values_mut() {
+                                        remap(value, old, target);
+                                    }
+                                }
+                                AuthorValue::Enum { ty, .. } => {
+                                    if let crate::PinType::LibraryType { import, .. } = ty {
+                                        if *import == old {
+                                            *import = target;
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        for value in property
+                            .input_overrides
+                            .values_mut()
+                            .chain(property.parameter_overrides.values_mut())
+                        {
+                            remap(value, old_id, target_id);
+                        }
                     }
                 }
             }
@@ -890,13 +957,28 @@ pub fn apply_override(
     name: &str,
     value: &SemanticValue,
 ) -> Result<(), ProjectCommandError> {
-    apply_override_from_imports(&definition.library_imports, property, name, value)
+    apply_override_inner(
+        &definition.library_imports,
+        Some(definition),
+        property,
+        name,
+        value,
+    )
 }
 
 /// Shared reducer for confirmed view projection and author deltas. Its borrowed
 /// catalog comes from a frozen author snapshot, never from the view itself.
 pub(crate) fn apply_override_from_imports(
     imports: &[LibraryImport],
+    property: &mut NodeProperty,
+    name: &str,
+    value: &SemanticValue,
+) -> Result<(), ProjectCommandError> {
+    apply_override_inner(imports, None, property, name, value)
+}
+fn apply_override_inner(
+    imports: &[LibraryImport],
+    owner: Option<&BlueprintDefinition>,
     property: &mut NodeProperty,
     name: &str,
     value: &SemanticValue,
@@ -942,17 +1024,17 @@ pub(crate) fn apply_override_from_imports(
                         == Some(id)
                 })
                 .ok_or_else(|| fail("foreign or retired library input"))?;
-            if matches!(port.value_type, ScalarType::Named(_)) {
-                return Err(fail("库类型输入不接受 Scalar override"));
-            }
             if matches!(value, SemanticValue::Null) {
                 call.input_overrides.remove(&id);
             } else {
-                let value = port
-                    .constraints
-                    .validate_value(port.value_type, &semantic_scalar(value)?)
-                    .map_err(|error| fail(error.to_string()))?;
-                call.input_overrides.insert(id, value.into());
+                let value = normalized_override(
+                    owner,
+                    import.id,
+                    port.value_type,
+                    &port.constraints,
+                    value,
+                )?;
+                call.input_overrides.insert(id, value);
             }
         }
         "blueprint.library_parameter" => {
@@ -970,16 +1052,46 @@ pub(crate) fn apply_override_from_imports(
             if matches!(value, SemanticValue::Null) {
                 call.parameter_overrides.remove(&id);
             } else {
-                let value = parameter
-                    .constraints
-                    .validate_value(parameter.value_type, &semantic_scalar(value)?)
-                    .map_err(|error| fail(error.to_string()))?;
-                call.parameter_overrides.insert(id, value.into());
+                let value = normalized_override(
+                    owner,
+                    import.id,
+                    parameter.value_type,
+                    &parameter.constraints,
+                    value,
+                )?;
+                call.parameter_overrides.insert(id, value);
             }
         }
         _ => return Err(fail("unsupported library field operation")),
     }
     Ok(())
+}
+
+fn normalized_override(
+    owner: Option<&BlueprintDefinition>,
+    import: crate::LibraryImportId,
+    ty: ScalarType,
+    constraints: &ScalarConstraints,
+    value: &SemanticValue,
+) -> Result<AuthorValue, ProjectCommandError> {
+    if let Some(owner) = owner {
+        let mut value = if matches!(value, SemanticValue::Object(_)) {
+            crate::behavior::parse_author_value(value)?
+        } else {
+            semantic_scalar(value)?.into()
+        };
+        owner
+            .normalize_library_call_value(import, ty, constraints, &mut value)
+            .map_err(|e| fail(e.to_string()))?;
+        Ok(value)
+    } else {
+        // A small confirmed scalar replay has no owner context. Compound edits
+        // deliberately fall back to the actual author snapshot projection.
+        constraints
+            .validate_value(ty, &semantic_scalar(value)?)
+            .map(Into::into)
+            .map_err(|e| fail(e.to_string()))
+    }
 }
 
 pub fn override_value(field: impl ToString, value: SemanticValue) -> SemanticValue {
@@ -1029,6 +1141,11 @@ pub(crate) fn validate_override_delta(
             "blueprint.library_parameter",
             &override_value(field, library_author_semantic(value)),
         )?;
+    }
+    if checked != *after {
+        return Err(fail(
+            "library override delta is not normalized to its actual owner contract",
+        ));
     }
     Ok(())
 }
@@ -1138,13 +1255,23 @@ pub(crate) fn resolve_call(
                     == Some(*id)
             })
             .ok_or("parameter identity differs from frozen callable")?;
-        overrides.insert(parameter.key.clone(), value.clone());
+        let local = definition
+            .library_call_value_local(
+                import.id,
+                parameter.value_type,
+                &parameter.constraints,
+                value,
+            )
+            .map_err(|e| e.to_string())?;
+        overrides.insert(parameter.key.clone(), local);
     }
     let call = if actual
         .inputs
         .iter()
         .chain(&actual.outputs)
-        .any(|field| matches!(field.value_type, ScalarType::Named(_)))
+        .map(|field| field.value_type)
+        .chain(actual.parameters.iter().map(|field| field.value_type))
+        .any(|ty| matches!(ty, ScalarType::Named(_)))
     {
         blueprint::CompiledLibraryCall::new_typed(
             reference.clone(),

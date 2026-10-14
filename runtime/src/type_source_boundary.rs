@@ -186,6 +186,9 @@ pub(crate) fn validate_program_type_sources(
         if let Some(source) = call.type_source() {
             scan.source(source)?;
         }
+        for id in call.parameters().keys() {
+            scan.ty(call.parameter_value_type(id).expect("frozen parameter"))?;
+        }
     }
     for (key, declaration) in &program.types {
         scan.key(key)?;

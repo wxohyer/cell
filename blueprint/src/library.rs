@@ -109,7 +109,9 @@ pub struct CompiledLibraryCall {
     spec: CallableSpec,
     inputs: BTreeMap<PortId, CallablePortSpec>,
     outputs: BTreeMap<PortId, CallablePortSpec>,
-    parameters: BTreeMap<FieldId, ScalarValue>,
+    parameters: BTreeMap<FieldId, blueprint_definition::AuthorValue>,
+    resolved_parameters: BTreeMap<FieldId, ValueType>,
+    retained: usize,
     type_source: Option<std::sync::Arc<crate::LibraryTypeSource>>,
     resolved_inputs: BTreeMap<PortId, ValueType>,
     resolved_outputs: BTreeMap<PortId, ValueType>,
@@ -149,53 +151,18 @@ impl CompiledLibraryCall {
         };
         reference
             .validate_against_library(library, verified_digest, Default::default())
-            .map_err(|e| bad(e.to_string()))?;
+            .map_err(binding_validation_error)?;
         let spec = library
             .functions
             .iter()
             .find(|f| f.id == reference.identity.function_id)
-            .expect("validated function")
-            .clone();
+            .expect("validated function");
         if overrides
             .keys()
             .any(|key| !spec.parameters.iter().any(|p| &p.key == key))
         {
             return Err(bad("unknown library parameter override".into()));
         }
-        let mut parameters = BTreeMap::new();
-        for p in &spec.parameters {
-            let value = overrides
-                .get(&p.key)
-                .or(p.default.as_ref())
-                .ok_or_else(|| bad("required library parameter missing".into()))?;
-            if value.text_bytes() > 64 * 1024 {
-                return Err(bad("library parameter exceeds scalar budget".into()));
-            }
-            let value = p
-                .constraints
-                .scalar_from_author(p.value_type, value)
-                .map_err(|e| bad(e.to_string()))?;
-            parameters.insert(
-                derive_parameter_id(library.namespace, &spec.id, &p.key)
-                    .map_err(|e| bad(e.to_string()))?,
-                value,
-            );
-        }
-        let ports = |role,
-                     list: &[CallablePortSpec]|
-         -> Result<BTreeMap<PortId, CallablePortSpec>, LibraryCallError> {
-            list.iter()
-                .map(|p| {
-                    Ok((
-                        derive_port_id(library.namespace, &spec.id, role, &p.key)
-                            .map_err(|e| bad(e.to_string()))?,
-                        p.clone(),
-                    ))
-                })
-                .collect()
-        };
-        let inputs = ports(CallablePortRole::Input, &spec.inputs)?;
-        let outputs = ports(CallablePortRole::Output, &spec.outputs)?;
         if let Some(source) = &type_source {
             let publication_ok = match (source.publication(), &reference.implementation) {
                 (
@@ -234,8 +201,7 @@ impl CompiledLibraryCall {
                     let source = type_source.as_ref().ok_or_else(|| {
                         bad("Named library port requires actual type source context".into())
                     })?;
-                    if p.default.is_some()
-                        || !matches!(p.constraints, ScalarConstraints::None)
+                    if !matches!(p.constraints, ScalarConstraints::None)
                         || !library.types.iter().any(|ty| ty.id == id)
                     {
                         return Err(bad(
@@ -250,6 +216,67 @@ impl CompiledLibraryCall {
                 ty => runtime_scalar_type(ty),
             }
         };
+        let resolve_parameter = |ty: ScalarType| -> Result<ValueType, LibraryCallError> {
+            match ty {
+                ScalarType::Named(id) => Ok(ValueType::Typed(crate::TypeKey {
+                    source: crate::TypeSource::Library(
+                        type_source
+                            .as_ref()
+                            .ok_or_else(|| {
+                                bad("Named parameter requires actual type source context".into())
+                            })?
+                            .clone(),
+                    ),
+                    id,
+                })),
+                ty => runtime_scalar_type(ty),
+            }
+        };
+        let context = blueprint_definition::AuthorTypeContext::Library(&library.types);
+        let mut retained = binding_spec_bytes(spec)?;
+        // Inspect all borrowed candidates before cloning a contract or any default.
+        for p in &spec.parameters {
+            let value = overrides
+                .get(&p.key)
+                .or(p.default.as_ref())
+                .ok_or_else(|| bad("required library parameter missing".into()))?;
+            let cost = validate_library_author_field(
+                value,
+                library_field_pin_type(p.value_type).map_err(|e| bad(e.to_string()))?,
+                p.value_type,
+                &p.constraints,
+                context,
+                Default::default(),
+            )
+            .map_err(binding_validation_error)?;
+            resolve_parameter(p.value_type)?;
+            retained = retained.saturating_add(cost.bytes).saturating_add(2048);
+        }
+        if retained > 1024 * 1024 {
+            return Err(LibraryCallError::new(
+                LibraryCallErrorKind::Budget,
+                "cell.library.binding_budget",
+                "library binding exceeds byte budget",
+            ));
+        }
+        for p in spec.inputs.iter().chain(&spec.outputs) {
+            resolve(p)?;
+        }
+        let ports = |role,
+                     list: &[CallablePortSpec]|
+         -> Result<BTreeMap<PortId, CallablePortSpec>, LibraryCallError> {
+            list.iter()
+                .map(|p| {
+                    Ok((
+                        derive_port_id(library.namespace, &spec.id, role, &p.key)
+                            .map_err(|e| bad(e.to_string()))?,
+                        p.clone(),
+                    ))
+                })
+                .collect()
+        };
+        let inputs = ports(CallablePortRole::Input, &spec.inputs)?;
+        let outputs = ports(CallablePortRole::Output, &spec.outputs)?;
         let resolved_inputs = inputs
             .iter()
             .map(|(id, p)| Ok((*id, resolve(p)?)))
@@ -258,12 +285,36 @@ impl CompiledLibraryCall {
             .iter()
             .map(|(id, p)| Ok((*id, resolve(p)?)))
             .collect::<Result<_, LibraryCallError>>()?;
+        let mut parameters = BTreeMap::new();
+        let mut resolved_parameters = BTreeMap::new();
+        for p in &spec.parameters {
+            let mut value = overrides
+                .get(&p.key)
+                .or(p.default.as_ref())
+                .expect("preflight default")
+                .clone();
+            normalize_library_author_field(
+                &mut value,
+                library_field_pin_type(p.value_type).map_err(|e| bad(e.to_string()))?,
+                p.value_type,
+                &p.constraints,
+                context,
+                Default::default(),
+            )
+            .map_err(binding_validation_error)?;
+            let id = derive_parameter_id(library.namespace, &spec.id, &p.key)
+                .map_err(|e| bad(e.to_string()))?;
+            resolved_parameters.insert(id, resolve_parameter(p.value_type)?);
+            parameters.insert(id, value);
+        }
         let call = Self {
             reference,
-            spec,
+            spec: spec.clone(),
             inputs,
             outputs,
             parameters,
+            resolved_parameters,
+            retained,
             type_source,
             resolved_inputs,
             resolved_outputs,
@@ -279,13 +330,16 @@ impl CompiledLibraryCall {
     pub fn spec(&self) -> &CallableSpec {
         &self.spec
     }
-    pub fn parameters(&self) -> &BTreeMap<FieldId, ScalarValue> {
+    pub fn parameters(&self) -> &BTreeMap<FieldId, blueprint_definition::AuthorValue> {
         &self.parameters
     }
     pub fn parameter_bytes(&self) -> usize {
         self.parameters
             .values()
-            .map(scalar_bytes)
+            .map(|v| {
+                library_author_value_copy_cost(v, Default::default())
+                    .map_or(usize::MAX, |c| c.bytes.saturating_add(2048))
+            })
             .fold(0, usize::saturating_add)
     }
     pub fn inputs(&self) -> &BTreeMap<PortId, CallablePortSpec> {
@@ -650,57 +704,73 @@ impl CompiledLibraryCall {
         Ok(values)
     }
     pub fn retained_bytes(&self) -> usize {
-        let texts = self.spec.id.len()
-            + self.spec.version.len()
-            + self.spec.name.len()
-            + self.spec.category.len()
-            + self.spec.description.len();
-        let fields = self
-            .inputs
-            .values()
-            .chain(self.outputs.values())
-            .map(|p| {
-                p.key.len()
-                    + p.name.len()
-                    + p.default
-                        .as_ref()
-                        .map_or(0, |v| v.text_bytes().saturating_add(128))
-                    + 256
-            })
-            .sum::<usize>();
-        texts
-            .saturating_add(fields.saturating_mul(2))
-            .saturating_add(
-                self.spec
-                    .parameters
-                    .iter()
-                    .map(|p| {
-                        p.key.len()
-                            + p.name.len()
-                            + p.default
-                                .as_ref()
-                                .map_or(0, |v| v.text_bytes().saturating_add(128))
-                            + 256
-                    })
-                    .sum::<usize>(),
-            )
-            .saturating_add(self.parameters.values().map(scalar_bytes).sum::<usize>())
-            .saturating_add(
-                self.spec
-                    .capabilities
-                    .iter()
-                    .map(String::len)
-                    .sum::<usize>(),
-            )
-            .saturating_add(
-                self.spec
-                    .errors
-                    .iter()
-                    .map(|e| e.code.len() + e.name.len() + e.description.len() + 32)
-                    .sum::<usize>(),
-            )
-            .saturating_add(2048)
+        self.retained
     }
+    pub fn parameter_value_type(&self, id: &FieldId) -> Option<&ValueType> {
+        self.resolved_parameters.get(id)
+    }
+    /// Legacy scalar adapters explicitly reject compound parameters.
+    pub fn scalar_parameter(&self, id: &FieldId) -> Result<ScalarValue, LibraryCallError> {
+        ScalarValue::try_from(
+            self.parameters
+                .get(id)
+                .ok_or_else(LibraryCallError::unavailable)?,
+        )
+        .map_err(|e| {
+            LibraryCallError::new(
+                LibraryCallErrorKind::Protocol,
+                "cell.library.scalar_parameter",
+                e.to_string(),
+            )
+        })
+    }
+}
+fn binding_validation_error(e: LibraryValidationError) -> LibraryCallError {
+    LibraryCallError::new(
+        if e.code == LibraryErrorCode::BudgetExceeded {
+            LibraryCallErrorKind::Budget
+        } else {
+            LibraryCallErrorKind::Protocol
+        },
+        "cell.library.binding",
+        e.to_string(),
+    )
+}
+fn binding_spec_bytes(spec: &CallableSpec) -> Result<usize, LibraryCallError> {
+    let cost = |v: &blueprint_definition::AuthorValue| {
+        library_author_value_copy_cost(v, Default::default())
+            .map(|c| c.bytes)
+            .map_err(|e| {
+                LibraryCallError::new(
+                    LibraryCallErrorKind::Budget,
+                    "cell.library.binding_budget",
+                    e.to_string(),
+                )
+            })
+    };
+    let mut bytes = 4096usize
+        + spec.id.len()
+        + spec.version.len()
+        + spec.name.len()
+        + spec.category.len()
+        + spec.description.len();
+    for p in spec.inputs.iter().chain(&spec.outputs) {
+        bytes = bytes.saturating_add(
+            2 * (4096 + p.key.len() + p.name.len() + p.default.as_ref().map_or(Ok(0), &cost)?),
+        );
+    }
+    for p in &spec.parameters {
+        bytes = bytes.saturating_add(
+            4096 + p.key.len() + p.name.len() + p.default.as_ref().map_or(Ok(0), &cost)?,
+        );
+    }
+    for c in &spec.capabilities {
+        bytes = bytes.saturating_add(2048 + c.len());
+    }
+    for e in &spec.errors {
+        bytes = bytes.saturating_add(2048 + e.code.len() + e.name.len() + e.description.len());
+    }
+    Ok(bytes)
 }
 pub fn runtime_scalar_type(ty: ScalarType) -> Result<ValueType, LibraryCallError> {
     Ok(match ty {
@@ -741,12 +811,6 @@ pub fn value_from_scalar(value: ScalarValue) -> Value {
         ScalarValue::Integer(v) => Value::Int(v),
         ScalarValue::Number(v) => Value::Float(v),
         ScalarValue::String(v) => Value::Str(v),
-    }
-}
-fn scalar_bytes(value: &ScalarValue) -> usize {
-    match value {
-        ScalarValue::String(v) => v.len().saturating_add(32),
-        _ => 32,
     }
 }
 

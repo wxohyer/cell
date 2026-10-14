@@ -1,6 +1,5 @@
 //! Typed algorithms retain one original Runtime permit and the original FIFO.
 use super::*;
-use cell_blueprint_function::typed::DataValue as AuthorValue;
 use cell_runtime::{LibraryTaskTypedCompletion, LibraryTaskTypedPermit};
 use std::sync::Mutex;
 type SharedPermit = Arc<Mutex<Option<LibraryTaskTypedPermit>>>;
@@ -97,26 +96,9 @@ fn start(
             cell_blueprint_function::typed::wire::HOST_STAGING_BYTES + overhead,
         )
         .map_err(runtime_error)?;
-    let inputs = session
-        .take_library_task_typed_inputs(&mut permit)
+    let (inputs, parameters) = session
+        .take_library_task_typed_arguments(&mut permit)
         .map_err(runtime_error)?;
-    let mut parameters = BTreeMap::new();
-    for p in &pending.binding.spec().parameters {
-        let id = derive_parameter_id(
-            pending.binding.reference().identity.library.namespace,
-            &pending.binding.spec().id,
-            &p.key,
-        )
-        .map_err(|e| failure(LibraryCallErrorKind::Protocol, "parameter", e.to_string()))?;
-        let v = &pending.binding.parameters()[&id];
-        let v = match v {
-            cell_blueprint_function::ScalarValue::Boolean(v) => AuthorValue::Boolean(*v),
-            cell_blueprint_function::ScalarValue::Integer(v) => AuthorValue::Integer(*v),
-            cell_blueprint_function::ScalarValue::Number(v) => AuthorValue::Number(*v),
-            cell_blueprint_function::ScalarValue::String(v) => AuthorValue::String(v.clone()),
-        };
-        parameters.insert(p.key.clone(), v);
-    }
     let request = cell_blueprint_function::typed::wire::encode_request(
         &work.module.section().library,
         pending.binding.spec(),

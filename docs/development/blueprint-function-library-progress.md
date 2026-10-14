@@ -457,3 +457,27 @@ SDK依赖改名/遮蔽和Native unused声明、default字段/范围/路径的真
 Core编译参数、Runtime原始参数投影、owner-aware override Command/Inspector、公开UI
 constructor持久归一与实际GUI保存冷重开继续后续M4D。SDK/guest门不替代这些产品门；
 M4、M5未完成，原完整App历史失败继续保留到M5诊断/复验。
+
+
+## M4D3 编译/Runtime 参数与作者 Command（本阶段门禁完成）
+
+2026-10-15，基线 `c73a4772`。Core 冻结同一 AuthorValue 参数并记录实际 Source 解析类型，
+完整结构/实际复制份数先预检再复制；输入默认经真实 binding/Program table 生成 Const。
+参数专用 Named 同样进入完整闭包、manifest 与 Program 校验。Runtime 整批预检输入和
+参数、检查实际来源并取得 copy credit 后才投影，由原 suspended ticket 一次 move 两组。
+App 不再另行复制参数；旧 scalar/buffer 后端显式窄转换。
+
+作者字段经 owning Definition 的完整库导入地址归一，完整/incremental Command 共用入口，
+失败保留已确认值；小 scalar replay 缺少复合上下文时回实际作者 snapshot。复制只改本地
+导入，保外部成员身份；所有 import defaults+override 共用 Definition 结构/文本预算。
+审计修复 compiled metadata 同完整来源不同 Arc 的误拒及深层单项 List 的容量计费。
+
+相关 Native all-targets 757通过/0失败/0ignored；该轮编译在最后两项审计修正前完成，
+最后 Core11、Runtime11、Definition8、Editor3 另在 Native/真实Chrome同体通过。新冻结包
+正式 App5 在修正后复跑通过，旧 scalar9/buffer9/typed7通过，App wasm all-targets通过。
+格式基线移除已删除的 metadata JSON 计费 serializer 登记；fmt/docs/环境与依赖检查通过。
+[M4D3证据](../evidence/blueprint-function-library-m4d3-2026-10-15/README.md)分列实际命令和限制。
+
+Inspector 复合表单、public UI constructor 持久归一、实际 Native/Web GUI 作者操作及
+保存冷重开继续 M4D4；M5发行/离线/故障/性能及历史完整 App 门仍未关闭。无窗口编码回转
+不当作 ProjectSession 磁盘冷重开或窗口验收。

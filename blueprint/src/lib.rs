@@ -40,3 +40,6 @@ pub use prepared_program::{MAX_PREPARED_INDEX_BYTES, PreparedProgram, PreparedPr
 
 #[cfg(test)]
 mod type_source_tests;
+
+#[cfg(test)]
+mod library_compound_tests;

@@ -624,6 +624,10 @@ impl CompiledProgram {
         {
             return Err("compiled library bindings exceed budget".into());
         }
+        for call in &self.required_library_calls {
+            call.preflight_parameter_projection(&self.types, Default::default())
+                .map_err(|e| e.to_string())?;
+        }
         for graph in self.graphs.values() {
             for node in graph.nodes.values() {
                 if let crate::NodeKind::LibraryFunction { call }

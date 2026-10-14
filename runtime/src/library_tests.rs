@@ -235,7 +235,7 @@ impl HostDispatcher for SdkHost {
                     &p.key,
                 )
                 .unwrap();
-                (p.key.clone(), binding.parameters()[&id].clone())
+                (p.key.clone(), binding.scalar_parameter(&id).unwrap())
             })
             .collect();
         let context = match binding.spec().effect {

@@ -196,12 +196,7 @@ fn start(
         })?;
         parameters.insert(
             parameter.key.clone(),
-            pending
-                .binding
-                .parameters()
-                .get(&id)
-                .ok_or_else(LibraryCallError::unavailable)?
-                .clone(),
+            pending.binding.scalar_parameter(&id)?,
         );
     }
     let limits = sdk::BufferLimits {

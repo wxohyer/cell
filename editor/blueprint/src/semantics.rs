@@ -1374,7 +1374,7 @@ fn set_property_action() -> SemanticActionDescriptor {
             SemanticParameter {
                 name: semantic_name("blueprint.property_value"),
                 label: "值".into(),
-                description: Some("For blueprint.library_input/library_parameter use exactly {library.field: typed PortId/FieldId text, library.value: exact scalar or Null to reset}. Field identity must belong to this function.".into()),
+                description: Some("For blueprint.library_input/library_parameter use exactly {library.field: typed PortId/FieldId text, library.value: exact scalar, typed behavior AuthorValue object, or Null to reset}. Field identity must belong to this function.".into()),
                 schema: SemanticValueSchema {
                     required: true,
                     ..SemanticValueSchema::default()

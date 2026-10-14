@@ -400,3 +400,18 @@ Type/Field/Variant IDs、Bindings、None、Bytes与动态句柄拒绝。numeric�
 NumericContract归一，Color/Vector保持有限及正零。全tuple在任何builder进入前借用预检，
 限制只能收紧；返回的bytes/nodes是保守物化费用，Named输出另列2MiB constructor临时费用，
 由Runtime在分配前预约。实际Native/Chrome Core专项各8通过不是App/GUI验收。
+
+### M4D 编译参数与库内作者默认
+
+`CompiledLibraryCall` 冻结的参数使用同一 `AuthorValue`，并保存由实际库 Source 解析的
+parameter `ValueType`；这只是编译派生数据，不是新的作者权威。构造器先借用检查完整
+LibrarySpec、默认与覆盖值及所有复制份数，整体通过后才复制。`retained_bytes` 包括结构
+与稀疏 map，而非仅计算字符串；单 binding 仍为 1 MiB，Program 所有 binding 仍为 4 MiB。
+旧 Native/scalar WASM/buffer 适配器通过 `scalar_parameter` 明确拒绝复合值。
+
+`preflight_task_projection/project_task_arguments` 将实际输入与冻结参数作为同一元组
+检查累计 bytes/nodes/depth/string 额度；最后一个参数失败时不会先物化输入 DTO。
+`project_input_default` 只使用实际接收 Program 的 TypeTable 和本 binding Source，
+库内 Named 候选不会得到自由选择的运行来源。输入默认仍由编译器生成 Const，运行输入
+元组必须完整；非法或缺失运行输入不回退合同默认。Runtime manifest/原 ticket 的权限
+检查独立于这些纯 Core API。

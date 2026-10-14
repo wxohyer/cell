@@ -200,6 +200,13 @@ impl BehaviorIdentityMap {
                         if let Some(id) = property.import {
                             property.import = Some(mapped(&self.library_imports, id)?);
                         }
+                        for value in property
+                            .input_overrides
+                            .values_mut()
+                            .chain(property.parameter_overrides.values_mut())
+                        {
+                            self.remap_value(value)?;
+                        }
                     }
                     NodeProperty::PublicInterface(p) => {
                         if let Some(id) = p.import {
@@ -586,9 +593,15 @@ pub fn remap_declaration_literal(
         PinType::NamedType(id) => Ok(PinType::NamedType(copied_behavior_identity(
             namespace, "type", id,
         ))),
-        PinType::ImportedType { .. } => Err(DefinitionError::InvalidDeclaration(
-            "imported literal needs its foreign declaration source map".into(),
-        )),
+        PinType::ImportedType { .. } | PinType::ImportedLibraryType { .. } => {
+            Err(DefinitionError::InvalidDeclaration(
+                "imported literal needs its foreign declaration source map".into(),
+            ))
+        }
+        PinType::LibraryType { import, type_id } => Ok(PinType::LibraryType {
+            import: copied_behavior_identity(namespace, "library_import", import),
+            type_id,
+        }),
         _ => Ok(ty),
     };
     let mut work = vec![value];
@@ -600,17 +613,23 @@ pub fn remap_declaration_literal(
                 work.extend(items.iter_mut());
             }
             AuthorValue::Struct { ty, fields } => {
+                let local = matches!(ty, PinType::NamedType(_));
                 *ty = remap_type(*ty)?;
-                let mut mapped = BTreeMap::new();
-                for (id, value) in std::mem::take(fields) {
-                    mapped.insert(copied_behavior_identity(namespace, "field", id), value);
+                if local {
+                    let mut mapped = BTreeMap::new();
+                    for (id, value) in std::mem::take(fields) {
+                        mapped.insert(copied_behavior_identity(namespace, "field", id), value);
+                    }
+                    *fields = mapped;
                 }
-                *fields = mapped;
                 work.extend(fields.values_mut());
             }
             AuthorValue::Enum { ty, variant } => {
+                let local = matches!(ty, PinType::NamedType(_));
                 *ty = remap_type(*ty)?;
-                *variant = copied_behavior_identity(namespace, "variant", *variant);
+                if local {
+                    *variant = copied_behavior_identity(namespace, "variant", *variant);
+                }
             }
             _ => {}
         }

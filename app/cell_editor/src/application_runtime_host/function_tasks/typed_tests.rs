@@ -909,3 +909,6 @@ fn typed_peak_credit_refusal_finishes_original_ticket_without_starting_backend()
     assert_eq!(rig.session.bytes_observation().copy_bytes, 0);
     assert_eq!(rig.host.tasks.retained, 0);
 }
+
+#[path = "typed_parameter_tests.rs"]
+mod compound_parameters;

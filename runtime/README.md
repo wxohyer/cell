@@ -467,3 +467,12 @@ Runtime捕获map，后台已持有permit/credit仍到实际退出或drop才归�
 
 独立真实Runtime协议专项Native10、Chrome10通过；这不等于guest/App授权接入或
 编辑器保存冷重开。Root的实际包和后端集成证据由阶段进展另列。
+
+### M4D typed 参数捕获
+
+typed Task 的 Runtime 捕获现在包括输入和参数两组。先按实际 Program table 对完整元组
+预检，检查参数专用 Named 的 manifest、完整布局与实际 Source，再预约复制额度，随后
+才投影任何候选。`take_library_task_typed_arguments` 从实际 suspended permit 一次 move
+两组；App 不再从 binding 另行深复制参数。旧 `take_library_task_typed_inputs` 同样消耗
+整次领取，不能随后再次领取参数。领取前再次复核 proof，Owner 关闭、停止和迟到 ticket
+沿原生命周期拒绝；原 FIFO 背压、冻结输出及最终信用归还规则保持。

@@ -10,13 +10,14 @@ use std::collections::BTreeMap;
 pub(crate) struct LibraryTypedInputs {
     pub scope: InvocationScope,
     pub values: BTreeMap<String, AuthorValue>,
+    pub parameters: BTreeMap<String, AuthorValue>,
     pub _credit: BytesCopyReservation,
 }
 pub struct LibraryTaskTypedPermit {
     scope: InvocationScope,
     ticket: HostTaskHandle,
     binding: CompiledLibraryCall,
-    inputs: Option<BTreeMap<String, AuthorValue>>,
+    inputs: Option<(BTreeMap<String, AuthorValue>, BTreeMap<String, AuthorValue>)>,
     result: Option<Result<HostValues, LibraryCallError>>,
     _input_credit: BytesCopyReservation,
     _control: BytesCopyReservation,
@@ -63,20 +64,42 @@ impl RunSession {
         values: &NamedValues,
     ) -> RuntimeResult<LibraryTypedInputs> {
         let program = self.instance(scope.instance)?.program.clone();
+        for ty in binding
+            .inputs()
+            .keys()
+            .filter_map(|id| binding.input_value_type(id))
+            .chain(
+                binding
+                    .parameters()
+                    .keys()
+                    .filter_map(|id| binding.parameter_value_type(id)),
+            )
+        {
+            if let ValueType::Typed(key) = ty {
+                // Compiled metadata is compared by full Source identity. Only
+                // actual receiving values require physical canonical backing.
+                let (canonical, _) = program.types.get_key_value(key).ok_or_else(|| {
+                    protocol("typed argument type missing from actual Program table")
+                })?;
+                self.library_types
+                    .validate_receiver_source(canonical, &program.types)?;
+            }
+        }
         let cost = binding
-            .preflight_input_projection(&program.types, values, Default::default())
+            .preflight_task_projection(&program.types, values, Default::default())
             .map_err(projection_failure)?;
         let credit = self.reserve_bytes_copy(
             scope.owner,
             cost.bytes
                 .saturating_add(std::mem::size_of::<LibraryTypedInputs>()),
         )?;
-        let values = binding
-            .project_inputs(&program.types, values, Default::default())
+        let (values, parameters) = binding
+            .project_task_arguments(&program.types, values, Default::default())
             .map_err(projection_failure)?;
         Ok(LibraryTypedInputs {
             scope: *scope,
             values,
+            parameters,
             _credit: credit,
         })
     }
@@ -118,7 +141,7 @@ impl RunSession {
             scope,
             ticket,
             binding,
-            inputs: Some(input.values),
+            inputs: Some((input.values, input.parameters)),
             result: None,
             _input_credit: input._credit,
             _control: control,
@@ -144,8 +167,13 @@ impl RunSession {
         let program = &self.instance(scope.instance)?.program;
         for id in permit.binding.outputs().keys() {
             if let Some(ValueType::Typed(key)) = permit.binding.output_value_type(id) {
+                // Compiled metadata is compared by full Source identity. Only
+                // actual receiving values require physical canonical backing.
+                let (canonical, _) = program.types.get_key_value(key).ok_or_else(|| {
+                    protocol("typed argument type missing from actual Program table")
+                })?;
                 self.library_types
-                    .validate_receiver_source(key, &program.types)?;
+                    .validate_receiver_source(canonical, &program.types)?;
             }
         }
         Ok(())
@@ -155,11 +183,42 @@ impl RunSession {
         &mut self,
         permit: &mut LibraryTaskTypedPermit,
     ) -> RuntimeResult<BTreeMap<String, AuthorValue>> {
+        self.take_library_task_typed_arguments(permit)
+            .map(|(inputs, _)| inputs)
+    }
+    /// Once-only move of Runtime-captured inputs and parameters; no host-supplied
+    /// candidate can replace either half of the original suspended call.
+    pub fn take_library_task_typed_arguments(
+        &mut self,
+        permit: &mut LibraryTaskTypedPermit,
+    ) -> RuntimeResult<(BTreeMap<String, AuthorValue>, BTreeMap<String, AuthorValue>)> {
         self.validate_typed_permit(permit)?;
+        let program = &self.instance(permit.scope.instance)?.program;
+        for ty in permit
+            .binding
+            .inputs()
+            .keys()
+            .filter_map(|id| permit.binding.input_value_type(id))
+            .chain(
+                permit
+                    .binding
+                    .parameters()
+                    .keys()
+                    .filter_map(|id| permit.binding.parameter_value_type(id)),
+            )
+        {
+            if let ValueType::Typed(key) = ty {
+                let (canonical, _) = program.types.get_key_value(key).ok_or_else(|| {
+                    protocol("typed argument type missing from actual Program table")
+                })?;
+                self.library_types
+                    .validate_receiver_source(canonical, &program.types)?;
+            }
+        }
         permit
             .inputs
             .take()
-            .ok_or_else(|| protocol("typed inputs already claimed"))
+            .ok_or_else(|| protocol("typed arguments already claimed"))
     }
     /// Clone/project only after the full tuple and copy credit are admitted. The
     /// same staged value survives FIFO backpressure; the algorithm is not rerun.

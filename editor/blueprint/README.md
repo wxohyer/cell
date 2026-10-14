@@ -87,10 +87,10 @@ publication 和精确包来源，并用 SDK 的静态 `library_type_contract_dig
 `behavior.signature` 携带完整公开库合同。元数据在构造查询树前限制为 16 KiB，超出整字段为
 Null，调用方须拒绝构造类型表；作品正文不会被截断。
 
-Named 函数字段仅用于 inputs／outputs，本阶段拒绝默认值、参数和 Scalar override。
-现有 scalar／buffer SDK 执行 profile 仍拒绝非空类型声明与 Named 字段；真实 typed guest 和
-新增 typed library 的 GUI 导入、作者操作与运行验收在 M4C 接续，本阶段的正式 Command、
-编译和保存重开回归不能替代该 GUI 门。
+Named 函数字段现支持 inputs／outputs，以及使用同一 AuthorValue 的复合默认和参数；
+覆盖值按实际 owning LibraryImportId 验证。scalar／buffer profile 仍拒绝非空类型声明与
+Named 字段，typed profile 的真实 guest 与双宿主执行已有独立证据。M4D 的 Command、
+编译及保存编码回归与 Inspector、实际 Native/Web 窗口验收分别记录，不互相替代。
 
 ## 当前行为和编译
 
@@ -170,3 +170,18 @@ Task、公开 setter、Signal 订阅与其他等待继续拒绝。Pure Function 
 Runtime 在 begin 前再次解析真实同步端点，不新增平行的调用节点或执行器。
 真实作者参数依赖保留可见来源，只有已有合成参数绑定使用 `ParameterBinding`。
 契约与分层验收见[跨实例调试](../../docs/architecture/blueprint-debug-calls.md)。
+
+### M4D 库调用作者值编译
+
+函数 input override 与 parameter override 由 owning Definition 中的真实库导入地址
+验证及归一，再经同一个 `blueprint.property_set` Command 修改一个 node property。
+primitive 的旧 SemanticValue 编码保留；复合值使用既有严格 behavior AuthorValue 对象。
+完整与 incremental reducer 共用同一归一入口。仅借 imports 的 confirmed scalar replay
+遇到复合值时返回缺少上下文，由正式作者 snapshot 刷新；不会构造临时 Definition 或绕过
+Command 校验。Delta 校验也拒绝与该 owner 合同归一结果不同的值。
+
+编译发现 inputs、outputs 和 parameters 中所有 Named 根，参数专用类型同样加载实际
+完整库闭包及来源。库 default 是 LibrarySpec 内的本地 Named 地址；作者 override 必须
+保留实际 LibraryImportId，完整验证后才转换为库内候选。Const 默认通过实际 Core binding
+与 Program table 投影；连接仍优先于 override 和合同默认。作者复制仅映射本地 import
+身份，外部库 TypeId、FieldId、VariantId 保持。Inspector 复合表单与产品窗口验收另行记录。

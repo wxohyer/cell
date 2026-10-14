@@ -1795,6 +1795,19 @@ impl ProgramInvocation {
                         )
                         .map_err(|e| self.record_library_error(binding, e))?;
                 }
+                binding
+                    .preflight_parameter_projection(&self.program.types, Default::default())
+                    .map_err(|e| self.record_library_error(binding, e))?;
+                self.budget.retain(binding.parameter_bytes()).map_err(|m| {
+                    self.record_library_error(
+                        binding,
+                        crate::LibraryCallError::new(
+                            crate::LibraryCallErrorKind::Budget,
+                            "cell.library.parameter_budget",
+                            m,
+                        ),
+                    )
+                })?;
                 let args_values =
                     self.canonical_borrowed_iter(evaluation.inputs.iter().map(|(key, value)| {
                         let id = key.parse::<PortId>().expect("validated stable port");
@@ -1812,16 +1825,6 @@ impl ProgramInvocation {
                 let args = binding
                     .validate_inputs_in(&self.program.types, args, self.limits.value_bytes)
                     .map_err(|e| self.record_library_error(binding, e))?;
-                self.budget.retain(binding.parameter_bytes()).map_err(|m| {
-                    self.record_library_error(
-                        binding,
-                        crate::LibraryCallError::new(
-                            crate::LibraryCallErrorKind::Budget,
-                            "cell.library.parameter_budget",
-                            m,
-                        ),
-                    )
-                })?;
                 for value in args.values() {
                     // Each actual library invocation processes all input aliases.
                     self.budget.process_value(value)?;

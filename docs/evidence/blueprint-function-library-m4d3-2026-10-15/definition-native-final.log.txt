@@ -1,0 +1,16 @@
+    Blocking waiting for file lock on build directory
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 24s
+     Running tests/library_call_compound_values.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/library_call_compound_values-e50d339f44997636)
+
+running 8 tests
+test scalar_call_values_keep_integer_string_and_number32_semantics ... ok
+test nested_library_default_text_is_counted_across_independently_valid_imports ... ok
+test narrow_declaration_literal_copy_preserves_library_ids_and_rejects_unresolved_imports ... ok
+test definition_call_helpers_share_complete_owner_normalization_and_local_projection ... ok
+test identity_copy_remaps_call_literal_import_addresses_and_preserves_external_ids ... ok
+test foreign_addresses_and_late_bad_members_fail_without_partial_normalization ... ok
+test complete_definition_accepts_named_overrides_and_parameter_only_named_imports ... ok
+test complete_definition_sums_low_text_literal_structure_across_imports ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s

@@ -4533,14 +4533,6 @@
       "families": []
     },
     {
-      "owner": "app/cell_editor/src/application_runtime_host/function_tasks.rs",
-      "function": "begin",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "nested_dto; encodes already frozen exact callable reference and scalar spec solely to meter copied task metadata before backend submission; no author or package publication",
-      "families": []
-    },
-    {
       "owner": "app/cell_editor/src/application_runtime_host/function_tasks/web.rs",
       "function": "poll",
       "serde_call": "serde_json::from_str",

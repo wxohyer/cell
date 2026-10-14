@@ -256,14 +256,7 @@ pub(crate) fn invoke(
             &parameter.key,
         )
         .map_err(|e| unavailable(&e.to_string()))?;
-        parameters.insert(
-            parameter.key.clone(),
-            binding
-                .parameters()
-                .get(&id)
-                .ok_or_else(|| unavailable("missing parameter"))?
-                .clone(),
-        );
+        parameters.insert(parameter.key.clone(), binding.scalar_parameter(&id)?);
     }
     let output = registered_for(binding)?
         .invoke_exact(

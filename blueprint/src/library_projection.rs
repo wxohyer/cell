@@ -357,6 +357,16 @@ impl CompiledLibraryCall {
     ) -> Result<LibraryProjectionCost, LibraryCallError> {
         let bad = |s| projection_failure(LibraryCallErrorKind::Input, s);
         let mut budget = Budget::new(limits).map_err(bad)?;
+        self.scan_inputs(table, values, &mut budget)?;
+        Ok(budget.cost)
+    }
+    fn scan_inputs(
+        &self,
+        table: &TypeTable,
+        values: &NamedValues,
+        budget: &mut Budget,
+    ) -> Result<(), LibraryCallError> {
+        let bad = |s| projection_failure(LibraryCallErrorKind::Input, s);
         if values.len() != self.inputs().len()
             || values.keys().any(|id| !self.inputs().contains_key(id))
         {
@@ -381,12 +391,69 @@ impl CompiledLibraryCall {
                 node,
                 root_numeric(p.value_type, &p.constraints).as_ref(),
                 0,
-                &mut budget,
+                budget,
             )
             .map_err(bad)?;
         }
+        Ok(())
+    }
+    /// Admit the real VM inputs and all frozen parameters as one borrowed tuple.
+    pub fn preflight_task_projection(
+        &self,
+        table: &TypeTable,
+        values: &NamedValues,
+        limits: LibraryProjectionLimits,
+    ) -> Result<LibraryProjectionCost, LibraryCallError> {
+        let bad = |s| projection_failure(LibraryCallErrorKind::Input, s);
+        let mut budget = Budget::new(limits).map_err(bad)?;
+        self.scan_inputs(table, values, &mut budget)?;
+        self.scan_parameters(table, &mut budget)?;
         Ok(budget.cost)
     }
+    pub fn preflight_parameter_projection(
+        &self,
+        table: &TypeTable,
+        limits: LibraryProjectionLimits,
+    ) -> Result<LibraryProjectionCost, LibraryCallError> {
+        let bad = |s| projection_failure(LibraryCallErrorKind::Input, s);
+        let mut budget = Budget::new(limits).map_err(bad)?;
+        self.scan_parameters(table, &mut budget)?;
+        Ok(budget.cost)
+    }
+    fn scan_parameters(
+        &self,
+        table: &TypeTable,
+        budget: &mut Budget,
+    ) -> Result<(), LibraryCallError> {
+        let bad = |s| projection_failure(LibraryCallErrorKind::Input, s);
+        budget
+            .reserve(
+                self.parameters().len() * 2048 + if self.parameters().is_empty() { 0 } else { 256 },
+            )
+            .map_err(bad)?;
+        for p in &self.spec().parameters {
+            let id = blueprint_definition::function_library::derive_parameter_id(
+                self.reference().identity.library.namespace,
+                &self.spec().id,
+                &p.key,
+            )
+            .expect("frozen parameter id");
+            budget.reserve(p.key.len()).map_err(bad)?;
+            scan(
+                table,
+                self.type_source(),
+                self.parameter_value_type(&id)
+                    .expect("frozen parameter type"),
+                Node::Candidate(&self.parameters()[&id]),
+                root_numeric(p.value_type, &p.constraints).as_ref(),
+                0,
+                budget,
+            )
+            .map_err(bad)?;
+        }
+        Ok(())
+    }
+
     pub fn preflight_output_projection(
         &self,
         table: &TypeTable,
@@ -486,13 +553,18 @@ fn to_candidate(
             else {
                 return Err("prechecked List declaration changed".into());
             };
+            let mut items = Vec::with_capacity(v.items().len());
+            for value in v.items() {
+                items.push(to_candidate(
+                    table,
+                    element,
+                    value,
+                    element_numeric.as_ref(),
+                )?);
+            }
             AuthorValue::Array {
                 ty: PinType::NamedType(key.id),
-                items: v
-                    .items()
-                    .iter()
-                    .map(|v| to_candidate(table, element, v, element_numeric.as_ref()))
-                    .collect::<Result<_, _>>()?,
+                items,
             }
         }
         (ValueType::Typed(key), Value::Struct(v)) => {
@@ -556,14 +628,11 @@ fn to_runtime(
             else {
                 return Err("prechecked List declaration changed".into());
             };
-            Value::Array(TypedArrayValue::new(
-                table,
-                key.clone(),
-                items
-                    .iter()
-                    .map(|v| to_runtime(table, element, v, element_numeric.as_ref()))
-                    .collect::<Result<_, _>>()?,
-            )?)
+            let mut projected = Vec::with_capacity(items.len());
+            for value in items {
+                projected.push(to_runtime(table, element, value, element_numeric.as_ref())?);
+            }
+            Value::Array(TypedArrayValue::new(table, key.clone(), projected)?)
         }
         (ValueType::Typed(key), AuthorValue::Struct { fields: values, .. }) => {
             let CompiledTypeDeclaration::Struct { fields } = &table[key] else {
@@ -614,6 +683,69 @@ impl CompiledLibraryCall {
                 ))
             })
             .collect()
+    }
+    /// No candidate is copied until the whole input + parameter tuple passes.
+    pub fn project_task_arguments(
+        &self,
+        table: &TypeTable,
+        values: &NamedValues,
+        limits: LibraryProjectionLimits,
+    ) -> Result<(BTreeMap<String, AuthorValue>, BTreeMap<String, AuthorValue>), LibraryCallError>
+    {
+        self.preflight_task_projection(table, values, limits)?;
+        let inputs = self.project_inputs(table, values, limits)?;
+        let parameters = self
+            .spec()
+            .parameters
+            .iter()
+            .map(|p| {
+                let id = blueprint_definition::function_library::derive_parameter_id(
+                    self.reference().identity.library.namespace,
+                    &self.spec().id,
+                    &p.key,
+                )
+                .expect("frozen id");
+                #[cfg(test)]
+                materializing();
+                Ok((p.key.clone(), self.parameters()[&id].clone()))
+            })
+            .collect::<Result<_, LibraryCallError>>()?;
+        Ok((inputs, parameters))
+    }
+    /// The compiler supplies a validated library-local literal. Authority comes
+    /// only from this frozen binding and the actual receiving program table.
+    pub fn project_input_default(
+        &self,
+        table: &TypeTable,
+        id: &blueprint_definition::PortId,
+        value: &AuthorValue,
+        limits: LibraryProjectionLimits,
+    ) -> Result<Value, LibraryCallError> {
+        let bad = |s| projection_failure(LibraryCallErrorKind::Input, s);
+        let p = self
+            .inputs()
+            .get(id)
+            .ok_or_else(|| bad("unknown default input".into()))?;
+        let ty = self.input_value_type(id).expect("frozen input type");
+        let numeric = root_numeric(p.value_type, &p.constraints);
+        let mut budget = Budget::new(limits).map_err(bad)?;
+        if let AuthorValue::String(s) = value {
+            p.constraints
+                .validate_string_value(s)
+                .map_err(|e| bad(e.to_string().into()))?;
+        }
+        scan(
+            table,
+            self.type_source(),
+            ty,
+            Node::Candidate(value),
+            numeric.as_ref(),
+            0,
+            &mut budget,
+        )
+        .map_err(bad)?;
+        to_runtime(table, ty, value, numeric.as_ref())
+            .map_err(|s| failure(LibraryCallErrorKind::Input, s))
     }
     /// Candidate IDs gain only the actual binding's source identity. Run authority,
     /// canonical admission and the original suspended ticket remain Runtime gates.

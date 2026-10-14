@@ -131,15 +131,17 @@ impl FunctionTaskHost {
         // App-to-JS submission buffers total at most 64 MiB. Executor copies,
         // validation and compiled-module retention obey M2's own limits; this
         // result reservation is not their combined engine-memory accounting.
-        let metadata =
-            serde_json::to_vec(&(binding.reference(), binding.spec())).map_err(|error| {
-                failure(
-                    LibraryCallErrorKind::Protocol,
-                    "contract",
-                    error.to_string(),
-                )
-            })?;
-        if metadata.len() > 64 * 1024 || binding.parameter_bytes() > 64 * 1024 {
+        let typed = matches!(&binding.reference().implementation,
+            ImplementationRef::Wasm { profile, .. } if profile == blueprint_editor::function_library::TYPED_WASM_PROFILE);
+        // Keep the pending binding plus its ticket/container overhead within
+        // the existing slot reservation. Active typed Wire/engine peak has a
+        // separate Runtime credit, admitted before any worker submission.
+        let limit = if typed {
+            RESULT_RESERVATION - 8 * 1024
+        } else {
+            64 * 1024
+        };
+        if binding.retained_bytes() > limit || binding.parameter_bytes() > limit {
             return Err(failure(
                 LibraryCallErrorKind::Budget,
                 "contract",
@@ -515,14 +517,7 @@ fn request(
                 error.to_string(),
             )
         })?;
-        parameters.insert(
-            parameter.key.clone(),
-            binding
-                .parameters()
-                .get(&id)
-                .ok_or_else(LibraryCallError::unavailable)?
-                .clone(),
-        );
+        parameters.insert(parameter.key.clone(), binding.scalar_parameter(&id)?);
     }
     wire::encode_request(
         binding.spec(),

@@ -245,16 +245,16 @@ impl LibraryImport {
                 bytes = bytes
                     .saturating_add(field.key.len())
                     .saturating_add(field.name.len());
-                if let Some(AuthorValue::String(value)) = &field.default {
-                    bytes = bytes.saturating_add(value.len());
+                if let Some(value) = &field.default {
+                    bytes = bytes.saturating_add(value.text_bytes());
                 }
             }
             for field in &function.parameters {
                 bytes = bytes
                     .saturating_add(field.key.len())
                     .saturating_add(field.name.len());
-                if let Some(AuthorValue::String(value)) = &field.default {
-                    bytes = bytes.saturating_add(value.len());
+                if let Some(value) = &field.default {
+                    bytes = bytes.saturating_add(value.text_bytes());
                 }
             }
             for capability in &function.capabilities {
@@ -328,12 +328,7 @@ impl LibraryCallProperty {
             .values()
             .chain(self.parameter_overrides.values())
         {
-            if matches!(value,AuthorValue::String(text) if text.len()>64*1024) {
-                return Err(DefinitionError::Budget);
-            }
-            if matches!(value,AuthorValue::Number(number) if !number.is_finite()) {
-                return Err(DefinitionError::InvalidValue);
-            }
+            library_author_value_copy_cost(value, Default::default())?;
         }
         Ok(())
     }
@@ -342,10 +337,7 @@ impl LibraryCallProperty {
             .values()
             .chain(self.parameter_overrides.values())
             .fold(self.function_id.len(), |n, value| {
-                n.saturating_add(match value {
-                    AuthorValue::String(s) => s.len(),
-                    _ => 0,
-                })
+                n.saturating_add(value.text_bytes())
             })
     }
 }
@@ -363,6 +355,93 @@ impl BlueprintDefinition {
         Ok((import, spec, reference))
     }
 
+    /// A library-call override belongs to this actual Definition's import address.
+    /// The library-local contract default is validated separately against its LibrarySpec.
+    pub fn validate_library_call_value(
+        &self,
+        import: LibraryImportId,
+        ty: ScalarType,
+        constraints: &ScalarConstraints,
+        value: &AuthorValue,
+    ) -> Result<LibraryAuthorValueCost, DefinitionError> {
+        let expected = match ty {
+            ScalarType::Named(type_id) => PinType::LibraryType { import, type_id },
+            ty => crate::function_library::library_field_pin_type(ty).map_err(contract_error)?,
+        };
+        validate_library_author_field(
+            value,
+            expected,
+            ty,
+            constraints,
+            AuthorTypeContext::Definition(self),
+            Default::default(),
+        )
+        .map_err(contract_error)
+    }
+    pub fn normalize_library_call_value(
+        &self,
+        import: LibraryImportId,
+        ty: ScalarType,
+        constraints: &ScalarConstraints,
+        value: &mut AuthorValue,
+    ) -> Result<(), DefinitionError> {
+        let expected = match ty {
+            ScalarType::Named(type_id) => PinType::LibraryType { import, type_id },
+            ty => crate::function_library::library_field_pin_type(ty).map_err(contract_error)?,
+        };
+        normalize_library_author_field(
+            value,
+            expected,
+            ty,
+            constraints,
+            AuthorTypeContext::Definition(self),
+            Default::default(),
+        )
+        .map_err(contract_error)?;
+        Ok(())
+    }
+    /// After full owner-aware validation, produce a source-less library-local
+    /// candidate for the frozen Core binding. No Source is accepted from the DTO.
+    pub fn library_call_value_local(
+        &self,
+        import: LibraryImportId,
+        ty: ScalarType,
+        constraints: &ScalarConstraints,
+        value: &AuthorValue,
+    ) -> Result<AuthorValue, DefinitionError> {
+        self.validate_library_call_value(import, ty, constraints, value)?;
+        let mut value = value.clone();
+        self.normalize_library_call_value(import, ty, constraints, &mut value)?;
+        fn local(value: &mut AuthorValue) {
+            match value {
+                AuthorValue::Array { ty, items } => {
+                    if let PinType::LibraryType { type_id, .. } = *ty {
+                        *ty = PinType::NamedType(type_id);
+                    }
+                    for item in items {
+                        local(item);
+                    }
+                }
+                AuthorValue::Struct { ty, fields } => {
+                    if let PinType::LibraryType { type_id, .. } = *ty {
+                        *ty = PinType::NamedType(type_id);
+                    }
+                    for item in fields.values_mut() {
+                        local(item);
+                    }
+                }
+                AuthorValue::Enum { ty, .. } => {
+                    if let PinType::LibraryType { type_id, .. } = *ty {
+                        *ty = PinType::NamedType(type_id);
+                    }
+                }
+                _ => {}
+            }
+        }
+        local(&mut value);
+        Ok(value)
+    }
+
     pub(crate) fn validate_library_imports(
         &self,
         limits: DefinitionLimits,
@@ -371,6 +450,8 @@ impl BlueprintDefinition {
         let mut namespaces = BTreeMap::new();
         let mut sources = BTreeSet::new();
         let mut fields = 0usize;
+        let mut literal_bytes = 0usize;
+        let mut literal_nodes = 0usize;
         for import in &self.library_imports {
             if import.reference_owner.is_some() {
                 return Err(invalid(
@@ -378,6 +459,27 @@ impl BlueprintDefinition {
                 ));
             }
             import.validate(limits)?;
+            for function in &import.library.functions {
+                for value in function
+                    .inputs
+                    .iter()
+                    .chain(&function.outputs)
+                    .filter_map(|f| f.default.as_ref())
+                    .chain(
+                        function
+                            .parameters
+                            .iter()
+                            .filter_map(|f| f.default.as_ref()),
+                    )
+                {
+                    let cost = library_author_value_copy_cost(value, Default::default())?;
+                    literal_bytes = literal_bytes.saturating_add(cost.bytes);
+                    literal_nodes = literal_nodes.saturating_add(cost.nodes);
+                    if literal_bytes > 16 * 1024 * 1024 || literal_nodes > 131072 {
+                        return Err(DefinitionError::Budget);
+                    }
+                }
+            }
             let identity = import.library.identity();
             if ids
                 .insert(identity.id.clone(), identity.namespace)
@@ -416,11 +518,25 @@ impl BlueprintDefinition {
         {
             return Err(DefinitionError::Budget);
         }
+        let mut override_bytes = literal_bytes;
+        let mut override_nodes = literal_nodes;
         for node in self.graphs.iter().flat_map(|graph| &graph.data.nodes) {
             let NodeProperty::LibraryCall(property) = &node.property else {
                 continue;
             };
             property.validate_local()?;
+            for value in property
+                .input_overrides
+                .values()
+                .chain(property.parameter_overrides.values())
+            {
+                let cost = library_author_value_copy_cost(value, Default::default())?;
+                override_bytes = override_bytes.saturating_add(cost.bytes);
+                override_nodes = override_nodes.saturating_add(cost.nodes);
+                if override_bytes > 16 * 1024 * 1024 || override_nodes > 131072 {
+                    return Err(DefinitionError::Budget);
+                }
+            }
             if property.is_unselected() {
                 continue;
             }
@@ -440,10 +556,12 @@ impl BlueprintDefinition {
                             == Some(*port)
                     })
                     .ok_or_else(|| invalid("library input override belongs to no input port"))?;
-                field
-                    .constraints
-                    .validate_author_scalar(field.value_type, value)
-                    .map_err(contract_error)?;
+                self.validate_library_call_value(
+                    import.id,
+                    field.value_type,
+                    &field.constraints,
+                    value,
+                )?;
             }
             for (id, value) in &property.parameter_overrides {
                 let field = spec
@@ -454,10 +572,12 @@ impl BlueprintDefinition {
                             == Some(*id)
                     })
                     .ok_or_else(|| invalid("library parameter override belongs to no parameter"))?;
-                field
-                    .constraints
-                    .validate_author_scalar(field.value_type, value)
-                    .map_err(contract_error)?;
+                self.validate_library_call_value(
+                    import.id,
+                    field.value_type,
+                    &field.constraints,
+                    value,
+                )?;
             }
         }
         Ok(())

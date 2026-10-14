@@ -88,12 +88,21 @@ impl LibraryTypeManifest {
             .ok_or_else(|| invalid("approved library declaration missing"))?;
         let same = match (&raw.body, declaration) {
             (
-                TypeDeclarationKind::Array { element, max_items },
+                TypeDeclarationKind::Array {
+                    element,
+                    max_items,
+                    element_numeric,
+                },
                 CompiledTypeDeclaration::Array {
+                    element_numeric: actual_numeric,
                     element: actual,
                     max_items: bound,
                 },
-            ) => bound == max_items && matches_leaf(*element, actual, &canonical),
+            ) => {
+                bound == max_items
+                    && element_numeric == actual_numeric
+                    && matches_leaf(*element, actual, &canonical)
+            }
             (
                 TypeDeclarationKind::Struct { fields },
                 CompiledTypeDeclaration::Struct { fields: actual },
@@ -102,6 +111,7 @@ impl LibraryTypeManifest {
                     && fields.iter().all(|field| {
                         actual.get(&field.id).is_some_and(|a| {
                             a.name == field.name
+                                && a.numeric == field.numeric
                                 && matches_leaf(field.data_type, &a.data_type, &canonical)
                         })
                     })

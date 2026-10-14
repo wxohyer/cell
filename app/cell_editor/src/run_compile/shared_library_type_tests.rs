@@ -43,6 +43,7 @@ fn fixture() -> Fixture {
         id: type_id,
         name: "Samples".into(),
         body: TypeDeclarationKind::Array {
+            element_numeric: None,
             element: PinType::Number,
             max_items: 4,
         },

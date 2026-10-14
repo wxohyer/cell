@@ -215,6 +215,7 @@ mod tests {
             (
                 array.clone(),
                 CompiledTypeDeclaration::Array {
+                    element_numeric: None,
                     element: ValueType::Handle,
                     max_items: 4,
                 },
@@ -225,6 +226,7 @@ mod tests {
                     fields: [(
                         field,
                         CompiledStructField {
+                            numeric: None,
                             name: "hidden".into(),
                             data_type: ValueType::Typed(array.clone()),
                         },
@@ -264,6 +266,7 @@ mod tests {
         let resource_table: TypeTable = [(
             resource_array.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Resource,
                 max_items: 4,
             },
@@ -302,6 +305,7 @@ mod tests {
                 fields: [(
                     field,
                     CompiledStructField {
+                        numeric: None,
                         name: "value".into(),
                         data_type: ValueType::Int,
                     },
@@ -324,6 +328,7 @@ mod tests {
                 fields: [(
                     field,
                     CompiledStructField {
+                        numeric: None,
                         name: "value".into(),
                         data_type: ValueType::Str,
                     },

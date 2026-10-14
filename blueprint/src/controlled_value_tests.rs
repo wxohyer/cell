@@ -29,6 +29,7 @@ fn exact_source_types_cannot_escape_through_any_object_string_or_null() {
     let table = BTreeMap::from([(
         ty.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Int,
             max_items: 8,
         },
@@ -71,6 +72,7 @@ fn checked_struct_enum_shapes_and_immutable_array_updates() {
         (
             array.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Int,
                 max_items: 2,
             },
@@ -81,6 +83,7 @@ fn checked_struct_enum_shapes_and_immutable_array_updates() {
                 fields: BTreeMap::from([(
                     field,
                     CompiledStructField {
+                        numeric: None,
                         name: "count".into(),
                         data_type: ValueType::Int,
                     },
@@ -134,6 +137,7 @@ fn table_cycles_missing_keys_dynamic_types_and_forged_shapes_are_rejected() {
     let mut table = BTreeMap::from([(
         ty.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Typed(ty.clone()),
             max_items: 4,
         },
@@ -142,6 +146,7 @@ fn table_cycles_missing_keys_dynamic_types_and_forged_shapes_are_rejected() {
     table.insert(
         ty.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Any,
             max_items: 4,
         },
@@ -150,6 +155,7 @@ fn table_cycles_missing_keys_dynamic_types_and_forged_shapes_are_rejected() {
     table.insert(
         ty.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Int,
             max_items: 4,
         },
@@ -159,6 +165,7 @@ fn table_cycles_missing_keys_dynamic_types_and_forged_shapes_are_rejected() {
     table.insert(
         ty.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Bool,
             max_items: 4,
         },
@@ -177,6 +184,7 @@ fn nested_reference_visitor_and_logical_cost_are_bounded_and_debug_redacts_conte
         (
             array.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Typed(record.clone()),
                 max_items: 4,
             },
@@ -187,6 +195,7 @@ fn nested_reference_visitor_and_logical_cost_are_bounded_and_debug_redacts_conte
                 fields: BTreeMap::from([(
                     field,
                     CompiledStructField {
+                        numeric: None,
                         name: "target".into(),
                         data_type: ValueType::Handle,
                     },
@@ -251,6 +260,7 @@ fn construction_bytes_and_shared_dag_type_validation_do_not_expand_unboundedly()
     let table = BTreeMap::from([(
         array.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Str,
             max_items: 4,
         },
@@ -263,6 +273,7 @@ fn construction_bytes_and_shared_dag_type_validation_do_not_expand_unboundedly()
     dag.insert(
         previous.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Int,
             max_items: 0,
         },
@@ -274,6 +285,7 @@ fn construction_bytes_and_shared_dag_type_validation_do_not_expand_unboundedly()
                 (
                     cell_id::SystemIdGenerator.generate(),
                     CompiledStructField {
+                        numeric: None,
                         name: "field".into(),
                         data_type: ValueType::Typed(previous.clone()),
                     },

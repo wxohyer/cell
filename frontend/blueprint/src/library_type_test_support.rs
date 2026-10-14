@@ -46,16 +46,19 @@ impl LibraryTypes {
                     body: TypeDeclarationKind::Struct {
                         fields: vec![
                             StructFieldDeclaration {
+                                numeric: None,
                                 id: rows,
                                 name: "rows".into(),
                                 data_type: PinType::NamedType(list),
                             },
                             StructFieldDeclaration {
+                                numeric: None,
                                 id: state,
                                 name: "state".into(),
                                 data_type: PinType::NamedType(mode),
                             },
                             StructFieldDeclaration {
+                                numeric: None,
                                 id: label,
                                 name: "label".into(),
                                 data_type: PinType::String,
@@ -67,6 +70,7 @@ impl LibraryTypes {
                     id: list,
                     name: "Rows".into(),
                     body: TypeDeclarationKind::Array {
+                        element_numeric: None,
                         element: PinType::NamedType(row),
                         max_items: 2,
                     },
@@ -77,11 +81,13 @@ impl LibraryTypes {
                     body: TypeDeclarationKind::Struct {
                         fields: vec![
                             StructFieldDeclaration {
+                                numeric: None,
                                 id: count,
                                 name: "count".into(),
                                 data_type: PinType::Integer,
                             },
                             StructFieldDeclaration {
+                                numeric: None,
                                 id: row_mode,
                                 name: "mode".into(),
                                 data_type: PinType::NamedType(mode),

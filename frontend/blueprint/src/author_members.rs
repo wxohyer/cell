@@ -1089,7 +1089,9 @@ impl BlueprintAuthorForm {
                     };
                     match (&item.body, self.category) {
                         (
-                            TypeDeclarationKind::Array { element, max_items },
+                            TypeDeclarationKind::Array {
+                                element, max_items, ..
+                            },
                             MemberCategory::Array,
                         ) => {
                             draft.ty = *element;
@@ -2289,6 +2291,7 @@ mod tests {
             id: array_type,
             name: "Counts".into(),
             body: TypeDeclarationKind::Array {
+                element_numeric: None,
                 element: PinType::Integer,
                 max_items: 2,
             },

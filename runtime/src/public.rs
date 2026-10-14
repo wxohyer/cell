@@ -1115,7 +1115,30 @@ impl RunSession {
         event: blueprint_definition::EventId,
         values: &NamedValues,
     ) -> RuntimeResult<()> {
-        let _subscription_credit = if self.contains_library_values(values.values())? {
+        let mut numeric = blueprint::values_require_numeric(
+            &self.instance(source)?.program.types,
+            values.values(),
+        );
+        for subscription in &self.public.subscriptions {
+            if subscription.lease.payload.target != source {
+                continue;
+            }
+            let Ok(export) = self.validate_endpoint(&subscription.lease) else {
+                continue;
+            };
+            let CompiledPublicImplementation::Event { event: local, .. } = export.implementation
+            else {
+                continue;
+            };
+            if local != event {
+                continue;
+            }
+            let Ok(receiver) = self.instance(subscription.lease.payload.caller) else {
+                continue;
+            };
+            numeric |= blueprint::values_require_numeric(&receiver.program.types, values.values());
+        }
+        let _subscription_credit = if self.contains_library_values(values.values())? || numeric {
             let bytes = self
                 .public
                 .subscriptions
@@ -1187,7 +1210,7 @@ impl RunSession {
                 self.contains_library_values(payload.values())
                     .map(|present| found || present)
             })?;
-        let _fanout_credit = if library {
+        let _fanout_credit = if library || numeric {
             let bytes = deliveries
                 .iter()
                 .try_fold(0usize, |bytes, (_, _, payload)| {
@@ -1220,7 +1243,7 @@ impl RunSession {
         } else {
             None
         };
-        if library {
+        if library || numeric {
             // All receivers accept their canonical candidate before the first
             // queue write. A later receiver rejection cannot deliver a prefix.
             for (receiver, event, payload) in &mut deliveries {

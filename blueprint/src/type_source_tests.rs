@@ -214,6 +214,7 @@ fn m4_library_closure_rejects_cross_source_and_runtime_leaves_without_narrowing_
             validate_type_table(&TypeTable::from([(
                 outer.clone(),
                 CompiledTypeDeclaration::Array {
+                    element_numeric: None,
                     element: leaf,
                     max_items: 1
                 }
@@ -229,6 +230,7 @@ fn m4_library_closure_rejects_cross_source_and_runtime_leaves_without_narrowing_
         (
             outer.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Typed(foreign.clone()),
                 max_items: 1,
             },
@@ -236,6 +238,7 @@ fn m4_library_closure_rejects_cross_source_and_runtime_leaves_without_narrowing_
         (
             foreign,
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Int,
                 max_items: 1,
             },
@@ -246,6 +249,7 @@ fn m4_library_closure_rejects_cross_source_and_runtime_leaves_without_narrowing_
         (
             outer.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Typed(inner.clone()),
                 max_items: 1,
             },
@@ -253,6 +257,7 @@ fn m4_library_closure_rejects_cross_source_and_runtime_leaves_without_narrowing_
         (
             inner,
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Int,
                 max_items: 1,
             },
@@ -263,6 +268,7 @@ fn m4_library_closure_rejects_cross_source_and_runtime_leaves_without_narrowing_
         validate_type_table(&TypeTable::from([(
             other,
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Int,
                 max_items: 0
             }
@@ -292,6 +298,7 @@ fn m4_library_closure_rejects_cross_source_and_runtime_leaves_without_narrowing_
             validate_type_table(&TypeTable::from([(
                 def.clone(),
                 CompiledTypeDeclaration::Array {
+                    element_numeric: None,
                     element: leaf,
                     max_items: 1
                 }
@@ -319,6 +326,7 @@ fn m4_same_shape_different_library_source_rejects_cast_and_constructor() {
         (
             first.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Int,
                 max_items: 2,
             },
@@ -326,6 +334,7 @@ fn m4_same_shape_different_library_source_rejects_cast_and_constructor() {
         (
             second.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Int,
                 max_items: 2,
             },
@@ -349,6 +358,7 @@ fn m4_same_shape_different_library_source_rejects_cast_and_constructor() {
     table.insert(
         owner.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Typed(first),
             max_items: 2,
         },
@@ -365,6 +375,7 @@ fn m4_type_source_backing_is_physical_once_while_slots_remain_per_value() {
         (
             first.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Int,
                 max_items: 2,
             },
@@ -372,6 +383,7 @@ fn m4_type_source_backing_is_physical_once_while_slots_remain_per_value() {
         (
             second.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Typed(first.clone()),
                 max_items: 2,
             },
@@ -395,6 +407,7 @@ fn m4_type_source_backing_is_physical_once_while_slots_remain_per_value() {
         (
             first,
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Int,
                 max_items: 2,
             },
@@ -402,6 +415,7 @@ fn m4_type_source_backing_is_physical_once_while_slots_remain_per_value() {
         (
             second,
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Typed(different_allocation),
                 max_items: 2,
             },
@@ -422,6 +436,7 @@ fn m4_replacement_preflight_rejects_cost_type_and_identity_before_copy() {
         (
             array.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Str,
                 max_items: 2,
             },
@@ -432,6 +447,7 @@ fn m4_replacement_preflight_rejects_cost_type_and_identity_before_copy() {
                 fields: BTreeMap::from([(
                     field,
                     CompiledStructField {
+                        numeric: None,
                         name: "text".into(),
                         data_type: ValueType::Str,
                     },

@@ -113,7 +113,12 @@ pub fn compile_type_table(
     let mut table = TypeTable::new();
     for declaration in declarations {
         let body = match &declaration.body {
-            TypeDeclarationKind::Array { element, max_items } => CompiledTypeDeclaration::Array {
+            TypeDeclarationKind::Array {
+                element,
+                max_items,
+                element_numeric,
+            } => CompiledTypeDeclaration::Array {
+                element_numeric: element_numeric.clone(),
                 element: resolve_author_type(source, &BTreeMap::new(), *element)?,
                 max_items: *max_items,
             },
@@ -124,6 +129,7 @@ pub fn compile_type_table(
                         Ok((
                             f.id,
                             CompiledStructField {
+                                numeric: f.numeric.clone(),
                                 name: f.name.clone(),
                                 data_type: resolve_author_type(
                                     source,
@@ -338,7 +344,9 @@ pub fn compile_public_literal_with_context(
                 if expected != &ValueType::Typed(key.clone()) {
                     return Err(error("literal source/type differs from public port"));
                 }
-                let Some(CompiledTypeDeclaration::Array { element, max_items }) = table.get(&key)
+                let Some(CompiledTypeDeclaration::Array {
+                    element, max_items, ..
+                }) = table.get(&key)
                 else {
                     return Err(error("array declaration missing"));
                 };

@@ -1,5 +1,8 @@
 //! Bounded nominal author types. Runtime brands add the exact frozen source.
-use crate::function_library::{strict_serde, strict_serde::strict_map_struct};
+use crate::function_library::{
+    strict_serde,
+    strict_serde::{strict_map_struct, strict_tagged_enum},
+};
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,7 +11,7 @@ pub const MAX_TYPES: usize = 64;
 pub const MAX_ARRAY_ITEMS: usize = 4096;
 pub const MAX_TYPE_MEMBERS: usize = 256;
 strict_map_struct! {
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TypeDeclaration {
     pub id: TypeId,
@@ -16,28 +19,127 @@ pub struct TypeDeclaration {
     pub body: TypeDeclarationKind,
 }
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+strict_tagged_enum! {
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum TypeDeclarationKind {
-    Array {
+    Array => "array" {
         element: PinType,
         max_items: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "numeric_optional")]
+        element_numeric: Option<NumericContract>,
     },
-    Struct {
+    Struct => "struct" {
         fields: Vec<StructFieldDeclaration>,
     },
-    Enum {
+    Enum => "enum" {
         variants: Vec<EnumVariantDeclaration>,
     },
 }
+}
 strict_map_struct! {
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StructFieldDeclaration {
     pub id: FieldId,
     pub name: String,
     pub data_type: PinType,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "numeric_optional")]
+    pub numeric: Option<NumericContract>,
 }
+}
+strict_map_struct! {
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NumericContract {
+    pub value_type: crate::function_library::ScalarType,
+    pub constraints: crate::function_library::ScalarConstraints,
+}
+}
+fn numeric_optional<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<NumericContract>, D::Error> {
+    NumericContract::deserialize(d).map(Some)
+}
+impl NumericContract {
+    /// A bounded legal suggestion; no clamping of user input is performed.
+    pub fn suggested_value(&self) -> Result<crate::function_library::ScalarValue, DefinitionError> {
+        use crate::function_library::{ScalarConstraints as C, ScalarType as T, ScalarValue as V};
+        match self.value_type {
+            T::Integer => {
+                if let Ok(value) = self.normalize(&V::Integer(0)) {
+                    return Ok(value);
+                }
+                let C::Integer { min, max } = &self.constraints else {
+                    return Err(DefinitionError::InvalidValue);
+                };
+                let value = if min.is_some_and(|v| v > 0) {
+                    *min
+                } else {
+                    *max
+                }
+                .ok_or(DefinitionError::InvalidValue)?;
+                self.normalize(&V::Integer(value))
+            }
+            T::Number | T::Number32 => {
+                if let Ok(value) = self.normalize(&V::Number(0.0)) {
+                    return Ok(value);
+                }
+                let C::Number { min, max } = &self.constraints else {
+                    return Err(DefinitionError::InvalidValue);
+                };
+                let value = if min.is_some_and(|v| v > 0.0) {
+                    *min
+                } else {
+                    *max
+                }
+                .ok_or(DefinitionError::InvalidValue)?;
+                let value = if self.value_type == T::Number32 {
+                    let mut rounded = value as f32;
+                    if !rounded.is_finite() {
+                        return Err(DefinitionError::InvalidValue);
+                    }
+                    if min.is_some_and(|v| f64::from(rounded) < v) {
+                        rounded = rounded.next_up();
+                    }
+                    if max.is_some_and(|v| f64::from(rounded) > v) {
+                        rounded = rounded.next_down();
+                    }
+                    f64::from(rounded)
+                } else {
+                    value
+                };
+                self.normalize(&V::Number(value))
+            }
+            _ => Err(DefinitionError::InvalidValue),
+        }
+    }
+    /// The existing scalar policy is the only numeric admission and normalization policy.
+    pub fn validate_for(&self, ty: PinType) -> Result<(), DefinitionError> {
+        use crate::function_library::ScalarType as S;
+        if !matches!(
+            (ty, self.value_type),
+            (PinType::Integer, S::Integer) | (PinType::Number, S::Number | S::Number32)
+        ) {
+            return Err(DefinitionError::InvalidValue);
+        }
+        self.constraints
+            .validate_for(self.value_type)
+            .map_err(|_| DefinitionError::InvalidValue)
+    }
+    pub fn normalize(
+        &self,
+        value: &crate::function_library::ScalarValue,
+    ) -> Result<crate::function_library::ScalarValue, DefinitionError> {
+        let ty = match self.value_type {
+            crate::function_library::ScalarType::Integer => PinType::Integer,
+            crate::function_library::ScalarType::Number
+            | crate::function_library::ScalarType::Number32 => PinType::Number,
+            _ => return Err(DefinitionError::InvalidValue),
+        };
+        self.validate_for(ty)?;
+        self.constraints
+            .validate_value(self.value_type, value)
+            .map_err(|_| DefinitionError::InvalidValue)
+    }
 }
 strict_map_struct! {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -86,8 +188,15 @@ pub fn validate_type_table(
         }
         bytes = bytes.saturating_add(declaration.name.len());
         match &declaration.body {
-            TypeDeclarationKind::Array { element, max_items } => {
+            TypeDeclarationKind::Array {
+                element,
+                max_items,
+                element_numeric,
+            } => {
                 local_child(*element)?;
+                if let Some(numeric) = element_numeric {
+                    numeric.validate_for(*element)?;
+                }
                 if *max_items == 0 || *max_items as usize > MAX_ARRAY_ITEMS {
                     return Err(DefinitionError::Budget);
                 }
@@ -99,6 +208,9 @@ pub fn validate_type_table(
                 let mut labels = BTreeSet::new();
                 for field in fields {
                     local_child(field.data_type)?;
+                    if let Some(numeric) = &field.numeric {
+                        numeric.validate_for(field.data_type)?;
+                    }
                     if !valid_name(&field.name) || !labels.insert(&field.name) {
                         return Err(invalid("struct field name empty or duplicate"));
                     }
@@ -204,6 +316,76 @@ pub fn validate_library_type_table(
 }
 
 impl BlueprintDefinition {
+    /// Validate the whole candidate before mutating any leaf. Only explicit member
+    /// contracts normalize; ordinary existing Definition leaves retain their policy.
+    pub fn normalize_author_value(
+        &self,
+        value: &mut AuthorValue,
+        ty: PinType,
+        limits: DefinitionLimits,
+    ) -> Result<(), DefinitionError> {
+        self.validate_author_value(value, ty, limits)?;
+        fn walk(
+            definition: &BlueprintDefinition,
+            value: &mut AuthorValue,
+            expected: PinType,
+            numeric: Option<&NumericContract>,
+        ) -> Result<(), DefinitionError> {
+            if let Some(numeric) = numeric {
+                use crate::function_library::ScalarValue as S;
+                let scalar = match value {
+                    AuthorValue::Integer(v) => S::Integer(*v),
+                    AuthorValue::Number(v) => S::Number(*v),
+                    _ => return Err(DefinitionError::InvalidValue),
+                };
+                match numeric.normalize(&scalar)? {
+                    S::Integer(v) => *value = AuthorValue::Integer(v),
+                    S::Number(v) => *value = AuthorValue::Number(v),
+                    _ => unreachable!("numeric contract"),
+                }
+            }
+            match value {
+                AuthorValue::Array { ty, items } => {
+                    let TypeDeclarationKind::Array {
+                        element,
+                        element_numeric,
+                        ..
+                    } = &definition.type_declaration(expected)?.body
+                    else {
+                        return Err(DefinitionError::InvalidValue);
+                    };
+                    for item in items {
+                        walk(
+                            definition,
+                            item,
+                            qualify_child(*element, *ty),
+                            element_numeric.as_ref(),
+                        )?;
+                    }
+                }
+                AuthorValue::Struct { ty, fields } => {
+                    let TypeDeclarationKind::Struct { fields: declared } =
+                        &definition.type_declaration(expected)?.body
+                    else {
+                        return Err(DefinitionError::InvalidValue);
+                    };
+                    for field in declared {
+                        walk(
+                            definition,
+                            fields
+                                .get_mut(&field.id)
+                                .ok_or(DefinitionError::InvalidValue)?,
+                            qualify_child(field.data_type, *ty),
+                            field.numeric.as_ref(),
+                        )?;
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+        walk(self, value, ty, None)
+    }
     pub fn type_declaration(&self, ty: PinType) -> Result<&TypeDeclaration, DefinitionError> {
         let (table, id) = match ty {
             PinType::NamedType(id) => (&self.types, id),
@@ -244,10 +426,10 @@ impl BlueprintDefinition {
         ty: PinType,
         limits: DefinitionLimits,
     ) -> Result<(), DefinitionError> {
-        let mut work = vec![(value, ty, 0usize, false)];
+        let mut work = vec![(value, ty, 0usize, false, None::<&NumericContract>)];
         let mut count = 0usize;
         let mut bytes = 0usize;
-        while let Some((value, expected, depth, nested)) = work.pop() {
+        while let Some((value, expected, depth, nested, numeric)) = work.pop() {
             count = count.saturating_add(1);
             if depth > MAX_TYPE_DEPTH || count > limits.ports {
                 return Err(DefinitionError::Budget);
@@ -255,13 +437,25 @@ impl BlueprintDefinition {
             if nested && matches!(value, AuthorValue::Binding(_)) {
                 return Err(invalid("compound author literals cannot contain bindings"));
             }
+            if let Some(numeric) = numeric {
+                let scalar = match value {
+                    AuthorValue::Integer(v) => crate::function_library::ScalarValue::Integer(*v),
+                    AuthorValue::Number(v) => crate::function_library::ScalarValue::Number(*v),
+                    _ => return Err(DefinitionError::InvalidValue),
+                };
+                numeric.normalize(&scalar)?;
+            }
             match value {
                 AuthorValue::Array { ty, items } => {
                     if *ty != expected {
                         return Err(DefinitionError::InvalidValue);
                     }
                     let declaration = self.type_declaration(*ty)?;
-                    let TypeDeclarationKind::Array { element, max_items } = &declaration.body
+                    let TypeDeclarationKind::Array {
+                        element,
+                        max_items,
+                        element_numeric,
+                    } = &declaration.body
                     else {
                         return Err(DefinitionError::InvalidValue);
                     };
@@ -270,7 +464,7 @@ impl BlueprintDefinition {
                     }
                     let element = qualify_child(*element, *ty);
                     for item in items {
-                        work.push((item, element, depth + 1, true));
+                        work.push((item, element, depth + 1, true, element_numeric.as_ref()));
                     }
                 }
                 AuthorValue::Struct { ty, fields } => {
@@ -289,7 +483,13 @@ impl BlueprintDefinition {
                     }
                     for field in expected_fields {
                         let value = fields.get(&field.id).ok_or(DefinitionError::InvalidValue)?;
-                        work.push((value, qualify_child(field.data_type, *ty), depth + 1, true));
+                        work.push((
+                            value,
+                            qualify_child(field.data_type, *ty),
+                            depth + 1,
+                            true,
+                            field.numeric.as_ref(),
+                        ));
                     }
                 }
                 AuthorValue::Enum { ty, variant } => {
@@ -428,6 +628,7 @@ mod tests {
                 id: array,
                 name: "States".into(),
                 body: TypeDeclarationKind::Array {
+                    element_numeric: None,
                     element: PinType::NamedType(state),
                     max_items: 4,
                 },
@@ -437,6 +638,7 @@ mod tests {
                 name: "Record".into(),
                 body: TypeDeclarationKind::Struct {
                     fields: vec![StructFieldDeclaration {
+                        numeric: None,
                         id: field,
                         name: "states".into(),
                         data_type: PinType::NamedType(array),
@@ -505,11 +707,13 @@ mod tests {
     fn recursive_imported_missing_and_duplicate_type_fields_reject() {
         let (mut d, structure, array, field, _) = fixture();
         d.types[1].body = TypeDeclarationKind::Array {
+            element_numeric: None,
             element: PinType::NamedType(structure),
             max_items: 4,
         };
         assert!(d.validate(Default::default()).is_err());
         d.types[1].body = TypeDeclarationKind::Array {
+            element_numeric: None,
             element: PinType::ImportedType {
                 import: SequenceIdGenerator::new(97_020_000).generate(),
                 type_id: array,
@@ -518,16 +722,19 @@ mod tests {
         };
         assert!(d.validate(Default::default()).is_err());
         d.types[1].body = TypeDeclarationKind::Array {
+            element_numeric: None,
             element: PinType::NamedType(SequenceIdGenerator::new(97_030_000).generate()),
             max_items: 4,
         };
         assert!(d.validate(Default::default()).is_err());
         d.types[1].body = TypeDeclarationKind::Array {
+            element_numeric: None,
             element: PinType::Number,
             max_items: 4,
         };
         if let TypeDeclarationKind::Struct { fields } = &mut d.types[2].body {
             fields.push(StructFieldDeclaration {
+                numeric: None,
                 id: field,
                 name: "other".into(),
                 data_type: PinType::Number,
@@ -630,22 +837,28 @@ pub fn library_type_tables_equivalent(left: &[TypeDeclaration], right: &[TypeDec
                 && match (&a.body, &b.body) {
                     (
                         TypeDeclarationKind::Array {
+                            element_numeric: na,
                             element: a,
                             max_items: ma,
                         },
                         TypeDeclarationKind::Array {
+                            element_numeric: nb,
                             element: b,
                             max_items: mb,
                         },
-                    ) => a == b && ma == mb,
+                    ) => a == b && ma == mb && na == nb,
                     (
                         TypeDeclarationKind::Struct { fields: a },
                         TypeDeclarationKind::Struct { fields: b },
                     ) => {
-                        let a: std::collections::BTreeMap<_, _> =
-                            a.iter().map(|f| (f.id, (&f.name, f.data_type))).collect();
-                        let b: std::collections::BTreeMap<_, _> =
-                            b.iter().map(|f| (f.id, (&f.name, f.data_type))).collect();
+                        let a: std::collections::BTreeMap<_, _> = a
+                            .iter()
+                            .map(|f| (f.id, (&f.name, f.data_type, &f.numeric)))
+                            .collect();
+                        let b: std::collections::BTreeMap<_, _> = b
+                            .iter()
+                            .map(|f| (f.id, (&f.name, f.data_type, &f.numeric)))
+                            .collect();
                         a == b
                     }
                     (

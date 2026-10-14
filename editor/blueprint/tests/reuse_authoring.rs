@@ -184,6 +184,7 @@ fn two_layer_imported_type_retains_real_source_and_nominal_literal_wire() {
         name: "Point".into(),
         body: TypeDeclarationKind::Struct {
             fields: vec![StructFieldDeclaration {
+                numeric: None,
                 id: field,
                 name: "x".into(),
                 data_type: PinType::Number,

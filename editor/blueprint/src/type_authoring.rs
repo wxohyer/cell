@@ -252,7 +252,23 @@ pub fn apply(
             if !(1..=4096).contains(max) {
                 return Err(fail("array capacity out of range"));
             }
+            let element_numeric = match old.as_ref().map(|d| &d.body) {
+                Some(TypeDeclarationKind::Array {
+                    element: prior,
+                    element_numeric: Some(numeric),
+                    ..
+                }) => {
+                    if *prior != element {
+                        return Err(fail(
+                            "NeedsRebind: explicitly constrained array element type cannot be changed implicitly",
+                        ));
+                    }
+                    Some(numeric.clone())
+                }
+                _ => None,
+            };
             TypeDeclarationKind::Array {
+                element_numeric,
                 element,
                 max_items: *max as u32,
             }
@@ -311,14 +327,23 @@ pub fn apply(
                     } else {
                         SystemIdGenerator.generate()
                     };
+                    let data_type = crate::public_interface::parse_pin_type_semantic(
+                        values
+                            .get(&name("behavior.type"))
+                            .ok_or_else(|| fail("field type required"))?,
+                    )?;
+                    let numeric=match old.as_ref().map(|d| &d.body) {
+                        Some(TypeDeclarationKind::Struct { fields }) => fields.iter().find(|f| f.id==field).map(|prior| {
+                            if prior.numeric.is_some() && prior.data_type!=data_type {return Err(fail("NeedsRebind: explicitly constrained field type cannot be changed implicitly"));}
+                            Ok(prior.numeric.clone())
+                        }).transpose()?.flatten(),
+                        _ => None,
+                    };
                     fields.push(StructFieldDeclaration {
+                        numeric,
                         id: field,
                         name: label.clone(),
-                        data_type: crate::public_interface::parse_pin_type_semantic(
-                            values
-                                .get(&name("behavior.type"))
-                                .ok_or_else(|| fail("field type required"))?,
-                        )?,
+                        data_type,
                     });
                 } else {
                     if values

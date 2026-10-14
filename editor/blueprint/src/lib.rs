@@ -100,9 +100,9 @@ pub mod public_interface;
 
 pub use blueprint_definition::{
     BehaviorAttachment, BehaviorSlotId, BehaviorSource, BindingRequirement, CollectionProperty,
-    EnumVariantDeclaration, FieldId, LibraryHostKind, LibraryRequirements, ObjectKind,
-    ResourceKind, StructFieldDeclaration, TypeDeclaration, TypeDeclarationKind, TypeId, VariantId,
-    validate_type_table,
+    EnumVariantDeclaration, FieldId, LibraryHostKind, LibraryRequirements, NumericContract,
+    ObjectKind, ResourceKind, StructFieldDeclaration, TypeDeclaration, TypeDeclarationKind, TypeId,
+    VariantId, validate_type_table,
 };
 
 pub use blueprint_definition::{

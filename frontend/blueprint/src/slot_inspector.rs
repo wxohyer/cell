@@ -222,13 +222,14 @@ fn qualify(ty: PinType, context: TypeContext) -> PinType {
     }
 }
 pub fn default_value(types: &SlotTypes, ty: PinType, depth: usize) -> Result<AuthorValue, String> {
-    default_value_bounded(types, ty, depth, &mut 0)
+    default_value_bounded(types, ty, depth, &mut 0, None)
 }
 fn default_value_bounded(
     types: &SlotTypes,
     ty: PinType,
     depth: usize,
     budget: &mut usize,
+    numeric: Option<&blueprint_editor::NumericContract>,
 ) -> Result<AuthorValue, String> {
     *budget = budget.saturating_add(1);
     if *budget > 16384 {
@@ -236,6 +237,21 @@ fn default_value_bounded(
     }
     if depth > 32 {
         return Err("类型深度超出预算".into());
+    }
+    if let Some(numeric) = numeric {
+        numeric.validate_for(ty).map_err(|e| e.to_string())?;
+        return match numeric
+            .suggested_value()
+            .map_err(|_| "此范围没有合法的数值默认值")?
+        {
+            blueprint_editor::function_library_contract::ScalarValue::Integer(v) => {
+                Ok(AuthorValue::Integer(v))
+            }
+            blueprint_editor::function_library_contract::ScalarValue::Number(v) => {
+                Ok(AuthorValue::Number(v))
+            }
+            _ => Err("数值成员合同不匹配".into()),
+        };
     }
     Ok(match ty {
         PinType::Bytes => return Err("字节值仅在运行时产生，不能声明持久默认值".into()),
@@ -267,6 +283,7 @@ fn default_value_bounded(
                                     qualify(f.data_type, import),
                                     depth + 1,
                                     budget,
+                                    f.numeric.as_ref(),
                                 )?,
                             ))
                         })
@@ -823,7 +840,12 @@ impl SlotInspector {
                 return Err("当前路径不是数组".into());
             };
             let (decl, import) = declaration(types, *ty).ok_or("数组类型未完整读取")?;
-            let TypeDeclarationKind::Array { element, max_items } = decl.body else {
+            let TypeDeclarationKind::Array {
+                element,
+                max_items,
+                ref element_numeric,
+            } = decl.body
+            else {
                 return Err("数组声明不匹配".into());
             };
             let add = Some(action.source) == self.template.id("slot-add");
@@ -831,7 +853,13 @@ impl SlotInspector {
                 return Err("数组已达到声明容量".into());
             }
             let value = if add {
-                Some(default_value(types, qualify(element, import), 0)?)
+                Some(default_value_bounded(
+                    types,
+                    qualify(element, import),
+                    0,
+                    &mut 0,
+                    element_numeric.as_ref(),
+                )?)
             } else {
                 None
             };
@@ -961,6 +989,7 @@ mod tests {
                 id: ty,
                 name: "Counts".into(),
                 body: TypeDeclarationKind::Array {
+                    element_numeric: None,
                     element: PinType::Integer,
                     max_items: 2,
                 },

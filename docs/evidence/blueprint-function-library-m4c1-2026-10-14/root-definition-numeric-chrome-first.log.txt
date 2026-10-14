@@ -1,0 +1,19 @@
+    Blocking waiting for file lock on build directory
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 32.01s
+     Running tests/numeric_members.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/numeric_members-e89b10ff422b7f6f.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:56671/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 6 tests
+test numeric_objects_are_strict_and_array_tag_cannot_hide_duplicate_contracts ... ok
+test number32_members_round_before_original_bounds_and_normalize_signed_zero ... ok
+test nested_author_values_use_member_contract_and_equality_includes_numeric ... ok
+test legal_suggestions_and_author_normalization_preserve_original_on_rejection ... ok
+test invalid_metadata_is_rejected_even_for_empty_arrays ... ok
+test absent_numeric_preserves_old_declaration_bytes_and_explicit_null_is_rejected ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.02s

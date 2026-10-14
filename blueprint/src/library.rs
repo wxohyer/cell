@@ -834,6 +834,7 @@ mod typed_tests {
                 name: "Record".into(),
                 body: blueprint_definition::TypeDeclarationKind::Struct {
                     fields: vec![blueprint_definition::StructFieldDeclaration {
+                        numeric: None,
                         id: field,
                         name: "number".into(),
                         data_type: blueprint_definition::PinType::Number,

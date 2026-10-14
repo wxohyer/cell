@@ -86,6 +86,7 @@ fn synthetic_library_identity_cannot_install_through_either_instance_entry() {
         p.types.insert(
             key,
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Int,
                 max_items: 2,
             },
@@ -131,6 +132,7 @@ fn library_source_guard_precedes_cached_prepared_program_lookup() {
     p.types.insert(
         library_key(false),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Int,
             max_items: 2,
         },
@@ -205,6 +207,7 @@ fn library_sources_in_kind_and_signature_cannot_hide_behind_scalar_pin_projectio
             fields: [(
                 field,
                 CompiledStructField {
+                    numeric: None,
                     name: "nested".into(),
                     data_type: ValueType::Typed(key),
                 },
@@ -224,6 +227,7 @@ fn library_compounds_reject_at_owner_public_local_and_resume_value_gates() {
     let table: TypeTable = [(
         key.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Int,
             max_items: 2,
         },
@@ -303,6 +307,7 @@ fn definition_composites_keep_resource_handle_bytes_and_retirement_checks() {
         (
             SystemIdGenerator.generate(),
             CompiledStructField {
+                numeric: None,
                 name: "handle".into(),
                 data_type: ValueType::Handle,
             },
@@ -310,6 +315,7 @@ fn definition_composites_keep_resource_handle_bytes_and_retirement_checks() {
         (
             SystemIdGenerator.generate(),
             CompiledStructField {
+                numeric: None,
                 name: "resource".into(),
                 data_type: ValueType::Resource,
             },
@@ -317,6 +323,7 @@ fn definition_composites_keep_resource_handle_bytes_and_retirement_checks() {
         (
             SystemIdGenerator.generate(),
             CompiledStructField {
+                numeric: None,
                 name: "bytes".into(),
                 data_type: ValueType::Bytes,
             },

@@ -177,6 +177,7 @@ mod tests {
                 .unwrap(),
             name: "Samples".into(),
             body: TypeDeclarationKind::Array {
+                element_numeric: None,
                 element: PinType::Number,
                 max_items: 4,
             },

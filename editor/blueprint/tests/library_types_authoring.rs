@@ -22,6 +22,7 @@ fn catalog() -> (LibraryCatalogEntry, TypeId, FieldId, TypeId) {
             name: "Point".into(),
             body: TypeDeclarationKind::Struct {
                 fields: vec![StructFieldDeclaration {
+                    numeric: None,
                     id: field,
                     name: "x".into(),
                     data_type: PinType::Number,
@@ -32,6 +33,7 @@ fn catalog() -> (LibraryCatalogEntry, TypeId, FieldId, TypeId) {
             id: unused,
             name: "Unused".into(),
             body: TypeDeclarationKind::Array {
+                element_numeric: None,
                 element: PinType::Number,
                 max_items: 3,
             },
@@ -949,6 +951,7 @@ fn oversized_readonly_library_metadata_is_omitted_without_truncating_author_cont
         unreachable!()
     };
     fields.extend((0..200).map(|index| StructFieldDeclaration {
+        numeric: None,
         id: ids.generate(),
         name: format!("field_{index:03}_with_long_name"),
         data_type: PinType::Number,
@@ -1236,11 +1239,13 @@ fn forwarded_public_property_compiles_nested_literal_only_for_its_actual_inner_i
         unreachable!()
     };
     fields.push(StructFieldDeclaration {
+        numeric: None,
         id: state_field,
         name: "state".into(),
         data_type: PinType::NamedType(status),
     });
     library.types[1].body = TypeDeclarationKind::Array {
+        element_numeric: None,
         element: PinType::NamedType(record_id),
         max_items: 3,
     };
@@ -1488,4 +1493,105 @@ fn forwarded_public_property_compiles_nested_literal_only_for_its_actual_inner_i
         )
         .is_err()
     );
+}
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn numeric_library_values_are_normalized_by_formal_variable_local_and_slot_commands() {
+    let (mut entry, point, field, _) = catalog();
+    let library = Arc::make_mut(&mut entry.library);
+    let TypeDeclarationKind::Struct { fields } = &mut library.types[0].body else {
+        unreachable!()
+    };
+    fields[0].numeric = Some(NumericContract {
+        value_type: ScalarType::Number32,
+        constraints: ScalarConstraints::Number {
+            min: Some(0.0),
+            max: Some(1.0),
+        },
+    });
+    entry.reference.identity.contract_digest =
+        cell_blueprint_function::contract_digest(&entry.library, "lerp").unwrap();
+    let (asset, bytes) = fresh();
+    let request = plan_request(
+        asset,
+        &bytes,
+        BlueprintEditKind::CreateLibraryCall {
+            entry,
+            position: math::Vec2::ZERO,
+        },
+        0,
+    );
+    let bytes = apply(asset, &bytes, 0, request);
+    let doc = decode_program(&bytes).unwrap();
+    let def = doc.attachment.inline_definition().unwrap();
+    let ty = PinType::LibraryType {
+        import: def.library_imports[0].id,
+        type_id: point,
+    };
+    let author = |v| AuthorValue::Struct {
+        ty,
+        fields: BTreeMap::from([(field, AuthorValue::Number(v))]),
+    };
+    let mut bytes = bytes;
+    for (local, revision) in [(false, 1), (true, 2)] {
+        let mut request = variable_request(asset, &bytes, ty, field, revision, local);
+        request.arguments.insert(
+            "behavior.value".parse().unwrap(),
+            behavior::author_value_semantic(&author(0.1)),
+        );
+        bytes = apply(asset, &bytes, revision, request);
+        let doc = decode_program(&bytes).unwrap();
+        let def = doc.attachment.inline_definition().unwrap();
+        let default = if local {
+            &def.graphs
+                .iter()
+                .find(|g| g.id == doc.main_graph)
+                .unwrap()
+                .locals[0]
+                .default
+        } else {
+            &def.variables[0].default
+        };
+        assert_eq!(default, &author(f64::from(0.1f32)));
+    }
+    let doc = decode_program(&bytes).unwrap();
+    let def = doc.attachment.inline_definition().unwrap();
+    let request = SemanticActionRequest {
+        request_id: cell_id::SystemIdGenerator.generate(),
+        target: behavior::member_ref(asset.into_raw(), def.id, "variables", def.variables[0].id),
+        operation: "behavior.slot_initial_set".parse().unwrap(),
+        arguments: BTreeMap::from([(
+            "behavior.value".parse().unwrap(),
+            behavior::author_value_semantic(&author(-0.0)),
+        )]),
+        expected_revision: Some(3),
+        dry_run: false,
+    };
+    let mut invalid = request.clone();
+    invalid.arguments.insert(
+        "behavior.value".parse().unwrap(),
+        behavior::author_value_semantic(&author(2.0)),
+    );
+    assert!(
+        BlueprintProjectAdapter::new()
+            .apply_action(asset, &bytes, 3, &invalid)
+            .is_err()
+    );
+    let bytes = apply(asset, &bytes, 3, request);
+    let reopened = decode_program(&bytes).unwrap();
+    let AuthorValue::Struct { fields, .. } = reopened
+        .attachment
+        .slot
+        .initial_values
+        .values()
+        .next()
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let AuthorValue::Number(zero) = fields[&field] else {
+        unreachable!()
+    };
+    assert_eq!(zero.to_bits(), 0.0f64.to_bits());
+    assert_eq!(encode_program(&reopened).unwrap(), bytes);
 }

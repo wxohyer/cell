@@ -93,3 +93,15 @@ PublicInterfaceSignature 的 required_library_types 是 readonly LibraryImport �
 publication与项目provenance由冻结catalog/compiler核验，运行使用唯一TypeTable和已检查的Value。
 验证入口包括 `library_types` 的同组Native/Chrome WASM测试；编译/测试日志不代替typed业务函数
 或GUI作者运行/保存冷重开的阶段验收。
+
+## 数值成员基础（M4C1）
+
+同一 StructFieldDeclaration.numeric / Array.element_numeric 可显式保存 NumericContract。
+只允许 Integer/Number/Number32，复用函数合同的 ScalarConstraints；缺省 None 跳过序列化，
+显式 null、重复/未知字段、错类型、非有限或倒置范围拒绝。没有新增第二套声明或持久数值值。
+库合同摘要、来源布局比较和公开拷贝携带这些字段，Number32 的原范围不先舍入。
+
+validate_author_value 校验候选；normalize_author_value 先校验完整候选，再仅归一有显式合同
+的数值成员。Integer checked 范围；f32 有限→binary32舍入→有限→正零→原范围。
+suggested_value 有界选择合法建议值；无法表示的 f32 区间明确失败，不把非法0作为默认值。
+这部分是数值合同基础，typed derive/raw/Wire 与 GUI 产品验收仍在后续阶段。

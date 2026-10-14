@@ -609,10 +609,12 @@ pub fn apply_attachment_request_with_sources<R: Clone + Serialize, L: Clone + Se
                         ) == **symbol
                     })
                     .ok_or_else(|| fail("foreign/stale initial variable"))?;
-                candidate
-                    .slot
-                    .initial_values
-                    .insert(variable.id, crate::behavior::parse_author_value(value)?);
+                let mut value = crate::behavior::parse_author_value(value)?;
+                source
+                    .definition
+                    .normalize_author_value(&mut value, variable.data_type, Default::default())
+                    .map_err(|e| fail(e.to_string()))?;
+                candidate.slot.initial_values.insert(variable.id, value);
             } else {
                 let binding = source
                     .definition
@@ -819,10 +821,20 @@ fn apply_attachment_request_resolved_sources<R: Clone + Serialize, L: Clone + Se
                     let id = last()?
                         .parse::<VariableId>()
                         .map_err(|_| fail("variable identity invalid"))?;
-                    candidate.slot.initial_values.insert(
-                        id,
-                        crate::behavior::parse_author_value(get("behavior.value")?)?,
-                    );
+                    let source = resolved.ok_or_else(|| fail("Shared source not resolved"))?;
+                    let ty = source
+                        .definition
+                        .variables
+                        .iter()
+                        .find(|v| v.id == id)
+                        .ok_or_else(|| fail("foreign/stale initial variable"))?
+                        .data_type;
+                    let mut value = crate::behavior::parse_author_value(get("behavior.value")?)?;
+                    source
+                        .definition
+                        .normalize_author_value(&mut value, ty, Default::default())
+                        .map_err(|e| fail(e.to_string()))?;
+                    candidate.slot.initial_values.insert(id, value);
                 }
                 "behavior.slot_initial_remove" => {
                     let id = last()?

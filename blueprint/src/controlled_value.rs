@@ -22,12 +22,14 @@ pub struct TypeKey {
 pub struct CompiledStructField {
     pub name: String,
     pub data_type: ValueType,
+    pub numeric: Option<blueprint_definition::NumericContract>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum CompiledTypeDeclaration {
     Array {
         element: ValueType,
         max_items: u32,
+        element_numeric: Option<blueprint_definition::NumericContract>,
     },
     Struct {
         fields: BTreeMap<FieldId, CompiledStructField>,
@@ -37,6 +39,67 @@ pub enum CompiledTypeDeclaration {
     },
 }
 pub type TypeTable = BTreeMap<TypeKey, CompiledTypeDeclaration>;
+/// Only the actual nominal closure activates numeric processing; unrelated
+/// declarations must not reduce otherwise legal variable/root capacity.
+pub fn type_requires_numeric(table: &TypeTable, root: &TypeKey) -> bool {
+    fn walk<'a>(
+        table: &'a TypeTable,
+        key: &TypeKey,
+        seen: &mut [Option<&'a TypeKey>; 64],
+        count: &mut usize,
+    ) -> bool {
+        let Some((key, declaration)) = table.get_key_value(key) else {
+            return false;
+        };
+        if seen[..*count].iter().flatten().any(|prior| *prior == key) {
+            return false;
+        }
+        if *count == seen.len() {
+            return false;
+        }
+        seen[*count] = Some(key);
+        *count += 1;
+        match declaration {
+            CompiledTypeDeclaration::Array {element,element_numeric,..} => element_numeric.is_some() || matches!(element,ValueType::Typed(child) if walk(table,child,seen,count)),
+            CompiledTypeDeclaration::Struct {fields} => fields.values().any(|field| field.numeric.is_some() || matches!(&field.data_type,ValueType::Typed(child) if walk(table,child,seen,count))),
+            _=>false,
+        }
+    }
+    walk(table, root, &mut [None; 64], &mut 0)
+}
+pub fn values_require_numeric<'a>(
+    table: &TypeTable,
+    values: impl IntoIterator<Item = &'a Value>,
+) -> bool {
+    values.into_iter().any(|value| match value {
+        Value::Array(value) => type_requires_numeric(table, value.ty()),
+        Value::Struct(value) => type_requires_numeric(table, value.ty()),
+        Value::Enum(value) => type_requires_numeric(table, value.ty()),
+        _ => false,
+    })
+}
+fn numeric_number(
+    numeric: Option<&blueprint_definition::NumericContract>,
+    value: &Value,
+) -> Result<Option<f64>, String> {
+    let Some(numeric) = numeric else {
+        return Ok(None);
+    };
+    use blueprint_definition::function_library::ScalarValue as S;
+    let scalar = match value {
+        Value::Int(value) => S::Integer(*value),
+        Value::Float(value) => S::Number(*value),
+        _ => return Err("numeric member has a different value type".into()),
+    };
+    match numeric
+        .normalize(&scalar)
+        .map_err(|error| error.to_string())?
+    {
+        S::Number(value) => Ok(Some(value)),
+        S::Integer(_) => Ok(None),
+        _ => unreachable!("numeric contract rejects non-numeric types"),
+    }
+}
 #[derive(Clone, Copy, Debug)]
 pub struct ValueVisitLimits {
     pub bytes: usize,
@@ -148,7 +211,12 @@ impl TypedArrayValue {
         items: impl ExactSizeIterator<Item = &'a Value> + Clone,
     ) -> Result<ValueVisitCost, String> {
         validate_type_table(table)?;
-        let Some(CompiledTypeDeclaration::Array { element, max_items }) = table.get(ty) else {
+        let Some(CompiledTypeDeclaration::Array {
+            element,
+            max_items,
+            element_numeric,
+        }) = table.get(ty)
+        else {
             return Err("array type/bound is invalid".into());
         };
         if items.len() > *max_items as usize || items.len() > 4096 {
@@ -159,6 +227,7 @@ impl TypedArrayValue {
             std::mem::size_of::<Value>() + std::mem::size_of::<TypeKey>(),
         )?;
         for item in items {
+            numeric_number(element_numeric.as_ref(), item)?;
             validate_typed_value_checked(table, element, item, Default::default())?;
         }
         Ok(cost)
@@ -265,6 +334,7 @@ impl TypedStructValue {
             if id != *expected_id {
                 return Err("struct fields must match declaration exactly".into());
             }
+            numeric_number(field.numeric.as_ref(), value)?;
             validate_typed_value_checked(table, &field.data_type, value, Default::default())?;
         }
         Ok(cost)
@@ -366,6 +436,34 @@ pub fn validate_type_table(table: &TypeTable) -> Result<(), String> {
     }
     crate::type_table_source_bytes(table)?;
     for (key, decl) in table {
+        let validate_numeric = |ty: &ValueType,
+                                numeric: Option<&blueprint_definition::NumericContract>|
+         -> Result<(), String> {
+            if let Some(numeric) = numeric {
+                let pin = match ty {
+                    ValueType::Int => blueprint_definition::PinType::Integer,
+                    ValueType::Float => blueprint_definition::PinType::Number,
+                    _ => return Err("numeric contract requires an integer or number leaf".into()),
+                };
+                numeric
+                    .validate_for(pin)
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        };
+        match decl {
+            CompiledTypeDeclaration::Array {
+                element,
+                element_numeric,
+                ..
+            } => validate_numeric(element, element_numeric.as_ref())?,
+            CompiledTypeDeclaration::Struct { fields } => {
+                for field in fields.values() {
+                    validate_numeric(&field.data_type, field.numeric.as_ref())?;
+                }
+            }
+            _ => {}
+        }
         if matches!(key.source, crate::TypeSource::Library(_)) {
             if matches!(decl, CompiledTypeDeclaration::Array { max_items: 0, .. }) {
                 return Err("library array bound must be positive".into());
@@ -603,8 +701,13 @@ fn validate_typed_value_checked(
         }
         _ => Ok(()),
     })?;
-    let mut stack = vec![(expected, value)];
-    while let Some((expected, value)) = stack.pop() {
+    let mut stack = vec![(
+        expected,
+        value,
+        None::<&blueprint_definition::NumericContract>,
+    )];
+    while let Some((expected, value, numeric)) = stack.pop() {
+        numeric_number(numeric, value)?;
         if value == &Value::None && matches!(expected, ValueType::Handle | ValueType::Resource) {
             continue;
         }
@@ -618,18 +721,30 @@ fn validate_typed_value_checked(
                     .ok_or("typed value source declaration missing")?,
                 value,
             ) {
-                (CompiledTypeDeclaration::Array { element, max_items }, Value::Array(array)) => {
+                (
+                    CompiledTypeDeclaration::Array {
+                        element,
+                        max_items,
+                        element_numeric,
+                    },
+                    Value::Array(array),
+                ) => {
                     if array.items.len() > *max_items as usize {
                         return Err("array element bound exceeded".into());
                     }
-                    stack.extend(array.items.iter().map(|value| (element, value)));
+                    stack.extend(
+                        array
+                            .items
+                            .iter()
+                            .map(|value| (element, value, element_numeric.as_ref())),
+                    );
                 }
                 (CompiledTypeDeclaration::Struct { fields }, Value::Struct(value)) => {
                     if fields.len() != value.fields.len() || fields.keys().ne(value.fields.keys()) {
                         return Err("struct fields must match declaration exactly".into());
                     }
                     for (id, field) in fields {
-                        stack.push((&field.data_type, &value.fields[id]));
+                        stack.push((&field.data_type, &value.fields[id], field.numeric.as_ref()));
                     }
                 }
                 (CompiledTypeDeclaration::Enum { variants }, Value::Enum(value))
@@ -666,6 +781,7 @@ pub fn validate_collection_node(
             CompiledTypeDeclaration::Array {
                 element: decl,
                 max_items,
+                ..
             },
         ) => element == decl && *count <= 256 && count <= max_items,
         (

@@ -570,6 +570,7 @@ fn bytes_variable_event_local_nested_and_resume_boundaries_validate_receiver() {
     program.types.insert(
         array.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Bytes,
             max_items: 4,
         },

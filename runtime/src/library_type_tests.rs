@@ -64,6 +64,7 @@ fn fixture() -> (CatalogHost, TypeKey, DefinitionSourceKey) {
             id,
             name: "Numbers".into(),
             body: TypeDeclarationKind::Array {
+                element_numeric: None,
                 element: PinType::Number,
                 max_items: 4,
             },
@@ -117,6 +118,7 @@ fn program(source: DefinitionSourceKey, key: TypeKey) -> CompiledProgram {
     p.types.insert(
         key,
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Float,
             max_items: 4,
         },
@@ -169,6 +171,7 @@ fn approved_source_cannot_authorize_forged_layout_or_expired_weak_proof() {
     let mut bad = program(source, key.clone());
     bad.types.get_mut(&key).map(|body| {
         *body = CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Int,
             max_items: 100,
         }
@@ -508,6 +511,7 @@ fn independent_sources_in_static_defaults_and_definition_wrappers_are_normalized
     p.types.insert(
         outer.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Typed(key.clone()),
             max_items: 2,
         },
@@ -516,6 +520,7 @@ fn independent_sources_in_static_defaults_and_definition_wrappers_are_normalized
     external.types.insert(
         outer.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Typed(foreign.clone()),
             max_items: 2,
         },
@@ -850,4 +855,131 @@ fn type_only_constructor_requires_manifest_and_preprepare_credit_then_executes()
     );
     assert_eq!(run.bytes_observation().copy_bytes, 0);
     assert!(run.observe().diagnostics.is_empty());
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn frozen_numeric_contract_cannot_be_removed_or_widened_in_compiled_layout() {
+    use blueprint_definition::{
+        NumericContract,
+        function_library::{ScalarConstraints, ScalarType},
+    };
+    let (mut host, mut key, source) = fixture();
+    let numeric = NumericContract {
+        value_type: ScalarType::Number32,
+        constraints: ScalarConstraints::Number {
+            min: Some(0.0),
+            max: Some(1.0),
+        },
+    };
+    let library = Arc::make_mut(&mut host.candidate.library);
+    let TypeDeclarationKind::Array {
+        element_numeric, ..
+    } = &mut library.types[0].body
+    else {
+        unreachable!()
+    };
+    *element_numeric = Some(numeric.clone());
+    let digest = cell_blueprint_function::library_type_contract_digest(library).unwrap();
+    host.candidate.source = LibraryTypeSource::new(
+        library.identity(),
+        "1".into(),
+        digest,
+        LibraryTypePublication::Builtin {
+            release: "test-types-1".into(),
+            targets: vec![LibraryTarget::Native],
+        },
+        None,
+    )
+    .unwrap();
+    key.source = TypeSource::Library(host.candidate.source.clone());
+    let mut run = RunSession::new(Default::default(), Default::default()).unwrap();
+    run.freeze_library_types(vec![host.candidate.clone()], &host)
+        .unwrap();
+    run.freeze_resources(vec![source.resource]).unwrap();
+    let owner = run.create_owner(OwnerKind::Blueprint, None).unwrap();
+    for contract in [
+        None,
+        Some(NumericContract {
+            value_type: ScalarType::Number,
+            constraints: ScalarConstraints::None,
+        }),
+    ] {
+        let mut bad = program(source, key.clone());
+        let CompiledTypeDeclaration::Array {
+            element_numeric, ..
+        } = bad.types.get_mut(&key).unwrap()
+        else {
+            unreachable!()
+        };
+        *element_numeric = contract;
+        assert!(
+            run.register_instance(owner, Arc::new(bad), Default::default(), &host)
+                .unwrap_err()
+                .message
+                .contains("layout differs")
+        );
+        assert!(run.instances.is_empty());
+        assert!(run.prepared_programs.is_empty());
+    }
+    let mut accepted = program(source, key.clone());
+    let CompiledTypeDeclaration::Array {
+        element_numeric, ..
+    } = accepted.types.get_mut(&key).unwrap()
+    else {
+        unreachable!()
+    };
+    *element_numeric = Some(numeric);
+    run.register_instance(owner, Arc::new(accepted), Default::default(), &host)
+        .unwrap();
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn unused_numeric_declaration_does_not_reduce_plain_variable_capacity_or_normalize_none_leaves() {
+    use blueprint_definition::{
+        NumericContract,
+        function_library::{ScalarConstraints, ScalarType},
+    };
+    let (_, _, source) = fixture();
+    let key = TypeKey {
+        source: source.into(),
+        id: SystemIdGenerator.generate(),
+    };
+    let mut p = program(source, key.clone());
+    let CompiledTypeDeclaration::Array {
+        element_numeric, ..
+    } = p.types.get_mut(&key).unwrap()
+    else {
+        unreachable!()
+    };
+    *element_numeric = Some(NumericContract {
+        value_type: ScalarType::Number32,
+        constraints: ScalarConstraints::None,
+    });
+    let mut selected = None;
+    for index in 0..300 {
+        let id = SystemIdGenerator.generate();
+        if index == 0 {
+            selected = Some(id);
+        }
+        p.variables
+            .insert(id, (ValueType::Float, Value::Float(-0.0)));
+    }
+    let mut run = RunSession::new(
+        RunLimits {
+            variables_per_instance: 512,
+            ..Default::default()
+        },
+        Default::default(),
+    )
+    .unwrap();
+    run.freeze_resources(vec![source.resource]).unwrap();
+    let owner = run.create_owner(OwnerKind::Blueprint, None).unwrap();
+    let instance = run
+        .register_instance(owner, Arc::new(p), Default::default(), &NullHost)
+        .unwrap();
+    let Value::Float(value) = run.variable(instance, selected.unwrap()).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(value.to_bits(), (-0.0f64).to_bits());
+    assert_eq!(run.instance(instance).unwrap().variables.len(), 300);
 }

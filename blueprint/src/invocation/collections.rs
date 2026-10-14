@@ -16,12 +16,30 @@ impl ProgramInvocation {
             )
             .map_err(|_| "array index must be nonnegative".into())
         };
-        let charge = |cost: crate::ValueVisitCost| -> Result<(), String> {
+        let charge = |cost: crate::ValueVisitCost,
+                      constructor: Option<&crate::TypeKey>|
+         -> Result<(), String> {
             for _ in 0..cost.nodes {
                 self.budget.step()?;
             }
+            // Numeric constructors may rebuild a path after the first owned copy.
+            // Reserve a conservative complete second payload and bounded recipe scratch
+            // before that first clone; the sealed Core scan still validates the exact cost.
+            let scratch = if constructor.is_some_and(|key| crate::type_requires_numeric(table, key))
+            {
+                cost.nodes
+                    .checked_mul(crate::canonical_recipe_scratch_bytes())
+                    .and_then(|n| n.checked_add(cost.bytes))
+                    .and_then(|n| n.checked_add(256))
+                    .filter(|n| *n <= 16 * 1024 * 1024)
+                    .ok_or("numeric constructor scratch budget exceeded")?
+            } else {
+                0
+            };
             self.budget.retain(
                 cost.bytes
+                    .checked_add(scratch)
+                    .ok_or("numeric constructor capacity overflow")?
                     .checked_add(node.id.len())
                     .ok_or("collection copy budget overflow")?,
             )
@@ -56,7 +74,7 @@ impl ProgramInvocation {
                     .map_err(|_| "array snapshot allocation failed")?;
                 items.extend((0..*count).map(|i| &inputs[&format!("item{i}")]));
                 let cost = TypedArrayValue::preflight(table, ty, &items)?;
-                charge(cost)?;
+                charge(cost, Some(ty))?;
                 #[cfg(test)]
                 crate::controlled_value::record_composite_copy_attempt();
                 let mut owned = Vec::new();
@@ -77,7 +95,7 @@ impl ProgramInvocation {
                     .items()
                     .get(index(inputs)?)
                     .ok_or("array index out of bounds")?;
-                charge(cost_of(item)?)?;
+                charge(cost_of(item)?, None)?;
                 item.clone()
             }
             NodeKind::ArraySet { ty, .. } => {
@@ -104,7 +122,7 @@ impl ProgramInvocation {
                         .enumerate()
                         .map(|(i, item)| if i == index { replacement } else { item }),
                 );
-                charge(TypedArrayValue::preflight(table, ty, &items)?)?;
+                charge(TypedArrayValue::preflight(table, ty, &items)?, Some(ty))?;
                 Value::Array(array.with_item(table, index, replacement.clone())?)
             }
             NodeKind::StructMake { ty, fields } => {
@@ -123,7 +141,7 @@ impl ProgramInvocation {
                         .keys()
                         .map(|field| (*field, &inputs[&field.to_string()])),
                 );
-                charge(TypedStructValue::preflight(table, ty, &borrowed)?)?;
+                charge(TypedStructValue::preflight(table, ty, &borrowed)?, Some(ty))?;
                 #[cfg(test)]
                 crate::controlled_value::record_composite_copy_attempt();
                 Value::Struct(TypedStructValue::new(
@@ -143,7 +161,7 @@ impl ProgramInvocation {
                     return Err("struct exact type differs".into());
                 }
                 let field = value.fields().get(field).ok_or("struct field undeclared")?;
-                charge(cost_of(field)?)?;
+                charge(cost_of(field)?, None)?;
                 field.clone()
             }
             NodeKind::StructSet { ty, field, .. } => {
@@ -168,7 +186,7 @@ impl ProgramInvocation {
                         .iter()
                         .map(|(id, item)| (*id, if id == field { replacement } else { item })),
                 );
-                charge(TypedStructValue::preflight(table, ty, &borrowed)?)?;
+                charge(TypedStructValue::preflight(table, ty, &borrowed)?, Some(ty))?;
                 Value::Struct(value.with_field(table, *field, replacement.clone())?)
             }
             NodeKind::EnumConst { ty, variant } => {
@@ -177,14 +195,17 @@ impl ProgramInvocation {
                 {
                     return Err("typed value shape/variant differs from declaration".into());
                 }
-                charge(crate::ValueVisitCost {
-                    bytes: std::mem::size_of::<Value>()
-                        + std::mem::size_of::<crate::TypeKey>()
-                        + std::mem::size_of::<blueprint_definition::VariantId>(),
-                    nodes: 1,
-                    depth: 1,
-                    logical_bytes: 0,
-                })?;
+                charge(
+                    crate::ValueVisitCost {
+                        bytes: std::mem::size_of::<Value>()
+                            + std::mem::size_of::<crate::TypeKey>()
+                            + std::mem::size_of::<blueprint_definition::VariantId>(),
+                        nodes: 1,
+                        depth: 1,
+                        logical_bytes: 0,
+                    },
+                    None,
+                )?;
                 Value::Enum(TypedEnumValue::new(table, ty.clone(), *variant)?)
             }
             NodeKind::EnumIs { ty, variant } => {
@@ -195,7 +216,7 @@ impl ProgramInvocation {
                     return Err("enum exact type differs".into());
                 }
                 let result = Value::Bool(value.variant() == *variant);
-                charge(cost_of(&result)?)?;
+                charge(cost_of(&result)?, None)?;
                 result
             }
             _ => return Err("not a collection operation".into()),

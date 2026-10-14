@@ -413,6 +413,7 @@ fn legacy_definition_forwarding_keeps_disjoint_types_and_rejects_same_id_origins
                 id,
                 name: label.into(),
                 body: TypeDeclarationKind::Array {
+                    element_numeric: None,
                     element: PinType::Integer,
                     max_items: 2,
                 },
@@ -509,6 +510,7 @@ fn library_array_capacity_path_and_text_budgets_reject_without_author_writes() {
         id: fixture.list,
         name: "Wide".into(),
         body: TypeDeclarationKind::Array {
+            element_numeric: None,
             element: PinType::Integer,
             max_items: 4096,
         },
@@ -541,4 +543,83 @@ fn library_array_capacity_path_and_text_budgets_reject_without_author_writes() {
         )
         .is_err()
     );
+}
+#[test]
+fn numeric_defaults_and_array_add_use_the_declared_legal_range() {
+    use blueprint_editor::{
+        NumericContract,
+        function_library_contract::{ScalarConstraints, ScalarType},
+    };
+    let mut ids = SequenceIdGenerator::new(407_000_000);
+    let array = ids.generate();
+    let types = SlotTypes {
+        local: vec![TypeDeclaration {
+            id: array,
+            name: "Positive".into(),
+            body: TypeDeclarationKind::Array {
+                element: PinType::Number,
+                max_items: 2,
+                element_numeric: Some(NumericContract {
+                    value_type: ScalarType::Number32,
+                    constraints: ScalarConstraints::Number {
+                        min: Some(0.1),
+                        max: Some(0.2),
+                    },
+                }),
+            },
+        }],
+        ..Default::default()
+    };
+    let target = blueprint_editor::attachment_authoring::slot_member_ref(
+        ids.next_raw(),
+        ids.generate(),
+        "variables",
+        ids.generate::<blueprint_editor::VariableId>(),
+    );
+    let initial = AuthorValue::Array {
+        ty: PinType::NamedType(array),
+        items: vec![],
+    };
+    let (_, mut form) = SlotInspector::new(
+        vec![SlotEntry {
+            target,
+            label: "positive".into(),
+            editor: SlotEditorKind::Value {
+                ty: PinType::NamedType(array),
+                value: initial.clone(),
+                types: types.clone(),
+            },
+        }],
+        &Theme::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        activate(&mut form, "slot-add").unwrap(),
+        Some(None)
+    ));
+    let AuthorValue::Array { items, .. } = form.draft.as_ref().unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(items[0], AuthorValue::Number(f64::from(0.1f32)));
+    assert!(matches!(
+        activate(&mut form, "slot-cancel").unwrap(),
+        Some(None)
+    ));
+    assert_eq!(form.draft.as_ref().unwrap(), &initial);
+    let mut impossible = types;
+    let TypeDeclarationKind::Array {
+        element_numeric, ..
+    } = &mut impossible.local[0].body
+    else {
+        unreachable!()
+    };
+    element_numeric.as_mut().unwrap().constraints = ScalarConstraints::Number {
+        min: Some(0.1),
+        max: Some(0.1),
+    };
+    if let SlotEditorKind::Value { types, .. } = &mut form.entries[0].editor {
+        *types = impossible;
+    }
+    assert!(activate(&mut form, "slot-add").is_err());
+    assert_eq!(form.draft.as_ref().unwrap(), &initial);
 }

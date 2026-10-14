@@ -159,6 +159,7 @@ mod compound_redaction_tests {
         let table: TypeTable = [(
             key.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Str,
                 max_items: 4,
             },
@@ -209,6 +210,7 @@ mod compound_redaction_tests {
         let table: TypeTable = [(
             key.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Str,
                 max_items: 1,
             },

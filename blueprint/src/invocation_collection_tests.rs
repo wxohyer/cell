@@ -58,6 +58,7 @@ fn imported_nominal_type_preserves_transitive_declaration_source() {
                 id: ty,
                 name: "LeafArray".into(),
                 body: TypeDeclarationKind::Array {
+                    element_numeric: None,
                     element: PinType::Integer,
                     max_items: 4,
                 },
@@ -82,6 +83,7 @@ fn imported_nominal_type_preserves_transitive_declaration_source() {
     program.types.insert(
         expected.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Int,
             max_items: 4,
         },
@@ -141,6 +143,7 @@ fn foreach_fixture() -> (CompiledProgram, EntryKey, VariableId) {
     p.types.insert(
         ty.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Int,
             max_items: 4,
         },
@@ -362,6 +365,7 @@ fn typed_collection_nodes_construct_read_update_and_match_declared_shapes() {
         (
             integer,
             CompiledStructField {
+                numeric: None,
                 name: "number".into(),
                 data_type: ValueType::Int,
             },
@@ -369,6 +373,7 @@ fn typed_collection_nodes_construct_read_update_and_match_declared_shapes() {
         (
             flag,
             CompiledStructField {
+                numeric: None,
                 name: "flag".into(),
                 data_type: ValueType::Bool,
             },
@@ -377,6 +382,7 @@ fn typed_collection_nodes_construct_read_update_and_match_declared_shapes() {
     p.types.insert(
         array.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Int,
             max_items: 8,
         },
@@ -532,6 +538,7 @@ fn m4_synthetic_library_record_list_enum_execute_through_real_core_vm() {
         (
             amount,
             CompiledStructField {
+                numeric: None,
                 name: "amount".into(),
                 data_type: ValueType::Float,
             },
@@ -539,6 +546,7 @@ fn m4_synthetic_library_record_list_enum_execute_through_real_core_vm() {
         (
             status,
             CompiledStructField {
+                numeric: None,
                 name: "state".into(),
                 data_type: ValueType::Typed(state.clone()),
             },
@@ -642,6 +650,7 @@ fn m4_synthetic_library_record_list_enum_execute_through_real_core_vm() {
         (
             list,
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Typed(list_element),
                 max_items: 1,
             },
@@ -706,6 +715,7 @@ fn m4_vm_collection_rejects_copy_budget_before_input_cloning() {
     program.types.insert(
         key.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Str,
             max_items: 1,
         },
@@ -783,6 +793,7 @@ fn m4b_direct_vm_host_const_event_and_task_resume_use_receiver_sources_before_ca
         fields: BTreeMap::from([(
             field,
             CompiledStructField {
+                numeric: None,
                 name: "text".into(),
                 data_type: ValueType::Str,
             },
@@ -1084,4 +1095,78 @@ fn m4b_legacy_graph_only_context_rejects_library_even_without_collection_node() 
         .unwrap_err();
     assert!(error.contains("Graph-only"));
     assert!(ctx.cache.is_empty());
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn m4c_vm_numeric_constructor_reserves_normalization_scratch_before_first_clone() {
+    use blueprint_definition::{
+        NumericContract,
+        function_library::{ScalarConstraints, ScalarType},
+    };
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("start", NodeKind::BeginPlay));
+    let (mut p, entry) = program(graph, "start", vec![]);
+    let source = DefinitionSourceKey {
+        resource: FrozenResourceRef {
+            project: p.owner.project,
+            resource: p.owner.resource,
+            kind: ResourceKind::Blueprint,
+            version: ResourceVersion::Author {
+                project_revision: 1,
+                document_revision: 1,
+                fingerprint: [9; 32],
+            },
+        },
+        definition: p.owner.definition,
+    };
+    p.definition_source = Some(source);
+    let key = TypeKey {
+        source: source.into(),
+        id: cell_id::SystemIdGenerator.generate(),
+    };
+    p.types.insert(
+        key.clone(),
+        CompiledTypeDeclaration::Array {
+            element: ValueType::Float,
+            max_items: 1,
+            element_numeric: Some(NumericContract {
+                value_type: ScalarType::Number32,
+                constraints: ScalarConstraints::None,
+            }),
+        },
+    );
+    let node = Node::new(
+        "numeric-make",
+        NodeKind::ArrayMake {
+            ty: key.clone(),
+            element: ValueType::Float,
+            count: 1,
+        },
+    );
+    let inputs = HashMap::from([("item0".into(), Value::Float(0.1))]);
+    let cost = TypedArrayValue::preflight(&p.types, &key, &[&inputs["item0"]]).unwrap();
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p),
+        entry,
+        scope(),
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let normal = vm.budget.clone();
+    vm.budget = crate::run_support::RunBudget::with_limits(ExecutionLimits {
+        retained_bytes: cost.bytes
+            + crate::run_support::private_rows_bytes::<&Value>(1, 0).unwrap()
+            + node.id.len(),
+        ..Default::default()
+    });
+    crate::controlled_value::reset_composite_copy_attempts();
+    assert!(vm.compute_collection(&node, &inputs).is_err());
+    assert_eq!(crate::controlled_value::composite_copy_attempts(), 0);
+    vm.budget = normal;
+    let Value::Array(value) = vm.compute_collection(&node, &inputs).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(value.items()[0], Value::Float(f64::from(0.1f32)));
+    assert_eq!(inputs["item0"], Value::Float(0.1));
 }

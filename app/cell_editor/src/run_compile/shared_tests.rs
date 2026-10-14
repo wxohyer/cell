@@ -704,6 +704,7 @@ fn public_import_nominal_property_preserves_actual_provider_brand_through_proxy(
         id: ty,
         name: "Items".into(),
         body: TypeDeclarationKind::Array {
+            element_numeric: None,
             element: PinType::Integer,
             max_items: 4,
         },

@@ -639,7 +639,12 @@ pub fn compile_library_type_table(
             id: declaration.id,
         };
         let body = match &declaration.body {
-            D::Array { element, max_items } => crate::CompiledTypeDeclaration::Array {
+            D::Array {
+                element,
+                max_items,
+                element_numeric,
+            } => crate::CompiledTypeDeclaration::Array {
+                element_numeric: element_numeric.clone(),
                 element: ty(*element)?,
                 max_items: *max_items,
             },
@@ -650,6 +655,7 @@ pub fn compile_library_type_table(
                         Ok((
                             field.id,
                             crate::CompiledStructField {
+                                numeric: field.numeric.clone(),
                                 name: field.name.clone(),
                                 data_type: ty(field.data_type)?,
                             },

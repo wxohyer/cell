@@ -298,6 +298,7 @@ fn compound_aliases_charge_each_processing_visit_but_one_resident_payload() {
     let table = TypeTable::from([(
         ty.clone(),
         CompiledTypeDeclaration::Array {
+            element_numeric: None,
             element: ValueType::Bytes,
             max_items: 4,
         },

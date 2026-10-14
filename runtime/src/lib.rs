@@ -71,3 +71,6 @@ mod type_source_tests;
 
 #[cfg(test)]
 mod library_type_tests;
+
+#[cfg(test)]
+mod numeric_fanout_tests;

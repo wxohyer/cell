@@ -1,0 +1,16 @@
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.93s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/blueprint-f34122337a4aa125.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:57908/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 4 tests
+test controlled_value::canonicalization_tests::m4c_numeric_record_narrow_integer_rejects_before_replacement_clone ... ok
+test controlled_value::canonicalization_tests::m4c_numeric_dry_scan_reserves_array_rebuild_and_rejects_before_copy ... ok
+test controlled_value::canonicalization_tests::m4c_numeric_array_constructor_and_update_normalize_before_exposing_value ... ok
+test invocation::tests::collection_tests::m4c_vm_numeric_constructor_reserves_normalization_scratch_before_first_clone ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 38 filtered out; finished in 0.02s

@@ -61,23 +61,24 @@ macro_rules! strict_string_enum {
 
 macro_rules! strict_tagged_enum {
     ($(#[$meta:meta])* pub enum $name:ident {
-        $($variant:ident => $wire:literal { $($field:ident: $ty:ty),* $(,)? }),* $(,)?
+        $($variant:ident => $wire:literal { $($(#[$field_meta:meta])* $field:ident: $ty:ty),* $(,)? }),* $(,)?
     }) => {
         $(#[$meta])*
         #[serde(tag = "kind", deny_unknown_fields)]
-        pub enum $name { $(#[serde(rename = $wire)] $variant { $($field: $ty),* }),* }
+        pub enum $name { $(#[serde(rename = $wire)] $variant { $($(#[$field_meta])* $field: $ty),* }),* }
 
         impl<'de> serde::Deserialize<'de> for $name {
             fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
                 #[derive(serde::Deserialize)]
                 #[serde(tag = "kind", deny_unknown_fields)]
-                enum Fields { $(#[serde(rename = $wire)] $variant { $($field: $ty),* }),* }
+                enum Fields { $(#[serde(rename = $wire)] $variant { $($(#[$field_meta])* $field: $ty),* }),* }
                 let fields: Fields = strict_serde::map_only(deserializer)?;
                 Ok(match fields { $(Fields::$variant { $($field),* } => Self::$variant { $($field),* }),* })
             }
         }
     };
 }
+pub(crate) use strict_tagged_enum;
 
 pub(crate) fn map_only<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,

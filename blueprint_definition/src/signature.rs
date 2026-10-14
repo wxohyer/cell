@@ -183,7 +183,12 @@ pub fn node_signature(
             let input = |id: &str, t| pin(id, id, t, PinDirection::Input, None);
             let output = |id: String, t| pin(id.clone(), id, t, PinDirection::Output, None);
             match (&node.template, &declaration.body) {
-                (NodeTemplate::ArrayMake, TypeDeclarationKind::Array { element, max_items }) => {
+                (
+                    NodeTemplate::ArrayMake,
+                    TypeDeclarationKind::Array {
+                        element, max_items, ..
+                    },
+                ) => {
                     if p.count > 256 || p.count > *max_items {
                         return Err(DefinitionError::Budget);
                     }

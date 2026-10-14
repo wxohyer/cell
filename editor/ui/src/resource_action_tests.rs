@@ -198,6 +198,7 @@ fn constructor_struct_copy_uses_library_declaration_namespace_not_ui_endpoint() 
         name: "Settings".into(),
         body: TypeDeclarationKind::Struct {
             fields: vec![StructFieldDeclaration {
+                numeric: None,
                 id: field,
                 name: "value".into(),
                 data_type: PinType::Number,

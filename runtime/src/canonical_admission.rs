@@ -13,7 +13,7 @@ impl RunSession {
             self.validate_value_for_owner(owner, value)?;
         }
         let library = self.contains_library_values(values.iter())?;
-        if !library {
+        if !library && !values_require_numeric(&program.types, values.iter()) {
             return Ok(values);
         }
         if values.len() > 256 {
@@ -106,7 +106,12 @@ impl RunSession {
         owner: OwnerHandle,
         program: &CompiledProgram,
     ) -> RuntimeResult<Option<BytesCopyReservation>> {
-        if !self.contains_library_values(program.variables.values().map(|(_, value)| value))? {
+        if !self.contains_library_values(program.variables.values().map(|(_, value)| value))?
+            && !values_require_numeric(
+                &program.types,
+                program.variables.values().map(|(_, value)| value),
+            )
+        {
             return Ok(None);
         }
         let cost = estimate_canonical_cost(
@@ -173,7 +178,9 @@ impl RunSession {
         values: std::collections::BTreeMap<K, Value>,
     ) -> RuntimeResult<std::collections::BTreeMap<K, Value>> {
         self.validate_values_for_owner(owner, values.values())?;
-        if !self.contains_library_values(values.values())? {
+        if !self.contains_library_values(values.values())?
+            && !values_require_numeric(&program.types, values.values())
+        {
             return Ok(values);
         }
         if values.len() > 256 {
@@ -256,10 +263,12 @@ impl RunSession {
         value: Value,
     ) -> RuntimeResult<Value> {
         self.validate_value_for_owner(instance.owner, &value)?;
-        if !self.contains_library_values(std::iter::once(&value))? {
+        let program = self.instance(instance)?.program.clone();
+        if !self.contains_library_values(std::iter::once(&value))?
+            && !values_require_numeric(&program.types, std::iter::once(&value))
+        {
             return Ok(value);
         }
-        let program = self.instance(instance)?.program.clone();
         let expected = value.value_type();
         let cost = estimate_canonical_cost(
             &program.types,

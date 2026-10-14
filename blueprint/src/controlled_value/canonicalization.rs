@@ -47,6 +47,7 @@ impl CanonicalRejected {
 #[derive(Clone)]
 enum Recipe {
     Keep,
+    Number(f64),
     Enum(TypeKey),
     Array {
         key: TypeKey,
@@ -59,6 +60,9 @@ enum Recipe {
         children: Vec<(FieldId, Recipe)>,
         owned: bool,
     },
+}
+pub(crate) fn canonical_recipe_scratch_bytes() -> usize {
+    std::mem::size_of::<Recipe>() + 192
 }
 impl Recipe {
     fn keep(&self) -> bool {
@@ -265,7 +269,7 @@ fn plan_batch(
         .try_reserve_exact(values.len())
         .map_err(|_| "canonical plan allocation failed")?;
     for value in values {
-        let recipe = plan(table, value, owned)?;
+        let recipe = plan(table, value, owned, None)?;
         let copy = copy_cost(value, &recipe, borrowed)?;
         if copy > cost.copy_bytes || copy > limits.copy_bytes {
             return Err("canonical plan exceeds reserved copy cost".into());
@@ -274,7 +278,18 @@ fn plan_batch(
     }
     Ok((recipes, cost))
 }
-fn plan(table: &TypeTable, value: &Value, owned: &BTreeSet<(u8, usize)>) -> Result<Recipe, String> {
+fn plan(
+    table: &TypeTable,
+    value: &Value,
+    owned: &BTreeSet<(u8, usize)>,
+    numeric: Option<&blueprint_definition::NumericContract>,
+) -> Result<Recipe, String> {
+    if let Some(number) = numeric_number(numeric, value)?
+        && let Value::Float(actual) = value
+        && actual.to_bits() != number.to_bits()
+    {
+        return Ok(Recipe::Number(number));
+    }
     match value {
         Value::Array(array) => {
             let key = table
@@ -282,10 +297,16 @@ fn plan(table: &TypeTable, value: &Value, owned: &BTreeSet<(u8, usize)>) -> Resu
                 .ok_or("canonical array key absent")?
                 .0
                 .clone();
+            let CompiledTypeDeclaration::Array {
+                element_numeric, ..
+            } = &table[&key]
+            else {
+                return Err("canonical array declaration differs".into());
+            };
             let children = array
                 .items
                 .iter()
-                .map(|v| plan(table, v, owned))
+                .map(|v| plan(table, v, owned, element_numeric.as_ref()))
                 .collect::<Result<Vec<_>, _>>()?;
             let all = children.iter().all(Recipe::keep);
             if all && same_allocation(&key, &array.ty) {
@@ -305,10 +326,13 @@ fn plan(table: &TypeTable, value: &Value, owned: &BTreeSet<(u8, usize)>) -> Resu
                 .ok_or("canonical struct key absent")?
                 .0
                 .clone();
+            let CompiledTypeDeclaration::Struct { fields } = &table[&key] else {
+                return Err("canonical struct declaration differs".into());
+            };
             let children = record
                 .fields
                 .iter()
-                .map(|(id, v)| Ok((*id, plan(table, v, owned)?)))
+                .map(|(id, v)| Ok((*id, plan(table, v, owned, fields[id].numeric.as_ref())?)))
                 .collect::<Result<Vec<_>, String>>()?;
             if children.iter().all(|(_, r)| r.keep()) && same_allocation(&key, &record.ty) {
                 Ok(Recipe::Keep)
@@ -354,6 +378,7 @@ fn copy_cost(value: &Value, recipe: &Recipe, borrowed: bool) -> Result<usize, St
                 0
             }
         }
+        (Value::Float(_), Recipe::Number(_)) => 0,
         (_, Recipe::Enum(_)) => std::mem::size_of::<TypedEnumValue>() + 64,
         (
             Value::Array(array),
@@ -402,6 +427,7 @@ fn record_copy() {
 }
 fn apply_borrowed(value: &Value, recipe: &Recipe) -> Value {
     match (value, recipe) {
+        (Value::Float(_), Recipe::Number(value)) => Value::Float(*value),
         (_, Recipe::Keep) => {
             if scalar_copy(value) > 0 {
                 record_copy();
@@ -457,6 +483,7 @@ fn apply_borrowed(value: &Value, recipe: &Recipe) -> Value {
 }
 fn apply_owned(value: Value, recipe: &Recipe) -> Value {
     match (value, recipe) {
+        (Value::Float(_), Recipe::Number(value)) => Value::Float(*value),
         (value, Recipe::Keep) => value,
         (
             Value::Struct(arc),
@@ -531,6 +558,7 @@ pub fn estimate_canonical_cost<'a>(
             &mut nodes,
             &mut logical_bytes,
             limits.value,
+            None,
         )?;
         cost.visited_nodes = cost
             .visited_nodes
@@ -586,6 +614,7 @@ fn dry_value(
     nodes: &mut usize,
     logical_bytes: &mut usize,
     limits: ValueVisitLimits,
+    numeric: Option<&blueprint_definition::NumericContract>,
 ) -> Result<Dry, String> {
     *nodes = nodes
         .checked_add(1)
@@ -610,6 +639,13 @@ fn dry_value(
         copy: 0,
         rebuilds: 0,
     };
+    if let Some(number) = numeric_number(numeric, value)?
+        && let Value::Float(actual) = value
+        && actual.to_bits() != number.to_bits()
+    {
+        result.canonical = false;
+        result.rebuilds = 1;
+    }
     match value {
         Value::Str(s) | Value::Text(s) | Value::Name(s) | Value::Object(s) => {
             if s.capacity() > 1024 * 1024 || s.len() > limits.bytes.min(1024 * 1024) {
@@ -631,7 +667,12 @@ fn dry_value(
             let (key, decl) = table
                 .get_key_value(&array.ty)
                 .ok_or("canonical array missing table key")?;
-            let CompiledTypeDeclaration::Array { element, max_items } = decl else {
+            let CompiledTypeDeclaration::Array {
+                element,
+                max_items,
+                element_numeric,
+            } = decl
+            else {
                 return Err("canonical array shape differs".into());
             };
             if array.items.len() > *max_items as usize || array.items.len() > 4096 {
@@ -650,6 +691,7 @@ fn dry_value(
                     nodes,
                     logical_bytes,
                     limits,
+                    element_numeric.as_ref(),
                 )?;
                 result.retained = result
                     .retained
@@ -705,6 +747,7 @@ fn dry_value(
                     nodes,
                     logical_bytes,
                     limits,
+                    field.numeric.as_ref(),
                 )?;
                 result.retained = result
                     .retained

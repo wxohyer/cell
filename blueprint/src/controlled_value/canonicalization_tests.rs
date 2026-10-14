@@ -50,6 +50,7 @@ fn fixture() -> (TypeTable, TypeTable, TypeKey, TypeKey, FieldId, FieldId) {
                         (
                             text,
                             CompiledStructField {
+                                numeric: None,
                                 name: "text".into(),
                                 data_type: ValueType::Str,
                             },
@@ -57,6 +58,7 @@ fn fixture() -> (TypeTable, TypeTable, TypeKey, TypeKey, FieldId, FieldId) {
                         (
                             status,
                             CompiledStructField {
+                                numeric: None,
                                 name: "status".into(),
                                 data_type: ValueType::Typed(state),
                             },
@@ -257,6 +259,7 @@ webtest!(
         a.insert(
             wrapper.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Typed(ka),
                 max_items: 2,
             },
@@ -264,6 +267,7 @@ webtest!(
         b.insert(
             wrapper.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Typed(kb.clone()),
                 max_items: 2,
             },
@@ -302,6 +306,7 @@ webtest!(
         let ta = TypeTable::from([(
             ka.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Str,
                 max_items: 1,
             },
@@ -309,6 +314,7 @@ webtest!(
         let tb = TypeTable::from([(
             kb.clone(),
             CompiledTypeDeclaration::Array {
+                element_numeric: None,
                 element: ValueType::Str,
                 max_items: 1,
             },
@@ -409,3 +415,156 @@ webtest!(m4b_prepared_dry_cost_matches_actual_and_split_source_fee, {
     assert_eq!(cost.source_backing_bytes, prepared.source_backing_bytes());
     assert_eq!(cost.scratch_bytes, prepared.scratch_bytes());
 });
+fn numeric_array_fixture() -> (TypeTable, TypeTable, TypeKey) {
+    use blueprint_definition::{
+        NumericContract,
+        function_library::{ScalarConstraints, ScalarType},
+    };
+    let key = TypeKey {
+        source: TypeSource::Library(source()),
+        id: cell_id::SystemIdGenerator.generate(),
+    };
+    let unbounded = TypeTable::from([(
+        key.clone(),
+        CompiledTypeDeclaration::Array {
+            element: ValueType::Float,
+            max_items: 4,
+            element_numeric: None,
+        },
+    )]);
+    let bounded = TypeTable::from([(
+        key.clone(),
+        CompiledTypeDeclaration::Array {
+            element: ValueType::Float,
+            max_items: 4,
+            element_numeric: Some(NumericContract {
+                value_type: ScalarType::Number32,
+                constraints: ScalarConstraints::Number {
+                    min: Some(0.0),
+                    max: Some(1.0),
+                },
+            }),
+        },
+    )]);
+    (unbounded, bounded, key)
+}
+webtest!(
+    m4c_numeric_array_constructor_and_update_normalize_before_exposing_value,
+    {
+        let (_, table, key) = numeric_array_fixture();
+        let value = TypedArrayValue::new(
+            &table,
+            key.clone(),
+            vec![Value::Float(0.1), Value::Float(-0.0)],
+        )
+        .unwrap();
+        assert_eq!(value.items()[0], Value::Float(f64::from(0.1f32)));
+        let Value::Float(zero) = value.items()[1] else {
+            unreachable!()
+        };
+        assert_eq!(zero.to_bits(), 0.0f64.to_bits());
+        let changed = value.with_item(&table, 0, Value::Float(0.2)).unwrap();
+        assert_eq!(changed.items()[0], Value::Float(f64::from(0.2f32)));
+        reset_composite_copy_attempts();
+        assert!(value.with_item(&table, 0, Value::Float(f64::MAX)).is_err());
+        assert_eq!(composite_copy_attempts(), 0);
+        assert!(TypedArrayValue::new(&table, key, vec![Value::Float(-0.1)]).is_err());
+    }
+);
+webtest!(
+    m4c_numeric_dry_scan_reserves_array_rebuild_and_rejects_before_copy,
+    {
+        let (unbounded, table, key) = numeric_array_fixture();
+        let raw = Value::Array(
+            TypedArrayValue::new(
+                &unbounded,
+                key.clone(),
+                vec![Value::Float(0.1), Value::Float(-0.0)],
+            )
+            .unwrap(),
+        );
+        let expected = ValueType::Typed(key);
+        let refs = [&raw];
+        let cost = estimate_canonical_cost(
+            &table,
+            std::iter::once((&expected, &raw)),
+            Default::default(),
+            true,
+        )
+        .unwrap();
+        assert!(cost.rebuild_nodes >= 3);
+        assert!(cost.copy_bytes >= 2 * std::mem::size_of::<Value>());
+        assert!(cost.temporary_bytes > 0);
+        reset_composite_copy_attempts();
+        assert!(
+            prepare_canonical_borrowed(
+                &table,
+                &[expected.clone()],
+                &refs,
+                CanonicalLimits {
+                    copy_bytes: 0,
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(composite_copy_attempts(), 0);
+        let batch =
+            prepare_canonical_borrowed(&table, &[expected], &refs, Default::default()).unwrap();
+        assert_eq!(composite_copy_attempts(), 0);
+        let output = batch.materialize().unwrap();
+        let Value::Array(value) = &output[0] else {
+            unreachable!()
+        };
+        assert_eq!(value.items()[0], Value::Float(f64::from(0.1f32)));
+        let Value::Float(zero) = value.items()[1] else {
+            unreachable!()
+        };
+        assert_eq!(zero.to_bits(), 0.0f64.to_bits());
+    }
+);
+webtest!(
+    m4c_numeric_record_narrow_integer_rejects_before_replacement_clone,
+    {
+        use blueprint_definition::{
+            NumericContract,
+            function_library::{ScalarConstraints, ScalarType},
+        };
+        let key = TypeKey {
+            source: TypeSource::Library(source()),
+            id: cell_id::SystemIdGenerator.generate(),
+        };
+        let field = cell_id::SystemIdGenerator.generate();
+        let table = TypeTable::from([(
+            key.clone(),
+            CompiledTypeDeclaration::Struct {
+                fields: BTreeMap::from([(
+                    field,
+                    CompiledStructField {
+                        name: "byte".into(),
+                        data_type: ValueType::Int,
+                        numeric: Some(NumericContract {
+                            value_type: ScalarType::Integer,
+                            constraints: ScalarConstraints::Integer {
+                                min: Some(0),
+                                max: Some(255),
+                            },
+                        }),
+                    },
+                )]),
+            },
+        )]);
+        let value = TypedStructValue::new(
+            &table,
+            key.clone(),
+            BTreeMap::from([(field, Value::Int(255))]),
+        )
+        .unwrap();
+        reset_composite_copy_attempts();
+        assert!(value.with_field(&table, field, Value::Int(256)).is_err());
+        assert_eq!(composite_copy_attempts(), 0);
+        assert!(
+            TypedStructValue::new(&table, key, BTreeMap::from([(field, Value::Int(-1))])).is_err()
+        );
+    }
+);

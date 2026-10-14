@@ -293,6 +293,7 @@ fn m4b_library_task_resume_freezes_actual_receiver_source_before_cache() {
             name: "Record".into(),
             body: blueprint_definition::TypeDeclarationKind::Struct {
                 fields: vec![blueprint_definition::StructFieldDeclaration {
+                    numeric: None,
                     id: field,
                     name: "text".into(),
                     data_type: blueprint_definition::PinType::String,

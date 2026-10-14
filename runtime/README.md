@@ -443,3 +443,11 @@ Prepared cache miss 使用 Core `preflight_cost` 先算 index/scratch/source 费
 默认值/Definition 嵌套/事件、真实 suspended HostTask 与 FIFO 重试、Property receiver 与 20 个
 lease 别名最后释放、预算拒绝时零 signature clone/零 prepared 构建，以及没有 required library
 call 的实际 ArrayMake 执行。此 Runtime 接纳阶段不构成 Named SDK/guest profile 或 GUI 验收。
+
+### M4C1 数值合同接纳
+
+冻结Library布局逐成员比较numeric，删去/放宽也不能通过同Source。Definition的显式数值
+合同走同一Core dry→reservation→materialize，来源授权仍由原门核验。BindingPlan初值与
+public信号projection/fanout信用覆盖numeric；所有实际receiver先校验完整候选，随后才enqueue。
+数值预扫描沿同target/event和有效endpoint规则跳过退休订阅，不让其他source的faulted订阅
+阻止当前信号。typed WASM/SDK执行与GUI仍属后续验收。

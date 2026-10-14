@@ -181,9 +181,12 @@ pub fn apply(
         let ty = crate::public_interface::parse_pin_type_semantic(
             get("behavior.type").ok_or_else(|| fail("behavior.type required"))?,
         )?;
-        let default = crate::behavior::parse_author_value(
+        let mut default = crate::behavior::parse_author_value(
             get("behavior.value").ok_or_else(|| fail("explicit literal default required"))?,
         )?;
+        definition
+            .normalize_author_value(&mut default, ty, Default::default())
+            .map_err(|e| fail(e.to_string()))?;
         definition.graphs[index]
             .locals
             .push(LocalVariableDeclaration {
@@ -222,7 +225,7 @@ pub fn apply(
                 .map(crate::public_interface::parse_pin_type_semantic)
                 .transpose()?
                 .unwrap_or(before.data_type);
-            let next_default = get("behavior.value")
+            let mut next_default = get("behavior.value")
                 .map(crate::behavior::parse_author_value)
                 .transpose()?
                 .map(Ok)
@@ -233,6 +236,11 @@ pub fn apply(
                         next_type,
                     )
                 })?;
+            if get("behavior.value").is_some() || next_type != before.data_type {
+                definition
+                    .normalize_author_value(&mut next_default, next_type, Default::default())
+                    .map_err(|e| fail(e.to_string()))?;
+            }
             next_default
                 .validate_type(next_type)
                 .map_err(|error| fail(format!(

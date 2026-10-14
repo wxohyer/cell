@@ -353,3 +353,20 @@ Shared真实public缓存/BindingPlan、forwarded ResourceInstance constructor进
 新增typed SDK derive/static raw/profile/Wire和同一个真实guest双宿主仍是M4C；compound
 function default/parameter/override的单AuthorValue权威、实际typed GUI编辑与冷重开仍是M4D。
 完整App门禁的四项原始失败继续保留，最终M5收尾必须复核，不能以本轮专项通过替代。
+
+
+## M4C1 数值成员基础（基础门禁完成）
+
+基线 M4B `e3aeaa8e`。唯一类型声明加入可选 NumericContract，Struct.numeric / Array.element_numeric
+保留 f32 与窄整数范围，普通 None 声明不改字节。Core/两类compiler/Runtime raw-layout同步消费，
+dry scalar归一进入rebuild与复制/临时容量门；VM首次clone前保守预约scratch。
+正式变量/local/inline与Shared Slot/attach初值Command接纳调用同一作者归一helper；本地type_set
+保留同FieldId/同类型的numeric，隐式改变受约束类型拒绝，name-only编辑不能清空合同。
+Inspector Record默认值和Array新增元素读取合法建议值，没有binary32可用值的区间拒绝。
+
+最终Native：Core195、Definition76、Editor255/3ignored、Frontend272/2ignored、SDK50、
+Runtime183；实际Chrome数值专项Core4/Definition6/Editor1/Runtime5，真实fanout三个同体双端
+通过。App run_compile14、workspace all-targets/App wasm与基础检查通过，
+回执见 [M4C1验收](../evidence/blueprint-function-library-m4c1-2026-10-14/README.md)。UI公开constructor的source-aware持久归一
+仍须在M4D补齐；其现校验/Runtime归一不作为持久canonical证明。
+M4C2 typed derive、Color/Vector SDK、新raw/profile/Wire及真实双宿主尚未实现，M4/M5未完成。

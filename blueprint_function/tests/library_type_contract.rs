@@ -32,6 +32,7 @@ fn declarations() -> Vec<TypeDeclaration> {
             id: type_id(1),
             name: "Points".into(),
             body: TypeDeclarationKind::Array {
+                element_numeric: None,
                 element: PinType::Number,
                 max_items: 8,
             },
@@ -42,11 +43,13 @@ fn declarations() -> Vec<TypeDeclaration> {
             body: TypeDeclarationKind::Struct {
                 fields: vec![
                     StructFieldDeclaration {
+                        numeric: None,
                         id: field_id(4),
                         name: "position".into(),
                         data_type: PinType::NamedType(type_id(1)),
                     },
                     StructFieldDeclaration {
+                        numeric: None,
                         id: field_id(5),
                         name: "label".into(),
                         data_type: PinType::String,
@@ -376,4 +379,78 @@ fn scalar_buffer_native_guest_and_all_wire_directions_refuse_named_fields() {
     assert!(std::panic::catch_unwind(|| field.checked()).is_err());
     assert!(std::panic::catch_unwind(|| field.checked_buffer(false)).is_err());
     assert!(std::panic::catch_unwind(|| field.checked_buffer(true)).is_err());
+}
+#[test]
+fn numeric_member_mode_and_range_enter_the_same_type_and_callable_digest() {
+    use blueprint_definition::{
+        NumericContract,
+        function_library::{ScalarConstraints, ScalarType},
+    };
+    let mut library = named_library();
+    let Some(record) = library
+        .types
+        .iter_mut()
+        .find(|d| matches!(d.body, TypeDeclarationKind::Struct { .. }))
+    else {
+        unreachable!()
+    };
+    let TypeDeclarationKind::Struct { fields } = &mut record.body else {
+        unreachable!()
+    };
+    fields[0].data_type = PinType::Number;
+    fields[0].numeric = Some(NumericContract {
+        value_type: ScalarType::Number32,
+        constraints: ScalarConstraints::Number {
+            min: Some(-0.0),
+            max: Some(2.0),
+        },
+    });
+    let type_digest = library_type_contract_digest(&library).unwrap();
+    let function = &library.functions[0].id;
+    let callable_digest = contract_digest(&library, function).unwrap();
+    let mut zero = library.clone();
+    let TypeDeclarationKind::Struct { fields } = &mut zero
+        .types
+        .iter_mut()
+        .find(|d| matches!(d.body, TypeDeclarationKind::Struct { .. }))
+        .unwrap()
+        .body
+    else {
+        unreachable!()
+    };
+    fields[0].numeric.as_mut().unwrap().constraints = ScalarConstraints::Number {
+        min: Some(0.0),
+        max: Some(2.0),
+    };
+    assert_eq!(type_digest, library_type_contract_digest(&zero).unwrap());
+    assert_eq!(callable_digest, contract_digest(&zero, function).unwrap());
+    let mut mode = library.clone();
+    let TypeDeclarationKind::Struct { fields } = &mut mode
+        .types
+        .iter_mut()
+        .find(|d| matches!(d.body, TypeDeclarationKind::Struct { .. }))
+        .unwrap()
+        .body
+    else {
+        unreachable!()
+    };
+    fields[0].numeric.as_mut().unwrap().value_type = ScalarType::Number;
+    assert_ne!(type_digest, library_type_contract_digest(&mode).unwrap());
+    assert_ne!(callable_digest, contract_digest(&mode, function).unwrap());
+    let mut range = zero;
+    let TypeDeclarationKind::Struct { fields } = &mut range
+        .types
+        .iter_mut()
+        .find(|d| matches!(d.body, TypeDeclarationKind::Struct { .. }))
+        .unwrap()
+        .body
+    else {
+        unreachable!()
+    };
+    fields[0].numeric.as_mut().unwrap().constraints = ScalarConstraints::Number {
+        min: Some(0.0),
+        max: Some(1.0),
+    };
+    assert_ne!(type_digest, library_type_contract_digest(&range).unwrap());
+    assert_ne!(callable_digest, contract_digest(&range, function).unwrap());
 }

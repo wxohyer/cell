@@ -2918,12 +2918,16 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 request,
                 "behavior.type",
             )?)?;
-            let default = request
+            let mut default = request
                 .arguments
                 .get(&name("behavior.value"))
                 .map(parse_author_value)
                 .transpose()?
                 .unwrap_or_else(|| default_value(ty));
+            behavior
+                .definition
+                .normalize_author_value(&mut default, ty, Default::default())
+                .map_err(definition_error)?;
             behavior.definition.variables.push(VariableDeclaration {
                 id: SystemIdGenerator.generate(),
                 name: required_text(request, "behavior.name")?.into(),
@@ -2964,10 +2968,19 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             } else if request.operation.as_str() == "behavior.slot_initial_remove" {
                 behavior.slot.initial_values.remove(&id);
             } else if request.operation.as_str() == "behavior.slot_initial_set" {
-                behavior.slot.initial_values.insert(
-                    id,
-                    parse_author_value(argument(request, "behavior.value")?)?,
-                );
+                let ty = behavior
+                    .definition
+                    .variables
+                    .iter()
+                    .find(|v| v.id == id)
+                    .ok_or_else(|| failure("variable missing"))?
+                    .data_type;
+                let mut value = parse_author_value(argument(request, "behavior.value")?)?;
+                behavior
+                    .definition
+                    .normalize_author_value(&mut value, ty, Default::default())
+                    .map_err(definition_error)?;
+                behavior.slot.initial_values.insert(id, value);
             } else {
                 let before = behavior
                     .definition
@@ -2985,7 +2998,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                     .map(crate::public_interface::parse_pin_type_semantic)
                     .transpose()?
                     .unwrap_or(before.data_type);
-                let next_default = request
+                let mut next_default = request
                     .arguments
                     .get(&name("behavior.value"))
                     .map(parse_author_value)
@@ -2994,6 +3007,14 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                     .unwrap_or_else(|| {
                         convert_author_default(&before.default, before.data_type, next_type)
                     })?;
+                if request.arguments.contains_key(&name("behavior.value"))
+                    || next_type != before.data_type
+                {
+                    behavior
+                        .definition
+                        .normalize_author_value(&mut next_default, next_type, Default::default())
+                        .map_err(definition_error)?;
+                }
                 next_default
                     .validate_type(next_type)
                     .map_err(|error| failure(format!(

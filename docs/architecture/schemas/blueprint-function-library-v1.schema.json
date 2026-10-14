@@ -603,6 +603,9 @@
         },
         "data_type": {
           "$ref": "#/$defs/library-type-pin"
+        },
+        "numeric": {
+          "$ref": "#/$defs/numeric-contract"
         }
       },
       "required": [
@@ -659,6 +662,9 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 4096
+                },
+                "element_numeric": {
+                  "$ref": "#/$defs/numeric-contract"
                 }
               },
               "required": [
@@ -715,6 +721,109 @@
         "id",
         "name",
         "body"
+      ]
+    },
+    "numeric-contract": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value_type": {
+              "const": "integer"
+            },
+            "constraints": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "none"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "integer"
+                    },
+                    "min": {
+                      "type": "string",
+                      "pattern": "^(0|-?[1-9][0-9]*)$"
+                    },
+                    "max": {
+                      "type": "string",
+                      "pattern": "^(0|-?[1-9][0-9]*)$"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "value_type",
+            "constraints"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value_type": {
+              "enum": [
+                "number",
+                "number32"
+              ]
+            },
+            "constraints": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "none"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "number"
+                    },
+                    "min": {
+                      "type": "number"
+                    },
+                    "max": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "value_type",
+            "constraints"
+          ]
+        }
       ]
     }
   }

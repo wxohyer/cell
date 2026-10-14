@@ -381,3 +381,12 @@ Native 与实际 Chrome 回归覆盖两份同内容来源归到各自接收表�
 owned move／shared String 收费、批次末项错误与预算不足在复制前失败、Definition 外壳、
 实际 VM 常量／Host 返回／事件恢复／HostTask 和 LibraryTask 恢复，以及 Prepared dry
 费用一致性。可信目录、项目权限和跨实例存活校验继续由正式 Runtime／App 权威完成。
+
+### M4C1 数值成员
+
+CompiledStructField.numeric 和 Array.element_numeric 保留唯一 Definition NumericContract，
+两类来源编译都携带合同。构造/替换先借用校验；canonical dry scan 对成员 f32 舍入/正零
+变化计入 path rebuild、items/fields复制和recipe临时容量，正式预约后才materialize。
+VM constructor在首次clone前另保守预留完整第二payload与bounded recipe scratch；该费用
+可能高于实际唯一owned重建，不宣称最小物理成本。普通Definition的None成员不加数值规则。
+数值专项实际Native/Chrome与Command codec重开测试不等同typed SDK或GUI冷重开验收。

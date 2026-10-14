@@ -19,6 +19,7 @@ fn fixture() -> (BlueprintDefinition, LibraryImportId, TypeId, TypeId, TypeId) {
             name: "Measurement".into(),
             body: TypeDeclarationKind::Struct {
                 fields: vec![StructFieldDeclaration {
+                    numeric: None,
                     id: derive_type_field_id(library.namespace, "measurement", "amount").unwrap(),
                     name: "amount".into(),
                     data_type: PinType::Number,
@@ -29,6 +30,7 @@ fn fixture() -> (BlueprintDefinition, LibraryImportId, TypeId, TypeId, TypeId) {
             id: list,
             name: "Measurements".into(),
             body: TypeDeclarationKind::Array {
+                element_numeric: None,
                 element: PinType::NamedType(record),
                 max_items: 4,
             },

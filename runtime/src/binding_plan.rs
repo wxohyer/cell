@@ -319,7 +319,9 @@ impl RunSession {
                     )
                 })
         })?;
-        let _plan_copy_credit = if self.contains_library_values(initial_values.values())? {
+        let _plan_copy_credit = if self.contains_library_values(initial_values.values())?
+            || blueprint::values_require_numeric(&program.types, initial_values.values())
+        {
             Some(self.reserve_bytes_copy(owner, plan_copy)?)
         } else {
             None

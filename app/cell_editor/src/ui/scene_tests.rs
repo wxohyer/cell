@@ -2417,6 +2417,10 @@ fn released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff() {
         .editor_documents
         .prepare_gizmo_for_test(&f.app.declarative);
     let before = revision(&f.app);
+    // This case holds a released pose until the real author handoff. A fast
+    // native writer may deliver its snapshot during End; hold its existing gate
+    // so the pending-state assertions have the same basis on every run.
+    let release_writer = f.app.project_controller.pause_writer_for_test();
     gizmo_frame(
         &mut f.app,
         G::Begin {
@@ -2487,6 +2491,7 @@ fn released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff() {
         f.app.editor_documents.scene_visual_transform(),
         Some(displayed)
     );
+    release_writer.send(()).unwrap();
     // Applied and the following snapshot query are separate asynchronous completions.
     let applied = f
         .app

@@ -376,7 +376,10 @@ fn author_connect_save_and_reopen_keeps_persistent_pin_identity() {
     settle(&mut controller);
     assert!(!controller.blueprint_snapshot().unwrap().dirty);
     controller.close_document(asset);
-    drop(controller);
+    // Native read workers can retain the real Session after the command
+    // receipt is consumed. Reopen only after its final owner releases the lease.
+    let session_source = controller.session.as_ref().unwrap().clone();
+    crate::project_controller::tests::retire_controller_for_reopen(controller, session_source);
     let mut reopened = ProjectController::new();
     let result = reopened.open_project_path(&temp.path().join("Blueprint.cell"), "重开");
     assert!(result.error_code.is_none());

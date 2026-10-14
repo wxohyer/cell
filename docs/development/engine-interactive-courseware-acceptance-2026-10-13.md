@@ -51,8 +51,8 @@ V5 精确源码 tree 为 `1f41002179af62035eb5567e5966cd4d0efd2260`。每阶段�
 index tree 导出验证；不能以仍含后续改动的工作树测试代替中间提交的编译。
 V5b 精确 tree 为 `bb3cc66e3ee3726ce8c84c4097d8ef471a929973`，只修改三个
 `cfg(test)` 文件；V5c 也只修改 `cfg(test)` 准备 helper，保留原 15 秒 deadline 和真实
-语义激活路径。旧正式 Native 应用仍对应 V5；V6 Web 已构建并实际验收，新 Native
-验收包已准备。V6b、V6c 仅修正测试准备，不改变 V6 生产包行为。
+语义激活路径。V6 回验开始前的旧正式 Native 应用对应 V5；最终 Native 正式应用与
+Web 都已更新并实际验收 V6。V6b、V6c、V6d 仅修正测试准备，不改变 V6 生产包行为。
 
 课件作者工程另有独立分支 `codex/engine-lesson-authoring`：
 
@@ -70,6 +70,7 @@ V5b 精确 tree 为 `bb3cc66e3ee3726ce8c84c4097d8ef471a929973`，只修改三个
 | 课件 V10 | `d6bdfba` | 记录 d6db 精确代码完整 1196 / 0 / 33 门禁通过 |
 | 课件 V11 | `60c9ce3` | 记录 Native 蓝图正常保存和布局刷新回验，以及 Effect 输入前的锁屏检查点 |
 | 课件 V12 | `0e2ff79` | 记录 Native 标题、蓝图参数、Effect 的整应用正常退出重开验收 |
+| 课件 V13 | `ba4fb6c` | 记录重开后新Run、正式原应用V6更新与1188文件保全交付 |
 
 `.cell` 作品使用自身 ProjectRevision 和发布历史，没有把整个二进制作品放入核心 Git。
 PR32–34 的用户设置历史保留：图标改为 simulation，main 先改 Scene 再改回 UI。
@@ -121,6 +122,8 @@ Animator、Effect、UI、蓝图及原资源 pin 身份按阶段约定保持。
 | Native V6 蓝图作者 / 独立 PR39 → PR40 | 从原 Click 进入正确处理器，Inspector 高级字段核对 X1730 / Y5720 后确认速度 0.5 → 0.75；单次普通 UiSave 后 Clean、原图“保存 UI”。切回 Layout 显示 UI Revision40 / 已保存，没有读取遮罩 | 磁盘独立确认 Project PR40、速度 0.75、相位阈值仍 0.5、154 节点 / 150 连接。UiSave 与 Layout 修复已实际回验，应用退出重开尚待完成 |
 | Native V6 Effect 作者 / 独立 PR40 → PR41 | 消光 180 → 160 候选后取消恢复 180，原作者摘要和 PR40 不变；再次 Enter 确认候选，实际像素鼠标 Apply 后 Dirty，正常自动保存发布 PR41 / 消光160，Effect Clean | 普通 CmdS 回执 NoChanges 只表示已经保存；此前 AX Apply 未生效和 NoChanges 原始记录保留，不计成功 |
 | Native V6 正常退出重开 | PID69826 正常退出后同 App / 同 QA 工程重开为 PID78939；实际 Inspector 重新读到验收标题、正确速度0.75 / X1730 / Y5720、消光160，图仍154 / 150 | GUI 三项保存重开通过。副本后来新增未知来源的 bool 节点 presentation 位置变化并发布 PR42，语义 bool / 原值与连接未变，保留不擦回；新 Run 另验 |
+| Native V6 重开后新 Run | 实际鼠标做功360°，原图 / 公开角度对应，四个 Owner Ready、零诊断；保存0.75的按钮、Play / Pause经公开 UI Focus / 重新观察 / Activate completed，音源播放且游标推进后暂停；正常Stop及退出QA | 公开 UI 补验与实际鼠标原图分别记录；音频游标不是耳听或实际Pitch测量 |
+| 正式原 App V6 升级与运行 | 官方受管理更新同Bundle ID / 图标 / 正式Startup，新PID81677，原标题实际鼠标做功360°，Scene / Prefab / UI / Application全Ready，零诊断、source_stale=false、author_history_changed=false；正常Stop后留Main.eui Clean编辑窗口 | 正式PR39及1188既有文件全部字节一致，仅新增正常session.lock与心跳；QA不回写正式。首次冷加载HUD和Busy原始记录保留，未重启原挂载 |
 | Web 既有构建 / PR31 副本 | 四阶段实际点击、正反定位、播放暂停、参数 Draft 取消与 Apply | 19 张图保留；新接管独立重开及最终新项目另验 |
 | 最终 Web / PR38 只读来源 | 实际点击四阶段，文字、角度、机构姿态与气体颜色对应；播放推进、暂停 537° 的两图相隔 41.578 秒字节相同；视口拖拽旋转及滚动缩放成功；新重开后 ±1 帧前后定位成功；反向进度定位最终为 90° / 进气 / 蓝色混合气，旧橙色点火清除 | 进度定位保留 UI RefreshTick 过渡帧，不宣称每帧零延迟同步；蓝图参数的 GUI 修改重开另验 |
 | 最终 Web Effect 作者 | 真实保存值 180；160 Draft 取消恢复 180，再明确 160 并 Apply；关闭旧标签页、从同 origin / ProjectId 新标签页重开后作者字段仍为 160，新的 Main.eui Run 做功橙色燃烧可见 | 修改的是消光系数。手动 Save 回执 NoChanges，表示此前已保存，不把该点击计为新的发布；没有猜测浏览器 ProjectRevision |
@@ -255,6 +258,26 @@ UserIsActive 和防显示 / 系统闲置睡眠断言生效；正常结束验收�
 `(1730,780)` 到 `(1820.615,821.966)`，来源未确认，语义、154节点和150连接保持。
 原正式应用 PID36400 在后续只读进程清单中已不存在，原因未知；正式恢复、发布头、
 作者正文和历史仍须核验后再更新正式应用包，QA 不覆盖正式项目。
+随后新 QA Run 的实际鼠标360°、公开角度及四个 Owner Ready 通过，保存0.75的按钮和
+Play / Pause使用既有公开 UI 输入路径完成；AudioSource从playing=true且cursor推进
+转为playing=false。此前 UserChanged / AXError 批次按原始失败保留，没有猜测成功。
+正常Stop后Main.eui Clean，PID78939正常退出。
+
+正式工程升级前核验无活动进程 / 租约 / 待恢复记录，保留历史stale-leases journal。
+1188文件完整备份逐字节一致；官方 `publish_bundle(update=True)` 更新原
+`native/Cell Editor.app`，同授权ID、图标与正式作品Startup。源为b208 / SHA24133…，
+签名后完整SHA为 `d843a00380987973d680dbccf5a956dbb8ac76e8b3b8ebf1e7a8f0009c4c0d8a`。
+正常打开PID81677，无恢复或未保存提示。第一次Run只显示HUD，一次observe Busy；
+原请求继续后所有Owner Ready、等待0，再实际鼠标点击做功360°取得正式原图 / 公开角度。
+正常Stop完成，留原Main.eui Clean编辑窗口；正式HEAD39 / 原commit保持，所有1188
+既有文件最终仍字节一致，唯一新增正常session.lock和当前心跳。
+Root限时保持唤醒进程先正常结束原3600秒断言，再为剩余收尾续一次1800秒；正式验收
+完成后正常结束后者，两个进程均确认退出，未修改锁屏偏好。
+
+最终已完成项目 / 蓝图制作、组件音频、默认透视 / 工作室灯光、Native / Web实际交互、
+三类作者修改保存重开和正式应用部署。剩余观测边界为实际耳听声音、实际Pitch / Voice
+数量及Native Shift+右键Pan物理手势，工具未验证这些内容。UI RefreshTick过渡帧已保留，
+机械 / Effect同Clock，不宣称文案每帧零延迟；Unity效果和CFD边界保持原说明。
 Unity Bloom、体积投影、整体透明排序、CFD、温度或缸压测量没有宣称等同；灰烬 / 火星是
 原方案可选项，本课件未制作该教学增强。
 
@@ -277,6 +300,9 @@ Unity Bloom、体积投影、整体透明排序、CFD、温度或缸压测量没
 - `evidence/v6-native-build.json`、`native-v6-save-reopen-preparation.json`：V6 新可执行文件和签名身份。
 - `evidence/native-runtime-save-reopen-pr38/runtime-acceptance-summary.json`：旧生产 Native 完整运行基线。
 - `evidence/native-v6-author-save-reopen/`：新包标题正常保存原图 / AX，以及再次锁屏前的明确检查点。
+- `evidence/native-v6-author-save-reopen/acceptance-summary.json`：三项GUI正常重开、重开后新Run及工具观测限制。
+- `evidence/formal-v6-runtime/acceptance-summary.json`：正式应用升级、实际360°原图、正常Stop与1188文件保全。
+- `evidence/formal-v6-bundle.json`、`formal-pre-v6-backup.json`：官方受管理包身份及正式作品完整备份。
 - `evidence/final-core-native-build.json`、`final-core-native-bundle.json`：最终应用身份。
 - `evidence/audio-stage/formal/`：正式 PR34 → PR37 音频回执与历史保留。
 - `evidence/camera-studio/formal/`：正式 PR37 → PR38 相机与灯光回执。

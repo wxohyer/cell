@@ -135,6 +135,24 @@ impl Scan {
             }
             self.raw_types(&contract.types)?;
         }
+        if signature.required_library_types.len() > 64 {
+            return Err(error());
+        }
+        self.rows::<blueprint_definition::LibraryImport>(signature.required_library_types.len())?;
+        for import in &signature.required_library_types {
+            declarations = declarations
+                .checked_add(import.library.types.len())
+                .ok_or_else(error)?;
+            if declarations > 64 {
+                return Err(error());
+            }
+            self.raw_types(&import.library.types)?;
+        }
+        let raw = crate::public_signature_retained_bytes(signature)?;
+        self.bytes = self.bytes.checked_add(raw).ok_or_else(error)?;
+        if self.bytes > self.limit {
+            return Err(error());
+        }
         let ports = signature
             .inputs
             .len()
@@ -265,6 +283,13 @@ pub(super) fn preflight(program: &CompiledProgram, limit: usize) -> Result<usize
         value_nodes: 0,
     };
     scan.rows::<SourceLocation>(1)?;
+    if program.library_type_sources.len() > 64 {
+        return Err(error());
+    }
+    scan.rows::<(
+        blueprint_definition::LibraryImportId,
+        Arc<crate::LibraryTypeSource>,
+    )>(program.library_type_sources.len())?;
     // Type validators build depth/active tables and bounded children/DFS vectors.
     scan.rows::<(crate::TypeKey, usize, bool)>(program.types.len())?;
     for declaration in program.types.values() {
@@ -348,9 +373,13 @@ pub(super) fn preflight(program: &CompiledProgram, limit: usize) -> Result<usize
         .values()
         .chain(program.import_signatures.values())
     {
-        if signature.type_sources.len() > 64 {
+        if signature.type_sources.len() > 64 || signature.library_type_sources.len() > 64 {
             return Err(error());
         }
+        scan.rows::<(
+            blueprint_definition::LibraryImportId,
+            Arc<crate::LibraryTypeSource>,
+        )>(signature.library_type_sources.len())?;
         scan.signature(&signature.declaration)?;
         scan.ports(&signature.inputs)?;
         scan.ports(&signature.outputs)?;

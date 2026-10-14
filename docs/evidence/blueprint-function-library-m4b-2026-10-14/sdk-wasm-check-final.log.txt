@@ -1,0 +1,2 @@
+    Checking cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.57s

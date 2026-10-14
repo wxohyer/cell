@@ -422,13 +422,19 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
                 export.id,
             );
             if let Some(node) = snapshot.nodes.iter_mut().find(|n| n.reference == reference)
-                && let Ok(mut signature) = crate::public_interface_signature(
+                && let Ok(mut signature) = crate::public_interface_signature_with_source(
                     &document.definition,
                     QualifiedInterface {
                         project: project.into_raw(),
                         owner_asset: asset.into_raw(),
                         definition: document.definition.id,
                         export: export.id,
+                    },
+                    DeclarationSource {
+                        project: project.into_raw(),
+                        asset: asset.into_raw(),
+                        definition: document.definition.id,
+                        pinned_revision: None,
                     },
                 )
             {
@@ -465,30 +471,20 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
                 },
             );
             root.properties.insert(
+                "behavior.library_types".parse().unwrap(),
+                SemanticProperty {
+                    value: crate::public_interface::bounded_readonly_metadata(
+                        &document.definition.library_imports,
+                    ),
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+            root.properties.insert(
                 "behavior.import_types".parse().unwrap(),
                 SemanticProperty {
-                    value: SemanticValue::List(
-                        document
-                            .definition
-                            .imports
-                            .iter()
-                            .filter(|i| {
-                                !i.signature.required_types.is_empty()
-                                    || !i.signature.required_import_types.is_empty()
-                            })
-                            .map(|i| {
-                                SemanticValue::Object(BTreeMap::from([
-                                    (
-                                        "behavior.import".parse().unwrap(),
-                                        SemanticValue::Text(i.id.to_string()),
-                                    ),
-                                    (
-                                        "behavior.signature".parse().unwrap(),
-                                        crate::public_interface::signature_value(&i.signature),
-                                    ),
-                                ]))
-                            })
-                            .collect(),
+                    value: crate::public_interface::readonly_import_type_metadata(
+                        &document.definition,
                     ),
                     mutable: false,
                     sensitive: false,

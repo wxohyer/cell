@@ -19,6 +19,46 @@ impl RunSession {
     ) -> RuntimeResult<()> {
         self.validate_value_in_owner(Some(owner), value)
     }
+    pub(crate) fn validate_value_for_program(
+        &self,
+        owner: OwnerHandle,
+        program: &CompiledProgram,
+        value: &Value,
+    ) -> RuntimeResult<()> {
+        self.validate_value_for_owner(owner, value)?;
+        if matches!(value.value_type(), ValueType::Typed(_)) {
+            validate_typed_value(
+                &program.types,
+                &value.value_type(),
+                value,
+                self.value_limits(),
+            )
+            .map_err(|e| RuntimeError::new(RuntimeErrorKind::TypeMismatch, e))?;
+        }
+        visit_value(value, self.value_limits(), |value| {
+            let key = match value {
+                Value::Array(v) => Some(v.ty()),
+                Value::Struct(v) => Some(v.ty()),
+                Value::Enum(v) => Some(v.ty()),
+                _ => None,
+            };
+            if let Some(key) = key {
+                self.library_types
+                    .validate_receiver_source(key, &program.types)
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })
+        .map_err(|e| RuntimeError::new(RuntimeErrorKind::InvalidHandle, e))?;
+        Ok(())
+    }
+    pub(crate) fn validate_value_for_instance(
+        &self,
+        instance: InstanceHandle,
+        value: &Value,
+    ) -> RuntimeResult<()> {
+        self.validate_value_for_program(instance.owner, &self.instance(instance)?.program, value)
+    }
     fn validate_value_in_owner(
         &self,
         owner: Option<OwnerHandle>,
@@ -37,25 +77,13 @@ impl RunSession {
                     self.validate_handle(*handle).map_err(|e| e.to_string())?
                 }
                 Value::Array(value) => self
-                    .validate_resource(
-                        crate::type_source_boundary::require_definition_type(value.ty())
-                            .map_err(|error| error.to_string())?
-                            .resource,
-                    )
+                    .validate_type_key(value.ty())
                     .map_err(|e| e.to_string())?,
                 Value::Struct(value) => self
-                    .validate_resource(
-                        crate::type_source_boundary::require_definition_type(value.ty())
-                            .map_err(|error| error.to_string())?
-                            .resource,
-                    )
+                    .validate_type_key(value.ty())
                     .map_err(|e| e.to_string())?,
                 Value::Enum(value) => self
-                    .validate_resource(
-                        crate::type_source_boundary::require_definition_type(value.ty())
-                            .map_err(|error| error.to_string())?
-                            .resource,
-                    )
+                    .validate_type_key(value.ty())
                     .map_err(|e| e.to_string())?,
                 Value::Resource(resource) => self
                     .validate_resource(*resource)
@@ -130,7 +158,7 @@ impl RunSession {
     }
     pub(crate) fn validate_resume_references(
         &self,
-        owner: OwnerHandle,
+        instance: InstanceHandle,
         payload: &ResumePayload,
     ) -> RuntimeResult<()> {
         match payload {
@@ -140,10 +168,14 @@ impl RunSession {
             | ResumePayload::LibraryTask {
                 result: Ok(values), ..
             } => {
-                self.validate_values_for_owner(owner, values.values())?;
+                for value in values.values() {
+                    self.validate_value_for_instance(instance, value)?;
+                }
             }
             ResumePayload::Event { values, .. } => {
-                self.validate_values_for_owner(owner, values.values())?;
+                for value in values.values() {
+                    self.validate_value_for_instance(instance, value)?;
+                }
             }
             _ => {}
         }

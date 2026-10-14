@@ -1,6 +1,8 @@
 //! Frozen definition-qualified types and immutable, checked composite values.
+mod canonicalization;
 use crate::{FrozenResourceRef, Value, ValueType};
 use blueprint_definition::{DefinitionId, FieldId, TypeId, VariantId};
+pub use canonicalization::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -163,11 +165,15 @@ impl TypedArrayValue {
     }
     pub fn new(table: &TypeTable, ty: TypeKey, items: Vec<Value>) -> Result<Arc<Self>, String> {
         let cost = Self::preflight_iter(table, &ty, items.iter())?;
-        Ok(Arc::new(Self {
-            ty,
-            items: items.into(),
-            cost,
-        }))
+        let ty = table.get_key_value(&ty).expect("validated key").0.clone();
+        canonical_constructor_array(
+            table,
+            Arc::new(Self {
+                ty,
+                items: items.into(),
+                cost,
+            }),
+        )
     }
     pub fn with_item(
         &self,
@@ -198,11 +204,18 @@ impl TypedArrayValue {
                 existing.clone()
             });
         }
-        Ok(Arc::new(Self {
-            ty: self.ty.clone(),
-            items: items.into(),
-            cost,
-        }))
+        canonical_constructor_array(
+            table,
+            Arc::new(Self {
+                ty: table
+                    .get_key_value(&self.ty)
+                    .expect("validated key")
+                    .0
+                    .clone(),
+                items: items.into(),
+                cost,
+            }),
+        )
     }
 }
 impl TypedStructValue {
@@ -262,7 +275,8 @@ impl TypedStructValue {
         fields: BTreeMap<FieldId, Value>,
     ) -> Result<Arc<Self>, String> {
         let cost = Self::preflight_iter(table, &ty, fields.iter().map(|(id, value)| (*id, value)))?;
-        Ok(Arc::new(Self { ty, fields, cost }))
+        let ty = table.get_key_value(&ty).expect("validated key").0.clone();
+        canonical_constructor_struct(table, Arc::new(Self { ty, fields, cost }))
     }
     pub fn with_field(
         &self,
@@ -295,11 +309,18 @@ impl TypedStructValue {
                 )
             })
             .collect();
-        Ok(Arc::new(Self {
-            ty: self.ty.clone(),
-            fields,
-            cost,
-        }))
+        canonical_constructor_struct(
+            table,
+            Arc::new(Self {
+                ty: table
+                    .get_key_value(&self.ty)
+                    .expect("validated key")
+                    .0
+                    .clone(),
+                fields,
+                cost,
+            }),
+        )
     }
 }
 impl TypedEnumValue {
@@ -503,14 +524,20 @@ fn own_bytes(value: &Value) -> usize {
         _ => 0,
     })
 }
+/// Bounded borrowed traversal without a heap-backed reference stack. The visitor
+/// sees the same deterministic preorder; it does not clone/normalize values.
 pub fn visit_value(
     value: &Value,
     limits: ValueVisitLimits,
     mut visitor: impl FnMut(&Value) -> Result<(), String>,
 ) -> Result<ValueVisitCost, String> {
-    let mut cost = ValueVisitCost::default();
-    let mut stack = vec![(value, 1usize)];
-    while let Some((value, depth)) = stack.pop() {
+    fn walk(
+        value: &Value,
+        depth: usize,
+        limits: ValueVisitLimits,
+        cost: &mut ValueVisitCost,
+        visitor: &mut impl FnMut(&Value) -> Result<(), String>,
+    ) -> Result<(), String> {
         cost.nodes = cost
             .nodes
             .checked_add(1)
@@ -524,24 +551,31 @@ pub fn visit_value(
             .checked_add(bytes_logical_length(value))
             .ok_or("Bytes logical length overflow")?;
         cost.depth = cost.depth.max(depth);
-        if cost.nodes > limits.nodes
+        if depth > limits.depth.min(32)
+            || cost.nodes > limits.nodes
             || cost.bytes > limits.bytes
-            || depth > limits.depth
             || cost.logical_bytes > 16 * 1024 * 1024
         {
             return Err("composite value visit budget exceeded".into());
         }
         visitor(value)?;
         match value {
-            Value::Array(value) => {
-                stack.extend(value.items.iter().rev().map(|value| (value, depth + 1)))
+            Value::Array(body) => {
+                for child in body.items.iter() {
+                    walk(child, depth + 1, limits, cost, visitor)?
+                }
             }
-            Value::Struct(value) => {
-                stack.extend(value.fields.values().rev().map(|value| (value, depth + 1)))
+            Value::Struct(body) => {
+                for child in body.fields.values() {
+                    walk(child, depth + 1, limits, cost, visitor)?
+                }
             }
             _ => {}
         }
+        Ok(())
     }
+    let mut cost = ValueVisitCost::default();
+    walk(value, 1, limits, &mut cost, &mut visitor)?;
     Ok(cost)
 }
 pub fn validate_typed_value(
@@ -691,3 +725,52 @@ pub fn validate_collection_node(
 #[cfg(test)]
 #[path = "controlled_value_tests.rs"]
 mod tests;
+
+fn canonical_constructor_array(
+    table: &TypeTable,
+    value: Arc<TypedArrayValue>,
+) -> Result<Arc<TypedArrayValue>, String> {
+    let expected = ValueType::Typed(value.ty.clone());
+    let batch = prepare_canonical_owned(
+        table,
+        &[expected],
+        vec![Value::Array(value)],
+        Default::default(),
+    )
+    .map_err(|e| e.message)?;
+    let Value::Array(value) = batch
+        .materialize()
+        .map_err(|e| e.message)?
+        .pop()
+        .expect("one array")
+    else {
+        unreachable!()
+    };
+    Ok(value)
+}
+fn canonical_constructor_struct(
+    table: &TypeTable,
+    value: Arc<TypedStructValue>,
+) -> Result<Arc<TypedStructValue>, String> {
+    let expected = ValueType::Typed(value.ty.clone());
+    let batch = prepare_canonical_owned(
+        table,
+        &[expected],
+        vec![Value::Struct(value)],
+        Default::default(),
+    )
+    .map_err(|e| e.message)?;
+    let Value::Struct(value) = batch
+        .materialize()
+        .map_err(|e| e.message)?
+        .pop()
+        .expect("one record")
+    else {
+        unreachable!()
+    };
+    Ok(value)
+}
+
+#[cfg(test)]
+#[path = "controlled_value/canonicalization_tests.rs"]
+mod canonicalization_tests;

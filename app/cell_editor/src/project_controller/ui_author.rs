@@ -1821,22 +1821,32 @@ impl ProjectController {
         let result = self.dispatch_task(
             move || async move {
                 let result = async {
+                    let read_context = OperationContext::default();
                     let revision = ProjectRevision::new(current.generation);
                     #[cfg(feature = "memory-authoring-test")]
                     let cursor = if session_edits {
-                        Some(session.edit_cursor()?)
+                        Some(
+                            crate::run_input::read_with_backoff(&read_context, || async {
+                                session.edit_cursor()
+                            })
+                            .await?,
+                        )
                     } else {
                         None
                     };
                     #[cfg(feature = "memory-authoring-test")]
                     if let Some(cursor) = cursor {
-                        match session.session_author_image(
-                            key.project,
-                            key.asset,
-                            revision,
-                            cursor,
-                            LayoutBudget::default().max_bytes as u64,
-                        ) {
+                        match crate::run_input::read_with_backoff(&read_context, || async {
+                            session.session_author_image(
+                                key.project,
+                                key.asset,
+                                revision,
+                                cursor,
+                                LayoutBudget::default().max_bytes as u64,
+                            )
+                        })
+                        .await
+                        {
                             Ok(image) => {
                                 if image.project != key.project
                                     || image.asset != key.asset
@@ -1860,17 +1870,16 @@ impl ProjectController {
                             Err(error) => return Err(error),
                         }
                     }
-                    let author = session
-                        .read_author_document(
-                            ProjectAuthorDocumentRequest {
-                                project: key.project,
-                                asset: key.asset,
-                                expected_project_revision: revision,
-                                max_bytes: LayoutBudget::default().max_bytes as u64,
-                            },
-                            OperationContext::default(),
-                        )
-                        .await?;
+                    let request = ProjectAuthorDocumentRequest {
+                        project: key.project,
+                        asset: key.asset,
+                        expected_project_revision: revision,
+                        max_bytes: LayoutBudget::default().max_bytes as u64,
+                    };
+                    let author = crate::run_input::read_with_backoff(&read_context, || {
+                        session.read_author_document(request.clone(), read_context.clone())
+                    })
+                    .await?;
                     if author.project != key.project
                         || author.asset != key.asset
                         || author.project_revision != revision
@@ -1882,7 +1891,11 @@ impl ProjectController {
                     }
                     #[cfg(feature = "memory-authoring-test")]
                     if let Some(cursor) = cursor
-                        && session.edit_cursor()? != cursor
+                        && crate::run_input::read_with_backoff(&read_context, || async {
+                            session.edit_cursor()
+                        })
+                        .await?
+                            != cursor
                     {
                         return Err(failure(
                             ProjectSessionErrorCode::RevisionConflict,

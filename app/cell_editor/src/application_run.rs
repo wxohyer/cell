@@ -203,6 +203,10 @@ impl ApplicationRun {
         session
             .freeze_resources(input.resources.clone())
             .map_err(|e| e.to_string())?;
+        let library_types = crate::frozen_library_types::candidates(&input)?;
+        session
+            .freeze_library_types(library_types, host)
+            .map_err(|e| e.to_string())?;
         session
             .set_debug_source_policies(policies)
             .map_err(|error| error.to_string())?;

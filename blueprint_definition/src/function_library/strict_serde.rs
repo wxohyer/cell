@@ -95,6 +95,55 @@ pub(crate) fn map_only<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer.deserialize_map(ObjectVisitor(PhantomData))
 }
 
+impl<'de> Deserialize<'de> for ScalarType {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct FieldType;
+        impl<'de> Visitor<'de> for FieldType {
+            type Value = ScalarType;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a primitive field type string or exact named type object")
+            }
+            fn visit_str<E: Error>(self, value: &str) -> Result<ScalarType, E> {
+                match value {
+                    "boolean" => Ok(ScalarType::Boolean),
+                    "integer" => Ok(ScalarType::Integer),
+                    "number" => Ok(ScalarType::Number),
+                    "number32" => Ok(ScalarType::Number32),
+                    "string" => Ok(ScalarType::String),
+                    "bytes" => Ok(ScalarType::Bytes),
+                    _ => Err(E::unknown_variant(
+                        value,
+                        &[
+                            "boolean", "integer", "number", "number32", "string", "bytes",
+                        ],
+                    )),
+                }
+            }
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<ScalarType, M::Error> {
+                let (mut kind, mut type_id) = (None, None);
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "kind" if kind.is_none() => kind = Some(map.next_value::<String>()?),
+                        "type_id" if type_id.is_none() => {
+                            type_id = Some(map.next_value::<crate::TypeId>()?)
+                        }
+                        "kind" => return Err(M::Error::duplicate_field("kind")),
+                        "type_id" => return Err(M::Error::duplicate_field("type_id")),
+                        _ => return Err(M::Error::unknown_field(&key, &["kind", "type_id"])),
+                    }
+                }
+                if kind.as_deref() != Some("named") {
+                    return Err(M::Error::custom("named type object requires kind=named"));
+                }
+                Ok(ScalarType::Named(
+                    type_id.ok_or_else(|| M::Error::missing_field("type_id"))?,
+                ))
+            }
+        }
+        deserializer.deserialize_any(FieldType)
+    }
+}
+
 // Values remain scalars while waiting for a kind field that can appear last.
 // This is not an unbounded tree or a map: unknown/duplicate keys are rejected
 // by the streaming caller before any field can be silently overwritten.

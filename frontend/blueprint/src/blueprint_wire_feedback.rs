@@ -1,6 +1,6 @@
 //! One identity-bound, pending wire intent. This is a paint projection, never an author graph.
 use super::*;
-use blueprint_editor::BlueprintConnection;
+use blueprint_editor::{BlueprintConnection, PinType};
 
 /// Indices are resolved against the retained author snapshot for this paint only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,7 +13,11 @@ pub(crate) enum WirePreview {
     },
 }
 impl WirePreview {
-    pub(super) fn resolve(document: &BlueprintEditor, kind: &BlueprintEditKind) -> Option<Self> {
+    pub(super) fn resolve(
+        document: &BlueprintEditor,
+        kind: &BlueprintEditKind,
+        definition: Option<&blueprint_editor::BlueprintDefinition>,
+    ) -> Option<Self> {
         match *kind {
             BlueprintEditKind::Connect {
                 from_node,
@@ -30,7 +34,7 @@ impl WirePreview {
                 (from_node != to_node
                     && a.direction == PinDirection::Output
                     && b.direction == PinDirection::Input
-                    && b.data_type.accepts(a.data_type))
+                    && pin_types_compatible(definition, b.data_type, a.data_type))
                 .then_some(Self::Connect(BlueprintConnection {
                     from_node,
                     from_pin: fp,
@@ -74,6 +78,27 @@ impl WirePreview {
         }
     }
 }
+/// Source-aware library compatibility is owned by Definition. A view without
+/// authorized declaration metadata cannot infer it from matching TypeIds.
+pub(super) fn pin_types_compatible(
+    definition: Option<&blueprint_editor::BlueprintDefinition>,
+    target: PinType,
+    source: PinType,
+) -> bool {
+    if let Some(definition) = definition {
+        return definition.pin_types_compatible(target, source);
+    }
+    if matches!(
+        target,
+        PinType::LibraryType { .. } | PinType::ImportedLibraryType { .. }
+    ) || matches!(
+        source,
+        PinType::LibraryType { .. } | PinType::ImportedLibraryType { .. }
+    ) {
+        return false;
+    }
+    target.accepts(source)
+}
 /// Shared by cached drawing, fallback drawing and connected pin indicators.
 pub(crate) fn presented_edges(
     document: &BlueprintEditor,
@@ -106,7 +131,15 @@ impl State {
             && self
                 .document
                 .as_ref()
-                .and_then(|d| WirePreview::resolve(d, kind))
+                .and_then(|d| {
+                    WirePreview::resolve(
+                        d,
+                        kind,
+                        self.inspector_metadata
+                            .as_ref()
+                            .map(|metadata| metadata.definition.as_ref()),
+                    )
+                })
                 .is_some()
         {
             self.pending_wire = Some(PendingWire {
@@ -139,7 +172,15 @@ impl State {
 impl View {
     pub(super) fn wire_preview(&self, document: &BlueprintEditor) -> Option<WirePreview> {
         if let Some(pending) = &self.state.borrow().pending_wire {
-            return WirePreview::resolve(document, &pending.kind);
+            let state = self.state.borrow();
+            return WirePreview::resolve(
+                document,
+                &pending.kind,
+                state
+                    .inspector_metadata
+                    .as_ref()
+                    .map(|metadata| metadata.definition.as_ref()),
+            );
         }
         // Press feedback is reversible and cannot publish an author edit. The existing
         // captured gesture still checks owner/selection/geometry and release target.

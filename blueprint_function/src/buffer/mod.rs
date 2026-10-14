@@ -92,6 +92,7 @@ pub struct CompletedOutputs {
     pub buffers: BTreeMap<String, Vec<u8>>,
 }
 pub fn task_spec(spec: &CallableSpec) -> NodeResult<()> {
+    crate::native::require_non_named_contract(spec)?;
     if spec.call_kind != CallableKind::Task
         || spec.effect != CallableEffect::Compute
         || !spec.capabilities.is_empty()

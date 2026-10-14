@@ -3618,12 +3618,17 @@ impl View {
         }
         // The captured disconnect still needs its original target for release validation.
         // Submitted deletions, unlike press drafts, must no longer be clickable.
-        let preview = self
-            .state
-            .borrow()
-            .pending_wire
-            .as_ref()
-            .and_then(|p| WirePreview::resolve(document, &p.kind));
+        let preview = self.state.borrow().pending_wire.as_ref().and_then(|p| {
+            WirePreview::resolve(
+                document,
+                &p.kind,
+                self.state
+                    .borrow()
+                    .inspector_metadata
+                    .as_ref()
+                    .map(|metadata| metadata.definition.as_ref()),
+            )
+        });
         cache.hit(point - origin, preview)
     }
 
@@ -3667,10 +3672,26 @@ impl View {
                         distance,
                         compatible: match (source.direction, target.direction) {
                             (PinDirection::Output, PinDirection::Input) => {
-                                target.data_type.accepts(source.data_type)
+                                wire_feedback::pin_types_compatible(
+                                    self.state
+                                        .borrow()
+                                        .inspector_metadata
+                                        .as_ref()
+                                        .map(|metadata| metadata.definition.as_ref()),
+                                    target.data_type,
+                                    source.data_type,
+                                )
                             }
                             (PinDirection::Input, PinDirection::Output) => {
-                                source.data_type.accepts(target.data_type)
+                                wire_feedback::pin_types_compatible(
+                                    self.state
+                                        .borrow()
+                                        .inspector_metadata
+                                        .as_ref()
+                                        .map(|metadata| metadata.definition.as_ref()),
+                                    source.data_type,
+                                    target.data_type,
+                                )
                             }
                             _ => false,
                         },
@@ -5292,7 +5313,15 @@ impl Widget for View {
                                             } else {
                                                 (second, other_pin, first, pin)
                                             };
-                                        if !to.pin(tp)?.data_type.accepts(from.pin(fp)?.data_type) {
+                                        if !wire_feedback::pin_types_compatible(
+                                            self.state
+                                                .borrow()
+                                                .inspector_metadata
+                                                .as_ref()
+                                                .map(|metadata| metadata.definition.as_ref()),
+                                            to.pin(tp)?.data_type,
+                                            from.pin(fp)?.data_type,
+                                        ) {
                                             return None;
                                         }
                                         self.released_fusion = Some(ReleasedFusion {

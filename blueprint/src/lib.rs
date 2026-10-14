@@ -32,7 +32,7 @@ pub use prepared_program::MAX_PREPARED_SCRATCH_BYTES;
 mod run_support;
 pub use run_support::MAX_BYTES_PROCESSING;
 mod value_compute;
-pub use prepared_program::{MAX_PREPARED_INDEX_BYTES, PreparedProgram};
+pub use prepared_program::{MAX_PREPARED_INDEX_BYTES, PreparedProgram, PreparedProgramCost};
 
 #[cfg(test)]
 mod type_source_tests;

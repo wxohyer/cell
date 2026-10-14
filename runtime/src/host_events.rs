@@ -99,6 +99,7 @@ impl RunSession {
                 "owner is not mounted",
             ));
         }
+        let values = self.admit_named_values(instance, values)?;
         let handlers = self.host_handlers(instance, host_event, target)?;
         let record = self.instance(instance)?;
         let mut groups: Vec<(EventId, Vec<(usize, EntryKey)>)> = Vec::new();

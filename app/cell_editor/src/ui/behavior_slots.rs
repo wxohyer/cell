@@ -131,7 +131,20 @@ fn entries(read: &SlotRead) -> Result<Vec<SlotEntry>, String> {
             }
             types.local = serde_json::from_value(raw(value, 0)?).map_err(|e| e.to_string())?;
         }
-        if let Some(SemanticValue::List(imports)) = property(attachment, "behavior.import_types") {
+        if let Some(value) = property(attachment, "behavior.library_types") {
+            if *value == SemanticValue::Null {
+                return Err("库类型声明超过查询预算，请缩小声明范围".into());
+            }
+            types.libraries = serde_json::from_value(raw(value, 0)?).map_err(|e| e.to_string())?;
+        }
+        if let Some(value) = property(attachment, "behavior.import_types") {
+            let imports = match value {
+                SemanticValue::List(imports) => imports,
+                SemanticValue::Null => {
+                    return Err("导入类型声明超过查询预算，请缩小声明范围".into());
+                }
+                _ => return Err("导入类型元数据错误".into()),
+            };
             for import in imports {
                 let SemanticValue::Object(fields) = import else {
                     return Err("导入类型元数据错误".into());
@@ -145,8 +158,12 @@ fn entries(read: &SlotRead) -> Result<Vec<SlotEntry>, String> {
                         .ok_or("导入类型签名缺失")?,
                 )
                 .map_err(|e| e.to_string())?;
+                let import_id = id.parse().map_err(|_| "导入类型身份错误")?;
+                types
+                    .imported_libraries
+                    .insert(import_id, signature.required_library_types.clone());
                 types.imported.insert(
-                    id.parse().map_err(|_| "导入类型身份错误")?,
+                    import_id,
                     signature
                         .required_types
                         .into_iter()

@@ -116,6 +116,16 @@ fn copy_fragment(
                 required_imports.insert(id);
             }
         }
+        let typed_imports = fragment_library_imports(&node.property, &node.dynamic_pins)?;
+        if typed_imports
+            .iter()
+            .any(|id| !imports.iter().any(|import| import.id == *id))
+        {
+            return Err(invalid(
+                "library type fragment requires its owning definition",
+            ));
+        }
+        required_imports.extend(typed_imports);
         let property_bytes = match &node.property {
             NodeProperty::Text(text) | NodeProperty::Object(text) => text.len(),
             NodeProperty::PrintString(settings) => {
@@ -310,11 +320,10 @@ fn decode_fragment(payload: &str) -> Result<DecodedFragment, ProjectCommandError
     }
     let mut required = BTreeSet::new();
     for node in &graph.nodes {
-        if let NodeProperty::LibraryCall(property) = &node.property {
-            if let Some(id) = property.import {
-                required.insert(id);
-            }
-        }
+        required.extend(fragment_library_imports(
+            &node.property,
+            &node.dynamic_pins,
+        )?);
     }
     let ids = fragment
         .library_imports
@@ -423,15 +432,7 @@ pub(crate) fn package_context_payload(
         }
     }
     for node in &mut fragment.nodes {
-        if let NodeProperty::LibraryCall(property) = &mut node.property {
-            if let Some(import) = property.import {
-                property.import = Some(
-                    *remapped
-                        .get(&import)
-                        .ok_or_else(|| invalid("fragment import mapping missing"))?,
-                );
-            }
-        }
+        remap_fragment_library_imports(&mut node.property, &mut node.dynamic_pins, &remapped)?;
     }
     fragment.library_imports = imports;
     serde_json::to_string(&fragment).map_err(|e| invalid(e.to_string()))
@@ -508,15 +509,7 @@ pub(crate) fn paste_blueprint_fragment_for_definition(
         }
     }
     for node in &mut decoded.graph.nodes {
-        if let NodeProperty::LibraryCall(property) = &mut node.property {
-            if let Some(id) = property.import {
-                property.import = Some(
-                    *mapping
-                        .get(&id)
-                        .ok_or_else(|| invalid("missing library identity mapping"))?,
-                );
-            }
-        }
+        remap_fragment_library_imports(&mut node.property, &mut node.dynamic_pins, &mapping)?;
     }
     let data = candidate
         .graph(target)
@@ -818,4 +811,71 @@ mod tests {
         assert_eq!(destination.connections.len(), MAX_FRAGMENT_CONNECTIONS);
         assert_eq!(destination.selected_node, selected);
     }
+}
+
+fn fragment_library_imports(
+    property: &NodeProperty,
+    pins: &[crate::PinDefinition],
+) -> Result<BTreeSet<crate::LibraryImportId>, ProjectCommandError> {
+    let mut required = BTreeSet::new();
+    let mut add = |ty: crate::PinType| -> Result<(), ProjectCommandError> {
+        match ty {
+            crate::PinType::LibraryType { import, .. } => {
+                required.insert(import);
+            }
+            crate::PinType::NamedType(_)
+            | crate::PinType::ImportedType { .. }
+            | crate::PinType::ImportedLibraryType { .. } => {
+                return Err(invalid(
+                    "fragment requires complete Definition/public type closure; use whole asset copy",
+                ));
+            }
+            _ => {}
+        }
+        Ok(())
+    };
+    for pin in pins {
+        add(pin.data_type)?;
+    }
+    if let NodeProperty::Collection(p) = property
+        && let Some(ty) = p.ty
+    {
+        add(ty)?;
+    }
+    if let NodeProperty::LibraryCall(p) = property
+        && let Some(id) = p.import
+    {
+        required.insert(id);
+    }
+    Ok(required)
+}
+fn remap_fragment_library_imports(
+    property: &mut NodeProperty,
+    pins: &mut [crate::PinDefinition],
+    mapping: &BTreeMap<crate::LibraryImportId, crate::LibraryImportId>,
+) -> Result<(), ProjectCommandError> {
+    let remap = |ty: &mut crate::PinType| -> Result<(), ProjectCommandError> {
+        if let crate::PinType::LibraryType { import, .. } = ty {
+            *import = *mapping
+                .get(import)
+                .ok_or_else(|| invalid("fragment library type mapping missing"))?;
+        }
+        Ok(())
+    };
+    for pin in pins {
+        remap(&mut pin.data_type)?;
+    }
+    if let NodeProperty::Collection(p) = property
+        && let Some(ty) = &mut p.ty
+    {
+        remap(ty)?;
+    }
+    if let NodeProperty::LibraryCall(p) = property
+        && let Some(id) = &mut p.import
+    {
+        *id = *mapping
+            .get(id)
+            .ok_or_else(|| invalid("fragment callable mapping missing"))?;
+    }
+    Ok(())
 }

@@ -234,11 +234,13 @@ impl NativeLibrary {
             version: identity.version,
             name,
             description,
+            types: Vec::new(),
             functions: callables
                 .iter()
                 .map(|callable| callable.spec.clone())
                 .collect(),
         };
+        require_untyped_library(&spec)?;
         for callable in &spec.functions {
             if buffer_profile {
                 buffer::task_spec(callable)?;
@@ -315,6 +317,7 @@ impl NativeLibrary {
         arguments: buffer::CallArguments,
         limits: buffer::BufferLimits,
     ) -> NodeResult<buffer::CompletedOutputs> {
+        require_untyped_library(&self.spec)?;
         let id = &reference.identity.function_id;
         if self.references.get(id) != Some(reference) {
             return Err(NodeError::sdk(
@@ -361,6 +364,7 @@ impl NativeLibrary {
         context: NativeCallContext<'_>,
         limits: InvocationLimits,
     ) -> NodeResult<OwnedOutputs> {
+        require_untyped_library(&self.spec)?;
         let function_id = &reference.identity.function_id;
         if self.references.get(function_id) != Some(reference) {
             return Err(NodeError::sdk(
@@ -509,9 +513,103 @@ impl ValueBudget {
     }
 }
 
-/// The current SDK/Wire has no scoped buffer context. Reject runtime stream
-/// descriptors before any scalar business invocation or transport encoding.
+/// Existing scalar and buffer ABIs cannot carry nominal type declarations.
+pub(crate) fn require_untyped_library(spec: &LibrarySpec) -> NodeResult<()> {
+    if !spec.types.is_empty() {
+        return Err(NodeError::invalid_contract(
+            "library type declarations require a typed SDK/profile",
+        ));
+    }
+    for callable in &spec.functions {
+        require_non_named_contract(callable)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn primitive_callable_with_type_metadata_is_refused_by_legacy_registration_gate() {
+    let mut library: LibrarySpec = serde_json::from_str(include_str!(
+        "../../blueprint_definition/fixtures/function_library/scalar-library.json"
+    ))
+    .unwrap();
+    assert!(require_untyped_library(&library).is_ok());
+    library.types.push(blueprint_definition::TypeDeclaration {
+        id: "bptype:00000000-0000-4000-8000-000000000001"
+            .parse()
+            .unwrap(),
+        name: "Flags".into(),
+        body: blueprint_definition::TypeDeclarationKind::Enum {
+            variants: vec![blueprint_definition::EnumVariantDeclaration {
+                id: "bpvariant:00000000-0000-4000-8000-000000000002"
+                    .parse()
+                    .unwrap(),
+                name: "Enabled".into(),
+            }],
+        },
+    });
+    library.validate(Default::default()).unwrap();
+    assert_eq!(
+        require_untyped_library(&library).unwrap_err().kind(),
+        NodeErrorKind::InvalidContract
+    );
+    assert!(
+        require_untyped_library(&library)
+            .unwrap_err()
+            .message()
+            .contains("typed SDK/profile")
+    );
+    let mut registered = NativeLibrary::new(
+        library.identity(),
+        library.name.clone(),
+        library.description.clone(),
+        vec![NativeCallable::new(
+            library.functions[0].clone(),
+            NativeInvoker::Compute(|_| panic!("legacy typed metadata reached business body")),
+        )],
+        "legacy-gate-1".into(),
+        vec![LibraryTarget::Native],
+    )
+    .unwrap();
+    let reference = registered.exact_ref("lerp").unwrap();
+    // Only this internal test can alter private registration metadata. An
+    // invocation still guards it rather than trusting construction forever.
+    registered.spec.types = library.types;
+    assert_eq!(
+        registered
+            .invoke_exact(
+                &reference,
+                CallArguments::default(),
+                NativeCallContext::None,
+                Default::default(),
+            )
+            .unwrap_err()
+            .kind(),
+        NodeErrorKind::InvalidContract,
+    );
+}
+
+pub(crate) fn require_non_named_contract(spec: &CallableSpec) -> NodeResult<()> {
+    if spec
+        .inputs
+        .iter()
+        .chain(&spec.outputs)
+        .any(|field| matches!(field.value_type, ScalarType::Named(_)))
+        || spec
+            .parameters
+            .iter()
+            .any(|field| matches!(field.value_type, ScalarType::Named(_)))
+    {
+        return Err(NodeError::invalid_contract(
+            "named fields require a typed SDK/profile",
+        ));
+    }
+    Ok(())
+}
+
+/// Reject unsupported descriptors before scalar invocation or transport encoding.
 pub(crate) fn require_scalar_contract(spec: &CallableSpec) -> NodeResult<()> {
+    require_non_named_contract(spec)?;
     if spec
         .inputs
         .iter()

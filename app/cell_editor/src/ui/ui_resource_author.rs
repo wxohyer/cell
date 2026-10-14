@@ -795,16 +795,7 @@ impl CellEditor {
             {
                 continue;
             }
-            let types = SlotTypes {
-                local: record.signature.required_types.clone(),
-                imported: record
-                    .signature
-                    .required_import_types
-                    .iter()
-                    .map(|c| (c.import, c.types.clone()))
-                    .collect(),
-                ..Default::default()
-            };
+            let types = SlotTypes::from_public_signature(&record.signature)?;
             let ty = record.signature.inputs[0].data_type;
             let value = if let Some(property) =
                 instance.and_then(|i| i.properties.get(&record.signature.qualified.export))

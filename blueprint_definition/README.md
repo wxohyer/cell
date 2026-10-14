@@ -65,3 +65,31 @@ cargo run --locked -p blueprint_definition --example function_library_contract -
 ```
 
 该命令从仓库根目录运行，打印已验证的函数信息与稳定端口身份，不执行业务函数或 WASM。
+
+## 库来源名义类型（M4B）
+
+函数库只有 `LibrarySpec.types` 一份纯数据声明；沿用 TypeDeclaration 的有限 Array、Struct、
+无 payload Enum 与本库 NamedType 闭包。库叶子仅 Boolean/Integer/Number/String/Text/Name/Color/Vector，
+不包含运行引用、Bytes、Any、Flow 或跨库子类型。声明64类、深度32、成员256、Array容量1～4096，
+类型和成员名进入库累计字节预算。
+
+现函数字段类型新增 Named(TypeId)，其 wire 是严格 `{kind:"named",type_id:"bptype:…"}`；
+原 primitive 字符串与 ScalarValue 编码保持。Named 本阶段只接 inputs/outputs，函数参数、默认值
+及 ScalarValue override 明确拒绝。scalar/buffer WASM profile 同样拒绝 Named 或非空类型表；
+SDK typed guest 执行与 compound 参数/default 属于后续阶段。
+
+作者引用使用 LibraryType（真实LibraryImportId）或 ImportedLibraryType（公开ImportId +实际库
+ImportId），不制造 DefinitionId/FrozenResourceRef。子类型 qualification、Collection签名、作者值、
+复制与连接都使用 owning Definition 的同一规则；Any不获得名义类型通道。外部TypeId/FieldId/
+VariantId复制时保留，只有本地引用上下文ID重映射。
+
+PublicInterfaceSignature 的 required_library_types 是 readonly LibraryImport 投影；type_contract
+接受来源限定 PublicTypeAddress，旧Definition类型只保留唯一性 discovery 并明确拒歧义，库不走
+裸TypeId查找。实际reader调用 public_interface_signature_with_source，提供真实code owner；Shared
+端点资产不能被推断为code owner。reference_owner仅说明readonly引用的复制归属，不参与Runtime
+库类型身份或契约digest；正式author library imports保持None，forwarded投影保留原owner。
+
+本模块仍只负责静态结构和pure校验，不授予实际执行、项目权限或库来源信任。实际库契约digest、
+publication与项目provenance由冻结catalog/compiler核验，运行使用唯一TypeTable和已检查的Value。
+验证入口包括 `library_types` 的同组Native/Chrome WASM测试；编译/测试日志不代替typed业务函数
+或GUI作者运行/保存冷重开的阶段验收。

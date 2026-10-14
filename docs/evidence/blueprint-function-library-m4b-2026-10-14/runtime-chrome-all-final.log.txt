@@ -1,0 +1,63 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+   Compiling cell_runtime v0.1.0 (/Volumes/App/worktrees/09ff/Cell/runtime)
+warning: method `target_for_test` is never used
+  --> runtime/src/public.rs:44:19
+   |
+39 | impl PublicEndpointLease {
+   | ------------------------ method in this implementation
+...
+44 |     pub(crate) fn target_for_test(&self) -> InstanceHandle {
+   |                   ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `begin_public_request` is never used
+   --> runtime/src/public.rs:723:19
+    |
+155 | impl RunSession {
+    | --------------- method in this implementation
+...
+723 |     pub(crate) fn begin_public_request(
+    |                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_runtime` (lib test) generated 2 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.50s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/cell_runtime-f8e9ea51ed7ebc0d.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:58294/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 26 tests
+test library_type_tests::type_only_constructor_requires_manifest_and_preprepare_credit_then_executes ... ok
+test library_type_tests::real_suspended_task_completion_normalizes_before_fifo_and_resumes_once ... ok
+test library_type_tests::public_property_receiver_canonicalization_and_last_lease_drop_credit ... ok
+test library_type_tests::ordinary_metadata_never_self_approves_and_freeze_is_atomic_once ... ok
+test library_type_tests::independent_sources_in_static_defaults_and_definition_wrappers_are_normalized_recursively ... ok
+test library_type_tests::equivalent_program_sources_canonicalize_to_each_receiver_without_repeated_backing_fee ... ok
+test library_type_tests::canonical_copy_peak_refusal_precedes_materialization_and_preserves_variable ... ok
+test library_type_tests::approved_source_cannot_authorize_forged_layout_or_expired_weak_proof ... ok
+test library_type_tests::approved_layout_does_not_approve_other_complete_identity_or_public_source_map ... ok
+test type_source_tests::synthetic_library_identity_cannot_install_through_either_instance_entry ... ok
+test type_source_tests::library_sources_in_kind_and_signature_cannot_hide_behind_scalar_pin_projection ... ok
+test type_source_tests::library_source_guard_precedes_cached_prepared_program_lookup ... ok
+test type_source_tests::library_compounds_reject_at_owner_public_local_and_resume_value_gates ... ok
+test type_source_tests::definition_composites_keep_resource_handle_bytes_and_retirement_checks ... ok
+test bytes_tests::bytes_variable_event_local_nested_and_resume_boundaries_validate_receiver ... ok
+test bytes_tests::bytes_task_output_feeds_next_task_and_clone_last_drop_reclaims ... ok
+test bytes_tests::bytes_staged_two_outputs_second_invalid_is_atomic ... ok
+test bytes_tests::bytes_staged_batch_resident_limit_rejects_without_publishing_first_buffer ... ok
+test bytes_tests::bytes_runtime_limits_and_transient_copy_peak_do_not_borrow_scalar_budget ... ok
+test bytes_tests::bytes_reservation_accounts_for_the_vm_temporarily_outside_scheduler ... ok
+test bytes_tests::bytes_queue_full_retry_keeps_one_candidate_and_never_reexecutes ... ok
+test bytes_tests::bytes_pause_then_stop_revokes_while_actual_execution_pin_keeps_physical_bytes ... ok
+test bytes_tests::bytes_foreign_authority_and_every_receiving_owner_reject ... ok
+test bytes_tests::bytes_eight_mib_works_without_relaxing_scalar_control_budget ... ok
+test bytes_tests::bytes_completed_values_retire_only_the_closed_owner ... ok
+test bytes_tests::bytes_cancellation_discards_unpublished_stage_on_late_delivery ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.16s

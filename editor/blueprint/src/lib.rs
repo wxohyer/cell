@@ -94,7 +94,7 @@ pub use blueprint_definition::{
 pub use blueprint_definition::{
     ImportId, ImportedTypeContract, InterfaceImport, InterfaceImportId, PublicInterfaceProperty,
     PublicInterfaceSignature, QualifiedInterface, public_interface_signature,
-    uses_public_interface_features,
+    public_interface_signature_with_source, uses_public_interface_features,
 };
 pub mod public_interface;
 
@@ -110,7 +110,7 @@ pub use blueprint_definition::{
 };
 pub mod library_document;
 
-pub use blueprint_definition::DeclarationSource;
+pub use blueprint_definition::{DeclarationSource, LibraryImport, LibraryImportId};
 pub mod attachment_resolution;
 
 pub mod typed_compiler;

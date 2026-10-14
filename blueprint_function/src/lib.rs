@@ -14,7 +14,10 @@ pub mod wire;
 pub mod definition {
     pub use blueprint_definition::function_library::*;
 }
-pub use canonical::{canonical_contract_bytes, contract_digest};
+pub use canonical::{
+    canonical_contract_bytes, canonical_library_type_contract_bytes, contract_digest,
+    library_type_contract_digest,
+};
 pub use cell_id::CellId;
 pub use definition::*;
 pub use error::{NodeError, NodeErrorKind, NodeResult};

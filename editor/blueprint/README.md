@@ -61,6 +61,37 @@ Null 清除覆盖。细粒度覆盖复用稀疏 NodeDelta 和借用库声明的�
 保留 Node/Pin/覆盖/连接/布局；接口变化原子拒绝。应用交互及授权边界见
 [项目函数库](../../app/cell_editor/docs/function-libraries.md)。
 
+## 库类型来源与编译（M4B）
+
+库类型复用唯一 `LibrarySpec.types` 声明；`LibraryType` 的本地库导入和
+`ImportedLibraryType` 的外层公开导入／实际库导入均须完整匹配。相同 `TypeId` 不代表相同来源。
+`ResolvedTypeContext` 只借用已经冻结的输入；类型解析、作者 literal 与端口编译沿同一上下文，
+不新增作者正文、Widget 来源或运行授权。
+
+`resolve_library_type_source` 从组合根提供的可信目录核验实际完整库声明、callable 摘要、
+publication 和精确包来源，并用 SDK 的静态 `library_type_contract_digest` 重算完整 types 摘要。
+只有构造器、变量或局部槽而没有外部函数调用的图，也执行同样的来源校验。
+程序仅将实际引用的有限类型闭包并入唯一 `CompiledProgram.types`，所有来源合计最多 64 声明；
+未引用声明仍参与完整来源摘要，不能裁剪合同后冒充原库。保存作者引用不要求执行实现已安装，
+编译时缺失或不匹配目录明确拒绝。
+
+公开接口携带只读 `required_library_types` 完整来源。`reference_owner` 是 Project 核验的
+真实声明资产，用于复制归属；Shared 端点必须提供实际 declaration source，不能按端点猜测。
+公开属性的构造 literal 保留转发者实际端口上的外层 ImportId／库 ImportId 组合，
+嵌套 Array、Struct 和 Enum 只从该完整合同及已验证的库来源编译；其它调用方地址
+必须提供自己的冻结类型上下文，不能忽略外层导入。实际代码所属的浮动 owner 才规范化为
+当前冻结 pin，foreign owner 与 foreign pin 保持来源并接受完整核验。
+复制只重映射作者所属的库导入和外层导入，库内 Type／Field／Variant ID 保持不变。
+旧 Definition 类型的唯一发现保留明确歧义错误；库类型始终按完整地址解析。
+附件和 Library 只读查询增加 `behavior.library_types`；现有 `behavior.import_types` 的
+`behavior.signature` 携带完整公开库合同。元数据在构造查询树前限制为 16 KiB，超出整字段为
+Null，调用方须拒绝构造类型表；作品正文不会被截断。
+
+Named 函数字段仅用于 inputs／outputs，本阶段拒绝默认值、参数和 Scalar override。
+现有 scalar／buffer SDK 执行 profile 仍拒绝非空类型声明与 Named 字段；真实 typed guest 和
+新增 typed library 的 GUI 导入、作者操作与运行验收在 M4C 接续，本阶段的正式 Command、
+编译和保存重开回归不能替代该 GUI 门。
+
 ## 当前行为和编译
 
 Inline/Shared attachment、Slot 初值/绑定、抽取 Library、来源重绑定、完整公开接口和受控类型

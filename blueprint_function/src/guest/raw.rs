@@ -108,6 +108,10 @@ impl StaticField {
     /// ```
     pub const fn checked(mut self) -> Self {
         assert!(
+            !matches!(self.value_type, ScalarType::Named(_)),
+            "named fields are unsupported by the scalar/buffer static/raw profiles"
+        );
+        assert!(
             !matches!(self.value_type, ScalarType::Bytes),
             "bytes is unsupported by the scalar static/raw profile"
         );
@@ -407,6 +411,7 @@ impl<const N: usize> Writer<N> {
                     assert!(self.buffer_profile, "Bytes unsupported by scalar raw");
                     5
                 }
+                ScalarType::Named(_) => panic!("named fields require a typed raw profile"),
             });
             match field.default {
                 Some(value) => {
@@ -732,6 +737,7 @@ fn decode_profile(bytes: &[u8], buffer_profile: bool) -> NodeResult<GuestLibrary
         version,
         name,
         description,
+        types: Vec::new(),
         functions: Vec::new(),
     };
     library

@@ -1,5 +1,6 @@
 use crate::events::value_bytes;
 use crate::{RunSession, RuntimeError, RuntimeErrorKind, RuntimeResult};
+use blueprint::BytesCopyReservation;
 use blueprint::*;
 use blueprint_definition::{BindingId, VariableId};
 use std::{collections::BTreeMap, sync::Arc};
@@ -200,50 +201,61 @@ pub(crate) struct PreparedProgramRecord {
 }
 
 impl RunSession {
-    // Pointer identity is safe only while the cached prepared program strongly
-    // owns the exact immutable program. Asset and definition IDs are not keys.
-    pub(crate) fn prepare_program_candidate(
-        &self,
+    pub(crate) fn prepare_program_reserved(
+        &mut self,
+        owner: OwnerHandle,
         program: Arc<CompiledProgram>,
-    ) -> RuntimeResult<Arc<PreparedProgram>> {
-        crate::type_source_boundary::validate_program_type_sources(&program)?;
-        let key = Arc::as_ptr(&program) as usize;
-        if let Some(record) = self.prepared_programs.get(&key) {
+    ) -> RuntimeResult<(Arc<PreparedProgram>, Option<BytesCopyReservation>)> {
+        crate::type_source_boundary::validate_program_type_sources(&program, &self.library_types)?;
+        let pointer = Arc::as_ptr(&program) as usize;
+        if let Some(record) = self.prepared_programs.get(&pointer) {
             if !Arc::ptr_eq(record.prepared.program(), &program) {
                 return Err(RuntimeError::new(
                     RuntimeErrorKind::Protocol,
                     "prepared program identity differs from its registry key",
                 ));
             }
-            return Ok(record.prepared.clone());
+            return Ok((record.prepared.clone(), None));
         }
-        let index_limit = self
+        let available = self
             .limits
             .live_bytes
-            .checked_sub(self.live_bytes())
-            .and_then(|bytes| bytes.checked_sub(Self::prepared_record_overhead()))
+            .checked_sub(self.bytes_budget_live())
             .ok_or_else(|| {
                 RuntimeError::new(
                     RuntimeErrorKind::Budget,
-                    "prepared program registry exceeds session capacity",
+                    "prepared candidate exceeds session capacity",
                 )
             })?;
-        let prepared = PreparedProgram::prepare_with_index_budget(program, index_limit)
+        let cost = PreparedProgram::preflight_cost(&program, available, MAX_PREPARED_SCRATCH_BYTES)
             .map_err(prepared_program_error)?;
-        let bytes = Self::prepared_record_bytes(&prepared)?;
-        if self
-            .live_bytes()
-            .checked_add(bytes)
-            .is_none_or(|total| total > self.limits.live_bytes)
+        let bytes = cost
+            .index_bytes
+            .checked_add(cost.scratch_bytes)
+            .and_then(|bytes| bytes.checked_add(Self::prepared_record_overhead()))
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    RuntimeErrorKind::Budget,
+                    "prepared candidate reservation overflow",
+                )
+            })?;
+        let credit = self.reserve_bytes_copy(owner, bytes)?;
+        #[cfg(test)]
         {
+            self.prepared_candidate_build_attempts += 1;
+        }
+        // preflight and preparation inspect the same immutable Arc. The guard
+        // remains through variable/source canonicalization until cache publish.
+        let prepared = PreparedProgram::prepare_with_index_budget(program, cost.index_bytes)
+            .map_err(prepared_program_error)?;
+        if prepared.index_bytes() > cost.index_bytes {
             return Err(RuntimeError::new(
                 RuntimeErrorKind::Budget,
-                "prepared program index exceeds session capacity",
+                "prepared candidate exceeded reserved cost",
             ));
         }
-        Ok(prepared)
+        Ok((prepared, Some(credit)))
     }
-
     fn prepared_record_overhead() -> usize {
         std::mem::size_of::<(usize, PreparedProgramRecord)>() + 3 * std::mem::size_of::<usize>()
     }
@@ -356,6 +368,10 @@ pub(crate) fn checked_value(expected: &ValueType, value: Value) -> RuntimeResult
             RuntimeErrorKind::TypeMismatch,
             "invalid runtime variable value",
         ));
+    }
+    // An owned value already in its target type needs no backing copy.
+    if value.value_type() == *expected || *expected == ValueType::Any {
+        return Ok(value);
     }
     value.cast_to(expected).ok_or_else(|| {
         RuntimeError::new(

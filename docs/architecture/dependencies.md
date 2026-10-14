@@ -118,6 +118,10 @@ Mac Host 继承 workspace 的 `libc`，以目录 FD/no-follow 读取授权包；
 默认 macros feature 重导出 `cell_blueprint_function_macros`。宏包只依赖编译期 Rust 语法工具，
 不依赖 VM、Project 或 UI。共享宏工具和 JCS 编码版本集中在 workspace.dependencies。
 SDK 使用正式 JCS 编码与 SHA-256 构造契约摘要；不以宿主 JSON 输出顺序代替规范编码。
+M4B 的 `blueprint_editor → cell_blueprint_function` 为正式静态依赖：读取已验证的同一
+类型/函数契约 JCS 摘要，不运行 SDK callable 或 Native/Web 后端。库类型解析不另建
+SHA/类型声明编码器；生产编译关闭 macros feature，测试若需宏沿必要 dev feature 开启。
+
 
 `blueprint` 只定义库调用协议，`cell_runtime` 通过正式 HostDispatcher 执行；它们的生产依赖
 不指向具体 SDK 函数库。`cell_runtime → cell_blueprint_function` 仅为 dev 边，用真实 Rust

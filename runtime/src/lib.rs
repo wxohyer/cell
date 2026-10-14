@@ -13,11 +13,14 @@ pub use debug_inspection::{
     DebugVariableSite,
 };
 mod clock;
+mod library_types;
 mod limits;
 pub use clock::{ClockError, FakeClock, RuntimeClock};
+pub use library_types::LibraryTypeClosureCandidate;
 pub use limits::RunLimits;
 
 mod bytes;
+mod canonical_admission;
 mod error;
 mod events;
 mod registry;
@@ -65,3 +68,6 @@ mod bytes_tests;
 
 #[cfg(test)]
 mod type_source_tests;
+
+#[cfg(test)]
+mod library_type_tests;

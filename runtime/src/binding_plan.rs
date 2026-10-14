@@ -6,58 +6,73 @@ use std::{collections::BTreeMap, sync::Arc};
 pub(crate) fn declaration_bytes(
     signature: &blueprint_definition::PublicInterfaceSignature,
 ) -> usize {
-    use blueprint_definition::TypeDeclarationKind;
-    let ports = signature
-        .inputs
-        .iter()
-        .chain(&signature.outputs)
-        .map(|port| std::mem::size_of_val(port) + port.name.len())
-        .sum::<usize>();
-    let types = signature
-        .required_types
-        .iter()
-        .chain(
-            signature
-                .required_import_types
-                .iter()
-                .flat_map(|contract| contract.types.iter()),
-        )
-        .map(|ty| {
-            std::mem::size_of_val(ty)
-                + ty.name.len()
-                + match &ty.body {
-                    TypeDeclarationKind::Array { .. } => 0,
-                    TypeDeclarationKind::Struct { fields } => fields
-                        .iter()
-                        .map(|field| std::mem::size_of_val(field) + field.name.len())
-                        .sum(),
-                    TypeDeclarationKind::Enum { variants } => variants
-                        .iter()
-                        .map(|variant| std::mem::size_of_val(variant) + variant.name.len())
-                        .sum(),
-                }
-        })
-        .sum::<usize>();
-    std::mem::size_of_val(signature)
-        + ports
-        + types
-        + signature
-            .required_import_types
-            .iter()
-            .map(std::mem::size_of_val)
-            .sum::<usize>()
+    blueprint::public_signature_retained_bytes(signature).unwrap_or(usize::MAX)
 }
 pub(crate) fn signature_bytes(signature: &CompiledPublicSignature) -> usize {
     std::mem::size_of_val(signature)
-        + declaration_bytes(&signature.declaration)
-        + signature
-            .inputs
-            .iter()
-            .chain(&signature.outputs)
-            .map(|port| std::mem::size_of_val(port) + port.name.len())
-            .sum::<usize>()
-        + signature.type_sources.len()
-            * std::mem::size_of::<(blueprint_definition::ImportId, DefinitionSourceKey)>()
+        .saturating_add(declaration_bytes(&signature.declaration))
+        .saturating_add(
+            signature
+                .inputs
+                .iter()
+                .chain(&signature.outputs)
+                .map(|port| std::mem::size_of_val(port) + port.name.capacity() + 96)
+                .sum::<usize>(),
+        )
+        .saturating_add(
+            signature.type_sources.len()
+                * (std::mem::size_of::<(blueprint_definition::ImportId, DefinitionSourceKey)>()
+                    + 96),
+        )
+        .saturating_add(
+            signature.library_type_sources.len()
+                * (std::mem::size_of::<(
+                    blueprint_definition::LibraryImportId,
+                    std::sync::Arc<LibraryTypeSource>,
+                )>() + 96),
+        )
+}
+
+pub(crate) fn signature_source_backing_bytes(
+    signature: &CompiledPublicSignature,
+) -> RuntimeResult<usize> {
+    // A lease may outlive its Program cache. Its control guard conservatively
+    // keeps these immutable allocations charged even after Owner retirement.
+    let mut pointers = [0usize; 1024];
+    let mut count = 0;
+    let mut bytes = 0usize;
+    let port_sources = signature
+        .inputs
+        .iter()
+        .chain(&signature.outputs)
+        .filter_map(|port| match &port.ty {
+            ValueType::Typed(key) => key.source.library(),
+            _ => None,
+        });
+    for source in signature.library_type_sources.values().chain(port_sources) {
+        let pointer = Arc::as_ptr(source) as usize;
+        if pointers[..count].contains(&pointer) {
+            continue;
+        }
+        if count == pointers.len() {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "public source allocation count exceeded",
+            ));
+        }
+        pointers[count] = pointer;
+        count += 1;
+        bytes = bytes
+            .checked_add(source.retained_bytes())
+            .filter(|bytes| *bytes <= 1024 * 1024)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    RuntimeErrorKind::Budget,
+                    "public source backing exceeds capacity",
+                )
+            })?;
+    }
+    Ok(bytes)
 }
 impl RunSession {
     pub fn register_binding_object(
@@ -81,11 +96,11 @@ impl RunSession {
         &mut self,
         owner: OwnerHandle,
         program: Arc<CompiledProgram>,
-        plan: InstanceBindingPlan,
+        mut plan: InstanceBindingPlan,
         host: &dyn HostDispatcher,
     ) -> RuntimeResult<InstanceHandle> {
         self.ensure_open()?;
-        let prepared = self.prepare_program_candidate(program.clone())?;
+        let (prepared, prepared_credit) = self.prepare_program_reserved(owner, program.clone())?;
         let owner_kind = self.owners.get(self.run, owner)?.kind;
         if self.owners.get(self.run, owner)?.state != OwnerState::Preparing {
             return Err(RuntimeError::new(
@@ -256,21 +271,75 @@ impl RunSession {
                 ));
             }
         }
+        let signature_copy = plan
+            .imports
+            .values()
+            .map(|resolved| signature_bytes(&resolved.signature))
+            .chain(program.public_signatures.values().map(signature_bytes))
+            .try_fold(0usize, |bytes, row| {
+                bytes.checked_add(row).ok_or_else(|| {
+                    RuntimeError::new(RuntimeErrorKind::Budget, "binding signature copy overflow")
+                })
+            })?;
+        let _signature_credit = if signature_copy == 0 {
+            None
+        } else {
+            Some(self.reserve_bytes_copy(owner, signature_copy)?)
+        };
+        for (id, resolved) in &mut plan.imports {
+            let template = &program.import_signatures[id];
+            resolved.signature.library_type_sources = template.library_type_sources.clone();
+            for (actual, canonical) in resolved
+                .signature
+                .inputs
+                .iter_mut()
+                .zip(&template.inputs)
+                .chain(resolved.signature.outputs.iter_mut().zip(&template.outputs))
+            {
+                actual.ty = canonical.ty.clone();
+            }
+        }
         let handle = InstanceHandle {
             owner,
             instance: SystemIdGenerator.generate(),
             generation: 1,
         };
+        let values = self.admit_program_map(owner, &program, values)?;
+        let initial_values =
+            self.admit_program_map(owner, &program, std::mem::take(&mut plan.initial_values))?;
+        // Retain the accepted immutable typed aliases in the plan; scalar String
+        // clones retain the existing plan storage fee and are reserved below.
+        let plan_copy = initial_values.values().try_fold(0usize, |bytes, value| {
+            bytes
+                .checked_add(crate::events::value_bytes(value)?)
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        RuntimeErrorKind::Budget,
+                        "plan initial values size overflow",
+                    )
+                })
+        })?;
+        let _plan_copy_credit = if self.contains_library_values(initial_values.values())? {
+            Some(self.reserve_bytes_copy(owner, plan_copy)?)
+        } else {
+            None
+        };
+        plan.initial_values = initial_values.clone();
+        let _initialization_credit = self.instance_initialization_credit(owner, &program)?;
         let mut record = BehaviorInstance::new_with_variable_bindings(
             handle,
             prepared,
-            plan.initial_values.clone(),
+            initial_values,
             values,
             &plan.variable_bindings,
             self.limits.variables_per_instance,
             self.limits.variable_bytes_per_instance,
         )?;
-        self.validate_values_for_owner(owner, record.variables.values())?;
+        record.variables =
+            self.admit_program_map(owner, &program, std::mem::take(&mut record.variables))?;
+        for value in record.variables.values() {
+            self.validate_value_for_program(owner, &program, value)?;
+        }
         for (export, signature) in &record.program.public_signatures {
             if signature.definition_source != plan.definition_source
                 || signature.declaration.qualified.project != record.program.owner.project
@@ -336,6 +405,7 @@ impl RunSession {
         record.source_resource = Some(plan.endpoint_source);
         record.binding_plan = Some(plan);
         self.preflight_inherited_debug_policy(&record.prepared)?;
+        drop(prepared_credit);
         self.publish_prepared_instance(record)
     }
 }
@@ -406,6 +476,7 @@ mod tests {
             kind: blueprint_definition::InterfaceKind::Property,
             required_types: vec![],
             required_import_types: vec![],
+            required_library_types: vec![],
             inputs: vec![],
             outputs: vec![blueprint_definition::PortDeclaration {
                 id: port,
@@ -432,6 +503,7 @@ mod tests {
                     ty: ValueType::Int,
                 }],
                 type_sources: Default::default(),
+                library_type_sources: Default::default(),
             },
         );
         let graph_id = SystemIdGenerator.generate();

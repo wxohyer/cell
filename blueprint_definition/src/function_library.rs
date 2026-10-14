@@ -5,7 +5,7 @@
 //! before parsing. Exact implementation references live outside the package whose
 //! bytes they identify, avoiding self-referential package digests.
 
-use crate::{FieldId, PortId};
+use crate::{FieldId, PortId, TypeDeclaration, TypeId, VariantId};
 use cell_id::{CellId, NamespacedIdGenerator};
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +37,8 @@ pub struct LibrarySpec {
     pub name: String,
     pub description: String,
     pub functions: Vec<CallableSpec>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub types:Vec<TypeDeclaration>,
 }
 }
 
@@ -102,17 +104,35 @@ pub enum CallableStateModel {
 }
 }
 
-strict_string_enum! {
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+/// One function field type contract. Primitive strings retain their exact wire.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScalarType {
-    Boolean => "boolean",
-    Integer => "integer",
-    Number => "number",
-    Number32 => "number32",
-    String => "string",
-    // Runtime-only stream field. It deliberately has no ScalarValue representation.
-    Bytes => "bytes",
+    Boolean,
+    Integer,
+    Number,
+    Number32,
+    String,
+    Bytes,
+    Named(TypeId),
 }
+impl Serialize for ScalarType {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Boolean => s.serialize_str("boolean"),
+            Self::Integer => s.serialize_str("integer"),
+            Self::Number => s.serialize_str("number"),
+            Self::Number32 => s.serialize_str("number32"),
+            Self::String => s.serialize_str("string"),
+            Self::Bytes => s.serialize_str("bytes"),
+            Self::Named(id) => {
+                use serde::ser::SerializeStruct;
+                let mut object = s.serialize_struct("NamedFieldType", 2)?;
+                object.serialize_field("kind", "named")?;
+                object.serialize_field("type_id", id)?;
+                object.end()
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -142,11 +162,11 @@ impl ScalarValue {
     /// Descriptor-directed normalization. Number32 retains Number(f64) transport
     /// while declaring IEEE binary32 rounding before any field constraints.
     pub fn normalized_for(&self, value_type: ScalarType) -> Result<Self, LibraryValidationError> {
-        if value_type == ScalarType::Bytes {
+        if matches!(value_type, ScalarType::Bytes | ScalarType::Named(_)) {
             return Err(LibraryValidationError::new(
                 LibraryErrorCode::InvalidType,
                 "value",
-                "bytes has no persistent or scalar value representation",
+                "runtime Bytes or named field has no scalar value representation",
             ));
         }
         if value_type == ScalarType::Number32 {
@@ -450,3 +470,28 @@ impl std::error::Error for LibraryValidationError {}
 
 #[cfg(test)]
 mod tests;
+
+/// Stable external type identities belong to the library namespace, not a function or packing order.
+pub fn derive_type_id(namespace: CellId, key: &str) -> Result<TypeId, LibraryValidationError> {
+    validation::validate_key(key, "type_id")?;
+    Ok(NamespacedIdGenerator::new(namespace).derive(format!("type/{key}")))
+}
+pub fn derive_type_field_id(
+    namespace: CellId,
+    type_key: &str,
+    field_key: &str,
+) -> Result<FieldId, LibraryValidationError> {
+    validation::validate_key(type_key, "type_id")?;
+    validation::validate_key(field_key, "field_id")?;
+    Ok(NamespacedIdGenerator::new(namespace).derive(format!("type/{type_key}/field/{field_key}")))
+}
+pub fn derive_type_variant_id(
+    namespace: CellId,
+    type_key: &str,
+    variant_key: &str,
+) -> Result<VariantId, LibraryValidationError> {
+    validation::validate_key(type_key, "type_id")?;
+    validation::validate_key(variant_key, "variant_id")?;
+    Ok(NamespacedIdGenerator::new(namespace)
+        .derive(format!("type/{type_key}/variant/{variant_key}")))
+}

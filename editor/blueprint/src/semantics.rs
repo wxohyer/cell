@@ -1621,6 +1621,8 @@ fn pin_kind(pin: PinType) -> SemanticName {
         PinType::Any => "blueprint.pin.any",
         PinType::NamedType(_) => "blueprint.pin.named",
         PinType::ImportedType { .. } => "blueprint.pin.imported",
+        PinType::LibraryType { .. } => "blueprint.pin.library",
+        PinType::ImportedLibraryType { .. } => "blueprint.pin.imported_library",
     })
 }
 

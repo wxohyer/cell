@@ -86,7 +86,10 @@ pub fn runtime_type(ty: PinType) -> Result<ValueType, ProgramCompileError> {
         PinType::Resource => ValueType::Resource,
         PinType::Bytes => ValueType::Bytes,
         PinType::Any => ValueType::Any,
-        PinType::NamedType(_) | PinType::ImportedType { .. } => {
+        PinType::NamedType(_)
+        | PinType::ImportedType { .. }
+        | PinType::LibraryType { .. }
+        | PinType::ImportedLibraryType { .. } => {
             return Err(error(
                 "nominal runtime type requires exact definition source context",
             ));
@@ -242,12 +245,7 @@ fn lower(
             let declaration = definition
                 .type_declaration(author_ty)
                 .map_err(|e| error(e.to_string()))?;
-            let qualify = |child| match (author_ty, child) {
-                (PinType::ImportedType { import, .. }, PinType::NamedType(type_id)) => {
-                    PinType::ImportedType { import, type_id }
-                }
-                _ => child,
-            };
+            let qualify = |child| blueprint_definition::qualify_child(child, author_ty);
             match (template, &declaration.body) {
                 (
                     NodeTemplate::ArrayMake | NodeTemplate::ArrayGet | NodeTemplate::ArraySet,
@@ -580,8 +578,16 @@ pub fn compile_definition_with_types(
         ));
     }
     let signatures = host_signatures(host_specs)?;
+    let library_sources =
+        crate::function_library::resolve_frozen_library_types(definition, library_catalog)
+            .map_err(error)?;
+    let context = crate::typed_compiler::ResolvedTypeContext {
+        definition: input.source,
+        public_imports: input.imports,
+        library_imports: &library_sources,
+    };
     let resolver = |ty: PinType| -> Result<ValueType, ProgramCompileError> {
-        crate::typed_compiler::resolve_author_type(input.source, input.imports, ty)
+        crate::typed_compiler::resolve_author_type_with_context(&context, ty)
     };
     let mut program = CompiledProgram::new_with_source(owner, input.source).map_err(error)?;
     program.required_bindings = input.required_bindings.clone();
@@ -608,7 +614,88 @@ pub fn compile_definition_with_types(
             return Err(error("static binding contract kind mismatch"));
         }
     }
+    program.library_type_sources = library_sources.clone();
     program.types = crate::typed_compiler::compile_type_table(input.source, &definition.types)?;
+    let references = crate::function_library::library_type_references(definition).map_err(error)?;
+    let mut library_roots: BTreeMap<crate::LibraryImportId, BTreeSet<crate::TypeId>> =
+        BTreeMap::new();
+    for &ty in &references {
+        if let PinType::LibraryType { import, type_id } = ty {
+            library_roots.entry(import).or_default().insert(type_id);
+        }
+    }
+    for (id, roots) in library_roots {
+        let retained = definition
+            .library_imports
+            .iter()
+            .find(|i| i.id == id)
+            .ok_or_else(|| error("library type import missing"))?;
+        let (_, library) =
+            crate::function_library::resolve_library_type_source(retained, library_catalog)
+                .map_err(error)?;
+        let declarations =
+            crate::function_library::reachable_library_type_declarations(&library, &roots)
+                .map_err(error)?;
+        merge_type_table(
+            &mut program.types,
+            blueprint::compile_library_type_table(&library_sources[&id], &declarations)
+                .map_err(error)?,
+        )?;
+    }
+    for (outer, signature) in input.imports {
+        for retained in &signature.declaration.required_library_types {
+            let (source, library) =
+                crate::function_library::resolve_library_type_source(retained, library_catalog)
+                    .map_err(error)?;
+            let frozen = signature
+                .library_type_sources
+                .get(&retained.id)
+                .ok_or_else(|| error("frozen public library type source missing"))?;
+            if frozen != &source {
+                return Err(error(
+                    "frozen public library type provenance differs from actual catalog",
+                ));
+            }
+            let mut roots = BTreeSet::new();
+            for port in signature
+                .declaration
+                .inputs
+                .iter()
+                .chain(&signature.declaration.outputs)
+            {
+                match port.data_type {
+                    PinType::LibraryType { import, type_id } if import == retained.id => {
+                        roots.insert(type_id);
+                    }
+                    PinType::ImportedLibraryType {
+                        library, type_id, ..
+                    } if library == retained.id => {
+                        roots.insert(type_id);
+                    }
+                    _ => {}
+                }
+            }
+            for ty in &references {
+                if let PinType::ImportedLibraryType {
+                    import,
+                    library,
+                    type_id,
+                } = *ty
+                    && import == *outer
+                    && library == retained.id
+                {
+                    roots.insert(type_id);
+                }
+            }
+            let declarations =
+                crate::function_library::reachable_library_type_declarations(&library, &roots)
+                    .map_err(error)?;
+            merge_type_table(
+                &mut program.types,
+                blueprint::compile_library_type_table(frozen, &declarations).map_err(error)?,
+            )?;
+        }
+    }
     program.import_signatures = input
         .imports
         .iter()
@@ -709,10 +796,9 @@ pub fn compile_definition_with_types(
     for graph in &definition.graphs {
         let mut locals = BTreeMap::new();
         for local in &graph.locals {
-            let default = crate::typed_compiler::compile_author_value(
+            let default = crate::typed_compiler::compile_author_value_with_context(
                 definition,
-                input.source,
-                input.imports,
+                &context,
                 &program.types,
                 &local.default,
                 local.data_type,
@@ -761,10 +847,9 @@ pub fn compile_definition_with_types(
             variable.id,
             (
                 ty,
-                crate::typed_compiler::compile_author_value(
+                crate::typed_compiler::compile_author_value_with_context(
                     definition,
-                    input.source,
-                    input.imports,
+                    &context,
                     &program.types,
                     value,
                     variable.data_type,
@@ -803,12 +888,17 @@ pub fn compile_definition_with_types(
             }
             let library_call = if node.template == NodeTemplate::LibraryCall {
                 Some(
-                    crate::function_library::resolve_call(definition, node, library_catalog)
-                        .map_err(|message| ProgramCompileError {
-                            graph: Some(graph.id),
-                            node: Some(node.id),
-                            message,
-                        })?,
+                    crate::function_library::resolve_call(
+                        definition,
+                        node,
+                        library_catalog,
+                        &library_sources,
+                    )
+                    .map_err(|message| ProgramCompileError {
+                        graph: Some(graph.id),
+                        node: Some(node.id),
+                        message,
+                    })?,
                 )
             } else {
                 None
@@ -1222,16 +1312,19 @@ pub fn compile_definition_with_types(
         };
         // Incomplete or non-public callables stay local. Every exposed interface carries
         // its resolved type signature and exact definition source.
-        if let Ok(mut signature) = public_interface_signature(definition, qualified) {
-            signature.declaration_source = Some(DeclarationSource {
-                project: owner.project,
-                asset: owner.resource,
-                definition: definition.id,
-                pinned_revision: match input.source.resource.version {
-                    blueprint::ResourceVersion::Published { revision } => Some(revision),
-                    _ => None,
-                },
-            });
+        let declaration_source = DeclarationSource {
+            project: owner.project,
+            asset: owner.resource,
+            definition: definition.id,
+            pinned_revision: match input.source.resource.version {
+                blueprint::ResourceVersion::Published { revision } => Some(revision),
+                _ => None,
+            },
+        };
+        if let Ok(mut signature) =
+            public_interface_signature_with_source(definition, qualified, declaration_source)
+        {
+            signature.declaration_source = Some(declaration_source);
             program.public_signatures.insert(
                 export.id,
                 blueprint::CompiledPublicSignature {
@@ -1240,6 +1333,10 @@ pub fn compile_definition_with_types(
                     inputs: entry_ports(&signature.inputs, &resolver)?,
                     outputs: entry_ports(&signature.outputs, &resolver)?,
                     type_sources: compiled_import_sources(input.imports)?,
+                    library_type_sources: compiled_library_sources(
+                        &library_sources,
+                        input.imports,
+                    )?,
                 },
             );
             let implementation = match export.kind {
@@ -1518,6 +1615,24 @@ fn normalize_declaration_signature(
         },
         ..declaration
     });
+    let actual_pin = match source.resource.version {
+        blueprint::ResourceVersion::Published { revision } => Some(revision),
+        _ => None,
+    };
+    for library in &mut signature.required_library_types {
+        if let Some(owner) = &mut library.reference_owner
+            && owner.project == source.resource.project
+            && owner.asset == source.resource.resource
+            && owner.definition == source.definition
+        {
+            if owner.pinned_revision.is_some() && owner.pinned_revision != actual_pin {
+                return Err(error(
+                    "library reference owner pin differs from exact frozen code source",
+                ));
+            }
+            owner.pinned_revision = actual_pin;
+        }
+    }
     if declaration.project != source.resource.project
         || declaration.asset != source.resource.resource
         || declaration.definition != source.definition
@@ -1562,6 +1677,42 @@ pub fn compiled_import_sources(
                 && old != *source
             {
                 return Err(error("Ambiguous nested imported type context"));
+            }
+        }
+    }
+    Ok(sources)
+}
+
+fn merge_type_table(
+    target: &mut blueprint::TypeTable,
+    incoming: blueprint::TypeTable,
+) -> Result<(), ProgramCompileError> {
+    for (key, value) in incoming {
+        if let Some(prior) = target.insert(key, value.clone())
+            && prior != value
+        {
+            return Err(error("conflicting library type declaration"));
+        }
+        if target.len() > 64 {
+            return Err(error("combined program type table exceeds 64"));
+        }
+    }
+    Ok(())
+}
+pub fn compiled_library_sources(
+    direct: &BTreeMap<crate::LibraryImportId, std::sync::Arc<blueprint::LibraryTypeSource>>,
+    imports: &BTreeMap<ImportId, blueprint::CompiledPublicSignature>,
+) -> Result<
+    BTreeMap<crate::LibraryImportId, std::sync::Arc<blueprint::LibraryTypeSource>>,
+    ProgramCompileError,
+> {
+    let mut sources = direct.clone();
+    for signature in imports.values() {
+        for (id, source) in &signature.library_type_sources {
+            if let Some(prior) = sources.insert(*id, source.clone())
+                && prior != *source
+            {
+                return Err(error("ambiguous forwarded library type source"));
             }
         }
     }

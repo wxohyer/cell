@@ -487,6 +487,7 @@ dependencies = [
  "cell_id",
  "serde",
  "serde_json",
+ "wasm-bindgen-test",
 ]
 
 [[package]]

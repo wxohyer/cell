@@ -42,6 +42,11 @@ min/max 取交集，输入使用检查转换；空交集和非法默认值在编
 `number32`，默认值先按 binary32 舍入、检查有限性，再检查声明边界；声明边界本身不舍入。
 Native metadata 与 guest raw 记录共用同一 const 字段校验，类型别名遵循相同规则。
 
+M4B 的正式库类型描述和 canonical 摘要不扩张本宏的执行类型集合。
+Scalar 与 Buffer 的 sealed Rust traits、Native/Guest adapter 及 `CELLBPF1` / `CELLBBF1`
+原静态 ABI 继续拒绝 `ScalarType::Named`，即使手工构造 StaticField 也在编码前拒绝。
+compound derive/typed raw/Wire 待 M4C；本阶段不把 Struct/Enum/Vec 自动编码为 String。
+
 `pure + reads=host` 要求第一个参数为 `&QueryContext`，`impure + reads=host` 要求
 `&mut EffectContext`；普通引用禁止。Context 的真实作用域、能力和目标由受信宿主适配。
 标签不会自动证明 Rust 函数体的传递副作用。compute Function 必须 deterministic，宿主查询

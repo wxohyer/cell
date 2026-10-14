@@ -102,6 +102,8 @@ impl RunSession {
                 "task/ready capacity exceeded",
             ));
         }
+        let arguments = self.admit_named_values(instance, arguments)?;
+        let record = self.instance(instance)?;
         let task = SystemIdGenerator.generate();
         let scope = InvocationScope {
             run: self.run,
@@ -371,6 +373,39 @@ impl RunSession {
         ticket: HostTaskHandle,
         result: Result<HostValues, LibraryCallError>,
     ) -> RuntimeResult<()> {
+        // A Named completion's map/String normalization is a real allocation.
+        // Reserve before building PortId projections, using the actual suspended
+        // scope and frozen binding; FIFO-full leaves the original ticket intact.
+        let scope = self.completion_scope(ticket, true)?;
+        let named = self
+            .scheduler
+            .host_tickets
+            .get(&ticket)
+            .and_then(|id| self.scheduler.tasks.get(id))
+            .and_then(|task| task.vm.suspended_library_call())
+            .is_some_and(|binding| binding.type_source().is_some());
+        let _normalization_credit = if named {
+            let bytes = match &result {
+                Ok(values) => values.iter().try_fold(0usize, |bytes, (key, value)| {
+                    bytes
+                        .checked_add(key.len() + 256)
+                        .and_then(|bytes| {
+                            bytes.checked_add(crate::events::value_bytes(value).ok()?)
+                        })
+                        .ok_or_else(|| {
+                            RuntimeError::new(
+                                RuntimeErrorKind::Budget,
+                                "Named completion size overflow",
+                            )
+                        })
+                })?,
+                Err(error) => error.retained_bytes(),
+            };
+            self.completion_preflight(ticket, bytes, true)?;
+            Some(self.reserve_bytes_copy(scope.owner, bytes)?)
+        } else {
+            None
+        };
         let task = self
             .scheduler
             .host_tickets
@@ -382,6 +417,7 @@ impl RunSession {
                     "late, consumed or foreign library ticket",
                 )
             })?;
+        let receiving_program = self.instance(task.scope.instance)?.program.clone();
         let binding = task.vm.suspended_library_call().ok_or_else(|| {
             RuntimeError::new(
                 RuntimeErrorKind::Protocol,
@@ -403,7 +439,11 @@ impl RunSession {
                     })
                     .collect::<Result<NamedValues, _>>()?;
                 Ok(binding
-                    .validate_outputs(named, self.execution_limits.value_bytes)?
+                    .validate_outputs_in(
+                        &receiving_program.types,
+                        named,
+                        self.execution_limits.value_bytes,
+                    )?
                     .into_iter()
                     .map(|(id, value)| (id.to_string(), value))
                     .collect())
@@ -438,9 +478,10 @@ impl RunSession {
                 .map_or(0, LibraryCallError::retained_bytes),
         );
         let scope = self.completion_preflight(ticket, bytes, library)?;
-        if let Ok(values) = &result {
-            self.validate_values_for_owner(scope.owner, values.values())?;
-        }
+        let result = match result {
+            Ok(values) => Ok(self.admit_host_values(scope.instance, values)?),
+            Err(error) => Err(error),
+        };
         self.commit_completion(ticket, scope, result, library_error, library);
         Ok(())
     }
@@ -730,7 +771,7 @@ impl RunSession {
                         };
                         if let Some(payload) = &work.resume
                             && let Err(error) =
-                                self.validate_resume_references(receiving_scope.owner, payload)
+                                self.validate_resume_references(receiving_scope.instance, payload)
                         {
                             self.retain_debug_task_failure(work.task, &error.message);
                             self.diagnose(error);
@@ -1282,6 +1323,7 @@ impl RunSession {
         for owner in roots {
             let _ = self.close_owner(owner, host);
         }
+        self.library_types.clear();
         self.bytes.retire();
         self.scheduler.completed.clear();
         self.library_bytes_inputs.clear();

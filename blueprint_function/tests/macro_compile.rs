@@ -251,6 +251,16 @@ blueprint_library!{id:"org.example.numeric",namespace:"8e5b814c-0e90-47a2-ae2a-d
 
     let cases = [
         (
+            "nominal_struct_has_no_scalar_adapter",
+            r#"struct Sample { value: i64 } #[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="task",inputs(input(id="input")),outputs(result(id="result")))]fn x(input:Sample)->Sample { input }"#,
+            "BlueprintScalar",
+        ),
+        (
+            "nominal_enum_has_no_buffer_adapter",
+            r#"enum Mode { Compact, Full } #[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="task",buffer=true,inputs(input(id="input")),outputs(result(id="result")))]fn x(ctx: &mut renamed_sdk::buffer::BufferContext<'_>, input: Mode)->Mode { input }"#,
+            "BlueprintBufferField",
+        ),
+        (
             "buffer_missing_context",
             r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="task",buffer=true)]fn x(){}"#,
             "first &mut BufferContext",

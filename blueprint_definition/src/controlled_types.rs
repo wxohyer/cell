@@ -1,4 +1,5 @@
 //! Bounded nominal author types. Runtime brands add the exact frozen source.
+use crate::function_library::{strict_serde, strict_serde::strict_map_struct};
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -6,12 +7,14 @@ pub const MAX_TYPE_DEPTH: usize = 32;
 pub const MAX_TYPES: usize = 64;
 pub const MAX_ARRAY_ITEMS: usize = 4096;
 pub const MAX_TYPE_MEMBERS: usize = 256;
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+strict_map_struct! {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TypeDeclaration {
     pub id: TypeId,
     pub name: String,
     pub body: TypeDeclarationKind,
+}
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -27,18 +30,22 @@ pub enum TypeDeclarationKind {
         variants: Vec<EnumVariantDeclaration>,
     },
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+strict_map_struct! {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StructFieldDeclaration {
     pub id: FieldId,
     pub name: String,
     pub data_type: PinType,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+}
+strict_map_struct! {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct EnumVariantDeclaration {
     pub id: VariantId,
     pub name: String,
+}
 }
 fn invalid(text: &str) -> DefinitionError {
     DefinitionError::InvalidDeclaration(text.into())
@@ -49,9 +56,10 @@ fn valid_name(name: &str) -> bool {
 fn local_child(ty: PinType) -> Result<Option<TypeId>, DefinitionError> {
     match ty {
         PinType::NamedType(id) => Ok(Some(id)),
-        PinType::ImportedType { .. } | PinType::Flow => {
-            Err(invalid("type tables require local data types"))
-        }
+        PinType::ImportedType { .. }
+        | PinType::LibraryType { .. }
+        | PinType::ImportedLibraryType { .. }
+        | PinType::Flow => Err(invalid("type tables require local data types")),
         _ => Ok(None),
     }
 }
@@ -161,6 +169,40 @@ pub fn validate_type_table(
     }
     Ok(())
 }
+/// The one existing declaration shape, restricted to the library's pure closed data family.
+pub fn validate_library_type_table(
+    types: &[TypeDeclaration],
+    limits: DefinitionLimits,
+) -> Result<(), DefinitionError> {
+    validate_type_table(types, limits)?;
+    for declaration in types {
+        let children: Vec<PinType> = match &declaration.body {
+            TypeDeclarationKind::Array { element, .. } => vec![*element],
+            TypeDeclarationKind::Struct { fields } => fields.iter().map(|f| f.data_type).collect(),
+            TypeDeclarationKind::Enum { .. } => vec![],
+        };
+        if children.iter().any(|ty| {
+            !matches!(
+                ty,
+                PinType::Boolean
+                    | PinType::Integer
+                    | PinType::Number
+                    | PinType::String
+                    | PinType::Text
+                    | PinType::Name
+                    | PinType::Color
+                    | PinType::Vector
+                    | PinType::NamedType(_)
+            )
+        }) {
+            return Err(invalid(
+                "library types must contain only pure local data leaves",
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl BlueprintDefinition {
     pub fn type_declaration(&self, ty: PinType) -> Result<&TypeDeclaration, DefinitionError> {
         let (table, id) = match ty {
@@ -172,11 +214,22 @@ impl BlueprintDefinition {
                     .find(|i| i.id == import)
                     .ok_or_else(|| invalid("type import missing"))?
                     .signature;
-                let (_, table) = signature.type_contract(type_id)?;
+                let address = signature.unique_definition_type_address(type_id)?;
+                let contract = signature.type_contract(address)?;
+                let table = contract.declarations();
                 return table
                     .iter()
                     .find(|t| t.id == type_id)
                     .ok_or_else(|| invalid("imported type missing"));
+            }
+            PinType::LibraryType { .. } | PinType::ImportedLibraryType { .. } => {
+                let (import, id) = self.library_type_import(ty)?;
+                return import
+                    .library
+                    .types
+                    .iter()
+                    .find(|t| t.id == id)
+                    .ok_or_else(|| invalid("library type missing"));
             }
             _ => return Err(invalid("nominal type required")),
         };
@@ -268,13 +321,32 @@ pub fn qualify_child(child: PinType, parent: PinType) -> PinType {
         (PinType::NamedType(type_id), PinType::ImportedType { import, .. }) => {
             PinType::ImportedType { import, type_id }
         }
+        (PinType::NamedType(type_id), PinType::LibraryType { import, .. }) => {
+            PinType::LibraryType { import, type_id }
+        }
+        (
+            PinType::NamedType(type_id),
+            PinType::ImportedLibraryType {
+                import, library, ..
+            },
+        ) => PinType::ImportedLibraryType {
+            import,
+            library,
+            type_id,
+        },
         _ => child,
     }
 }
 
 impl BlueprintDefinition {
     pub fn validate_type_reference(&self, ty: PinType) -> Result<(), DefinitionError> {
-        if matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. }) {
+        if matches!(
+            ty,
+            PinType::NamedType(_)
+                | PinType::ImportedType { .. }
+                | PinType::LibraryType { .. }
+                | PinType::ImportedLibraryType { .. }
+        ) {
             self.type_declaration(ty)?;
         }
         Ok(())
@@ -466,4 +538,128 @@ mod tests {
             Err(DefinitionError::DuplicateIdentity)
         );
     }
+}
+
+impl BlueprintDefinition {
+    pub fn library_type_import(
+        &self,
+        ty: PinType,
+    ) -> Result<(&LibraryImport, TypeId), DefinitionError> {
+        let (id, type_id, imports) = match ty {
+            PinType::LibraryType { import, type_id } => {
+                (import, type_id, self.library_imports.as_slice())
+            }
+            PinType::ImportedLibraryType {
+                import,
+                library,
+                type_id,
+            } => {
+                let mut matches = self.imports.iter().filter(|i| i.id == import);
+                let signature = &matches
+                    .next()
+                    .ok_or_else(|| invalid("public library type import missing"))?
+                    .signature;
+                if matches.next().is_some() {
+                    return Err(DefinitionError::DuplicateIdentity);
+                }
+                (
+                    library,
+                    type_id,
+                    signature.required_library_types.as_slice(),
+                )
+            }
+            _ => return Err(invalid("library type reference required")),
+        };
+        let mut matches = imports.iter().filter(|i| i.id == id);
+        let import = matches
+            .next()
+            .ok_or_else(|| invalid("library type context missing"))?;
+        if matches.next().is_some() {
+            return Err(DefinitionError::DuplicateIdentity);
+        }
+        if !import.library.types.iter().any(|t| t.id == type_id) {
+            return Err(invalid("library type declaration missing"));
+        }
+        Ok((import, type_id))
+    }
+    /// Library aliases compare their real readonly sources, not local reference spelling or shape alone.
+    pub fn pin_types_compatible(&self, target: PinType, source: PinType) -> bool {
+        let library = |ty| {
+            matches!(
+                ty,
+                PinType::LibraryType { .. } | PinType::ImportedLibraryType { .. }
+            )
+        };
+        if library(target) || library(source) {
+            let (Ok((left, lid)), Ok((right, rid))) = (
+                self.library_type_import(target),
+                self.library_type_import(source),
+            ) else {
+                return false;
+            };
+            return lid == rid
+                && left.library.identity() == right.library.identity()
+                && left
+                    .source_key()
+                    .ok()
+                    .zip(right.source_key().ok())
+                    .is_some_and(|(a, b)| a == b)
+                && library_type_tables_equivalent(&left.library.types, &right.library.types);
+        }
+        target.accepts(source)
+    }
+}
+
+/// The same declaration contract with deterministic member identity order. Labels
+/// participate; array bounds and local references participate. No hashes or new authority.
+pub fn library_type_tables_equivalent(left: &[TypeDeclaration], right: &[TypeDeclaration]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut unique = std::collections::BTreeSet::new();
+    if left.iter().any(|d| !unique.insert(d.id)) {
+        return false;
+    }
+    let right: std::collections::BTreeMap<_, _> = right.iter().map(|d| (d.id, d)).collect();
+    if right.len() != left.len() {
+        return false;
+    }
+    left.iter().all(|a| {
+        right.get(&a.id).is_some_and(|b| {
+            a.name == b.name
+                && match (&a.body, &b.body) {
+                    (
+                        TypeDeclarationKind::Array {
+                            element: a,
+                            max_items: ma,
+                        },
+                        TypeDeclarationKind::Array {
+                            element: b,
+                            max_items: mb,
+                        },
+                    ) => a == b && ma == mb,
+                    (
+                        TypeDeclarationKind::Struct { fields: a },
+                        TypeDeclarationKind::Struct { fields: b },
+                    ) => {
+                        let a: std::collections::BTreeMap<_, _> =
+                            a.iter().map(|f| (f.id, (&f.name, f.data_type))).collect();
+                        let b: std::collections::BTreeMap<_, _> =
+                            b.iter().map(|f| (f.id, (&f.name, f.data_type))).collect();
+                        a == b
+                    }
+                    (
+                        TypeDeclarationKind::Enum { variants: a },
+                        TypeDeclarationKind::Enum { variants: b },
+                    ) => {
+                        let a: std::collections::BTreeMap<_, _> =
+                            a.iter().map(|v| (v.id, &v.name)).collect();
+                        let b: std::collections::BTreeMap<_, _> =
+                            b.iter().map(|v| (v.id, &v.name)).collect();
+                        a == b
+                    }
+                    _ => false,
+                }
+        })
+    })
 }

@@ -87,3 +87,25 @@ gizmo 用现成 first-writer gate 固定观察窗口后再释放真实 Applied�
 源指纹见 `source-fingerprints.json`，Core/Runtime 35 个冻结文件由主代理独立复算。
 本机完整生成物位于 `/Volumes/App/codex/cell/blueprint-function-library/m4/`；
 正式精选证据保存在本目录。工具链保持 Rust 1.99.0 与 Cargo.lock，使用 locked/offline。
+
+
+## M4A 修后全套复验补记
+
+同一 M4A 冻结代码的修后全套为 **1133 通过、4 失败、35 跳过，1080.75 秒**，
+原修补的 thumbnail/connect/gizmo/UI32/navigation 均在本轮通过；
+新失败分别为 UI clipboard 作者只读读取 Busy、Scene preview 的正常发布元数据变化、
+prefab pointer drop 的旧目标退休、UI logic titlebar 保存后 dirty 观测。
+原始输出见 `app-lib-fixed-all.log.txt`。本轮仍未达到全套通过。
+
+本机冻结本轮实际测试二进制 SHA 为
+`ae2b64f384ded825403c94cd6cc3e43a9384e5546d400da4721757262e69bc5d`；
+四项在同一冻结二进制的独立单线程各通过，后三项在冻结 M3D 的同一 binary 也各通过，
+clipboard 的 M3D 单独通过已另记录。全部原 stdout/stderr、命令和源快照见
+`/Volumes/App/codex/cell/blueprint-function-library/m4/baseline/four-cases-audit-report.json`。
+这些隔离结果没有被解释为已证明全量失败都是旧问题或都由负载导致。
+
+只读源码核查发现 UI refresh 没有复用已存在的 immutable read retry，Busy 直接成为
+Loaded 失败；后续整合会仅为捕获的同一 request/cursor/context 加入原有有限读取重试，
+写请求、Unknown/Applied 与跨资源迟到完成保持原严格语义。另三项的具体等待/发布和目标
+退休条件仍分别核查，不能先把生产 stale-target check 放宽。完整 App 门禁仍待关闭，
+M4B/M4C/M4D 功能接入继续分开验证，最终交付前统一复核。

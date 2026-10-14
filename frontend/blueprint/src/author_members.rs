@@ -819,17 +819,8 @@ impl BlueprintAuthorForm {
             &MemberCategory::ALL
         }
     }
-    fn default_types(&self) -> crate::slot_inspector::SlotTypes {
-        crate::slot_inspector::SlotTypes {
-            local: self.definition.types.clone(),
-            imported: self
-                .definition
-                .imports
-                .iter()
-                .map(|import| (import.id, import.signature.required_types.clone()))
-                .collect(),
-            bindings: Vec::new(),
-        }
+    fn default_types(&self) -> Result<crate::slot_inspector::SlotTypes, String> {
+        crate::slot_inspector::SlotTypes::from_definition(&self.definition)
     }
     fn resolved_default(&self) -> Result<AuthorValue, String> {
         if let Some(complex) = &self.complex {
@@ -851,7 +842,7 @@ impl BlueprintAuthorForm {
             return convert_default(original, old_type, self.draft.ty)
                 .ok_or_else(|| "默认值不能安全转换到所选类型；原值未改变".into());
         }
-        crate::slot_inspector::default_value(&self.default_types(), self.draft.ty, 0)
+        crate::slot_inspector::default_value(&self.default_types()?, self.draft.ty, 0)
     }
     pub fn outputs_mut(&mut self) -> Vec<&mut eui::BuildOutput> {
         let mut values = vec![self.template.output_mut()];
@@ -933,6 +924,45 @@ impl BlueprintAuthorForm {
                 .iter()
                 .map(|t| (t.name.clone(), PinType::NamedType(t.id))),
         );
+        if matches!(
+            self.category,
+            MemberCategory::Variable
+                | MemberCategory::Local
+                | MemberCategory::Function
+                | MemberCategory::Task
+        ) {
+            for library in &self.definition.library_imports {
+                self.types.extend(library.library.types.iter().map(|ty| {
+                    (
+                        format!(
+                            "{} {} / {}",
+                            library.library.name, library.library.version, ty.name
+                        ),
+                        PinType::LibraryType {
+                            import: library.id,
+                            type_id: ty.id,
+                        },
+                    )
+                }));
+            }
+            for outer in &self.definition.imports {
+                for library in &outer.signature.required_library_types {
+                    self.types.extend(library.library.types.iter().map(|ty| {
+                        (
+                            format!(
+                                "{} / {} {} / {}",
+                                outer.name, library.library.name, library.library.version, ty.name
+                            ),
+                            PinType::ImportedLibraryType {
+                                import: outer.id,
+                                library: library.id,
+                                type_id: ty.id,
+                            },
+                        )
+                    }));
+                }
+            }
+        }
         if matches!(
             self.category,
             MemberCategory::Function | MemberCategory::Task | MemberCategory::Local
@@ -1130,7 +1160,10 @@ impl BlueprintAuthorForm {
             MemberCategory::Variable | MemberCategory::Local
         ) && matches!(
             self.draft.ty,
-            PinType::NamedType(_) | PinType::ImportedType { .. }
+            PinType::NamedType(_)
+                | PinType::ImportedType { .. }
+                | PinType::LibraryType { .. }
+                | PinType::ImportedLibraryType { .. }
         );
         if !is_complex {
             self.complex = None;
@@ -1174,7 +1207,13 @@ impl BlueprintAuthorForm {
                 editor: crate::slot_inspector::SlotEditorKind::Value {
                     ty: self.draft.ty,
                     value,
-                    types: self.default_types(),
+                    types: match self.default_types() {
+                        Ok(types) => types,
+                        Err(error) => {
+                            self.complex_error = Some(error);
+                            return;
+                        }
+                    },
                 },
             };
             match crate::slot_inspector::SlotInspector::new(vec![entry], &theme) {
@@ -1653,7 +1692,7 @@ impl BlueprintAuthorForm {
                         convert_default(&current, self.draft.ty, next_type)
                             .ok_or_else(|| "默认值不能安全转换到所选类型；原值未改变".to_string())?
                     } else {
-                        crate::slot_inspector::default_value(&self.default_types(), next_type, 0)?
+                        crate::slot_inspector::default_value(&self.default_types()?, next_type, 0)?
                     };
                     self.draft.initial = scalar_text(&next_value).unwrap_or_default();
                 }
@@ -1665,7 +1704,10 @@ impl BlueprintAuthorForm {
                     if was_complex
                         || matches!(
                             next_type,
-                            PinType::NamedType(_) | PinType::ImportedType { .. }
+                            PinType::NamedType(_)
+                                | PinType::ImportedType { .. }
+                                | PinType::LibraryType { .. }
+                                | PinType::ImportedLibraryType { .. }
                         )
                     {
                         MemberFormEvent::Rebuild
@@ -1989,6 +2031,10 @@ impl BlueprintAuthorForm {
 mod function_layout_tests;
 
 #[cfg(test)]
+#[path = "author_library_type_tests.rs"]
+mod library_type_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
@@ -2276,7 +2322,7 @@ mod tests {
                 editor: crate::slot_inspector::SlotEditorKind::Value {
                     ty: form.draft.ty,
                     value: form.draft.original.clone().unwrap(),
-                    types: form.default_types(),
+                    types: form.default_types().unwrap(),
                 },
             }],
             &Theme::default(),

@@ -42,6 +42,7 @@ impl Fixture {
             version: "1.0.0".into(),
             name: "测试函数库".into(),
             description: String::new(),
+            types: Vec::new(),
             functions: vec![CallableSpec {
                 id: "sample".into(),
                 version: "1.0.0".into(),

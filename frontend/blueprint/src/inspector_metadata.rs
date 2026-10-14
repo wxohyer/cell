@@ -513,6 +513,7 @@ mod public_import_tests {
                     declaration_source: None,
                     required_types: Vec::new(),
                     required_import_types: Vec::new(),
+                    required_library_types: Vec::new(),
                     qualified: QualifiedInterface {
                         project: ids.generate::<db::ProjectId>().into_raw(),
                         owner_asset: ids.generate::<db::AssetId>().into_raw(),

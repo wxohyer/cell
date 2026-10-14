@@ -236,7 +236,12 @@ impl BehaviorIdentityMap {
                 }
                 for pin in &mut node.dynamic_pins {
                     if !matches!(node.property, NodeProperty::PublicInterface(_))
-                        || matches!(pin.data_type, PinType::ImportedType { .. })
+                        || matches!(
+                            pin.data_type,
+                            PinType::ImportedType { .. }
+                                | PinType::LibraryType { .. }
+                                | PinType::ImportedLibraryType { .. }
+                        )
                     {
                         pin.data_type = self.remap_type(pin.data_type)?;
                     }
@@ -501,6 +506,25 @@ impl BehaviorIdentityMap {
                     .imports
                     .get(&import)
                     .ok_or(DefinitionError::InvalidValue)?,
+                type_id,
+            },
+            PinType::LibraryType { import, type_id } => PinType::LibraryType {
+                import: *self
+                    .library_imports
+                    .get(&import)
+                    .ok_or(DefinitionError::InvalidValue)?,
+                type_id,
+            },
+            PinType::ImportedLibraryType {
+                import,
+                library,
+                type_id,
+            } => PinType::ImportedLibraryType {
+                import: *self
+                    .imports
+                    .get(&import)
+                    .ok_or(DefinitionError::InvalidValue)?,
+                library,
                 type_id,
             },
             _ => ty,

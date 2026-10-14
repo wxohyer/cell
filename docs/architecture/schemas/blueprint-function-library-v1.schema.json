@@ -41,6 +41,13 @@
         "$ref": "#/$defs/callable"
       },
       "maxItems": 256
+    },
+    "types": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/library-type-declaration"
+      }
     }
   },
   "required": [
@@ -229,13 +236,34 @@
           "maxLength": 1048576
         },
         "value_type": {
-          "enum": [
-            "boolean",
-            "integer",
-            "number",
-            "number32",
-            "string",
-            "bytes"
+          "oneOf": [
+            {
+              "enum": [
+                "boolean",
+                "integer",
+                "number",
+                "number32",
+                "string",
+                "bytes"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "named"
+                },
+                "type_id": {
+                  "type": "string",
+                  "pattern": "^bptype:[0-9a-f-]{36}$"
+                }
+              },
+              "required": [
+                "kind",
+                "type_id"
+              ]
+            }
           ]
         },
         "default": {
@@ -311,6 +339,46 @@
                     "kind"
                   ]
                 }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "value_type": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "named"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            },
+            "required": [
+              "value_type"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "default"
+              ]
+            },
+            "properties": {
+              "constraints": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "none"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
               }
             }
           }
@@ -463,7 +531,14 @@
           "properties": {
             "value_type": {
               "not": {
-                "const": "bytes"
+                "anyOf": [
+                  {
+                    "const": "bytes"
+                  },
+                  {
+                    "type": "object"
+                  }
+                ]
               }
             }
           }
@@ -482,6 +557,164 @@
             ]
           }
         }
+      ]
+    },
+    "library-type-pin": {
+      "oneOf": [
+        {
+          "enum": [
+            "boolean",
+            "integer",
+            "number",
+            "string",
+            "text",
+            "name",
+            "color",
+            "vector"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "named_type": {
+              "type": "string",
+              "pattern": "^bptype:[0-9a-f-]{36}$"
+            }
+          },
+          "required": [
+            "named_type"
+          ]
+        }
+      ]
+    },
+    "library-type-field": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^bpfield:[0-9a-f-]{36}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "data_type": {
+          "$ref": "#/$defs/library-type-pin"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "data_type"
+      ]
+    },
+    "library-type-variant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^bpvariant:[0-9a-f-]{36}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "library-type-declaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^bptype:[0-9a-f-]{36}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "body": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "array"
+                },
+                "element": {
+                  "$ref": "#/$defs/library-type-pin"
+                },
+                "max_items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4096
+                }
+              },
+              "required": [
+                "kind",
+                "element",
+                "max_items"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "struct"
+                },
+                "fields": {
+                  "type": "array",
+                  "maxItems": 256,
+                  "items": {
+                    "$ref": "#/$defs/library-type-field"
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "fields"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "enum"
+                },
+                "variants": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 256,
+                  "items": {
+                    "$ref": "#/$defs/library-type-variant"
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "variants"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "body"
       ]
     }
   }

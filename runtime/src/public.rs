@@ -9,10 +9,13 @@ use blueprint_definition::{
     ImportId, InterfaceKind, PinType, PortDeclaration, PublicInterfaceSignature,
 };
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 #[derive(Clone, Debug)]
-pub struct PublicEndpointLease {
+struct PublicEndpointPayload {
     caller: InstanceHandle,
     import: ImportId,
     target: InstanceHandle,
@@ -23,17 +26,37 @@ pub struct PublicEndpointLease {
     binding_owner: Option<BindingOwner>,
     compiled_signature: Option<CompiledPublicSignature>,
 }
+#[derive(Clone)]
+pub struct PublicEndpointLease {
+    payload: Arc<PublicEndpointPayload>,
+    _credit: Arc<BytesCopyReservation>,
+}
+impl std::fmt::Debug for PublicEndpointLease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.payload.fmt(f)
+    }
+}
 impl PublicEndpointLease {
     pub(crate) fn kind(&self) -> InterfaceKind {
-        self.signature.kind
+        self.payload.signature.kind
     }
     #[cfg(test)]
     pub(crate) fn target_for_test(&self) -> InstanceHandle {
-        self.target
+        self.payload.target
     }
     pub(crate) fn is_function(&self) -> bool {
-        self.signature.kind == InterfaceKind::Function
+        self.payload.signature.kind == InterfaceKind::Function
     }
+}
+struct PublicEndpointView<'a> {
+    target: InstanceHandle,
+    source: FrozenResourceRef,
+    signature: &'a PublicInterfaceSignature,
+    qualified: blueprint_definition::QualifiedInterface,
+    definition_source: Option<DefinitionSourceKey>,
+    binding_owner: Option<BindingOwner>,
+    compiled_signature: Option<&'a CompiledPublicSignature>,
+    preparing_setter: bool,
 }
 /// A cross-VM causal link, never a fabricated child frame or private payload snapshot.
 #[derive(Clone, Debug)]
@@ -105,9 +128,12 @@ pub(crate) fn port_type(ty: PinType) -> RuntimeResult<ValueType> {
 const RECEIPT_RESERVE: usize = 256;
 fn lease_bytes(lease: &PublicEndpointLease) -> usize {
     std::mem::size_of::<PublicEndpointLease>()
-        .saturating_add(crate::binding_plan::declaration_bytes(&lease.signature))
+        .saturating_add(crate::binding_plan::declaration_bytes(
+            &lease.payload.signature,
+        ))
         .saturating_add(
             lease
+                .payload
                 .compiled_signature
                 .as_ref()
                 .map_or(0, crate::binding_plan::signature_bytes),
@@ -136,7 +162,7 @@ impl RunSession {
                 caller_effect: request.caller_effect.clone(),
                 target: request.target_scope,
                 ticket: request.ticket,
-                kind: request.lease.signature.kind,
+                kind: request.lease.payload.signature.kind,
             })
             .collect()
     }
@@ -259,7 +285,7 @@ impl RunSession {
         Ok(())
     }
     pub fn resolve_public_endpoint(
-        &self,
+        &mut self,
         caller: InstanceHandle,
         import: ImportId,
         target: RuntimeHandle,
@@ -267,7 +293,7 @@ impl RunSession {
         self.resolve_public_endpoint_inner(caller, import, target, false)
     }
     pub(crate) fn resolve_public_setter(
-        &self,
+        &mut self,
         caller: InstanceHandle,
         import: ImportId,
         target: RuntimeHandle,
@@ -275,78 +301,119 @@ impl RunSession {
         self.resolve_public_endpoint_inner(caller, import, target, true)
     }
     fn resolve_public_endpoint_inner(
-        &self,
+        &mut self,
         caller: InstanceHandle,
         import: ImportId,
         target: RuntimeHandle,
         allow_preparing: bool,
     ) -> RuntimeResult<PublicEndpointLease> {
-        let caller_record = self.instance(caller)?;
+        let bytes = {
+            let view = self.resolve_public_view(caller, import, target, allow_preparing)?;
+            crate::binding_plan::declaration_bytes(view.signature)
+                .saturating_add(
+                    view.compiled_signature
+                        .map_or(0, crate::binding_plan::signature_bytes),
+                )
+                .saturating_add(
+                    view.compiled_signature
+                        .map(crate::binding_plan::signature_source_backing_bytes)
+                        .transpose()?
+                        .unwrap_or(0),
+                )
+                .saturating_add(std::mem::size_of::<PublicEndpointPayload>() + 128)
+        };
+        let credit = self.reserve_bytes_copy(caller.owner, bytes)?;
+        #[cfg(test)]
+        {
+            self.public_signature_clone_attempts += 1;
+        }
+        let view = self.resolve_public_view(caller, import, target, allow_preparing)?;
+        let mut signature = view.signature.clone();
+        signature.qualified = view.qualified;
+        Ok(PublicEndpointLease {
+            _credit: Arc::new(credit),
+            payload: Arc::new(PublicEndpointPayload {
+                caller,
+                import,
+                target: view.target,
+                source: view.source,
+                signature,
+                definition_source: view.definition_source,
+                binding_owner: view.binding_owner,
+                compiled_signature: view.compiled_signature.cloned(),
+                preparing_setter: view.preparing_setter,
+            }),
+        })
+    }
+    fn resolve_public_view(
+        &self,
+        caller: InstanceHandle,
+        import: ImportId,
+        target: RuntimeHandle,
+        allow_preparing: bool,
+    ) -> RuntimeResult<PublicEndpointView<'_>> {
+        let record = self.instance(caller)?;
         if self.owners.get(self.run, caller.owner)?.state != OwnerState::Ready {
             return Err(invalid("public caller is not ready"));
         }
-        let planned = caller_record
-            .binding_plan
-            .as_ref()
-            .and_then(|plan| plan.imports.get(&import));
-        let declared = caller_record.program.imports.get(&import);
-        let (resource, signature, definition_source, binding_owner, compiled_signature) =
-            if let Some(resolved) = planned {
-                let mut signature = resolved.signature.declaration.clone();
-                signature.qualified = resolved.qualified;
+        let (source, signature, qualified, definition_source, binding_owner, compiled_signature) =
+            if let Some(resolved) = record
+                .binding_plan
+                .as_ref()
+                .and_then(|plan| plan.imports.get(&import))
+            {
                 (
                     resolved.endpoint_source,
-                    signature,
+                    &resolved.signature.declaration,
+                    resolved.qualified,
                     Some(resolved.definition_source),
                     Some(resolved.binding_owner),
-                    Some(resolved.signature.clone()),
+                    Some(&resolved.signature),
                 )
-            } else if let Some(declared) = declared {
+            } else if let Some(declared) = record.program.imports.get(&import) {
                 (
                     declared.resource,
-                    declared.signature.clone(),
+                    &declared.signature,
+                    declared.signature.qualified,
                     None,
                     None,
-                    caller_record
-                        .program
-                        .import_signatures
-                        .get(&import)
-                        .cloned(),
+                    record.program.import_signatures.get(&import),
                 )
             } else {
                 return Err(invalid(
                     "public import is not declared by caller's actual slot",
                 ));
             };
-        self.validate_resource(resource)?;
-        if let Some(source) = definition_source {
-            self.validate_resource(source.resource)?;
+        self.validate_resource(source)?;
+        if let Some(definition) = definition_source {
+            self.validate_resource(definition.resource)?;
         }
-        let candidates = match target {
-            RuntimeHandle::Instance(instance) => vec![instance],
+        match target {
+            RuntimeHandle::Instance(instance) => {
+                self.instance(instance)?;
+            }
             RuntimeHandle::Owner(owner) => {
                 self.owners.get(self.run, owner)?;
-                self.instances
-                    .values()
-                    .filter(|record| {
-                        record.handle.owner == owner && record.source_resource == Some(resource)
-                    })
-                    .map(|record| record.handle)
-                    .collect()
             }
             _ => {
                 return Err(invalid(
                     "public target must be an Owner or behavior Instance",
                 ));
             }
-        };
-        let mut matches = Vec::new();
-        for candidate in candidates {
-            let Ok(record) = self.instance(candidate) else {
-                continue;
+        }
+        let mut found = None;
+        for candidate in self.instances.values() {
+            let matches_target = match target {
+                RuntimeHandle::Instance(instance) => candidate.handle == instance,
+                RuntimeHandle::Owner(owner) => {
+                    candidate.handle.owner == owner && candidate.source_resource == Some(source)
+                }
+                _ => false,
             };
-            let qualified = signature.qualified;
-            let owner = self.owners.get(self.run, candidate.owner)?;
+            if !matches_target {
+                continue;
+            }
+            let owner = self.owners.get(self.run, candidate.handle.owner)?;
             let preparing = allow_preparing
                 && signature.kind == InterfaceKind::Property
                 && owner.state == OwnerState::Preparing
@@ -354,77 +421,138 @@ impl RunSession {
             if owner.state != OwnerState::Ready && !preparing {
                 continue;
             }
-            if let Some(expected_source) = definition_source {
-                let Some(endpoint) = record.endpoints.get(&qualified.export) else {
-                    continue;
-                };
-                if endpoint.endpoint_source != resource
-                    || endpoint.definition_source != expected_source
-                    || Some(endpoint.binding_owner) != binding_owner
-                    || endpoint.qualified != qualified
-                    || Some(&endpoint.signature) != compiled_signature.as_ref()
-                    || record.program.definition_source != Some(expected_source)
-                {
-                    continue;
-                }
-                matches.push(candidate);
-            } else {
-                if record.source_resource != Some(resource)
-                    || record.program.owner.project != qualified.project
-                    || record.program.owner.resource != qualified.owner_asset
-                    || record.program.owner.definition != qualified.definition
-                {
-                    continue;
-                }
-                if record
-                    .program
-                    .public_interfaces
+            let exact = if let Some(definition) = definition_source {
+                candidate
+                    .endpoints
                     .get(&qualified.export)
-                    .is_some_and(|export| signature == export.signature)
-                {
-                    matches.push(candidate);
+                    .is_some_and(|endpoint| {
+                        endpoint.endpoint_source == source
+                            && endpoint.definition_source == definition
+                            && Some(endpoint.binding_owner) == binding_owner
+                            && endpoint.qualified == qualified
+                            && Some(&endpoint.signature) == compiled_signature
+                            && candidate.program.definition_source == Some(definition)
+                    })
+            } else {
+                candidate.source_resource == Some(source)
+                    && candidate.program.owner.project == qualified.project
+                    && candidate.program.owner.resource == qualified.owner_asset
+                    && candidate.program.owner.definition == qualified.definition
+                    && candidate
+                        .program
+                        .public_interfaces
+                        .get(&qualified.export)
+                        .is_some_and(|export| *signature == export.signature)
+            };
+            if exact {
+                if found.is_some() {
+                    return Err(invalid(
+                        "public endpoint is absent, ambiguous or has a different frozen signature/version",
+                    ));
                 }
+                found = Some((candidate.handle, preparing));
             }
         }
-        if matches.len() != 1 {
-            return Err(invalid(
+        let (target, preparing_setter) = found.ok_or_else(|| {
+            invalid(
                 "public endpoint is absent, ambiguous or has a different frozen signature/version",
-            ));
-        }
-        Ok(PublicEndpointLease {
-            caller,
-            import,
-            target: matches[0],
-            source: resource,
+            )
+        })?;
+        Ok(PublicEndpointView {
+            target,
+            source,
             signature,
+            qualified,
             definition_source,
             binding_owner,
             compiled_signature,
-            preparing_setter: allow_preparing
-                && self.owners.get(self.run, matches[0].owner)?.state == OwnerState::Preparing,
+            preparing_setter,
         })
     }
-    fn validate_endpoint(
+    pub(crate) fn public_endpoint_is_synchronous(
         &self,
+        caller: InstanceHandle,
+        import: ImportId,
+        target: RuntimeHandle,
+    ) -> RuntimeResult<bool> {
+        Ok(self
+            .resolve_public_view(caller, import, target, true)?
+            .signature
+            .kind
+            == InterfaceKind::Function)
+    }
+    fn validate_endpoint<'a>(
+        &'a self,
         lease: &PublicEndpointLease,
-    ) -> RuntimeResult<CompiledPublicInterface> {
-        let current = self.resolve_public_endpoint_inner(
-            lease.caller,
-            lease.import,
-            RuntimeHandle::Instance(lease.target),
-            lease.preparing_setter,
-        )?;
-        if current.source != lease.source
-            || current.signature != lease.signature
-            || current.definition_source != lease.definition_source
-            || current.binding_owner != lease.binding_owner
-            || current.compiled_signature != lease.compiled_signature
-        {
-            return Err(invalid("public endpoint lease changed"));
+    ) -> RuntimeResult<&'a CompiledPublicInterface> {
+        let caller = self.instance(lease.payload.caller)?;
+        if self.owners.get(self.run, lease.payload.caller.owner)?.state != OwnerState::Ready {
+            return Err(invalid("public caller is not ready"));
         }
-        Ok(self.instance(lease.target)?.program.public_interfaces
-            [&lease.signature.qualified.export]
-            .clone())
+        let target = self.instance(lease.payload.target)?;
+        let owner = self.owners.get(self.run, lease.payload.target.owner)?;
+        if owner.state != OwnerState::Ready
+            && !(lease.payload.preparing_setter
+                && owner.state == OwnerState::Preparing
+                && owner.parent == Some(lease.payload.caller.owner)
+                && lease.payload.signature.kind == InterfaceKind::Property)
+        {
+            return Err(invalid("public target is not ready"));
+        }
+        self.validate_resource(lease.payload.source)?;
+        let export = target
+            .program
+            .public_interfaces
+            .get(&lease.payload.signature.qualified.export)
+            .ok_or_else(|| invalid("public export is absent"))?;
+        if let Some(resolved) = caller
+            .binding_plan
+            .as_ref()
+            .and_then(|plan| plan.imports.get(&lease.payload.import))
+        {
+            let endpoint = target
+                .endpoints
+                .get(&lease.payload.signature.qualified.export)
+                .ok_or_else(|| invalid("public endpoint is absent"))?;
+            if resolved.endpoint_source != lease.payload.source
+                || Some(resolved.definition_source) != lease.payload.definition_source
+                || Some(resolved.binding_owner) != lease.payload.binding_owner
+                || resolved.qualified != lease.payload.signature.qualified
+                || lease.payload.compiled_signature.as_ref() != Some(&resolved.signature)
+                || endpoint.endpoint_source != lease.payload.source
+                || endpoint.definition_source != resolved.definition_source
+                || endpoint.binding_owner != resolved.binding_owner
+                || endpoint.qualified != resolved.qualified
+                || endpoint.signature != resolved.signature
+                || target.program.definition_source != Some(resolved.definition_source)
+            {
+                return Err(invalid("public endpoint lease changed"));
+            }
+        } else {
+            let declared = caller
+                .program
+                .imports
+                .get(&lease.payload.import)
+                .ok_or_else(|| invalid("public import is absent"))?;
+            if declared.resource != lease.payload.source
+                || declared.signature != lease.payload.signature
+                || target.source_resource != Some(lease.payload.source)
+                || export.signature != lease.payload.signature
+                || lease.payload.definition_source.is_some()
+                || lease.payload.binding_owner.is_some()
+                || lease.payload.compiled_signature.as_ref()
+                    != caller.program.import_signatures.get(&lease.payload.import)
+                || target.program.owner.project != lease.payload.signature.qualified.project
+                || target.program.owner.resource != lease.payload.signature.qualified.owner_asset
+                || target.program.owner.definition != lease.payload.signature.qualified.definition
+            {
+                return Err(invalid("public endpoint lease changed"));
+            }
+        }
+        if let Some(source) = lease.payload.definition_source {
+            self.validate_resource(source.resource)?;
+        }
+        Ok(export)
     }
     pub(crate) fn public_value(&self, value: &Value) -> RuntimeResult<()> {
         visit_value(value, self.value_limits(), |value| {
@@ -484,7 +612,7 @@ impl RunSession {
         port_type(port.data_type)
     }
     fn public_arguments(
-        &self,
+        &mut self,
         target: InstanceHandle,
         signature: &blueprint_definition::PublicInterfaceSignature,
         ports: &[PortDeclaration],
@@ -496,6 +624,52 @@ impl RunSession {
                 "public port count mismatch",
             ));
         }
+        // Validate by borrowing before copying scalar Strings or projecting the
+        // map. Owned normalization below moves exact-type Strings thereafter.
+        for port in ports {
+            let value = values
+                .get(&port.id)
+                .ok_or_else(|| invalid("public stable port is missing"))?;
+            self.public_value(value)?;
+            let expected = self.public_port_type(target, signature, port)?;
+            if !expected.can_cast_from(&value.value_type()) {
+                return Err(RuntimeError::new(
+                    RuntimeErrorKind::TypeMismatch,
+                    "public full type differs",
+                ));
+            }
+            if matches!(expected, ValueType::Typed(_)) {
+                validate_typed_value(
+                    &self.instance(target)?.program.types,
+                    &expected,
+                    value,
+                    self.value_limits(),
+                )
+                .map_err(|error| RuntimeError::new(RuntimeErrorKind::TypeMismatch, error))?;
+            }
+        }
+        let copy = values.values().try_fold(
+            values
+                .len()
+                .saturating_mul(std::mem::size_of::<(blueprint_definition::PortId, Value)>() + 128),
+            |bytes, value| {
+                let string = match value {
+                    Value::Str(text)
+                    | Value::Text(text)
+                    | Value::Name(text)
+                    | Value::Object(text) => text.len(),
+                    _ => 0,
+                };
+                bytes.checked_add(string).ok_or_else(|| {
+                    RuntimeError::new(RuntimeErrorKind::Budget, "public argument copy overflow")
+                })
+            },
+        )?;
+        let _copy_credit = if copy == 0 {
+            None
+        } else {
+            Some(self.reserve_bytes_copy(target.owner, copy)?)
+        };
         ports
             .iter()
             .map(|port| {
@@ -523,8 +697,8 @@ impl RunSession {
             })
             .collect()
     }
-    pub fn get_public_property(&self, lease: &PublicEndpointLease) -> RuntimeResult<Value> {
-        if lease.preparing_setter {
+    pub fn get_public_property(&mut self, lease: &PublicEndpointLease) -> RuntimeResult<Value> {
+        if lease.payload.preparing_setter {
             return Err(invalid(
                 "Preparing permission is only for the parent property setter",
             ));
@@ -533,12 +707,17 @@ impl RunSession {
         let CompiledPublicImplementation::Property { variable } = export.implementation else {
             return Err(invalid("public endpoint is not a property"));
         };
-        let value = self.variable(lease.target, variable)?;
+        let value = self.variable(lease.payload.target, variable)?;
         self.public_value(&value)?;
-        checked_value(
-            &self.public_port_type(lease.target, &lease.signature, &lease.signature.outputs[0])?,
+        let value = checked_value(
+            &self.public_port_type(
+                lease.payload.target,
+                &lease.payload.signature,
+                &lease.payload.signature.outputs[0],
+            )?,
             value,
-        )
+        )?;
+        self.admit_single_value(lease.payload.caller, value)
     }
     #[cfg(test)]
     pub(crate) fn begin_public_request(
@@ -580,20 +759,20 @@ impl RunSession {
         scope
             .validate()
             .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
-        if scope.instance != lease.caller {
+        if scope.instance != lease.payload.caller {
             return Err(invalid("public caller scope mismatch"));
         }
-        let export = self.validate_endpoint(&lease)?;
+        let implementation = self.validate_endpoint(&lease)?.implementation.clone();
+        let kind = lease.payload.signature.kind;
         let values = self.public_arguments(
-            lease.target,
-            &lease.signature,
-            &lease.signature.inputs,
+            lease.payload.target,
+            &lease.payload.signature,
+            &lease.payload.signature.inputs,
             &values,
         )?;
-        let synchronous = matches!(
-            export.implementation,
-            CompiledPublicImplementation::Entry { .. }
-        ) && export.signature.kind != InterfaceKind::Task;
+        let values = self.admit_named_values(lease.payload.target, values)?;
+        let synchronous = matches!(implementation, CompiledPublicImplementation::Entry { .. })
+            && kind != InterfaceKind::Task;
         let overhead = lease_bytes(&lease)
             .saturating_add(std::mem::size_of::<PublicRequest>())
             .saturating_add(
@@ -621,8 +800,8 @@ impl RunSession {
                 "public registry capacity exceeded",
             ));
         }
-        if lease.preparing_setter {
-            let CompiledPublicImplementation::Property { variable } = export.implementation else {
+        if lease.payload.preparing_setter {
+            let CompiledPublicImplementation::Property { variable } = implementation else {
                 return Err(invalid(
                     "Preparing lease is only for variable-backed Property",
                 ));
@@ -643,7 +822,7 @@ impl RunSession {
                 task: SystemIdGenerator.generate(),
                 generation: 1,
             };
-            self.set_variable(lease.target, variable, value)?;
+            self.set_variable(lease.payload.target, variable, value)?;
             self.public.immediate.insert(ticket, lease);
             self.public.tickets.insert(ticket, false);
             return Ok(ticket);
@@ -665,12 +844,12 @@ impl RunSession {
         };
         let target_scope = InvocationScope {
             run: self.run,
-            owner: lease.target.owner,
-            instance: lease.target,
+            owner: lease.payload.target.owner,
+            instance: lease.payload.target,
             invocation: SystemIdGenerator.generate(),
             task,
         };
-        let work = match export.implementation {
+        let work = match implementation {
             CompiledPublicImplementation::Property { .. } => PublicWork::Property(
                 values
                     .values()
@@ -689,16 +868,16 @@ impl RunSession {
                     })
                     .collect::<RuntimeResult<NamedValues>>()?;
                 crate::session::validate_program_arguments(
-                    &self.instance(lease.target)?.program,
-                    &self.instance(lease.target)?.program.event_schemas[&event],
+                    &self.instance(lease.payload.target)?.program,
+                    &self.instance(lease.payload.target)?.program.event_schemas[&event],
                     &mapped,
                     self.value_limits(),
                 )?;
                 PublicWork::Event(mapped)
             }
             CompiledPublicImplementation::Entry { entry } => {
-                let prepared = self.instance(lease.target)?.prepared.clone();
-                let mut vm = if export.signature.kind == InterfaceKind::Task {
+                let prepared = self.instance(lease.payload.target)?.prepared.clone();
+                let mut vm = if kind == InterfaceKind::Task {
                     ProgramInvocation::new_prepared(
                         prepared,
                         entry,
@@ -716,7 +895,7 @@ impl RunSession {
                     )
                 }
                 .map_err(crate::instance::invocation_constructor_error)?;
-                self.configure_task_debug(lease.target, &mut vm)?;
+                self.configure_task_debug(lease.payload.target, &mut vm)?;
                 if self
                     .live_bytes()
                     .saturating_add(self.inflight_bytes(&scope))
@@ -783,21 +962,21 @@ impl RunSession {
         }
         let request = self.public.requests.remove(&task).unwrap();
         let result = (|| {
-            if request.caller_scope.instance != request.lease.caller
-                || request.target_scope.instance != request.lease.target
+            if request.caller_scope.instance != request.lease.payload.caller
+                || request.target_scope.instance != request.lease.payload.target
                 || request.caller_scope.run != self.run
                 || request.target_scope.run != self.run
             {
                 return Err(invalid("public request scope changed"));
             }
             let export = self.validate_endpoint(&request.lease)?;
-            match (export.implementation, &request.work) {
+            match (&export.implementation, &request.work) {
                 (
                     CompiledPublicImplementation::Property { variable },
                     PublicWork::Property(value),
-                ) => self.set_variable(request.lease.target, variable, value.clone()),
+                ) => self.set_variable(request.lease.payload.target, *variable, value.clone()),
                 (CompiledPublicImplementation::Event { event, .. }, PublicWork::Event(values)) => {
-                    self.emit(request.lease.target, event, values.clone())
+                    self.emit(request.lease.payload.target, *event, values.clone())
                         .map(|_| ())
                 }
                 _ => Err(invalid("public work implementation changed")),
@@ -824,11 +1003,14 @@ impl RunSession {
                 .map_err(|e| e.to_string())?;
             let values = self
                 .public_arguments(
-                    request.lease.target,
-                    &request.lease.signature,
-                    &request.lease.signature.outputs,
+                    request.lease.payload.target,
+                    &request.lease.payload.signature,
+                    &request.lease.payload.signature.outputs,
                     &values,
                 )
+                .map_err(|e| e.to_string())?;
+            let values = self
+                .admit_named_values(request.caller_scope.instance, values)
                 .map_err(|e| e.to_string())?;
             Ok(values
                 .into_iter()
@@ -872,7 +1054,7 @@ impl RunSession {
             return Err(invalid("public signal endpoint is not an Event"));
         };
         let schema = self
-            .instance(lease.caller)?
+            .instance(lease.payload.caller)?
             .program
             .event_schemas
             .get(&receiver_event)
@@ -883,16 +1065,17 @@ impl RunSession {
         let mut ports = BTreeMap::new();
         for (foreign, local) in export.signature.inputs.iter().zip(schema) {
             if foreign.name != local.name
-                || self.public_port_type(lease.target, &lease.signature, foreign)? != local.ty
+                || self.public_port_type(lease.payload.target, &lease.payload.signature, foreign)?
+                    != local.ty
             {
                 return Err(invalid("signal port mapping type/name differs"));
             }
             ports.insert(foreign.id, local.id);
         }
         if self.public.subscriptions.iter().any(|subscription| {
-            subscription.lease.caller == lease.caller
-                && subscription.lease.target == lease.target
-                && subscription.lease.import == lease.import
+            subscription.lease.payload.caller == lease.payload.caller
+                && subscription.lease.payload.target == lease.payload.target
+                && subscription.lease.payload.import == lease.payload.import
                 && subscription.receiver_event == receiver_event
         }) {
             return Ok(());
@@ -932,18 +1115,45 @@ impl RunSession {
         event: blueprint_definition::EventId,
         values: &NamedValues,
     ) -> RuntimeResult<()> {
+        let _subscription_credit = if self.contains_library_values(values.values())? {
+            let bytes = self
+                .public
+                .subscriptions
+                .iter()
+                .try_fold(0usize, |bytes, subscription| {
+                    bytes
+                        .checked_add(lease_bytes(&subscription.lease))
+                        .and_then(|bytes| {
+                            bytes.checked_add(crate::events::values_bytes(values).ok()?)
+                        })
+                        .and_then(|bytes| bytes.checked_add(subscription.ports.len() * 128 + 256))
+                })
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        RuntimeErrorKind::Budget,
+                        "public signal projection overflow",
+                    )
+                })?;
+            if bytes == 0 {
+                None
+            } else {
+                Some(self.reserve_bytes_copy(source.owner, bytes)?)
+            }
+        } else {
+            None
+        };
         let subscriptions = self.public.subscriptions.clone();
         let mut deliveries = Vec::new();
         for subscription in subscriptions
             .into_iter()
-            .filter(|subscription| subscription.lease.target == source)
+            .filter(|subscription| subscription.lease.payload.target == source)
         {
             let Ok(export) = self.validate_endpoint(&subscription.lease) else {
                 continue;
             };
             let CompiledPublicImplementation::Event {
                 event: local,
-                port_map,
+                ref port_map,
             } = export.implementation
             else {
                 continue;
@@ -960,7 +1170,7 @@ impl RunSession {
                 payload.insert(subscription.ports[&foreign], value.clone());
             }
             deliveries.push((
-                subscription.lease.caller,
+                subscription.lease.payload.caller,
                 subscription.receiver_event,
                 payload,
             ));
@@ -970,6 +1180,92 @@ impl RunSession {
                 RuntimeErrorKind::Budget,
                 "complete public signal fanout exceeds queue budget",
             ));
+        }
+        let library = deliveries
+            .iter()
+            .try_fold(false, |found, (_, _, payload)| {
+                self.contains_library_values(payload.values())
+                    .map(|present| found || present)
+            })?;
+        let _fanout_credit = if library {
+            let bytes = deliveries
+                .iter()
+                .try_fold(0usize, |bytes, (_, _, payload)| {
+                    bytes.checked_add(crate::events::values_bytes(payload).ok()?.saturating_add(
+                        std::mem::size_of::<(
+                            InstanceHandle,
+                            blueprint_definition::EventId,
+                            NamedValues,
+                        )>() + 128,
+                    ))
+                })
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        RuntimeErrorKind::Budget,
+                        "public signal fanout size overflow",
+                    )
+                })?;
+            if self
+                .events
+                .last_sequence
+                .checked_add(deliveries.len() as u64)
+                .is_none()
+            {
+                return Err(RuntimeError::new(
+                    RuntimeErrorKind::Budget,
+                    "public signal sequence exceeded",
+                ));
+            }
+            Some(self.reserve_bytes_copy(source.owner, bytes)?)
+        } else {
+            None
+        };
+        if library {
+            // All receivers accept their canonical candidate before the first
+            // queue write. A later receiver rejection cannot deliver a prefix.
+            for (receiver, event, payload) in &mut deliveries {
+                if self.owners.get(self.run, receiver.owner)?.state != OwnerState::Ready {
+                    return Err(invalid("public signal receiver is not ready"));
+                }
+                let record = self.instance(*receiver)?;
+                let schema = record
+                    .program
+                    .event_schemas
+                    .get(event)
+                    .ok_or_else(|| invalid("public signal receiver event is missing"))?;
+                crate::session::validate_program_arguments(
+                    &record.program,
+                    schema,
+                    payload,
+                    self.value_limits(),
+                )?;
+                *payload = self.admit_named_values(*receiver, std::mem::take(payload))?;
+            }
+            let bytes = deliveries
+                .iter()
+                .try_fold(0usize, |bytes, (_, _, payload)| {
+                    bytes.checked_add(crate::events::values_bytes(payload).ok()?)
+                })
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        RuntimeErrorKind::Budget,
+                        "public signal fanout size overflow",
+                    )
+                })?;
+            if self
+                .live_bytes()
+                .checked_add(bytes)
+                .is_none_or(|bytes| bytes > self.limits.live_bytes)
+                || deliveries.iter().any(|(_, _, payload)| {
+                    crate::events::values_bytes(payload)
+                        .map_or(true, |bytes| bytes > self.limits.event_bytes)
+                })
+            {
+                return Err(RuntimeError::new(
+                    RuntimeErrorKind::Budget,
+                    "public signal fanout payload exceeds capacity",
+                ));
+            }
         }
         for (receiver, event, payload) in deliveries {
             self.emit_local(receiver, event, payload)?;
@@ -991,16 +1287,16 @@ impl RunSession {
             ));
         }
         self.public.subscriptions.retain(|subscription| {
-            !owners.contains(&subscription.lease.caller.owner.owner)
-                && !owners.contains(&subscription.lease.target.owner.owner)
+            !owners.contains(&subscription.lease.payload.caller.owner.owner)
+                && !owners.contains(&subscription.lease.payload.target.owner.owner)
         });
         let pending = self
             .public
             .immediate
             .iter()
             .filter(|(_, lease)| {
-                owners.contains(&lease.target.owner.owner)
-                    || owners.contains(&lease.caller.owner.owner)
+                owners.contains(&lease.payload.target.owner.owner)
+                    || owners.contains(&lease.payload.caller.owner.owner)
             })
             .map(|(ticket, _)| *ticket)
             .collect::<Vec<_>>();
@@ -1015,15 +1311,15 @@ impl RunSession {
             .requests
             .iter()
             .filter(|(_, request)| {
-                owners.contains(&request.lease.target.owner.owner)
-                    || owners.contains(&request.lease.caller.owner.owner)
+                owners.contains(&request.lease.payload.target.owner.owner)
+                    || owners.contains(&request.lease.payload.caller.owner.owner)
             })
             .map(|(task, _)| *task)
             .collect::<Vec<_>>();
         for task in tasks {
             if let Some(request) = self.public.requests.remove(&task) {
                 self.cancel_runtime_task(task, host);
-                if !owners.contains(&request.lease.caller.owner.owner) {
+                if !owners.contains(&request.lease.payload.caller.owner.owner) {
                     self.queue_public_reply(request.ticket, Err("public target closed".into()));
                 }
             }

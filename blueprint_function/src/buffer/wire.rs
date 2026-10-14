@@ -521,6 +521,7 @@ pub fn validate_completed(
     mut buffers: BTreeMap<u32, Vec<u8>>,
     limits: BufferLimits,
 ) -> NodeResult<CompletedOutputs> {
+    task_spec(spec)?;
     let actual = buffers
         .values()
         .try_fold(0usize, |sum, b| {

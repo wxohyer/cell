@@ -371,14 +371,14 @@ Run live-bytes 加入唯一居民、staging、copy/control reservation 与元数
 以及 8 MiB 成功与 scalar 1 MiB 保留。此 Runtime 阶段不构成 SDK buffer profile、Native/Web
 压缩 guest、Editor 导入、接线或保存重开验收；这些属于后续 M3C/M3D。
 
-## M4A 类型来源边界（2026-10-14）
+## M4A 类型来源边界基线（2026-10-14）
 
 Core 的 `TypeKey` 现在持有显式 `TypeSource`：既有 Definition 完整冻结来源仍为 Copy，
 Library 来源持有完整、不可变且有界的共享身份描述。`TypeKey` 与 `ValueType` 使用 Clone；
 Runtime 在验证与转换时借用类型，只在实例/调试返回值真正取得所有权时克隆，
 不克隆持久 ID 或把 Library 伪装成 Definition/FrozenResource。
 
-本阶段 Runtime **没有可信冻结库类型 manifest**。Core synthetic Library 类型证明布局与
+M4A 基线 Runtime **没有可信冻结库类型 manifest**；下述默认拒绝策略由 M4B 的可信冻结入口扩展。Core synthetic Library 类型证明布局与
 完整身份，不授予 Run 使用权限：两种正式实例安装入口在共享 prepared 缓存查找前拒绝
 Library 来源，包括类型表成员、变量/locals、入口/事件、Host spec、公开签名、节点 kind/
 Pin 类型、常量值和嵌套 SubGraph。扫描只借用正文，按既有有限 scratch/graph 上限工作，
@@ -398,5 +398,48 @@ Run source ledger、库类型注册 API、作者格式或公开接口协议。
 同源 Native/wasm 回归在 `src/type_source_tests.rs`：synthetic Builtin/Wasm 类型经两个安装
 入口均拒绝，手工种入 generic Core prepared 缓存仍不获得权限，kind/签名中的来源不能
 藏在 scalar Pin 投影中；值、公开、local 与恢复拒绝 Library，Definition 的混合
-Handle/Resource/Bytes 及 Owner 退休保持。Runtime 的实际 Library 类型执行与 author/SDK
-注册、Native/Web guest、GUI 和保存重开仍属于后续 manifest 接入阶段。
+Handle/Resource/Bytes 及 Owner 退休保持。M4A 验证不包含可信库类型执行；M4B 的 Runtime 接纳规则见下节。Native/Web guest、GUI 和保存重开需要各自阶段的正式验收。
+
+
+## M4B 可信库类型接纳与 canonical 值（2026-10-14）
+
+`LibraryTypeClosureCandidate { source: Arc<LibraryTypeSource>, library: Arc<LibrarySpec> }`
+只携带候选。`HostDispatcher::authorize_library_type_closure` 默认返回 Permission；正式 App
+必须从实际冻结 catalog 重算完整 source、发布目标/包 provenance 与 types 布局再批准。
+元数据 factory、guest 自报或 Arc 指针均不授予权限。`freeze_library_types` 只能在 Preparing、
+尚无 Owner 时调用一次；最多 64 个 source，目录控制费用最多 1 MiB。无 callable 的类型构造
+同样需要该入口；激活后不能追加 latest。Runtime 不依赖 SDK，SDK 仅用于测试生成 digest。
+
+私有 manifest 保留 source/spec 的 Weak、有限 TypeId 证明及弱引用 allocation/header 费用。
+调用方必须在整个 Run 保持原冻结证明的强引用；Weak 失效直接拒绝，不能重造或回退到 latest。
+两种安装入口在共享 prepared 缓存查找前核验 source 的完整内容、真实声明布局及所有 program
+类型 payload。generic Core prepared 缓存不提供 Runtime 权限。Definition 的安装政策不增加
+新的冻结检查，入值时仍逐层核验真实 FrozenResource 与 Handle/Bytes Owner 边界。
+
+动态入值先借用 Core 无堆、有限 dry scan 核验整批，随后预约实际 retained/copy/temporary
+费用以及必要投影容器，最后才 prepare/materialize。普通 String 确有复制费用；同类型的 owned
+值直接移动，已 canonical 的 typed backing 复用。独立但完整内容相等的 LibrarySource Arc
+规范到**接收 Program 的实际 TypeTable key**；两个 Program 可持有内容相等但不同 allocation，
+指针只检查规范后的物理来源，不是跨 Program 的类型身份或授权依据。变量/默认值、start、
+事件、Host 与 Library 返回、FIFO completion、普通与 debug resume、公开调用/Property/Signal
+都使用该接收规则，Definition 容器内的 Library 子值也递归规范。
+
+Prepared cache miss 使用 Core `preflight_cost` 先算 index/scratch/source 费用再预约，候选信用
+贯穿默认值/override 规范，到缓存与实例的原子发布门转换为正式 storage 费用；cache hit
+复用原目录。source backing 由 prepared shared index 按本 Program 的实际 Arc allocation
+有界去重一次，跨 Program 共享同 Arc 仍按每 Prepared 保守计费；不会按每帧或值别名重复计费，
+也不引入另一份 Run source registry 或可执行 TypeTable。manifest 的 Weak 控制费用到 Stop 清退。
+
+公开 endpoint lease 的私有不可变 payload 由 Arc 共享。resolve 使用可变 Run，预算允许后只复制
+一次完整 raw signature/spec；其 Run guard 保留实际控制正文和所持 source backing，直到最后
+一个外部/内部 lease 别名释放。它可以在 Owner 退休后保留物理 backing，但已经不能访问；Stop
+同样撤销逻辑权限。源费在 Prepared 与仍存活的 lease 同时存在时保守重复计费，防止 prepared
+清退后 lease 成为最后 source 强引用时漏账。`validate_endpoint` 借真实 frozen export，纯同步性
+查询使用无堆 borrowed view。Property 返回规范到 caller 的 Program；Library signal 在首个
+队列写入前准备所有 receiver 候选。Bytes 仍禁止跨 public 接口。
+
+`src/library_type_tests.rs` 在 Native 和实际浏览器使用同源测试：默认 Permission、freeze 时序、
+伪布局与过期 Weak、完整 identity/source map 反例、两个接收表、20 次变量别名更新不累计源费、
+默认值/Definition 嵌套/事件、真实 suspended HostTask 与 FIFO 重试、Property receiver 与 20 个
+lease 别名最后释放、预算拒绝时零 signature clone/零 prepared 构建，以及没有 required library
+call 的实际 ArrayMake 执行。此 Runtime 接纳阶段不构成 Named SDK/guest profile 或 GUI 验收。

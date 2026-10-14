@@ -101,12 +101,6 @@ pub fn query(
                 requirements,
             );
         }
-        attachment_authoring::enrich_attachment_slot_types(
-            &mut result,
-            asset.into_raw(),
-            document.attachment.slot_id,
-            &source.definition,
-        );
     }
     behavior::prune_behavior_snapshot_for_query(&mut result);
     Ok(result)

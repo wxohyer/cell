@@ -21,6 +21,8 @@ pub mod hierarchy;
 pub mod input_intent;
 pub mod inspector_metadata;
 pub mod inspector_rows;
+#[cfg(test)]
+mod library_type_test_support;
 mod node_color_preview;
 pub mod organization_view;
 pub mod slot_inspector;

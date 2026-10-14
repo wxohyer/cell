@@ -134,7 +134,7 @@ pub fn node_signature(
                 result.push(pin(
                     id.to_string(),
                     input.name.clone(),
-                    library_scalar_pin_type(input.value_type),
+                    library_field_pin_type(import.id, input.value_type),
                     PinDirection::Input,
                     Some(id),
                 ));
@@ -159,7 +159,7 @@ pub fn node_signature(
                 result.push(pin(
                     id.to_string(),
                     output.name.clone(),
-                    library_scalar_pin_type(output.value_type),
+                    library_field_pin_type(import.id, output.value_type),
                     PinDirection::Output,
                     Some(id),
                 ));
@@ -169,16 +169,17 @@ pub fn node_signature(
             let Some(ty) = p.ty else {
                 return Ok(result);
             };
-            if !matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. }) {
+            if !matches!(
+                ty,
+                PinType::NamedType(_)
+                    | PinType::ImportedType { .. }
+                    | PinType::LibraryType { .. }
+                    | PinType::ImportedLibraryType { .. }
+            ) {
                 return Err(missing());
             }
             let declaration = definition.type_declaration(ty)?;
-            let qualify = |child| match (ty, child) {
-                (PinType::ImportedType { import, .. }, PinType::NamedType(type_id)) => {
-                    PinType::ImportedType { import, type_id }
-                }
-                _ => child,
-            };
+            let qualify = |child| crate::qualify_child(child, ty);
             let input = |id: &str, t| pin(id, id, t, PinDirection::Input, None);
             let output = |id: String, t| pin(id.clone(), id, t, PinDirection::Output, None);
             match (&node.template, &declaration.body) {
@@ -463,6 +464,17 @@ pub fn node_signature(
                             type_id,
                         }
                     }
+                    PinType::LibraryType {
+                        import: library,
+                        type_id,
+                    }
+                    | PinType::ImportedLibraryType {
+                        library, type_id, ..
+                    } => PinType::ImportedLibraryType {
+                        import: id,
+                        library,
+                        type_id,
+                    },
                     _ => ty,
                 };
                 signature.validate()?;
@@ -631,7 +643,15 @@ pub fn uses_reuse_features(definition: &BlueprintDefinition) -> bool {
     }) {
         return true;
     }
-    let nominal = |ty| matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. });
+    let nominal = |ty| {
+        matches!(
+            ty,
+            PinType::NamedType(_)
+                | PinType::ImportedType { .. }
+                | PinType::LibraryType { .. }
+                | PinType::ImportedLibraryType { .. }
+        )
+    };
     !definition.types.is_empty()
         || definition.variables.iter().any(|v| {
             nominal(v.data_type)

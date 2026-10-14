@@ -45,6 +45,7 @@ fn binding(second: bool) -> Arc<CompiledLibraryCall> {
         },
     };
     let library = LibrarySpec {
+        types: vec![],
         schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
         schema_version: FUNCTION_LIBRARY_SCHEMA_VERSION,
         id: "test.runtime_bytes".into(),
@@ -647,7 +648,11 @@ fn bytes_variable_event_local_nested_and_resume_boundaries_validate_receiver() {
         target: instance,
         values: [(input, Value::Bytes(foreign))].into(),
     };
-    assert!(session.validate_resume_references(a, &payload).is_err());
+    assert!(
+        session
+            .validate_resume_references(instance, &payload)
+            .is_err()
+    );
     session.close_owner(a, &mut host).unwrap();
     assert!(session.validate_value_for_owner(a, &own_nested).is_err());
     assert!(session.events.events.is_empty());

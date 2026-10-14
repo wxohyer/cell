@@ -57,6 +57,21 @@ zero/false for an absent default. Connected inputs are marked `已连线`; their
 value is the fallback used after disconnect, never the upstream runtime value. Regression
 coverage lives in `inspector_library_tests` and the palette tests; actual Native/Web
 authoring and save/reopen acceptance is recorded by the application milestone report.
+
+M4B nominal library types are readonly declaration choices. `SlotTypes::from_definition`
+validates the actual Definition snapshot; `SlotTypes::from_public_signature` validates an
+actual export contract for a resource constructor. Both retain whole `LibraryImport`
+descriptors. `libraries` keeps direct library import identity; `imported_libraries`
+additionally keeps the actual outer public ImportId. Nested Struct, Array and tag Enum
+Drafts retain the corresponding `LibraryType` / `ImportedLibraryType` at every child,
+using descriptor FieldId and VariantId choices. Library name, version and type name
+are displayed without inferring that an implementation is installed.
+The same SlotRequest / author member Command path handles confirmation; cancellation
+discards the Draft. No library declarations are rewritten as local types or JSON text.
+Wire hover, release and pending paint use Definition's source-aware compatibility rule;
+library types without authorized metadata cannot acquire a compatible preview.
+Typed SDK execution/profile and compound function defaults/parameters remain later
+milestones; these declaration and frontend tests do not establish browser or GUI acceptance.
 Disconnect mode paints only the registered icon on a transparent background.
 Compatible Pin wire fusion has a narrow bright rim and bounded colored glow;
 its SDF geometry and GPU paint share the same radii, while hit testing and

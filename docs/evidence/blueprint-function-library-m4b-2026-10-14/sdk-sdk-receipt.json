@@ -1,0 +1,87 @@
+{
+  "stage": "M4B SDK canonical and explicit old ABI refusal",
+  "status": "passed SDK boundary only",
+  "baseline": "d5d42afd03b0",
+  "current_head": "d5d42afd03b013364614c153cf96de14aa63f6fd",
+  "native_tests_passed": 58,
+  "doc_tests_passed": 2,
+  "real_macro_negative_new_cases": [
+    "nominal_struct_has_no_scalar_adapter",
+    "nominal_enum_has_no_buffer_adapter"
+  ],
+  "wasm": "all-targets check passed, not browser execution",
+  "runtime_gui_guest_typed": "not implemented or verified in this subtask",
+  "canonical_types_projection": {
+    "version": "1",
+    "types": "complete validated LibrarySpec.types, sorted TypeId/FieldId/VariantId, names included"
+  },
+  "type_domain": "cell.library-type-contract.v1\\0",
+  "named_callable_field": "function.library_type_contract_digest",
+  "primitive_callable_bytes": "unchanged fixed byte and SHA golden passed",
+  "raw": "CELLBPF1/CELLBBF1 independent fixed bytes passed, tags0..5 unchanged",
+  "env": {
+    "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+    "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+    "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m1a/tmp",
+    "CELL_FUNCTION_MACRO_TEST_ROOT": "/Volumes/App/codex/cell/blueprint-function-library/m4b/sdk/macro-compile"
+  },
+  "sources": [
+    {
+      "path": "blueprint_function/README.md",
+      "sha256": "ecc1353e90c55889b8cfe39e501d4497b7483c9ed13ce566cad5c65f2f5c87fe"
+    },
+    {
+      "path": "blueprint_function/src/buffer/mod.rs",
+      "sha256": "9dd65790118f8b21dfecfce431546031c4012595fe5f292b4b7885e7c0d025db"
+    },
+    {
+      "path": "blueprint_function/src/buffer/wire.rs",
+      "sha256": "0550ab92cc584e077caff38885f8ad0c06a1a2a642d4c6850d36a3837fa1d9dd"
+    },
+    {
+      "path": "blueprint_function/src/canonical.rs",
+      "sha256": "2ebcdc9f811766ef72d82002d01a68e9202387773edc26c1036438e83000a1b9"
+    },
+    {
+      "path": "blueprint_function/src/guest/mod.rs",
+      "sha256": "8a939e4f3180b832f94987b4a5d28fde5405ab3bb161d169193c2d5caff88512"
+    },
+    {
+      "path": "blueprint_function/src/guest/raw.rs",
+      "sha256": "e111a6b81c253ec787fd5e447a2e5a0b146d9f8aa390b87850b013122e66e157"
+    },
+    {
+      "path": "blueprint_function/src/lib.rs",
+      "sha256": "a37ee0d2b463db680faa05a04cab5fed31e114375ac9820d489a5329403e621b"
+    },
+    {
+      "path": "blueprint_function/src/native.rs",
+      "sha256": "9c2059cf8887113b57c824190e4c3bc6b69c4de1a44efd82c59e73fab5396515"
+    },
+    {
+      "path": "blueprint_function/tests/legacy_raw_goldens.rs",
+      "sha256": "b8f0740d62fb93aa937bb9c7428150b494c0a21891ce4dea05c66d898ee62f99"
+    },
+    {
+      "path": "blueprint_function/tests/library_type_contract.rs",
+      "sha256": "b4d1754e7f3cca1d3ae13e825a7bf13483403bcd00c29b54dfb7797cc0d32270"
+    },
+    {
+      "path": "blueprint_function/tests/macro_compile.rs",
+      "sha256": "88c07951f266dbe20c78d01d2214aaa0189c1d0e748eb28914b0993691b972d6"
+    },
+    {
+      "path": "blueprint_function_macros/README.md",
+      "sha256": "16dec324f69e10caf2607192a37e9ad36a178719383a296f71f05603f9f2a764"
+    }
+  ],
+  "logs": {
+    "sdk-tests-final.log": "5ebcc0dbd4702702efb458e103c39769bd680fce1e2ea373d22741acf364c7ef",
+    "wasm-check-final.log": "bdf4275401f814b817971440b1ced3683efdaba1399fd29caf14b4bb8030e06b",
+    "doc-tests.log": "e7d045c600032f175eb974c2c4a5d9d38cfc7e3ab04dd27ba5ea7c478de4a82e",
+    "native-example.log": "f087d73ccbe104cd54dbe13107d55835428f8c58ebf10f258c97701a3b712f41",
+    "fmt-final.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "docs-check.log": "9ca325ed1bfe09bf4ab54b5c3b3b6e1a4cf5013bc287413cb5185105e90a19a1",
+    "diff-check.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+}

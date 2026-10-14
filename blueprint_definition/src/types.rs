@@ -623,6 +623,15 @@ pub enum PinType {
         import: crate::ImportId,
         type_id: crate::TypeId,
     },
+    LibraryType {
+        import: crate::LibraryImportId,
+        type_id: crate::TypeId,
+    },
+    ImportedLibraryType {
+        import: crate::ImportId,
+        library: crate::LibraryImportId,
+        type_id: crate::TypeId,
+    },
     Flow,
     Boolean,
     Integer,
@@ -645,6 +654,8 @@ impl PinType {
         match self {
             Self::NamedType(_) => "命名类型",
             Self::ImportedType { .. } => "导入类型",
+            Self::LibraryType { .. } => "库类型",
+            Self::ImportedLibraryType { .. } => "公开库类型",
             Self::Flow => "执行",
             Self::Boolean => "布尔",
             Self::Integer => "整数",
@@ -667,9 +678,19 @@ impl PinType {
         if matches!(self, Self::Flow | Self::Bytes) || matches!(other, Self::Flow | Self::Bytes) {
             return self == other;
         }
-        if matches!(self, Self::NamedType(_) | Self::ImportedType { .. })
-            || matches!(other, Self::NamedType(_) | Self::ImportedType { .. })
-        {
+        if matches!(
+            self,
+            Self::NamedType(_)
+                | Self::ImportedType { .. }
+                | Self::LibraryType { .. }
+                | Self::ImportedLibraryType { .. }
+        ) || matches!(
+            other,
+            Self::NamedType(_)
+                | Self::ImportedType { .. }
+                | Self::LibraryType { .. }
+                | Self::ImportedLibraryType { .. }
+        ) {
             return self == other;
         }
         self == other

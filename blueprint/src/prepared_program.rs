@@ -3,7 +3,9 @@ use crate::*;
 use blueprint_definition::{GraphId, NodeId as AuthorNodeId, PortId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+mod cost;
 mod scratch;
+pub use cost::PreparedProgramCost;
 
 #[cfg(test)]
 std::thread_local! {
@@ -122,6 +124,7 @@ pub struct PreparedProgram {
     pins_by_source: HashMap<SourceLocation, usize>,
     pins_by_node: HashMap<(GraphId, AuthorNodeId), Vec<usize>>,
     index_bytes: usize,
+    source_backing_bytes: usize,
     scratch_bytes: usize,
 }
 impl PreparedProgram {
@@ -153,7 +156,8 @@ impl PreparedProgram {
         record_validation_pass();
         program.validate()?;
         // The prepared payload and indexes share each immutable source backing.
-        budget.charge(program.type_source_bytes()?)?;
+        let source_backing_bytes = program.type_source_bytes()?;
+        budget.charge(source_backing_bytes)?;
         let limits = blueprint_definition::DefinitionLimits::default();
         let mut host_specs: HashMap<HostOperation, Vec<usize>> = HashMap::new();
         budget.rows::<(HostOperation, Vec<usize>)>(program.required_specs.len(), 0)?;
@@ -403,6 +407,7 @@ impl PreparedProgram {
             pins_by_source,
             pins_by_node,
             index_bytes: budget.bytes,
+            source_backing_bytes,
             scratch_bytes,
         }))
     }
@@ -461,6 +466,9 @@ impl PreparedProgram {
         &self.program
     }
     /// Shared reservation; excluded from ProgramInvocation::retained_bytes().
+    pub fn source_backing_bytes(&self) -> usize {
+        self.source_backing_bytes
+    }
     pub fn index_bytes(&self) -> usize {
         self.index_bytes
     }

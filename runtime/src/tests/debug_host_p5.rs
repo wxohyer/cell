@@ -555,6 +555,7 @@ fn public_function_destroy_prefab_is_rejected_before_dispatcher_command() {
         declaration_source: None,
         required_types: vec![],
         required_import_types: vec![],
+        required_library_types: vec![],
         qualified: QualifiedInterface {
             project: owner.project,
             owner_asset: owner.resource,

@@ -7,11 +7,35 @@ use blueprint_definition::{
 };
 use std::{
     cmp::Ordering,
-    collections::BTreeSet,
     hash::{Hash, Hasher},
     sync::Arc,
 };
 
+struct SourceAllocations {
+    seen: [usize; 4096],
+    count: usize,
+}
+impl Default for SourceAllocations {
+    fn default() -> Self {
+        Self {
+            seen: [0; 4096],
+            count: 0,
+        }
+    }
+}
+impl SourceAllocations {
+    fn insert(&mut self, pointer: usize) -> Result<bool, String> {
+        if self.seen[..self.count].contains(&pointer) {
+            return Ok(false);
+        }
+        if self.count == self.seen.len() {
+            return Err("source allocation count budget exceeded".into());
+        }
+        self.seen[self.count] = pointer;
+        self.count += 1;
+        Ok(true)
+    }
+}
 pub const MAX_LIBRARY_TYPE_SOURCE_BYTES: usize = 2048;
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum LibraryTypePublication {
@@ -240,11 +264,11 @@ pub fn type_table_source_bytes(table: &TypeTable) -> Result<usize, String> {
     if table.len() > 64 {
         return Err("type table declaration budget exceeded".into());
     }
-    let mut allocations = BTreeSet::new();
+    let mut allocations = SourceAllocations::default();
     let mut bytes = 0usize;
     let mut include = |source: &TypeSource| -> Result<(), String> {
         if let TypeSource::Library(source) = source
-            && allocations.insert(Arc::as_ptr(source) as usize)
+            && allocations.insert(Arc::as_ptr(source) as usize)?
         {
             bytes = bytes
                 .checked_add(source.retained_bytes())
@@ -297,6 +321,16 @@ impl crate::CompiledProgram {
         {
             return Err("type source outer structure budget exceeded".into());
         }
+        if self.library_type_sources.len() > 64
+            || self
+                .public_signatures
+                .values()
+                .chain(self.import_signatures.values())
+                .any(|s| s.library_type_sources.len() > 64)
+            || self.required_library_calls.len() > 256
+        {
+            return Err("library source map budget exceeded".into());
+        }
         let mut rows = 0usize;
         for declaration in self.types.values() {
             match declaration {
@@ -328,14 +362,14 @@ impl crate::CompiledProgram {
             scan_ports(signature.inputs.len(), &mut rows)?;
             scan_ports(signature.outputs.len(), &mut rows)?;
         }
-        let mut allocations = BTreeSet::new();
+        let mut allocations = SourceAllocations::default();
         let mut bytes = 0usize;
         let mut include = |key: &crate::TypeKey| -> Result<(), String> {
             if !self.types.contains_key(key) {
                 return Err("program references unknown named type".into());
             }
             if let TypeSource::Library(source) = &key.source
-                && allocations.insert(Arc::as_ptr(source) as usize)
+                && allocations.insert(Arc::as_ptr(source) as usize)?
             {
                 bytes = bytes
                     .checked_add(source.retained_bytes())
@@ -396,6 +430,33 @@ impl crate::CompiledProgram {
         {
             for port in signature.inputs.iter().chain(&signature.outputs) {
                 include_type(&port.ty, &mut include)?;
+            }
+        }
+        drop(include);
+        for source in self
+            .library_type_sources
+            .values()
+            .chain(
+                self.public_signatures
+                    .values()
+                    .flat_map(|s| s.library_type_sources.values()),
+            )
+            .chain(
+                self.import_signatures
+                    .values()
+                    .flat_map(|s| s.library_type_sources.values()),
+            )
+            .chain(
+                self.required_library_calls
+                    .iter()
+                    .filter_map(|call| call.type_source()),
+            )
+        {
+            if allocations.insert(Arc::as_ptr(source) as usize)? {
+                bytes = bytes
+                    .checked_add(source.retained_bytes())
+                    .filter(|n| *n <= 1024 * 1024)
+                    .ok_or("type source allocation budget exceeded")?;
             }
         }
         Ok(bytes)
@@ -540,4 +601,335 @@ fn scan_ports(count: usize, work: &mut usize) -> Result<(), String> {
         return Err("type source member budget exceeded".into());
     }
     scan_work(count, work)
+}
+
+/// Pure bounded projection. Source metadata is not a Runtime authorization proof.
+/// Hash/release verification belongs to the caller's frozen catalog.
+pub fn compile_library_type_table(
+    source: &Arc<LibraryTypeSource>,
+    declarations: &[blueprint_definition::TypeDeclaration],
+) -> Result<TypeTable, String> {
+    use blueprint_definition::{PinType as P, TypeDeclarationKind as D};
+    blueprint_definition::validate_type_table(declarations, Default::default())
+        .map_err(|error| error.to_string())?;
+    let ty = |pin| -> Result<ValueType, String> {
+        match pin {
+            P::NamedType(id) => Ok(ValueType::Typed(crate::TypeKey {
+                source: TypeSource::Library(source.clone()),
+                id,
+            })),
+            P::Integer => Ok(ValueType::Int),
+            P::Number => Ok(ValueType::Float),
+            P::Boolean => Ok(ValueType::Bool),
+            P::String => Ok(ValueType::Str),
+            P::Text => Ok(ValueType::Text),
+            P::Color => Ok(ValueType::Color),
+            P::Name => Ok(ValueType::Name),
+            P::Vector => Ok(ValueType::Vector),
+            _ => Err(
+                "library closure requires same-source named types and persistent scalar leaves"
+                    .into(),
+            ),
+        }
+    };
+    let mut table = TypeTable::new();
+    for declaration in declarations {
+        let key = crate::TypeKey {
+            source: TypeSource::Library(source.clone()),
+            id: declaration.id,
+        };
+        let body = match &declaration.body {
+            D::Array { element, max_items } => crate::CompiledTypeDeclaration::Array {
+                element: ty(*element)?,
+                max_items: *max_items,
+            },
+            D::Struct { fields } => crate::CompiledTypeDeclaration::Struct {
+                fields: fields
+                    .iter()
+                    .map(|field| {
+                        Ok((
+                            field.id,
+                            crate::CompiledStructField {
+                                name: field.name.clone(),
+                                data_type: ty(field.data_type)?,
+                            },
+                        ))
+                    })
+                    .collect::<Result<_, String>>()?,
+            },
+            D::Enum { variants } => crate::CompiledTypeDeclaration::Enum {
+                variants: variants
+                    .iter()
+                    .map(|variant| (variant.id, variant.name.clone()))
+                    .collect(),
+            },
+        };
+        table.insert(key, body);
+    }
+    crate::validate_type_table(&table)?;
+    Ok(table)
+}
+
+/// Conservative retained raw declaration cost; Source Arc backing is deliberately
+/// separate. Call before cloning an instance/public signature snapshot.
+pub fn public_signature_retained_bytes(
+    signature: &blueprint_definition::PublicInterfaceSignature,
+) -> Result<usize, String> {
+    if signature.inputs.len() > 256
+        || signature.outputs.len() > 256
+        || signature.required_types.len() > 64
+        || signature.required_import_types.len() > 64
+        || signature.required_library_types.len() > 64
+    {
+        return Err("public signature shape budget exceeded".into());
+    }
+    let mut bytes = std::mem::size_of_val(signature) + 128;
+    let mut add = |n: usize| -> Result<(), String> {
+        bytes = bytes
+            .checked_add(n)
+            .filter(|n| *n <= 16 * 1024 * 1024)
+            .ok_or("public signature retained budget exceeded")?;
+        Ok(())
+    };
+    add(signature
+        .inputs
+        .capacity()
+        .checked_add(signature.outputs.capacity())
+        .and_then(|n| n.checked_mul(std::mem::size_of::<blueprint_definition::PortDeclaration>()))
+        .ok_or("public port capacity overflow")?)?;
+    add(signature
+        .required_import_types
+        .capacity()
+        .checked_mul(std::mem::size_of::<
+            blueprint_definition::ImportedTypeContract,
+        >())
+        .ok_or("public import capacity overflow")?)?;
+    add(signature
+        .required_library_types
+        .capacity()
+        .checked_mul(std::mem::size_of::<blueprint_definition::LibraryImport>())
+        .ok_or("public library capacity overflow")?)?;
+    for port in signature.inputs.iter().chain(&signature.outputs) {
+        add(std::mem::size_of_val(port) + 128 + port.name.capacity())?;
+    }
+    add(signature
+        .required_types
+        .capacity()
+        .checked_mul(std::mem::size_of::<blueprint_definition::TypeDeclaration>())
+        .ok_or("public types capacity overflow")?)?;
+    for contract in &signature.required_import_types {
+        add(contract
+            .types
+            .capacity()
+            .checked_mul(std::mem::size_of::<blueprint_definition::TypeDeclaration>())
+            .ok_or("public imported types capacity overflow")?)?;
+    }
+    for declarations in std::iter::once(signature.required_types.as_slice()).chain(
+        signature
+            .required_import_types
+            .iter()
+            .map(|c| c.types.as_slice()),
+    ) {
+        add(raw_type_bytes(declarations)?)?;
+    }
+    for import in &signature.required_library_types {
+        let lib = &import.library;
+        add(std::mem::size_of_val(import)
+            + 128
+            + lib.id.capacity()
+            + lib.version.capacity()
+            + lib.name.capacity()
+            + lib.description.capacity()
+            + lib.schema_id.capacity())?;
+        add(lib
+            .types
+            .capacity()
+            .checked_mul(std::mem::size_of::<blueprint_definition::TypeDeclaration>())
+            .ok_or("public library types capacity overflow")?)?;
+        add(raw_type_bytes(&lib.types)?)?;
+        if lib.functions.len() > 256 || import.callables.len() > 256 {
+            return Err("public callable budget exceeded".into());
+        }
+        add(lib
+            .functions
+            .capacity()
+            .checked_mul(std::mem::size_of::<
+                blueprint_definition::function_library::CallableSpec,
+            >())
+            .ok_or("public callable capacity overflow")?)?;
+        add(import
+            .callables
+            .capacity()
+            .checked_mul(std::mem::size_of::<
+                blueprint_definition::function_library::ExactCallableRef,
+            >())
+            .ok_or("public exact ref capacity overflow")?)?;
+        for function in &lib.functions {
+            add(std::mem::size_of_val(function)
+                + 128
+                + function.id.capacity()
+                + function.version.capacity()
+                + function.name.capacity()
+                + function.category.capacity()
+                + function.description.capacity())?;
+            if function.inputs.len() > 256
+                || function.outputs.len() > 256
+                || function.parameters.len() > 256
+                || function.errors.len() > 256
+                || function.capabilities.len() > 256
+            {
+                return Err("public field budget exceeded".into());
+            }
+            add(function
+                .inputs
+                .capacity()
+                .checked_add(function.outputs.capacity())
+                .and_then(|n| {
+                    n.checked_mul(std::mem::size_of::<
+                        blueprint_definition::function_library::CallablePortSpec,
+                    >())
+                })
+                .ok_or("public field capacity overflow")?)?;
+            add(function
+                .parameters
+                .capacity()
+                .checked_mul(std::mem::size_of::<
+                    blueprint_definition::function_library::CallableParameterSpec,
+                >())
+                .ok_or("public param capacity overflow")?)?;
+            add(function
+                .errors
+                .capacity()
+                .checked_mul(std::mem::size_of::<
+                    blueprint_definition::function_library::CallableErrorSpec,
+                >())
+                .ok_or("public errors capacity overflow")?)?;
+            add(function
+                .capabilities
+                .capacity()
+                .checked_mul(std::mem::size_of::<String>())
+                .ok_or("public caps capacity overflow")?)?;
+            for p in function.inputs.iter().chain(&function.outputs) {
+                add(std::mem::size_of_val(p)
+                    + 128
+                    + p.key.capacity()
+                    + p.name.capacity()
+                    + p.default.as_ref().map_or(0, |v| {
+                        if let blueprint_definition::function_library::ScalarValue::String(s) = v {
+                            s.capacity()
+                        } else {
+                            0
+                        }
+                    }))?;
+            }
+            for p in &function.parameters {
+                add(std::mem::size_of_val(p)
+                    + 128
+                    + p.key.capacity()
+                    + p.name.capacity()
+                    + p.default.as_ref().map_or(0, |v| {
+                        if let blueprint_definition::function_library::ScalarValue::String(s) = v {
+                            s.capacity()
+                        } else {
+                            0
+                        }
+                    }))?;
+            }
+            for c in &function.capabilities {
+                add(c.capacity() + std::mem::size_of::<String>() + 64)?;
+            }
+            for e in &function.errors {
+                add(std::mem::size_of_val(e)
+                    + 128
+                    + e.code.capacity()
+                    + e.name.capacity()
+                    + e.description.capacity())?;
+            }
+        }
+        for reference in &import.callables {
+            let i = &reference.identity;
+            add(std::mem::size_of_val(reference)
+                + 128
+                + i.library.id.capacity()
+                + i.library.version.capacity()
+                + i.function_id.capacity()
+                + i.contract_version.capacity()
+                + i.contract_digest.capacity())?;
+            use blueprint_definition::function_library::ImplementationRef as I;
+            match &reference.implementation {
+                I::Builtin {
+                    implementation_release,
+                    targets,
+                } => add(implementation_release.capacity()
+                    + targets.capacity()
+                        * std::mem::size_of::<
+                            blueprint_definition::function_library::LibraryTarget,
+                        >())?,
+                I::Wasm {
+                    package_digest,
+                    module_digest,
+                    profile,
+                    ..
+                } => {
+                    add(package_digest.capacity() + module_digest.capacity() + profile.capacity())?
+                }
+            }
+        }
+    }
+    Ok(bytes)
+}
+fn raw_type_bytes(types: &[blueprint_definition::TypeDeclaration]) -> Result<usize, String> {
+    if types.len() > 64 {
+        return Err("public type declaration budget exceeded".into());
+    }
+    let mut bytes = 0usize;
+    for ty in types {
+        bytes = bytes
+            .checked_add(std::mem::size_of_val(ty) + 128 + ty.name.capacity())
+            .ok_or("public type cost overflow")?;
+        match &ty.body {
+            blueprint_definition::TypeDeclarationKind::Array { .. } => {}
+            blueprint_definition::TypeDeclarationKind::Struct { fields } => {
+                if fields.len() > 256 {
+                    return Err("public field budget exceeded".into());
+                }
+                bytes = bytes
+                    .checked_add(
+                        fields
+                            .capacity()
+                            .checked_mul(std::mem::size_of::<
+                                blueprint_definition::StructFieldDeclaration,
+                            >())
+                            .ok_or("public field capacity overflow")?,
+                    )
+                    .ok_or("public type capacity overflow")?;
+                for f in fields {
+                    bytes = bytes
+                        .checked_add(std::mem::size_of_val(f) + 128 + f.name.capacity())
+                        .ok_or("public field cost overflow")?;
+                }
+            }
+            blueprint_definition::TypeDeclarationKind::Enum { variants } => {
+                if variants.len() > 256 {
+                    return Err("public variant budget exceeded".into());
+                }
+                bytes = bytes
+                    .checked_add(
+                        variants
+                            .capacity()
+                            .checked_mul(std::mem::size_of::<
+                                blueprint_definition::EnumVariantDeclaration,
+                            >())
+                            .ok_or("public variant capacity overflow")?,
+                    )
+                    .ok_or("public type capacity overflow")?;
+                for v in variants {
+                    bytes = bytes
+                        .checked_add(std::mem::size_of_val(v) + 128 + v.name.capacity())
+                        .ok_or("public variant cost overflow")?;
+                }
+            }
+        }
+    }
+    Ok(bytes)
 }

@@ -225,12 +225,13 @@ fn declaration_source(source: DefinitionSourceKey) -> DeclarationSource {
 }
 pub(super) fn signature(
     input: &FrozenRunInput,
+    catalog: &[blueprint_editor::LibraryCatalogEntry],
     endpoint: FrozenResourceRef,
     qualified: blueprint_editor::QualifiedInterface,
     depth: usize,
 ) -> Result<CompiledPublicSignature, String> {
-    let mut resolved = port_signature(input, endpoint, qualified, depth)?;
-    let contexts = import_context_sources(input, endpoint)?;
+    let mut resolved = port_signature(input, catalog, endpoint, qualified, depth)?;
+    let contexts = import_context_sources(input, catalog, endpoint)?;
     for (id, source) in contexts {
         if resolved
             .type_sources
@@ -246,6 +247,7 @@ pub(super) fn signature(
 /// Scalar self/resource cycles must not turn into recursive signature calls.
 fn port_signature(
     input: &FrozenRunInput,
+    catalog: &[blueprint_editor::LibraryCatalogEntry],
     endpoint: FrozenResourceRef,
     qualified: blueprint_editor::QualifiedInterface,
     depth: usize,
@@ -260,13 +262,18 @@ fn port_signature(
     if record.definition.id != qualified.definition {
         return Err("公开定义身份不匹配".into());
     }
-    let mut raw = blueprint_editor::public_interface_signature(&record.definition, qualified)
-        .map_err(|e| e.to_string())?;
-    raw.declaration_source = Some(declaration_source(record.source));
+    let raw = blueprint_editor::public_interface_signature_with_source(
+        &record.definition,
+        qualified,
+        declaration_source(record.source),
+    )
+    .map_err(|e| e.to_string())?;
     let mut types = BTreeMap::new();
     let mut type_sources = BTreeMap::new();
     for pin in raw.inputs.iter().chain(&raw.outputs) {
-        if let PinType::ImportedType { import, .. } = pin.data_type {
+        if let PinType::ImportedType { import, .. } | PinType::ImportedLibraryType { import, .. } =
+            pin.data_type
+        {
             if types.contains_key(&import) {
                 continue;
             }
@@ -281,12 +288,13 @@ fn port_signature(
                 q.owner_asset = resource.asset.into_raw();
                 port_signature(
                     input,
+                    catalog,
                     frozen_reference(input, resource.asset, resource.pinned_revision)?,
                     q,
                     depth + 1,
                 )?
             } else {
-                cache_contract(input, &declaration.signature, depth + 1, false)?
+                cache_contract(input, catalog, &declaration.signature, depth + 1, false)?
             };
             validate_cache(&declaration.signature, &resolved)?;
             type_sources.insert(import, resolved.definition_source);
@@ -300,6 +308,22 @@ fn port_signature(
             types.insert(import, resolved);
         }
     }
+    let mut library_type_sources = BTreeMap::new();
+    for retained in &raw.required_library_types {
+        let (source, _) =
+            blueprint_editor::function_library::resolve_library_type_source(retained, catalog)?;
+        if library_type_sources
+            .insert(retained.id, source.clone())
+            .is_some_and(|old| old != source)
+        {
+            return Err("公开库类型来源身份冲突".into());
+        }
+    }
+    let context = blueprint_editor::typed_compiler::ResolvedTypeContext {
+        definition: record.source,
+        public_imports: &types,
+        library_imports: &library_type_sources,
+    };
     let ports = |ports: &[blueprint_editor::PortDeclaration]| -> Result<Vec<EntryPort>, String> {
         ports
             .iter()
@@ -307,9 +331,8 @@ fn port_signature(
                 Ok(EntryPort {
                     id: p.id,
                     name: p.name.clone(),
-                    ty: blueprint_editor::typed_compiler::resolve_author_type(
-                        record.source,
-                        &types,
+                    ty: blueprint_editor::typed_compiler::resolve_author_type_with_context(
+                        &context,
                         p.data_type,
                     )
                     .map_err(|e| e.to_string())?,
@@ -323,10 +346,12 @@ fn port_signature(
         outputs: ports(&raw.outputs)?,
         declaration: raw,
         type_sources,
+        library_type_sources,
     })
 }
 fn import_context_sources(
     input: &FrozenRunInput,
+    catalog: &[blueprint_editor::LibraryCatalogEntry],
     endpoint: FrozenResourceRef,
 ) -> Result<BTreeMap<blueprint_editor::ImportId, DefinitionSourceKey>, String> {
     use std::collections::VecDeque;
@@ -358,8 +383,8 @@ fn import_context_sources(
                 } else {
                     cache_endpoint(input, &declaration.signature)?
                 };
-            let actual = port_signature(input, next, qualified, 0)?;
-            let original = cache_contract(input, &declaration.signature, 0, false)?;
+            let actual = port_signature(input, catalog, next, qualified, 0)?;
+            let original = cache_contract(input, catalog, &declaration.signature, 0, false)?;
             if blueprint_editor::normalize_compiled_signature(&actual).map_err(|e| e.to_string())?
                 != blueprint_editor::normalize_compiled_signature(&original)
                     .map_err(|e| e.to_string())?
@@ -398,10 +423,36 @@ fn validate_cache(
     let source = cache
         .declaration_source
         .ok_or("公开接口缓存缺少完整声明来源")?;
+    let actual_code_owner = actual.declaration_source;
     if source.pinned_revision.is_none()
         && let Some(actual_source) = &mut actual.declaration_source
     {
         actual_source.pinned_revision = None;
+    }
+    // A floating cache pins its code only when the run freezes. Normalize the
+    // direct readonly import owner by that same verified identity; forwarding
+    // owners belong to other declarations and keep their original pin policy.
+    for retained in &mut actual.required_library_types {
+        let Some(expected) = cache
+            .required_library_types
+            .iter()
+            .find(|entry| entry.id == retained.id)
+            .and_then(|entry| entry.reference_owner)
+        else {
+            continue;
+        };
+        if expected.pinned_revision.is_none()
+            && let (Some(owner), Some(actual_owner)) =
+                (retained.reference_owner.as_mut(), actual_code_owner)
+            && owner.project == actual_owner.project
+            && owner.asset == actual_owner.asset
+            && owner.definition == actual_owner.definition
+            && owner.project == expected.project
+            && owner.asset == expected.asset
+            && owner.definition == expected.definition
+        {
+            owner.pinned_revision = None;
+        }
     }
     if actual.declaration_source != Some(source)
         || cache.qualified.project != source.project
@@ -417,10 +468,11 @@ fn validate_cache(
 }
 fn contract_for_cache(
     input: &FrozenRunInput,
+    catalog: &[blueprint_editor::LibraryCatalogEntry],
     cache: &blueprint_editor::PublicInterfaceSignature,
     depth: usize,
 ) -> Result<CompiledPublicSignature, String> {
-    cache_contract(input, cache, depth, true)
+    cache_contract(input, catalog, cache, depth, true)
 }
 fn cache_endpoint(
     input: &FrozenRunInput,
@@ -438,15 +490,16 @@ fn cache_endpoint(
 }
 fn cache_contract(
     input: &FrozenRunInput,
+    catalog: &[blueprint_editor::LibraryCatalogEntry],
     cache: &blueprint_editor::PublicInterfaceSignature,
     depth: usize,
     full_context: bool,
 ) -> Result<CompiledPublicSignature, String> {
     let (resource, qualified) = cache_endpoint(input, cache)?;
     let result = if full_context {
-        signature(input, resource, qualified, depth)?
+        signature(input, catalog, resource, qualified, depth)?
     } else {
-        port_signature(input, resource, qualified, depth)?
+        port_signature(input, catalog, resource, qualified, depth)?
     };
     validate_cache(cache, &result)?;
     Ok(result)
@@ -602,13 +655,13 @@ pub(super) fn compile_attachment<R, L>(
         };
         let mut qualified = import.signature.qualified;
         qualified.owner_asset = endpoint.resource;
-        let resolved = signature(input, *endpoint, qualified, 0)?;
+        let resolved = signature(input, library_catalog, *endpoint, qualified, 0)?;
         let endpoint_binding_owner = read(input, asset_for_reference(input, *endpoint)?)?
             .and_then(|record| record.binding_owner)
             .ok_or("公开导入端点缺少行为 Slot 身份，请检查目标资源的当前行为声明")?;
         // A redirected endpoint must prove the same exact code source and ABI;
         // the cached concrete endpoint remains untouched in the author image.
-        let original = contract_for_cache(input, &import.signature, 0)?;
+        let original = contract_for_cache(input, library_catalog, &import.signature, 0)?;
         let normalized =
             blueprint_editor::normalize_compiled_signature(&resolved).map_err(|e| e.to_string())?;
         if normalized
@@ -695,10 +748,13 @@ pub(super) fn compile_attachment<R, L>(
             variable_bindings.remove(id);
             initial_values.insert(
                 *id,
-                blueprint_editor::typed_compiler::compile_author_value(
+                blueprint_editor::typed_compiler::compile_author_value_with_context(
                     &record.definition,
-                    record.source,
-                    &imports,
+                    &blueprint_editor::typed_compiler::ResolvedTypeContext {
+                        definition: record.source,
+                        public_imports: &imports,
+                        library_imports: &program.library_type_sources,
+                    },
                     &program.types,
                     value,
                     variable.data_type,

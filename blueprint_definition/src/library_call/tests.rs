@@ -23,6 +23,7 @@ fn fixture() -> BlueprintDefinition {
     let mut definition = BlueprintDefinition::new(ids.generate());
     let import_id = ids.generate();
     definition.library_imports.push(LibraryImport {
+        reference_owner: None,
         package_source: None,
         id: import_id,
         library,

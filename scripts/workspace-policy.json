@@ -102,7 +102,8 @@
       "db",
       "math",
       "cell_blueprint_function_wasm",
-      "cell_storage"
+      "cell_storage",
+      "cell_blueprint_function"
     ],
     "editor_ui_shared": [
       "eui",
@@ -341,13 +342,6 @@
       "kind": "dev",
       "target": null,
       "reason": "Static WASM and package adversarial test fixtures use stable typed identity constructors; production WASM execution consumes only the shared definition and SDK contract."
-    },
-    {
-      "source": "blueprint_editor",
-      "destination": "cell_blueprint_function",
-      "kind": "dev",
-      "target": null,
-      "reason": "Static package regressions reuse SDK-backed sealed Core WASM vectors; production author adapters consume pure definitions and the engine-free package validator."
     }
   ],
   "edge_reasons": {
@@ -358,7 +352,8 @@
     "cell_blueprint_function_wasm -> blueprint_definition": "Static module sections and package manifests consume the single pure LibrarySpec and exact callable identity DTOs; platform execution does not define another function signature schema.",
     "blueprint_editor -> cell_blueprint_function_wasm": "Immutable function-package author adapters reuse static archive/profile validation with backend features disabled; no engine execution enters editor authoring.",
     "blueprint_editor -> cell_storage": "Shared sealed-import orchestration carries only OperationContext cancellation/budget values through ProjectSessionPort and does not use a Storage implementation.",
-    "cell_editor -> cell_blueprint_function_wasm": "The application composition root selects target-specific bounded executors for exact frozen compute Tasks and routes completion through the existing Runtime gate."
+    "cell_editor -> cell_blueprint_function_wasm": "The application composition root selects target-specific bounded executors for exact frozen compute Tasks and routes completion through the existing Runtime gate.",
+    "blueprint_editor -> cell_blueprint_function": "Static library type resolution reuses the single validated JCS type/callable contract digest and closed metadata contract; no SDK callable or backend execution enters authoring."
   },
   "feature_edges": [
     {

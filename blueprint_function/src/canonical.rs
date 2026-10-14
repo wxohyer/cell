@@ -1,4 +1,5 @@
 use crate::*;
+use blueprint_definition::TypeDeclarationKind;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -72,7 +73,7 @@ pub fn canonical_contract_bytes(library: &LibrarySpec, function_id: &str) -> Nod
         .into_iter()
         .map(|error| json!({"code":error.code,"retryable":error.retryable}))
         .collect();
-    let projection = json!({
+    let mut projection = json!({
         "schema_id": library.schema_id,
         "schema_version": library.schema_version, "library": library.identity(),
         "function": { "id":function.id,"version":function.version,"effect":function.effect,
@@ -80,8 +81,60 @@ pub fn canonical_contract_bytes(library: &LibrarySpec, function_id: &str) -> Nod
             "state_model":function.state_model,"inputs":inputs,"parameters":parameters,"outputs":outputs,
             "capabilities":capabilities,"errors":errors }
     });
+    // Primitive callable contracts keep their exact v1 projection. Named
+    // fields additionally freeze the whole validated library type closure,
+    // including declarations not reachable from this particular function.
+    if function
+        .inputs
+        .iter()
+        .chain(&function.outputs)
+        .any(|field| matches!(field.value_type, ScalarType::Named(_)))
+    {
+        projection["function"]["library_type_contract_digest"] =
+            json!(library_type_contract_digest_validated(library)?);
+    }
     serde_json_canonicalizer::to_vec(&projection)
         .map_err(|error| NodeError::invalid_contract(error.to_string()))
+}
+
+/// Canonical type declarations from the descriptor's single validated closure.
+/// Library identity and publication provenance are carried separately by the
+/// exact library type source. Member names are runtime contract metadata.
+pub fn canonical_library_type_contract_bytes(library: &LibrarySpec) -> NodeResult<Vec<u8>> {
+    library
+        .validate(Default::default())
+        .map_err(|error| NodeError::invalid_contract(error.to_string()))?;
+    canonical_library_type_contract_bytes_validated(library)
+}
+
+fn canonical_library_type_contract_bytes_validated(library: &LibrarySpec) -> NodeResult<Vec<u8>> {
+    let mut declarations = library.types.clone();
+    declarations.sort_by_key(|declaration| declaration.id);
+    for declaration in &mut declarations {
+        match &mut declaration.body {
+            TypeDeclarationKind::Array { .. } => {}
+            TypeDeclarationKind::Struct { fields } => fields.sort_by_key(|field| field.id),
+            TypeDeclarationKind::Enum { variants } => variants.sort_by_key(|variant| variant.id),
+        }
+    }
+    serde_json_canonicalizer::to_vec(&json!({"version":"1", "types":declarations}))
+        .map_err(|error| NodeError::invalid_contract(error.to_string()))
+}
+
+/// SHA-256 of the canonical type closure with its distinct v1 domain.
+pub fn library_type_contract_digest(library: &LibrarySpec) -> NodeResult<String> {
+    library
+        .validate(Default::default())
+        .map_err(|error| NodeError::invalid_contract(error.to_string()))?;
+    library_type_contract_digest_validated(library)
+}
+
+fn library_type_contract_digest_validated(library: &LibrarySpec) -> NodeResult<String> {
+    let bytes = canonical_library_type_contract_bytes_validated(library)?;
+    let mut hash = Sha256::new();
+    hash.update(b"cell.library-type-contract.v1\0");
+    hash.update(bytes);
+    Ok(format!("sha256:{:x}", hash.finalize()))
 }
 
 pub fn contract_digest(library: &LibrarySpec, function_id: &str) -> NodeResult<String> {

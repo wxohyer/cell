@@ -22,6 +22,9 @@ strict_map_struct! {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LibraryImport {
+    /// Readonly public projection ownership. It is not Runtime type provenance.
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub reference_owner:Option<crate::DeclarationSource>,
     pub id: LibraryImportId,
     pub library: LibrarySpec,
     pub callables: Vec<ExactCallableRef>,
@@ -193,6 +196,11 @@ impl LibraryImport {
                 ));
             }
             if let ImplementationRef::Wasm { profile, .. } = &reference.implementation {
+                if !self.library.types.is_empty() {
+                    return Err(invalid(
+                        "scalar/buffer WASM profiles reject nonempty type tables",
+                    ));
+                }
                 validate_wasm_callable(spec, profile).map_err(contract_error)?;
             }
         }
@@ -201,6 +209,22 @@ impl LibraryImport {
 
     pub fn text_bytes(&self) -> usize {
         let library = &self.library;
+        let type_bytes = library
+            .types
+            .iter()
+            .map(|t| {
+                t.name.len()
+                    + match &t.body {
+                        crate::TypeDeclarationKind::Array { .. } => 0,
+                        crate::TypeDeclarationKind::Struct { fields } => {
+                            fields.iter().map(|f| f.name.len()).sum()
+                        }
+                        crate::TypeDeclarationKind::Enum { variants } => {
+                            variants.iter().map(|v| v.name.len()).sum()
+                        }
+                    }
+            })
+            .sum::<usize>();
         let mut bytes = [
             &library.schema_id,
             &library.id,
@@ -210,6 +234,7 @@ impl LibraryImport {
         ]
         .iter()
         .fold(0usize, |n, s| n.saturating_add(s.len()));
+        bytes = bytes.saturating_add(type_bytes);
         for function in &library.functions {
             for text in [
                 &function.id,
@@ -351,6 +376,11 @@ impl BlueprintDefinition {
         let mut sources = BTreeSet::new();
         let mut fields = 0usize;
         for import in &self.library_imports {
+            if import.reference_owner.is_some() {
+                return Err(invalid(
+                    "author-local library imports cannot claim readonly reference ownership",
+                ));
+            }
             import.validate(limits)?;
             let identity = import.library.identity();
             if ids
@@ -438,8 +468,19 @@ impl BlueprintDefinition {
     }
 }
 
-pub fn library_scalar_pin_type(ty: ScalarType) -> PinType {
+pub fn library_scalar_pin_type(ty: ScalarType) -> Result<PinType, DefinitionError> {
     match ty {
+        ScalarType::Named(_) => Err(invalid("named field requires a real LibraryImportId")),
+        ScalarType::Boolean => Ok(PinType::Boolean),
+        ScalarType::Integer => Ok(PinType::Integer),
+        ScalarType::Number | ScalarType::Number32 => Ok(PinType::Number),
+        ScalarType::String => Ok(PinType::String),
+        ScalarType::Bytes => Ok(PinType::Bytes),
+    }
+}
+pub fn library_field_pin_type(import: LibraryImportId, ty: ScalarType) -> PinType {
+    match ty {
+        ScalarType::Named(type_id) => PinType::LibraryType { import, type_id },
         ScalarType::Boolean => PinType::Boolean,
         ScalarType::Integer => PinType::Integer,
         ScalarType::Number | ScalarType::Number32 => PinType::Number,

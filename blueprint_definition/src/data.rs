@@ -110,7 +110,13 @@ impl NodeData {
             NodeProperty::Collection(p) => {
                 p.count <= 256
                     && p.ty.is_none_or(|ty| {
-                        matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. })
+                        matches!(
+                            ty,
+                            PinType::NamedType(_)
+                                | PinType::ImportedType { .. }
+                                | PinType::LibraryType { .. }
+                                | PinType::ImportedLibraryType { .. }
+                        )
                     })
             }
             NodeProperty::HostCall(call) => {
@@ -223,6 +229,22 @@ impl GraphData {
             .unwrap_or_else(|| NodePresentation::for_node(node, [0., 0.]))
     }
     pub fn validate(&self, limits: DefinitionLimits) -> Result<(), DefinitionError> {
+        self.validate_connections(limits, |target, source| target.accepts(source))
+    }
+    pub(crate) fn validate_for_owner(
+        &self,
+        limits: DefinitionLimits,
+        owner: &BlueprintDefinition,
+    ) -> Result<(), DefinitionError> {
+        self.validate_connections(limits, |target, source| {
+            owner.pin_types_compatible(target, source)
+        })
+    }
+    fn validate_connections(
+        &self,
+        limits: DefinitionLimits,
+        compatible: impl Fn(PinType, PinType) -> bool,
+    ) -> Result<(), DefinitionError> {
         self.presentation.validate(self, limits)?;
         if self.nodes.len() > limits.nodes || self.connections.len() > limits.connections {
             return Err(DefinitionError::Budget);
@@ -264,7 +286,7 @@ impl GraphData {
             if edge.from_node == edge.to_node
                 || source.direction != PinDirection::Output
                 || target.direction != PinDirection::Input
-                || !target.data_type.accepts(source.data_type)
+                || !compatible(target.data_type, source.data_type)
                 || !edges.insert((edge.from_node, edge.from_pin, edge.to_node, edge.to_pin))
                 || if source.data_type == PinType::Flow {
                     !flow_sources.insert((edge.from_node, edge.from_pin))
@@ -347,7 +369,7 @@ impl BlueprintDefinition {
         let mut edge_count = 0usize;
         let mut bytes = 0usize;
         for graph in &self.graphs {
-            graph.data.validate(limits)?;
+            graph.data.validate_for_owner(limits, self)?;
             if graph.name.trim().is_empty() || graph.name.len() > 1024 {
                 return Err(DefinitionError::InvalidDeclaration(
                     "invalid graph name".into(),

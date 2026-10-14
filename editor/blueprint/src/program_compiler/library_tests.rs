@@ -242,9 +242,14 @@ fn wasm_resolution_requires_same_exact_author_package_source() {
         .clone();
     definition.validate(Default::default()).unwrap();
     assert!(
-        crate::function_library::resolve_call(&definition, &node, &[entry.clone()])
-            .unwrap_err()
-            .contains("尚未绑定")
+        crate::function_library::resolve_call(
+            &definition,
+            &node,
+            &[entry.clone()],
+            &BTreeMap::new()
+        )
+        .unwrap_err()
+        .contains("尚未绑定")
     );
     let source = blueprint_definition::LibraryPackageSource {
         project: SystemIdGenerator.next_raw(),
@@ -253,7 +258,15 @@ fn wasm_resolution_requires_same_exact_author_package_source() {
     };
     definition.library_imports[0].package_source = Some(source);
     entry.package_source = Some(source);
-    assert!(crate::function_library::resolve_call(&definition, &node, &[entry.clone()]).is_ok());
+    assert!(
+        crate::function_library::resolve_call(
+            &definition,
+            &node,
+            &[entry.clone()],
+            &BTreeMap::new()
+        )
+        .is_ok()
+    );
     let payload =
         crate::fragment::copy_blueprint_fragment_for_definition(&definition, graph, &[id]).unwrap();
     let same_project = crate::fragment::package_context_payload(
@@ -275,5 +288,8 @@ fn wasm_resolution_requires_same_exact_author_package_source() {
         serde_json::from_str::<serde_json::Value>(&payload).unwrap()["nodes"]
     );
     entry.package_source.as_mut().unwrap().revision = SystemIdGenerator.next_raw();
-    assert!(crate::function_library::resolve_call(&definition, &node, &[entry]).is_err());
+    assert!(
+        crate::function_library::resolve_call(&definition, &node, &[entry], &BTreeMap::new())
+            .is_err()
+    );
 }

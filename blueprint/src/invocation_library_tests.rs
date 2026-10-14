@@ -18,6 +18,7 @@ fn binding_with_input_key(
         constraints: ScalarConstraints::None,
     };
     let lib = LibrarySpec {
+        types: Default::default(),
         schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
         schema_version: 1,
         id: "test.library".into(),
@@ -271,6 +272,188 @@ fn vm(program: CompiledProgram, key: EntryKey) -> ProgramInvocation {
         Default::default(),
     )
     .unwrap()
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn m4b_library_task_resume_freezes_actual_receiver_source_before_cache() {
+    let id = cell_id::SystemIdGenerator.generate();
+    let field = cell_id::SystemIdGenerator.generate();
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let library = LibrarySpec {
+        schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
+        schema_version: 1,
+        id: "test.task_canonical".into(),
+        namespace: cell_id::SystemIdGenerator.next_raw(),
+        version: "1.0.0".into(),
+        name: "typed task".into(),
+        description: String::new(),
+        types: vec![blueprint_definition::TypeDeclaration {
+            id,
+            name: "Record".into(),
+            body: blueprint_definition::TypeDeclarationKind::Struct {
+                fields: vec![blueprint_definition::StructFieldDeclaration {
+                    id: field,
+                    name: "text".into(),
+                    data_type: blueprint_definition::PinType::String,
+                }],
+            },
+        }],
+        functions: vec![CallableSpec {
+            id: "read".into(),
+            version: "1.0.0".into(),
+            name: "read".into(),
+            category: "test".into(),
+            description: String::new(),
+            effect: CallableEffect::Compute,
+            call_kind: CallableKind::Task,
+            determinism: CallableDeterminism::InputDeterministic,
+            query_epoch: QueryEpoch::None,
+            state_model: CallableStateModel::Invocation,
+            inputs: vec![],
+            parameters: vec![],
+            outputs: vec![CallablePortSpec {
+                key: "result".into(),
+                name: "result".into(),
+                value_type: ScalarType::Named(id),
+                default: None,
+                constraints: ScalarConstraints::None,
+            }],
+            capabilities: vec![],
+            errors: vec![],
+        }],
+    };
+    let make_source = || {
+        crate::LibraryTypeSource::new(
+            library.identity(),
+            "1".into(),
+            digest.clone(),
+            crate::LibraryTypePublication::Builtin {
+                release: "typed-task-1".into(),
+                targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+            },
+            None,
+        )
+        .unwrap()
+    };
+    let receiver = make_source();
+    let sender = make_source();
+    assert_eq!(receiver, sender);
+    assert!(!Arc::ptr_eq(&receiver, &sender));
+    let table = crate::compile_library_type_table(&receiver, &library.types).unwrap();
+    let sender_table = crate::compile_library_type_table(&sender, &library.types).unwrap();
+    let value = Value::Struct(
+        crate::TypedStructValue::new(
+            &sender_table,
+            crate::TypeKey {
+                source: crate::TypeSource::Library(sender.clone()),
+                id,
+            },
+            BTreeMap::from([(field, Value::Str("shared".repeat(1024)))]),
+        )
+        .unwrap(),
+    );
+    let call = Arc::new(
+        CompiledLibraryCall::new_typed(
+            ExactCallableRef {
+                identity: CallableIdentity {
+                    library: library.identity(),
+                    function_id: "read".into(),
+                    contract_version: "1.0.0".into(),
+                    contract_digest: digest.clone(),
+                },
+                implementation: ImplementationRef::Builtin {
+                    implementation_release: "typed-task-1".into(),
+                    targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+                },
+            },
+            &library,
+            &digest,
+            Default::default(),
+            receiver.clone(),
+        )
+        .unwrap(),
+    );
+    let output = *call.outputs().keys().next().unwrap();
+    let ty = ValueType::Typed(crate::TypeKey {
+        source: crate::TypeSource::Library(receiver.clone()),
+        id,
+    });
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("start", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "task",
+        NodeKind::LibraryTask { call: call.clone() },
+    ));
+    graph.add_node(Node::new(
+        "return",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(output.to_string(), ty.clone())]),
+        },
+    ));
+    graph.connect_execution("start", "then", "task").unwrap();
+    graph
+        .connect_execution("task", "completed", "return")
+        .unwrap();
+    graph
+        .connect("task", &output.to_string(), "return", &output.to_string())
+        .unwrap();
+    let (mut p, key) = program(
+        graph,
+        "start",
+        vec![EntryPort {
+            id: output,
+            name: "result".into(),
+            ty,
+        }],
+    );
+    p.definition_source = Some(crate::DefinitionSourceKey {
+        resource: FrozenResourceRef {
+            project: p.owner.project,
+            resource: p.owner.resource,
+            kind: ResourceKind::Blueprint,
+            version: ResourceVersion::Author {
+                project_revision: 1,
+                document_revision: 1,
+                fingerprint: [9; 32],
+            },
+        },
+        definition: p.owner.definition,
+    });
+    p.types = table;
+    p.required_library_calls.push(call);
+    let mut invocation = vm(p, key);
+    let mut host = LibraryHost::default();
+    let InvocationState::Suspended(Suspension::HostTask { ticket }) =
+        complete(&mut invocation, &mut host, 3)
+    else {
+        panic!("not awaiting typed library task")
+    };
+    invocation
+        .resume(ResumePayload::LibraryTask {
+            ticket,
+            result: Ok(BTreeMap::from([(output.to_string(), value.clone())])),
+        })
+        .unwrap();
+    let InvocationState::Completed(values) = complete(&mut invocation, &mut host, 3) else {
+        panic!("typed library task did not complete")
+    };
+    let Value::Struct(result) = &values[&output] else {
+        panic!("typed task lost record")
+    };
+    let crate::TypeSource::Library(actual) = &result.ty().source else {
+        panic!("typed task lost source")
+    };
+    assert!(Arc::ptr_eq(actual, &receiver));
+    let Value::Struct(original) = &value else {
+        unreachable!()
+    };
+    let crate::TypeSource::Library(actual) = &original.ty().source else {
+        unreachable!()
+    };
+    assert!(Arc::ptr_eq(actual, &sender));
+    assert_eq!(result.fields(), original.fields());
+    assert_eq!(host.tasks, 1);
 }
 
 #[test]

@@ -373,3 +373,61 @@ pub fn apply(
         .validate(Default::default())
         .map_err(|e| fail(e.to_string()))
 }
+
+/// A member choice carries the selected import address; library member IDs stay
+/// immutable even when the containing author document is copied.
+pub fn resolved_member_ref(
+    document: CellId,
+    definition: &BlueprintDefinition,
+    ty: PinType,
+    group: &str,
+    id: impl std::fmt::Display,
+) -> Result<SemanticRef, ProjectCommandError> {
+    definition
+        .type_declaration(ty)
+        .map_err(|e| fail(e.to_string()))?;
+    let path = match ty {
+        PinType::LibraryType { import, type_id } => format!(
+            "behavior/{}/library_imports/{import}/types/{type_id}/{group}/{id}",
+            definition.id
+        ),
+        PinType::ImportedLibraryType {
+            import,
+            library,
+            type_id,
+        } => format!(
+            "behavior/{}/imports/{import}/library_types/{library}/types/{type_id}/{group}/{id}",
+            definition.id
+        ),
+        PinType::ImportedType { import, type_id } => {
+            let signature = &definition
+                .imports
+                .iter()
+                .find(|i| i.id == import)
+                .ok_or_else(|| fail("type context missing"))?
+                .signature;
+            let (source, _) =
+                crate::public_interface::definition_type_contract(signature, type_id)?;
+            return Ok(member_ref(
+                source.asset,
+                source.definition,
+                type_id,
+                group,
+                id,
+            ));
+        }
+        PinType::NamedType(type_id) => {
+            return Ok(member_ref(document, definition.id, type_id, group, id));
+        }
+        _ => return Err(fail("member selection requires nominal type")),
+    };
+    Ok(SemanticRef::document_path(
+        name(if group == "fields" {
+            "blueprint.type_field"
+        } else {
+            "blueprint.type_variant"
+        }),
+        document,
+        SemanticPath::new(path).map_err(|e| fail(e.to_string()))?,
+    ))
+}

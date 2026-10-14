@@ -184,10 +184,31 @@ impl ScalarConstraints {
         }
     }
 
+    /// Borrowed admission before any String cloning. This is the same declared constraint policy.
+    pub fn validate_string_value(&self, value: &str) -> Result {
+        self.validate_for(ScalarType::String)?;
+        if let Self::String { max_bytes } = self
+            && value.len() > *max_bytes as usize
+        {
+            return Err(reject(
+                LibraryErrorCode::InvalidValue,
+                "value",
+                "value violates declared constraints",
+            ));
+        }
+        Ok(())
+    }
+
     /// Shared descriptor-bound validation for defaults, inputs and complete outputs.
     /// Returns the canonical scalar; it performs no implicit type coercion.
     pub fn validate_value(&self, ty: ScalarType, value: &ScalarValue) -> Result<ScalarValue> {
         self.validate_for(ty)?;
+        if ty == ScalarType::String
+            && let ScalarValue::String(text) = value
+        {
+            self.validate_string_value(text)?;
+            return Ok(ScalarValue::String(text.clone()));
+        }
         let value = value.normalized_for(ty)?;
         let valid = match (self, &value) {
             (Self::Integer { min, max }, ScalarValue::Integer(v)) => {
@@ -362,11 +383,11 @@ impl CallableSpec {
             )?;
         }
         for field in &self.parameters {
-            if field.value_type == ScalarType::Bytes {
+            if matches!(field.value_type, ScalarType::Bytes | ScalarType::Named(_)) {
                 return Err(reject(
                     LibraryErrorCode::InvalidSemantics,
                     &path,
-                    "bytes is a runtime stream and cannot be an author parameter",
+                    "Bytes and named parameters are not enabled in this author contract",
                 ));
             }
             if !keys.insert(&field.key) {
@@ -416,11 +437,11 @@ fn validate_field(
         error.path = path.clone();
         error
     })?;
-    if ty == ScalarType::Bytes && default.is_some() {
+    if matches!(ty, ScalarType::Bytes | ScalarType::Named(_)) && default.is_some() {
         return Err(reject(
             LibraryErrorCode::InvalidSemantics,
             &path,
-            "bytes ports cannot declare persistent defaults",
+            "Bytes or named ports cannot declare persistent defaults",
         ));
     }
     if let Some(value) = default {
@@ -485,6 +506,34 @@ impl LibrarySpec {
         ] {
             budget.text(text, "library")?;
         }
+        crate::validate_library_type_table(
+            &self.types,
+            crate::DefinitionLimits {
+                declarations: 64,
+                ports: limits.total_fields,
+                text_bytes: limits.text_bytes,
+                ..Default::default()
+            },
+        )
+        .map_err(|error| reject(LibraryErrorCode::InvalidType, "types", &error.to_string()))?;
+        for declaration in &self.types {
+            budget.text(&declaration.name, "types")?;
+            match &declaration.body {
+                crate::TypeDeclarationKind::Array { .. } => {}
+                crate::TypeDeclarationKind::Struct { fields } => {
+                    for field in fields {
+                        budget.field("types.fields")?;
+                        budget.text(&field.name, "types.fields")?;
+                    }
+                }
+                crate::TypeDeclarationKind::Enum { variants } => {
+                    for variant in variants {
+                        budget.field("types.variants")?;
+                        budget.text(&variant.name, "types.variants")?;
+                    }
+                }
+            }
+        }
         let mut ids = BTreeSet::new();
         for function in &self.functions {
             if !ids.insert(&function.id) {
@@ -495,6 +544,17 @@ impl LibrarySpec {
                 ));
             }
             function.validate(&self.id, &mut budget)?;
+            for field in function.inputs.iter().chain(&function.outputs) {
+                if let ScalarType::Named(id) = field.value_type
+                    && !self.types.iter().any(|declaration| declaration.id == id)
+                {
+                    return Err(reject(
+                        LibraryErrorCode::InvalidType,
+                        "functions.fields",
+                        "named field declaration missing from owning library",
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -621,6 +681,13 @@ impl ExactCallableRef {
         }
         let function = function.expect("checked function presence");
         if let ImplementationRef::Wasm { profile, .. } = &self.implementation {
+            if !library.types.is_empty() {
+                return Err(reject(
+                    LibraryErrorCode::InvalidImplementation,
+                    "types",
+                    "scalar/buffer WASM profiles cannot publish named type tables",
+                ));
+            }
             validate_wasm_callable(function, profile)?;
         }
         Ok(())
@@ -629,6 +696,22 @@ impl ExactCallableRef {
 
 /// Author snapshots and exact resolved calls share the same profile semantics.
 pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> Result {
+    if function
+        .inputs
+        .iter()
+        .chain(&function.outputs)
+        .any(|field| matches!(field.value_type, ScalarType::Named(_)))
+        || function
+            .parameters
+            .iter()
+            .any(|field| matches!(field.value_type, ScalarType::Named(_)))
+    {
+        return Err(reject(
+            LibraryErrorCode::InvalidImplementation,
+            "implementation",
+            "named fields require a typed profile; scalar/buffer reject them",
+        ));
+    }
     if !matches!(profile, SCALAR_WASM_PROFILE | BUFFER_WASM_PROFILE)
         || function.call_kind != CallableKind::Task
         || function.effect != CallableEffect::Compute

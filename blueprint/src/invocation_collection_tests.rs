@@ -29,6 +29,7 @@ fn imported_nominal_type_preserves_transitive_declaration_source() {
         _ => unreachable!(),
     };
     let declaration = PublicInterfaceSignature {
+        required_library_types: Default::default(),
         qualified: QualifiedInterface {
             project: middle.resource.project,
             owner_asset: middle.resource.resource,
@@ -66,6 +67,7 @@ fn imported_nominal_type_preserves_transitive_declaration_source() {
     program.import_signatures.insert(
         import,
         CompiledPublicSignature {
+            library_type_sources: Default::default(),
             declaration,
             definition_source: middle,
             inputs: vec![],
@@ -741,4 +743,345 @@ fn m4_vm_collection_rejects_copy_budget_before_input_cloning() {
         panic!("array")
     };
     assert_eq!(value.items()[0], inputs["item0"]);
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn m4b_direct_vm_host_const_event_and_task_resume_use_receiver_sources_before_cache() {
+    use blueprint_definition::function_library::{LibraryIdentity, LibraryTarget};
+    let identity = LibraryIdentity {
+        id: "test.vm_canonical".into(),
+        namespace: cell_id::SystemIdGenerator.next_raw(),
+        version: "1.0.0".into(),
+    };
+    let make = || {
+        LibraryTypeSource::new(
+            identity.clone(),
+            "1".into(),
+            format!("sha256:{}", "a".repeat(64)),
+            LibraryTypePublication::Builtin {
+                release: "vm-1".into(),
+                targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+            },
+            None,
+        )
+        .unwrap()
+    };
+    let a = make();
+    let b = make();
+    let id = cell_id::SystemIdGenerator.generate();
+    let field = cell_id::SystemIdGenerator.generate();
+    let ka = TypeKey {
+        source: TypeSource::Library(a.clone()),
+        id,
+    };
+    let kb = TypeKey {
+        source: TypeSource::Library(b),
+        id,
+    };
+    let body = CompiledTypeDeclaration::Struct {
+        fields: BTreeMap::from([(
+            field,
+            CompiledStructField {
+                name: "text".into(),
+                data_type: ValueType::Str,
+            },
+        )]),
+    };
+    let ta = TypeTable::from([(ka.clone(), body.clone())]);
+    let tb = TypeTable::from([(kb.clone(), body)]);
+    let input = Value::Struct(
+        TypedStructValue::new(
+            &tb,
+            kb,
+            BTreeMap::from([(field, Value::Str("body".repeat(256)))]),
+        )
+        .unwrap(),
+    );
+    for route in 0..4 {
+        let from_host = route == 1;
+        let from_event = route == 2;
+        let from_task = route == 3;
+        let event = cell_id::SystemIdGenerator.generate();
+        let variable = cell_id::SystemIdGenerator.generate();
+        let output: PortId = cell_id::SystemIdGenerator.generate();
+        let mut graph = Graph::new();
+        graph.add_node(Node::new("start", NodeKind::BeginPlay));
+        if from_host {
+            graph.add_node(Node::new(
+                "value",
+                NodeKind::GetVariable {
+                    variable,
+                    ty: ValueType::Typed(ka.clone()),
+                },
+            ));
+        } else if from_event {
+            graph.add_node(Node::new(
+                "value",
+                NodeKind::WaitEvent {
+                    event,
+                    outputs: BTreeMap::from([(output.to_string(), ValueType::Typed(ka.clone()))]),
+                },
+            ));
+        } else if from_task {
+            graph.add_node(Node::new(
+                "value",
+                NodeKind::HostTask {
+                    operation: HostOperation::UiCreate,
+                    inputs: BTreeMap::new(),
+                    outputs: BTreeMap::from([(output.to_string(), ValueType::Typed(ka.clone()))]),
+                },
+            ));
+        } else {
+            constant(&mut graph, "value", input.clone());
+        }
+        graph.add_node(Node::new(
+            "return",
+            NodeKind::Return {
+                outputs: BTreeMap::from([(output.to_string(), ValueType::Typed(ka.clone()))]),
+            },
+        ));
+        let output_pin = output.to_string();
+        graph
+            .connect(
+                "value",
+                if from_event || from_task {
+                    &output_pin
+                } else {
+                    "out"
+                },
+                "return",
+                &output_pin,
+            )
+            .unwrap();
+        if from_event || from_task {
+            graph.connect_execution("start", "then", "value").unwrap();
+            graph
+                .connect_execution("value", "completed", "return")
+                .unwrap();
+        } else {
+            graph.connect_execution("start", "then", "return").unwrap();
+        }
+        let (mut p, entry) = program(
+            graph,
+            "start",
+            vec![EntryPort {
+                id: output,
+                name: "result".into(),
+                ty: ValueType::Typed(ka.clone()),
+            }],
+        );
+        p.definition_source = Some(DefinitionSourceKey {
+            resource: FrozenResourceRef {
+                project: p.owner.project,
+                resource: p.owner.resource,
+                kind: ResourceKind::Blueprint,
+                version: ResourceVersion::Author {
+                    project_revision: 1,
+                    document_revision: 1,
+                    fingerprint: [7; 32],
+                },
+            },
+            definition: p.owner.definition,
+        });
+        p.types = ta.clone();
+        if from_event {
+            p.event_schemas.insert(
+                event,
+                vec![EntryPort {
+                    id: output,
+                    name: "result".into(),
+                    ty: ValueType::Typed(ka.clone()),
+                }],
+            );
+        }
+        if from_host {
+            p.variables.insert(
+                variable,
+                (
+                    ValueType::Typed(ka.clone()),
+                    Value::Struct(
+                        TypedStructValue::new(
+                            &ta,
+                            ka.clone(),
+                            BTreeMap::from([(field, Value::Str("initial".into()))]),
+                        )
+                        .unwrap(),
+                    ),
+                ),
+            );
+        }
+        let mut host = FakeHost::default();
+        if from_task {
+            let spec = HostOperationSpec {
+                operation: HostOperation::UiCreate,
+                version: 1,
+                kind: HostOperationKind::Task,
+                inputs: vec![],
+                outputs: vec![HostParameter {
+                    name: output_pin.clone(),
+                    ty: ValueType::Typed(ka.clone()),
+                    object_kind: None,
+                }],
+            };
+            p.required_specs.push(spec.clone());
+            host.specs.push(spec);
+        }
+        host.variables.insert(variable, input.clone());
+        let invocation_scope = scope();
+        let p = Arc::new(p);
+        let mut vm = ProgramInvocation::new(
+            p.clone(),
+            entry,
+            invocation_scope,
+            NamedValues::new(),
+            Default::default(),
+        )
+        .unwrap();
+        if from_event {
+            assert!(matches!(
+                complete(&mut vm, &mut host, 7),
+                InvocationState::Suspended(Suspension::WaitEvent { .. })
+            ));
+            vm.resume(ResumePayload::Event {
+                event,
+                target: invocation_scope.instance,
+                values: BTreeMap::from([(output, input.clone())]),
+            })
+            .unwrap();
+        } else if from_task {
+            let InvocationState::Suspended(Suspension::HostTask { ticket }) =
+                complete(&mut vm, &mut host, 7)
+            else {
+                panic!("not awaiting task")
+            };
+            vm.resume(ResumePayload::HostTask {
+                ticket,
+                result: Ok(BTreeMap::from([(output_pin, input.clone())])),
+            })
+            .unwrap();
+
+            // A rejected resume may borrow/check the body, but cannot start its
+            // receiver-source rebuild or publish a partial cache.
+            let expected = [ValueType::Typed(ka.clone())];
+            let cost = estimate_canonical_cost(
+                &p.types,
+                std::iter::once((&expected[0], &input)),
+                Default::default(),
+                false,
+            )
+            .unwrap();
+            let reservation_only = cost.copy_bytes + cost.temporary_bytes;
+            let capacity_rejected = ProgramInvocation::new(
+                p.clone(),
+                entry,
+                invocation_scope,
+                NamedValues::new(),
+                Default::default(),
+            )
+            .unwrap();
+            capacity_rejected
+                .budget
+                .retain(capacity_rejected.budget.remaining_bytes() - reservation_only)
+                .unwrap();
+            reset_composite_copy_attempts();
+            assert!(
+                capacity_rejected
+                    .canonical_owned_values(&expected, vec![input.clone()])
+                    .is_err()
+            );
+            assert_eq!(composite_copy_attempts(), 0);
+            assert_eq!(capacity_rejected.budget.remaining_bytes(), reservation_only);
+
+            let mut rejected = ProgramInvocation::new(
+                p,
+                entry,
+                invocation_scope,
+                NamedValues::new(),
+                Default::default(),
+            )
+            .unwrap();
+            let InvocationState::Suspended(Suspension::HostTask { ticket }) =
+                complete(&mut rejected, &mut host, 7)
+            else {
+                panic!("not awaiting task")
+            };
+            rejected
+                .budget
+                .retain(rejected.limits.retained_bytes - rejected.retained_bytes())
+                .unwrap();
+            reset_composite_copy_attempts();
+            assert!(
+                rejected
+                    .resume(ResumePayload::HostTask {
+                        ticket,
+                        result: Ok(BTreeMap::from([(output.to_string(), input.clone())]))
+                    })
+                    .is_err()
+            );
+            assert_eq!(composite_copy_attempts(), 0);
+            assert!(matches!(
+                rejected.state(),
+                InvocationState::Suspended(Suspension::HostTask { .. })
+            ));
+        }
+        let InvocationState::Completed(values) = complete(&mut vm, &mut host, 7) else {
+            panic!("not completed")
+        };
+        let Value::Struct(value) = &values[&output] else {
+            unreachable!()
+        };
+        let TypeSource::Library(actual) = &value.ty().source else {
+            unreachable!()
+        };
+        assert!(Arc::ptr_eq(actual, &a));
+        assert_eq!(value.fields()[&field], Value::Str("body".repeat(256)));
+    }
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn m4b_legacy_graph_only_context_rejects_library_even_without_collection_node() {
+    use blueprint_definition::function_library::{LibraryIdentity, LibraryTarget};
+    let source = LibraryTypeSource::new(
+        LibraryIdentity {
+            id: "test.legacy".into(),
+            namespace: cell_id::SystemIdGenerator.next_raw(),
+            version: "1.0.0".into(),
+        },
+        "1".into(),
+        format!("sha256:{}", "a".repeat(64)),
+        LibraryTypePublication::Builtin {
+            release: "legacy-1".into(),
+            targets: vec![LibraryTarget::Native],
+        },
+        None,
+    )
+    .unwrap();
+    let key = TypeKey {
+        source: TypeSource::Library(source),
+        id: cell_id::SystemIdGenerator.generate(),
+    };
+    let variant = cell_id::SystemIdGenerator.generate();
+    let table = TypeTable::from([(
+        key.clone(),
+        CompiledTypeDeclaration::Enum {
+            variants: BTreeMap::from([(variant, "tag".into())]),
+        },
+    )]);
+    let value = Value::Enum(TypedEnumValue::new(&table, key.clone(), variant).unwrap());
+    let mut graph = Graph::new();
+    graph.add_node(Node::new(
+        "input",
+        NodeKind::Input {
+            name: "input".into(),
+            ty: ValueType::Typed(key),
+        },
+    ));
+    let mut ctx = ExecutionContext::new();
+    ctx.inputs.insert("input".into(), value);
+    let error = Executor::new(&graph)
+        .eval_node(&"input".into(), &mut ctx)
+        .unwrap_err();
+    assert!(error.contains("Graph-only"));
+    assert!(ctx.cache.is_empty());
 }

@@ -45,6 +45,7 @@ fn buffer_profile_is_explicit_and_author_snapshot_cannot_upgrade_scalar_bytes() 
             Default::default(),
         );
         let retained = blueprint_definition::LibraryImport {
+            reference_owner: None,
             id: blueprint_definition::LibraryImportId::from_raw(spec.namespace),
             library: spec.clone(),
             callables: vec![reference],
@@ -192,7 +193,7 @@ fn exchange_schema_lists_numeric_and_buffer_types_with_stream_only_roles() {
     ))
     .unwrap();
     let defs = &schema["$defs"];
-    let types = defs["field"]["properties"]["value_type"]["enum"]
+    let types = defs["field"]["properties"]["value_type"]["oneOf"][0]["enum"]
         .as_array()
         .unwrap();
     assert!(types.contains(&serde_json::json!("number32")));
@@ -213,7 +214,7 @@ fn exchange_schema_lists_numeric_and_buffer_types_with_stream_only_roles() {
         "default"
     );
     assert_eq!(
-        defs["parameter"]["allOf"][1]["properties"]["value_type"]["not"]["const"],
+        defs["parameter"]["allOf"][1]["properties"]["value_type"]["not"]["anyOf"][0]["const"],
         "bytes"
     );
     assert_eq!(defs["output"]["allOf"][1]["not"]["required"][0], "default");

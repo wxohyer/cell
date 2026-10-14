@@ -4,7 +4,7 @@ use blueprint::{
     CompiledPublicSignature, CompiledStructField, CompiledTypeDeclaration, DefinitionSourceKey,
     TypeKey, TypeSource, TypeTable, Value, ValueType,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 fn error(text: impl Into<String>) -> ProgramCompileError {
     ProgramCompileError {
         graph: None,
@@ -12,27 +12,97 @@ fn error(text: impl Into<String>) -> ProgramCompileError {
         message: text.into(),
     }
 }
+/// Borrowed aggregate of already frozen inputs; never another author authority.
+pub struct ResolvedTypeContext<'a> {
+    pub definition: DefinitionSourceKey,
+    pub public_imports: &'a BTreeMap<ImportId, CompiledPublicSignature>,
+    pub library_imports: &'a BTreeMap<LibraryImportId, Arc<blueprint::LibraryTypeSource>>,
+}
+
+pub fn resolve_author_type_with_context(
+    context: &ResolvedTypeContext<'_>,
+    ty: PinType,
+) -> Result<ValueType, ProgramCompileError> {
+    let key = |source, id| ValueType::Typed(TypeKey { source, id });
+    Ok(match ty {
+        PinType::NamedType(id) => key(TypeSource::Definition(context.definition), id),
+        PinType::ImportedType { import, type_id } => key(
+            TypeSource::Definition(resolved_public_type_source(
+                context
+                    .public_imports
+                    .get(&import)
+                    .ok_or_else(|| error("imported type requires trusted resolved source"))?,
+                type_id,
+            )?),
+            type_id,
+        ),
+        PinType::LibraryType { import, type_id } => key(
+            TypeSource::Library(
+                context
+                    .library_imports
+                    .get(&import)
+                    .ok_or_else(|| error("library type requires actual frozen catalogue source"))?
+                    .clone(),
+            ),
+            type_id,
+        ),
+        PinType::ImportedLibraryType {
+            import,
+            library,
+            type_id,
+        } => {
+            let signature = context
+                .public_imports
+                .get(&import)
+                .ok_or_else(|| error("outer public library import is unresolved"))?;
+            signature
+                .declaration
+                .type_contract(blueprint_definition::PublicTypeAddress::Library {
+                    import: library,
+                    type_id,
+                })
+                .map_err(|e| error(e.to_string()))?;
+            key(
+                TypeSource::Library(
+                    signature
+                        .library_type_sources
+                        .get(&library)
+                        .ok_or_else(|| {
+                            error("public library contract has no actual frozen source")
+                        })?
+                        .clone(),
+                ),
+                type_id,
+            )
+        }
+        ty => crate::program_compiler::runtime_type(ty)?,
+    })
+}
+
 pub fn resolve_author_type(
     source: DefinitionSourceKey,
     imports: &BTreeMap<ImportId, CompiledPublicSignature>,
     ty: PinType,
 ) -> Result<ValueType, ProgramCompileError> {
-    Ok(match ty {
-        PinType::NamedType(id) => ValueType::Typed(TypeKey {
-            source: TypeSource::Definition(source),
-            id,
-        }),
-        PinType::ImportedType { import, type_id } => ValueType::Typed(TypeKey {
-            source: TypeSource::Definition(resolved_public_type_source(
-                imports
-                    .get(&import)
-                    .ok_or_else(|| error("imported type requires trusted resolved source"))?,
-                type_id,
-            )?),
-            id: type_id,
-        }),
-        _ => crate::program_compiler::runtime_type(ty)?,
-    })
+    resolve_author_type_with_context(
+        &ResolvedTypeContext {
+            definition: source,
+            public_imports: imports,
+            library_imports: &BTreeMap::new(),
+        },
+        ty,
+    )
+}
+pub fn compile_type_table_for_source(
+    source: TypeSource,
+    declarations: &[TypeDeclaration],
+) -> Result<TypeTable, ProgramCompileError> {
+    match source {
+        TypeSource::Definition(source) => compile_type_table(source, declarations),
+        TypeSource::Library(source) => {
+            blueprint::compile_library_type_table(&source, declarations).map_err(error)
+        }
+    }
 }
 pub fn compile_type_table(
     source: DefinitionSourceKey,
@@ -88,12 +158,30 @@ pub fn compile_author_value(
     value: &AuthorValue,
     expected: PinType,
 ) -> Result<Value, ProgramCompileError> {
+    compile_author_value_with_context(
+        definition,
+        &ResolvedTypeContext {
+            definition: source,
+            public_imports: imports,
+            library_imports: &BTreeMap::new(),
+        },
+        table,
+        value,
+        expected,
+    )
+}
+pub fn compile_author_value_with_context(
+    definition: &BlueprintDefinition,
+    context: &ResolvedTypeContext<'_>,
+    table: &TypeTable,
+    value: &AuthorValue,
+    expected: PinType,
+) -> Result<Value, ProgramCompileError> {
     definition
         .validate_author_value(value, expected, Default::default())
         .map_err(|e| error(e.to_string()))?;
     fn build(
-        source: DefinitionSourceKey,
-        imports: &BTreeMap<ImportId, CompiledPublicSignature>,
+        context: &ResolvedTypeContext<'_>,
         table: &TypeTable,
         value: &AuthorValue,
         depth: usize,
@@ -102,7 +190,7 @@ pub fn compile_author_value(
             return Err(error("literal depth budget exceeded"));
         }
         let key = |ty| -> Result<TypeKey, ProgramCompileError> {
-            let ValueType::Typed(key) = resolve_author_type(source, imports, ty)? else {
+            let ValueType::Typed(key) = resolve_author_type_with_context(context, ty)? else {
                 return Err(error("compound literal requires nominal type"));
             };
             Ok(key)
@@ -114,7 +202,7 @@ pub fn compile_author_value(
                     key(*ty)?,
                     items
                         .iter()
-                        .map(|v| build(source, imports, table, v, depth + 1))
+                        .map(|v| build(context, table, v, depth + 1))
                         .collect::<Result<_, _>>()?,
                 )
                 .map_err(error)?,
@@ -125,7 +213,7 @@ pub fn compile_author_value(
                     key(*ty)?,
                     fields
                         .iter()
-                        .map(|(id, v)| Ok((*id, build(source, imports, table, v, depth + 1)?)))
+                        .map(|(id, v)| Ok((*id, build(context, table, v, depth + 1)?)))
                         .collect::<Result<_, ProgramCompileError>>()?,
                 )
                 .map_err(error)?,
@@ -144,7 +232,7 @@ pub fn compile_author_value(
             AuthorValue::None | AuthorValue::Binding(_) => Value::None,
         })
     }
-    build(source, imports, table, value, 0)
+    build(context, table, value, 0)
 }
 
 /// Public constructor literals are interpreted in the trusted declaration's type
@@ -156,9 +244,20 @@ pub fn compile_public_literal(
     value: &AuthorValue,
     expected: &ValueType,
 ) -> Result<Value, ProgramCompileError> {
+    compile_public_literal_with_context(table, signature, None, value, expected)
+}
+
+pub fn compile_public_literal_with_context(
+    table: &TypeTable,
+    signature: &CompiledPublicSignature,
+    context: Option<&ResolvedTypeContext<'_>>,
+    value: &AuthorValue,
+    expected: &ValueType,
+) -> Result<Value, ProgramCompileError> {
     fn build(
         table: &TypeTable,
         signature: &CompiledPublicSignature,
+        context: Option<&ResolvedTypeContext<'_>>,
         value: &AuthorValue,
         expected: &ValueType,
         depth: usize,
@@ -180,6 +279,55 @@ pub fn compile_public_literal(
                     )?),
                     id: type_id,
                 }),
+                PinType::LibraryType { import, type_id } => {
+                    signature
+                        .declaration
+                        .type_contract(blueprint_definition::PublicTypeAddress::Library {
+                            import,
+                            type_id,
+                        })
+                        .map_err(|e| error(e.to_string()))?;
+                    Ok(TypeKey {
+                        source: TypeSource::Library(
+                            signature
+                                .library_type_sources
+                                .get(&import)
+                                .ok_or_else(|| error("public library source is missing"))?
+                                .clone(),
+                        ),
+                        id: type_id,
+                    })
+                }
+                PinType::ImportedLibraryType {
+                    import,
+                    library,
+                    type_id,
+                } => {
+                    // These are the exporter’s own inner import addresses. A
+                    // verified raw port supplies the complete association; a
+                    // caller’s outer address still needs its separate context.
+                    if signature.declaration.inputs.iter().chain(&signature.declaration.outputs).any(|port| {
+                        matches!(port.data_type, PinType::ImportedLibraryType { import: actual, library: actual_library, .. }
+                            if actual == import && actual_library == library)
+                    }) {
+                        signature.declaration.type_contract(blueprint_definition::PublicTypeAddress::Library {
+                            import: library, type_id,
+                        }).map_err(|e| error(e.to_string()))?;
+                        return Ok(TypeKey {
+                            source: TypeSource::Library(signature.library_type_sources.get(&library)
+                                .ok_or_else(|| error("verified public library source is missing"))?.clone()),
+                            id: type_id,
+                        });
+                    }
+                    let context = context.ok_or_else(|| {
+                        error("imported library literal requires actual outer import context")
+                    })?;
+                    let ValueType::Typed(key) = resolve_author_type_with_context(context, ty)?
+                    else {
+                        return Err(error("nominal library source required"));
+                    };
+                    Ok(key)
+                }
                 _ => Err(error("compound literal requires named type")),
             }
         };
@@ -203,7 +351,7 @@ pub fn compile_public_literal(
                         key,
                         items
                             .iter()
-                            .map(|v| build(table, signature, v, element, depth + 1, count))
+                            .map(|v| build(table, signature, context, v, element, depth + 1, count))
                             .collect::<Result<_, _>>()?,
                     )
                     .map_err(error)?,
@@ -227,6 +375,7 @@ pub fn compile_public_literal(
                         build(
                             table,
                             signature,
+                            context,
                             fields
                                 .get(id)
                                 .ok_or_else(|| error("literal field missing"))?,
@@ -267,7 +416,7 @@ pub fn compile_public_literal(
         }
         Ok(result)
     }
-    let result = build(table, signature, value, expected, 0, &mut 0)?;
+    let result = build(table, signature, context, value, expected, 0, &mut 0)?;
     blueprint::validate_typed_value(table, &result.value_type(), &result, Default::default())
         .map_err(error)?;
     Ok(result)
@@ -277,10 +426,20 @@ pub fn resolved_public_type_source(
     signature: &CompiledPublicSignature,
     id: TypeId,
 ) -> Result<DefinitionSourceKey, ProgramCompileError> {
-    let (declaration, _) = signature
+    let address = signature
         .declaration
-        .type_contract(id)
+        .unique_definition_type_address(id)
         .map_err(|e| error(e.to_string()))?;
+    let blueprint_definition::PublicTypeContract::Definition {
+        source: declaration,
+        ..
+    } = signature
+        .declaration
+        .type_contract(address)
+        .map_err(|e| error(e.to_string()))?
+    else {
+        return Err(error("Definition source required"));
+    };
     let mut candidates = std::collections::BTreeSet::new();
     for source in
         std::iter::once(signature.definition_source).chain(signature.type_sources.values().copied())

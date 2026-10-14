@@ -1034,6 +1034,7 @@ fn public_import_resource_cycle_is_bounded_and_context_payload_budget_is_enforce
     assert!(
         shared::signature(
             &input,
+            crate::builtin_function_libraries::catalog(),
             reference,
             QualifiedInterface {
                 project: input.project.into_raw(),
@@ -1404,3 +1405,6 @@ fn two_ui_owners_share_exact_library_program_and_keep_slot_defaults_independent(
         assert_eq!(input.assets[&key].dirty, dirty);
     }
 }
+
+#[path = "shared_library_type_tests.rs"]
+mod library_types;

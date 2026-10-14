@@ -681,6 +681,13 @@ impl ApplicationHost for ApplicationRuntimeHost {
     }
 }
 impl HostDispatcher for ApplicationRuntimeHost {
+    fn authorize_library_type_closure(
+        &self,
+        _run: blueprint::RunId,
+        candidate: &cell_runtime::LibraryTypeClosureCandidate,
+    ) -> Result<(), blueprint::LibraryCallError> {
+        crate::frozen_library_types::authorize(&self.input, candidate)
+    }
     fn authorize_library_call(
         &self,
         scope: &InvocationScope,

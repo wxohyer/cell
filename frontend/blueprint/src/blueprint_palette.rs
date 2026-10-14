@@ -1415,6 +1415,7 @@ mod tests {
             version: "1.0.0".into(),
             name: name.into(),
             description: "自定义算法库".into(),
+            types: Vec::new(),
             functions: vec![CallableSpec {
                 id: "custom_sum".into(),
                 version: "1.0.0".into(),

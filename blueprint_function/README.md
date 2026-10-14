@@ -91,6 +91,21 @@ message、field，检查文本预算与字段归属；未知业务码变为受�
 使用 RFC 8785 JCS 编码。`contract_digest` 为域前缀 `cell.callable-contract.v1\0` 与规范字节
 的 SHA-256。实现地址不进入合同摘要，由 ExactCallableRef 单独锁定。
 
+M4B 的库类型声明复用 Definition 唯一 `LibrarySpec.types` / `TypeDeclaration`；
+`canonical_library_type_contract_bytes(&LibrarySpec)` 先验证完整闭包，再投影
+`{"version":"1","types":[...]}`。类型、Struct 字段、Enum 变体分别按稳定 ID 排序，
+类型名、字段名、变体名、完整 PinType 和 Array 上限均进入合同。
+`library_type_contract_digest` 使用独立域 `cell.library-type-contract.v1\0`。
+LibraryIdentity、精确 publication 和 package provenance 由正式 LibraryTypeSource
+单独限定，纯声明摘要不能自行授权运行来源。
+
+含 `Named(TypeId)` 输入/输出的 callable 合同额外纳入整库 `library_type_contract_digest`，
+未被当前函数直接引用的声明改变也会改变该函数摘要。原 primitive callable 投影与黄金字节
+保持不变；类型/member 名称属于运行合同，函数/端口展示名称仍遵循原 scalar 投影规则。
+这些 canonical helper 可供正式描述与编译读取；现 Native/Guest scalar、buffer、static/raw
+与 Wire 执行路径明确拒绝 Named。库注册与调用拒绝非空类型声明，未开放 compound
+derive、业务调用、typed raw 或 typed Wire；其实现属于 M4C。
+
 ```bash
 cargo test --locked -p cell_blueprint_function
 cargo run --locked -p cell_blueprint_function --example tagged_library

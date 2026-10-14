@@ -92,7 +92,7 @@ flowchart LR
     p6 -->|"normal"| p23
     p7 -->|"normal"| p4
     p7 -->|"normal"| p6
-    p7 -->|"dev"| p12
+    p7 -->|"normal"| p12
     p7 -->|"normal"| p14
     p7 -->|"normal"| p23
     p7 -->|"dev"| p25
@@ -347,6 +347,7 @@ flowchart LR
 ## Reviewed edge reasons
 
 - `asset_preview -> cell_semantics`: Material Inspector emits typed semantic requests with complete frozen author identity; ProjectSession remains the only writer.
+- `blueprint_editor -> cell_blueprint_function`: Static library type resolution reuses the single validated JCS type/callable contract digest and closed metadata contract; no SDK callable or backend execution enters authoring.
 - `blueprint_editor -> cell_blueprint_function_wasm`: Immutable function-package author adapters reuse static archive/profile validation with backend features disabled; no engine execution enters editor authoring.
 - `blueprint_editor -> cell_storage`: Shared sealed-import orchestration carries only OperationContext cancellation/budget values through ProjectSessionPort and does not use a Storage implementation.
 - `cell_blueprint_function_wasm -> blueprint_definition`: Static module sections and package manifests consume the single pure LibrarySpec and exact callable identity DTOs; platform execution does not define another function signature schema.

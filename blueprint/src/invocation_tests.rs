@@ -1522,6 +1522,7 @@ fn public_service_receives_current_charged_bytes_before_dispatch() {
     g.connect_execution("entry", "then", "service").unwrap();
     let (mut p, key) = program(g, "entry", vec![]);
     let signature = PublicInterfaceSignature {
+        required_library_types: Default::default(),
         declaration_source: None,
         required_types: vec![],
         required_import_types: vec![],

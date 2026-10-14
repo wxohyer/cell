@@ -936,26 +936,19 @@ pub fn enrich_attachment_slot_types(
             false,
         ),
     );
-    let imported = definition
-        .imports
-        .iter()
-        .filter(|i| !i.signature.required_types.is_empty())
-        .map(|i| {
-            SemanticValue::Object(BTreeMap::from([
-                (
-                    name("behavior.import"),
-                    SemanticValue::Text(i.id.to_string()),
-                ),
-                (
-                    name("behavior.signature"),
-                    crate::public_interface::signature_value(&i.signature),
-                ),
-            ]))
-        })
-        .collect();
+    node.properties.insert(
+        name("behavior.library_types"),
+        prop(
+            crate::public_interface::bounded_readonly_metadata(&definition.library_imports),
+            false,
+        ),
+    );
     node.properties.insert(
         name("behavior.import_types"),
-        prop(SemanticValue::List(imported), false),
+        prop(
+            crate::public_interface::readonly_import_type_metadata(definition),
+            false,
+        ),
     );
 }
 

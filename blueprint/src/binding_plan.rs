@@ -34,6 +34,8 @@ pub struct CompiledPublicSignature {
     pub inputs: Vec<EntryPort>,
     pub outputs: Vec<EntryPort>,
     pub type_sources: BTreeMap<ImportId, DefinitionSourceKey>,
+    pub library_type_sources:
+        BTreeMap<blueprint_definition::LibraryImportId, std::sync::Arc<crate::LibraryTypeSource>>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedPublicImport {

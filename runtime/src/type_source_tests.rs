@@ -176,7 +176,10 @@ fn library_sources_in_kind_and_signature_cannot_hide_behind_scalar_pin_projectio
     graph.add_node(node);
     p.graphs
         .insert(SystemIdGenerator.generate(), Arc::new(graph));
-    assert_library(crate::type_source_boundary::validate_program_type_sources(&p).unwrap_err());
+    assert_library(
+        crate::type_source_boundary::validate_program_type_sources(&p, &Default::default())
+            .unwrap_err(),
+    );
     p.graphs.clear();
     p.event_schemas.insert(
         SystemIdGenerator.generate(),
@@ -186,7 +189,10 @@ fn library_sources_in_kind_and_signature_cannot_hide_behind_scalar_pin_projectio
             ty: ValueType::Typed(key.clone()),
         }],
     );
-    assert_library(crate::type_source_boundary::validate_program_type_sources(&p).unwrap_err());
+    assert_library(
+        crate::type_source_boundary::validate_program_type_sources(&p, &Default::default())
+            .unwrap_err(),
+    );
     p.event_schemas.clear();
     let field = SystemIdGenerator.generate();
     let def_key = TypeKey {
@@ -206,7 +212,10 @@ fn library_sources_in_kind_and_signature_cannot_hide_behind_scalar_pin_projectio
             .into(),
         },
     );
-    assert_library(crate::type_source_boundary::validate_program_type_sources(&p).unwrap_err());
+    assert_library(
+        crate::type_source_boundary::validate_program_type_sources(&p, &Default::default())
+            .unwrap_err(),
+    );
 }
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
@@ -250,7 +259,7 @@ fn library_compounds_reject_at_owner_public_local_and_resume_value_gates() {
     };
     assert_library(
         session
-            .validate_resume_references(owner, &payload)
+            .validate_resume_references(instance, &payload)
             .unwrap_err(),
     );
     let scope = InvocationScope {

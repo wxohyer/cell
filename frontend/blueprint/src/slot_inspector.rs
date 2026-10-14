@@ -1,6 +1,7 @@
 //! Typed Slot Draft editor. Nested paths come from validated metadata, never raw IDs.
 use blueprint_editor::{
-    AuthorValue, FieldId, ImportId, PinType, TypeDeclaration, TypeDeclarationKind, VariantId,
+    AuthorValue, BlueprintDefinition, FieldId, ImportId, LibraryImport, LibraryImportId, PinType,
+    PublicInterfaceSignature, TypeDeclaration, TypeDeclarationKind, VariantId,
 };
 use cell_semantics::{SemanticName, SemanticRef, SemanticValue};
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
@@ -14,7 +15,86 @@ thread_local! {static FORM:ParsedTemplate=ParsedTemplate::parse("blueprint","slo
 pub struct SlotTypes {
     pub local: Vec<TypeDeclaration>,
     pub imported: BTreeMap<ImportId, Vec<TypeDeclaration>>,
+    /// Complete readonly descriptors; presence does not prove an implementation is installed.
+    pub libraries: Vec<LibraryImport>,
+    /// Public forwarding retains both the outer import and real library import identity.
+    pub imported_libraries: BTreeMap<ImportId, Vec<LibraryImport>>,
     pub bindings: Vec<(String, blueprint_editor::BindingId, bool)>,
+}
+impl SlotTypes {
+    pub fn from_definition(definition: &BlueprintDefinition) -> Result<Self, String> {
+        definition
+            .validate(Default::default())
+            .map_err(|e| e.to_string())?;
+        let mut value = Self {
+            local: definition.types.clone(),
+            libraries: definition.library_imports.clone(),
+            ..Default::default()
+        };
+        for import in &definition.imports {
+            let mut declarations = Vec::new();
+            for declaration in import.signature.required_types.iter().chain(
+                import
+                    .signature
+                    .required_import_types
+                    .iter()
+                    .flat_map(|contract| &contract.types),
+            ) {
+                // ImportedType has no inner source selector. Preserve the existing
+                // explicit ambiguity refusal rather than flattening two origins.
+                import
+                    .signature
+                    .unique_definition_type_address(declaration.id)
+                    .map_err(|e| e.to_string())?;
+                declarations.push(declaration.clone());
+            }
+            value.imported.insert(import.id, declarations);
+            value
+                .imported_libraries
+                .insert(import.id, import.signature.required_library_types.clone());
+        }
+        Ok(value)
+    }
+    /// For an actual readonly export signature before an outer public import is authored.
+    pub fn from_public_signature(signature: &PublicInterfaceSignature) -> Result<Self, String> {
+        signature.validate().map_err(|e| e.to_string())?;
+        let mut imported: BTreeMap<ImportId, Vec<TypeDeclaration>> = BTreeMap::new();
+        for contract in &signature.required_import_types {
+            // Validation has already rejected TypeId ambiguity across origins.
+            // Forwarding may legitimately use one outer import for disjoint
+            // Definition closures; its complete signature retains their sources.
+            imported
+                .entry(contract.import)
+                .or_default()
+                .extend(contract.types.iter().cloned());
+        }
+        let mut imported_libraries: BTreeMap<ImportId, Vec<LibraryImport>> = BTreeMap::new();
+        for port in signature.inputs.iter().chain(&signature.outputs) {
+            if let PinType::ImportedLibraryType {
+                import, library, ..
+            } = port.data_type
+            {
+                let descriptor = signature
+                    .required_library_types
+                    .iter()
+                    .find(|descriptor| descriptor.id == library)
+                    .ok_or("公开端口缺少完整库类型合同")?;
+                let descriptors = imported_libraries.entry(import).or_default();
+                if !descriptors.iter().any(|existing| existing.id == library) {
+                    // Only actual ports authorize this exporter-inner address.
+                    // Retain its whole contract for nested/default declarations.
+                    descriptors.push(descriptor.clone());
+                }
+            }
+        }
+        Ok(Self {
+            local: signature.required_types.clone(),
+            imported,
+            libraries: signature.required_library_types.clone(),
+            imported_libraries,
+            ..Default::default()
+        })
+    }
 }
 #[derive(Clone)]
 pub enum SlotEditorKind {
@@ -68,21 +148,76 @@ pub struct SlotInspector {
 fn name(s: &str) -> SemanticName {
     s.parse().unwrap()
 }
-fn declaration(types: &SlotTypes, ty: PinType) -> Option<(&TypeDeclaration, Option<ImportId>)> {
+#[derive(Clone, Copy)]
+enum TypeContext {
+    Local,
+    DefinitionImport(ImportId),
+    Library(LibraryImportId),
+    ImportedLibrary {
+        import: ImportId,
+        library: LibraryImportId,
+    },
+}
+fn unique<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
+    let value = values.next()?;
+    values.next().is_none().then_some(value)
+}
+fn declaration(types: &SlotTypes, ty: PinType) -> Option<(&TypeDeclaration, TypeContext)> {
     match ty {
-        PinType::NamedType(id) => types.local.iter().find(|t| t.id == id).map(|d| (d, None)),
-        PinType::ImportedType { import, type_id } => types
-            .imported
-            .get(&import)?
-            .iter()
-            .find(|t| t.id == type_id)
-            .map(|d| (d, Some(import))),
+        PinType::NamedType(id) => {
+            unique(types.local.iter().filter(|t| t.id == id)).map(|d| (d, TypeContext::Local))
+        }
+        PinType::ImportedType { import, type_id } => unique(
+            types
+                .imported
+                .get(&import)?
+                .iter()
+                .filter(|t| t.id == type_id),
+        )
+        .map(|d| (d, TypeContext::DefinitionImport(import))),
+        PinType::LibraryType { import, type_id } => {
+            let library = unique(
+                types
+                    .libraries
+                    .iter()
+                    .filter(|library| library.id == import),
+            )?;
+            unique(library.library.types.iter().filter(|t| t.id == type_id))
+                .map(|d| (d, TypeContext::Library(import)))
+        }
+        PinType::ImportedLibraryType {
+            import,
+            library,
+            type_id,
+        } => {
+            let descriptor = unique(
+                types
+                    .imported_libraries
+                    .get(&import)?
+                    .iter()
+                    .filter(|descriptor| descriptor.id == library),
+            )?;
+            unique(descriptor.library.types.iter().filter(|t| t.id == type_id))
+                .map(|d| (d, TypeContext::ImportedLibrary { import, library }))
+        }
         _ => None,
     }
 }
-fn qualify(ty: PinType, import: Option<ImportId>) -> PinType {
-    match (ty, import) {
-        (PinType::NamedType(type_id), Some(import)) => PinType::ImportedType { import, type_id },
+fn qualify(ty: PinType, context: TypeContext) -> PinType {
+    match (ty, context) {
+        (PinType::NamedType(type_id), TypeContext::DefinitionImport(import)) => {
+            PinType::ImportedType { import, type_id }
+        }
+        (PinType::NamedType(type_id), TypeContext::Library(import)) => {
+            PinType::LibraryType { import, type_id }
+        }
+        (PinType::NamedType(type_id), TypeContext::ImportedLibrary { import, library }) => {
+            PinType::ImportedLibraryType {
+                import,
+                library,
+                type_id,
+            }
+        }
         _ => ty,
     }
 }
@@ -113,7 +248,10 @@ fn default_value_bounded(
         PinType::Color => AuthorValue::Color([0.; 4]),
         PinType::Vector => AuthorValue::Vector([0.; 3]),
         PinType::Any | PinType::Object | PinType::Handle | PinType::Resource => AuthorValue::None,
-        PinType::NamedType(_) | PinType::ImportedType { .. } => {
+        PinType::NamedType(_)
+        | PinType::ImportedType { .. }
+        | PinType::LibraryType { .. }
+        | PinType::ImportedLibraryType { .. } => {
             let (decl, import) = declaration(types, ty).ok_or("类型表未完整读取")?;
             match &decl.body {
                 TypeDeclarationKind::Array { .. } => AuthorValue::Array { ty, items: vec![] },
@@ -790,6 +928,10 @@ impl SlotInspector {
             .unwrap_or(false)
     }
 }
+
+#[cfg(test)]
+#[path = "slot_library_type_tests.rs"]
+mod library_type_tests;
 
 #[cfg(test)]
 mod tests {

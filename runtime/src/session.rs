@@ -80,6 +80,11 @@ pub struct RunSession {
     pub(crate) scheduler: crate::scheduler::Scheduler,
     pub(crate) resources: std::collections::BTreeSet<FrozenResourceRef>,
     pub(crate) resources_frozen: bool,
+    #[cfg(test)]
+    pub(crate) prepared_candidate_build_attempts: usize,
+    #[cfg(test)]
+    pub(crate) public_signature_clone_attempts: usize,
+    pub(crate) library_types: crate::library_types::LibraryTypeManifest,
     pub(crate) cleanup_owner: Option<OwnerHandle>,
     pub(crate) public: crate::public::PublicRegistry,
     pub(crate) query_epoch: u64,
@@ -156,6 +161,11 @@ impl RunSession {
             scheduler: Default::default(),
             resources: Default::default(),
             resources_frozen: false,
+            #[cfg(test)]
+            prepared_candidate_build_attempts: 0,
+            #[cfg(test)]
+            public_signature_clone_attempts: 0,
+            library_types: Default::default(),
             cleanup_owner: None,
             public: Default::default(),
             query_epoch: 0,
@@ -376,7 +386,7 @@ impl RunSession {
         host: &dyn HostDispatcher,
     ) -> RuntimeResult<InstanceHandle> {
         self.ensure_open()?;
-        let prepared = self.prepare_program_candidate(program.clone())?;
+        let (prepared, prepared_credit) = self.prepare_program_reserved(owner, program.clone())?;
         self.owners.get(self.run, owner)?;
         if self.instances.len() >= self.limits.instances {
             return Err(RuntimeError::new(
@@ -460,7 +470,10 @@ impl RunSession {
             instance: SystemIdGenerator.generate(),
             generation: 1,
         };
-        let instance = BehaviorInstance::new(
+        let overrides = self.admit_program_map(owner, &program, overrides)?;
+        let bindings = self.admit_program_map(owner, &program, bindings)?;
+        let _initialization_credit = self.instance_initialization_credit(owner, &program)?;
+        let mut instance = BehaviorInstance::new(
             handle,
             prepared,
             overrides,
@@ -468,8 +481,13 @@ impl RunSession {
             self.limits.variables_per_instance,
             self.limits.variable_bytes_per_instance,
         )?;
-        self.validate_values_for_owner(instance.handle.owner, instance.variables.values())?;
+        instance.variables =
+            self.admit_program_map(owner, &program, std::mem::take(&mut instance.variables))?;
+        for value in instance.variables.values() {
+            self.validate_value_for_program(owner, &program, value)?;
+        }
         self.preflight_inherited_debug_policy(&instance.prepared)?;
+        drop(prepared_credit);
         self.publish_prepared_instance(instance)
     }
     pub fn variable(&self, instance: InstanceHandle, id: VariableId) -> RuntimeResult<Value> {
@@ -487,7 +505,7 @@ impl RunSession {
                 "Bytes variable has not been initialized",
             ));
         }
-        self.validate_value_for_owner(instance.owner, &value)?;
+        self.validate_value_for_instance(instance, &value)?;
         Ok(value)
     }
     pub fn set_variable(
@@ -496,8 +514,9 @@ impl RunSession {
         id: VariableId,
         value: Value,
     ) -> RuntimeResult<()> {
+        let value = self.admit_single_value(instance, value)?;
         let record = self.instance(instance)?;
-        self.validate_value_for_owner(instance.owner, &value)?;
+        self.validate_value_for_instance(instance, &value)?;
         let old = record.variables.get(&id).ok_or_else(|| {
             RuntimeError::new(
                 RuntimeErrorKind::TypeMismatch,
@@ -583,6 +602,7 @@ impl RunSession {
         })?;
         validate_program_arguments(&record.program, schema, &values, self.value_limits())?;
         self.validate_values_for_owner(instance.owner, values.values())?;
+        let values = self.admit_named_values(instance, values)?;
         self.events.enqueue(
             instance,
             event,
@@ -700,6 +720,7 @@ impl RunSession {
 
         self.events
             .bytes
+            .saturating_add(self.library_types.bytes)
             .saturating_add(bytes.resident_bytes)
             .saturating_add(bytes.staging_bytes)
             .saturating_add(bytes.copy_bytes)

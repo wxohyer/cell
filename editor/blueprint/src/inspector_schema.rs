@@ -786,14 +786,20 @@ fn library_row(field: Field, descriptor: LibraryField<'_>) -> Result<FieldSpec, 
         ScalarType::Integer => FieldEditorKind::Integer,
         ScalarType::Number | ScalarType::Number32 => FieldEditorKind::Decimal,
         ScalarType::String => FieldEditorKind::Text,
-        ScalarType::Bytes => FieldEditorKind::ReadOnly,
+        ScalarType::Bytes | ScalarType::Named(_) => FieldEditorKind::ReadOnly,
     };
     let value = match value {
         Some(ScalarValue::Boolean(value)) => value.to_string(),
         Some(ScalarValue::Integer(value)) => value.to_string(),
         Some(ScalarValue::Number(value)) => value.to_string(),
         Some(ScalarValue::String(value)) => value,
-        None if descriptor.value_type == ScalarType::Bytes => "仅连线输入".into(),
+        None if matches!(
+            descriptor.value_type,
+            ScalarType::Bytes | ScalarType::Named(_)
+        ) =>
+        {
+            "仅连线输入".into()
+        }
         None => String::new(),
     };
     Ok(FieldSpec {
@@ -903,7 +909,9 @@ pub fn parse_field_with_context(
                 .ok_or_else(|| "请输入有限数值".to_owned())?,
         ),
         ScalarType::String => V::Text(text.into()),
-        ScalarType::Bytes => return Err("字节输入只能通过运行时连线提供".into()),
+        ScalarType::Bytes | ScalarType::Named(_) => {
+            return Err("字节或库类型输入只能通过运行时连线提供".into());
+        }
     };
     library_edit(node, field, value, ctx)
 }
@@ -1017,6 +1025,24 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
                         ),
                     }
                 }));
+                for import in &d.library_imports {
+                    result.extend(
+                        import
+                            .library
+                            .types
+                            .iter()
+                            .filter(|t| accepts(&t.body))
+                            .map(|t| ReferenceChoice {
+                                label: format!("{} / {}", import.library.name, t.name),
+                                value: crate::public_interface::pin_type_semantic(
+                                    crate::PinType::LibraryType {
+                                        import: import.id,
+                                        type_id: t.id,
+                                    },
+                                ),
+                            }),
+                    );
+                }
                 for import in &d.imports {
                     result.extend(
                         import
@@ -1034,6 +1060,28 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
                                 ),
                             }),
                     );
+                    for library in &import.signature.required_library_types {
+                        result.extend(
+                            library
+                                .library
+                                .types
+                                .iter()
+                                .filter(|t| accepts(&t.body))
+                                .map(|t| ReferenceChoice {
+                                    label: format!(
+                                        "{} / {} / {}",
+                                        import.name, library.library.name, t.name
+                                    ),
+                                    value: crate::public_interface::pin_type_semantic(
+                                        crate::PinType::ImportedLibraryType {
+                                            import: import.id,
+                                            library: library.id,
+                                            type_id: t.id,
+                                        },
+                                    ),
+                                }),
+                        );
+                    }
                 }
             } else if field == Field::CollectionBody {
                 if let Some(ty) = p.ty
@@ -1042,13 +1090,7 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
                         ..
                     }) = d.type_declaration(ty)
                 {
-                    let element = match (ty, *element) {
-                        (
-                            crate::PinType::ImportedType { import, .. },
-                            crate::PinType::NamedType(type_id),
-                        ) => crate::PinType::ImportedType { import, type_id },
-                        _ => *element,
-                    };
+                    let element = blueprint_definition::qualify_child(*element, ty);
                     result.extend(
                         d.interfaces
                             .iter()
@@ -1072,43 +1114,39 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
             } else if let Some(ty) = p.ty
                 && let Ok(declaration) = d.type_declaration(ty)
             {
-                let (asset, definition) = match ty {
-                    crate::PinType::ImportedType { import, .. } => {
-                        let Some(source) = d
-                            .imports
-                            .iter()
-                            .find(|i| i.id == import)
-                            .and_then(|i| i.signature.declaration_source)
-                        else {
-                            return result;
-                        };
-                        (source.asset, source.definition)
-                    }
-                    _ => (ctx.document, d.id),
-                };
                 match (&declaration.body, field) {
                     (crate::TypeDeclarationKind::Struct { fields }, Field::CollectionField) => {
-                        result.extend(fields.iter().map(|f| ReferenceChoice {
-                            label: f.name.clone(),
-                            value: V::Reference(Box::new(crate::type_authoring::member_ref(
-                                asset,
-                                definition,
-                                declaration.id,
-                                "fields",
-                                f.id,
-                            ))),
+                        result.extend(fields.iter().map(|f| {
+                            ReferenceChoice {
+                                label: f.name.clone(),
+                                value: V::Reference(Box::new(
+                                    crate::type_authoring::resolved_member_ref(
+                                        ctx.document,
+                                        d,
+                                        ty,
+                                        "fields",
+                                        f.id,
+                                    )
+                                    .expect("validated selected declaration"),
+                                )),
+                            }
                         }))
                     }
                     (crate::TypeDeclarationKind::Enum { variants }, Field::CollectionVariant) => {
-                        result.extend(variants.iter().map(|v| ReferenceChoice {
-                            label: v.name.clone(),
-                            value: V::Reference(Box::new(crate::type_authoring::member_ref(
-                                asset,
-                                definition,
-                                declaration.id,
-                                "variants",
-                                v.id,
-                            ))),
+                        result.extend(variants.iter().map(|v| {
+                            ReferenceChoice {
+                                label: v.name.clone(),
+                                value: V::Reference(Box::new(
+                                    crate::type_authoring::resolved_member_ref(
+                                        ctx.document,
+                                        d,
+                                        ty,
+                                        "variants",
+                                        v.id,
+                                    )
+                                    .expect("validated selected declaration"),
+                                )),
+                            }
                         }))
                     }
                     _ => {}

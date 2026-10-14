@@ -47,9 +47,12 @@ impl RuntimeHost<'_> {
         Ok(())
     }
     fn values(&self, scope: &InvocationScope, values: &HostValues) -> Result<(), String> {
-        self.session
-            .validate_values_for_owner(scope.owner, values.values())
-            .map_err(|error| error.to_string())
+        for value in values.values() {
+            self.session
+                .validate_value_for_instance(scope.instance, value)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
     fn parameters(
         &self,
@@ -99,7 +102,7 @@ impl Host for RuntimeHost<'_> {
     ) -> Result<(), String> {
         self.scope(scope)?;
         self.session
-            .validate_value_for_owner(scope.owner, value)
+            .validate_value_for_instance(scope.instance, value)
             .map_err(|e| e.to_string())?;
         self.session
             .validate_private_targets(scope, value)
@@ -251,11 +254,9 @@ impl Host for RuntimeHost<'_> {
         target: RuntimeHandle,
     ) -> Result<bool, String> {
         self.scope(scope)?;
-        let lease = self
-            .session
-            .resolve_public_setter(scope.instance, import, target)
-            .map_err(|error| error.to_string())?;
-        Ok(lease.is_function())
+        self.session
+            .public_endpoint_is_synchronous(scope.instance, import, target)
+            .map_err(|error| error.to_string())
     }
     fn begin_synchronous_public_call(
         &mut self,
@@ -335,7 +336,7 @@ impl Host for RuntimeHost<'_> {
             .cloned()
             .ok_or_else(|| "binding is not in this instance".to_owned())?;
         self.session
-            .validate_value_for_owner(scope.owner, &value)
+            .validate_value_for_instance(scope.instance, &value)
             .map_err(|e| e.to_string())?;
         Ok(value)
     }
@@ -377,10 +378,27 @@ impl Host for RuntimeHost<'_> {
                 "task binding cannot use synchronous dispatch",
             ));
         }
-        let args = binding.validate_inputs(arguments, self.session.execution_limits.value_bytes)?;
+        let _normalization_credit = self
+            .session
+            .library_normalization_credit(scope.instance, binding, &arguments)
+            .map_err(|error| library_protocol(&error.to_string()))?;
+        let args = binding.validate_inputs_in(
+            &self
+                .session
+                .instance(scope.instance)
+                .map_err(|e| library_protocol(&e.to_string()))?
+                .program
+                .types,
+            arguments,
+            self.session.execution_limits.value_bytes,
+        )?;
+        let args = self
+            .session
+            .admit_named_values(scope.instance, args)
+            .map_err(|e| library_protocol(&e.to_string()))?;
         for value in args.values() {
             self.session
-                .validate_value_for_owner(scope.owner, value)
+                .validate_value_for_instance(scope.instance, value)
                 .map_err(|error| library_protocol(&error.to_string()))?;
         }
         let policy = crate::LibraryHostPolicy {
@@ -402,11 +420,28 @@ impl Host for RuntimeHost<'_> {
                     .ok_or_else(|| library_protocol("host state epoch exhausted"))?;
             }
         }
-        let outputs =
-            binding.validate_outputs(result?, self.session.execution_limits.value_bytes)?;
+        let result = result?;
+        let _output_normalization_credit = self
+            .session
+            .library_normalization_credit(scope.instance, binding, &result)
+            .map_err(|error| library_protocol(&error.to_string()))?;
+        let outputs = binding.validate_outputs_in(
+            &self
+                .session
+                .instance(scope.instance)
+                .map_err(|e| library_protocol(&e.to_string()))?
+                .program
+                .types,
+            result,
+            self.session.execution_limits.value_bytes,
+        )?;
+        let outputs = self
+            .session
+            .admit_named_values(scope.instance, outputs)
+            .map_err(|e| library_protocol(&e.to_string()))?;
         for value in outputs.values() {
             self.session
-                .validate_value_for_owner(scope.owner, value)
+                .validate_value_for_instance(scope.instance, value)
                 .map_err(|error| library_protocol(&error.to_string()))?;
         }
         Ok(outputs)
@@ -424,10 +459,27 @@ impl Host for RuntimeHost<'_> {
                 "library task is not allowed in this synchronous context",
             ));
         }
-        let args = binding.validate_inputs(arguments, self.session.execution_limits.value_bytes)?;
+        let _normalization_credit = self
+            .session
+            .library_normalization_credit(scope.instance, binding, &arguments)
+            .map_err(|error| library_protocol(&error.to_string()))?;
+        let args = binding.validate_inputs_in(
+            &self
+                .session
+                .instance(scope.instance)
+                .map_err(|e| library_protocol(&e.to_string()))?
+                .program
+                .types,
+            arguments,
+            self.session.execution_limits.value_bytes,
+        )?;
+        let args = self
+            .session
+            .admit_named_values(scope.instance, args)
+            .map_err(|e| library_protocol(&e.to_string()))?;
         for value in args.values() {
             self.session
-                .validate_value_for_owner(scope.owner, value)
+                .validate_value_for_instance(scope.instance, value)
                 .map_err(|error| library_protocol(&error.to_string()))?;
         }
         let uses_bytes = binding
@@ -484,10 +536,18 @@ impl Host for RuntimeHost<'_> {
         self.scope(scope)?;
         let spec = self.spec(op)?;
         self.parameters(scope, &args, &spec.inputs)?;
+        let args = self
+            .session
+            .admit_host_values(scope.instance, args)
+            .map_err(|error| error.to_string())?;
         self.values(scope, &args)?;
         self.private_targets(scope, &args)?;
         let output = self.dispatcher.query(scope, call, op, args)?;
         self.parameters(scope, &output, &spec.outputs)?;
+        let output = self
+            .session
+            .admit_host_values(scope.instance, output)
+            .map_err(|error| error.to_string())?;
         self.values(scope, &output)?;
         Ok(output)
     }
@@ -523,10 +583,18 @@ impl Host for RuntimeHost<'_> {
         }
         let spec = self.spec(op)?;
         self.parameters(scope, &args, &spec.inputs)?;
+        let args = self
+            .session
+            .admit_host_values(scope.instance, args)
+            .map_err(|error| error.to_string())?;
         self.values(scope, &args)?;
         self.private_targets(scope, &args)?;
         let output = self.dispatcher.command(scope, call, op, args)?;
         self.parameters(scope, &output, &spec.outputs)?;
+        let output = self
+            .session
+            .admit_host_values(scope.instance, output)
+            .map_err(|error| error.to_string())?;
         self.values(scope, &output)?;
         if let Some(instance) = self.session.instances.get_mut(&scope.instance.instance) {
             instance.state_epoch = instance
@@ -549,6 +617,10 @@ impl Host for RuntimeHost<'_> {
         }
         let spec = self.spec(op)?;
         self.parameters(scope, &args, &spec.inputs)?;
+        let args = self
+            .session
+            .admit_host_values(scope.instance, args)
+            .map_err(|error| error.to_string())?;
         self.values(scope, &args)?;
         self.private_targets(scope, &args)?;
         let lifetime = self.dispatcher.task_lifetime(scope, op);

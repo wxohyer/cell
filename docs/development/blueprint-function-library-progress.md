@@ -322,3 +322,34 @@ workspace all-targets 与 App/Core/Runtime wasm32 编译通过。Native 新 M4A 
 完整修后套件仍在复验，不能将精确通过写为全量通过。原始失败与冻结 M3D 基线证据均保留；
 仅实际完成对应修复/复验后更新门禁，不能以单个精确通过改写全量结果。
 详情见 [M4A 验收](../evidence/blueprint-function-library-m4a-2026-10-14/README.md)。
+
+
+M4A 基础实现与精选证据提交 `d5d42afd`。修后全套补记为 1133/4/35，旧五项 fixture
+回归在本轮通过，新四项分别已在冻结 M4A binary 独立通过，原全量错误仍保留。
+完整 App 门禁继续待关闭；M4B 已按单声明/单 TypeTable、可信 Host manifest 和
+预算先行 canonical 来源路径实施，不以基础提交宣称 M4/M5 完成。
+
+
+## M4B 类型声明与可信接纳（基础门禁完成）
+
+基线 `d5d42afd`。现唯一 LibrarySpec 增加有限 types，函数字段用 Named(TypeId)，
+作者用真实 LibraryType/ImportedLibraryType，不复制为本地可编辑类型。公开合同保留完整库
+声明与真实 reference_owner，Shared 使用实际代码来源，复制不按裸 TypeId 或结构猜身份。
+SDK 的同一 JCS helper冻结全库类型合同；旧标量投影与 raw/Wire 黄金保持，旧 ABI 明确拒
+Named/非空类型表。
+
+Run在Owner之前通过默认拒绝的Host批准完整实际catalog来源/布局；两种安装入口均在缓存前
+核验，类型专用图也需要批准。动态值归到接收Program的实际TypeTable；无堆预检在正式
+复制/构造预约之前，canonical值复用。公开Endpoint使用共享不可变lease正文及到最后
+别名释放的费用；停止/Owner退休即撤销访问。
+
+Native/实际Chrome基础回归与组合根编译通过；组合根实际type-only ApplicationRun安装、
+Shared真实public缓存/BindingPlan、forwarded ResourceInstance constructor进入child VM
+已执行。最终 Native：Definition70、SDK58、Core191、Runtime178、Editor254、Frontend271；
+实际 Chrome：Definition10、Core38、Runtime26、Editor8。App authority3与run_compile14
+通过；最终workspace all-targets、App wasm、fmt、依赖与格式登记通过。
+完整回执与限定见 [M4B 验收](../evidence/blueprint-function-library-m4b-2026-10-14/README.md)。
+
+新增typed SDK derive/static raw/profile/Wire和同一个真实guest双宿主仍是M4C；compound
+function default/parameter/override的单AuthorValue权威、实际typed GUI编辑与冷重开仍是M4D。
+完整App门禁的四项原始失败继续保留，最终M5收尾必须复核，不能以本轮专项通过替代。

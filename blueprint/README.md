@@ -337,14 +337,47 @@ Array／Struct 构造与替换先借用校验完整类型、形状、有限数�
 Program 的元数据门与 Prepared 的共享 reservation 包含完整来源费用；Prepared 会核对 table
 以外的 pins、NodeKind、entries、默认值与其它运行声明，不把未知 TypeKey 放行。
 
-本阶段的 1 MiB 来源物理费用上限只覆盖 frozen Program metadata/source；单个来源
-allocation 的 2 KiB 上限仍独立生效。动态 Core 入参／返回值若另持内容相同的独立 source
-Arc，其 backing 尚未纳入统一 Run 的实际共享费用账；不能把 `ValueVisitCost.bytes` 的
-key／slot 成本当作完整动态来源费用。M4B 必须在可信 manifest／admission 接入时一并完成
-动态 source delta 或规范冻结 source 的共享计费，再打开 Runtime Library 入口；仅通过来源
-内容校验不足以开放。该接纳由正式 Program／Run 权威负责，不添加全局 UUID registry。
+1 MiB 来源物理费用上限覆盖 frozen Program metadata/source；单个来源 allocation 的
+2 KiB 上限仍独立生效。动态值的 key／slot 成本与来源 backing 费用分开计量，不能把
+`ValueVisitCost.bytes` 当作完整来源实体费用。
 
 M4A 的 Native／浏览器 Core 回归用 synthetic Library 来源验证 Record、List、tag Enum
 经过真实 VM 构造和读取，示例输出为 `2.5`。这不代表 SDK 类型导出、可信 manifest 解析、
 作者控件或库运行授权已接入；这些属于后续阶段。Runtime 在 M4A 明确拒绝尚未可信冻结的
 Library 来源；公开接口仍保持已有真实 Definition 路径。
+
+## 精确库类型接纳（M4B Core）
+
+`CompiledProgram` 使用一个实际 `TypeTable`，并按库 import 与公开接口保存完整来源映射；
+Definition 与 Library 共同遵守同一表的名义身份与闭包校验。`compile_library_type_table`
+只投影有界、无环、同来源的声明，不验证发布者权限。`CompiledLibraryCall::new_typed`
+核对完整库身份、合同摘要、实现 release／targets 或 package／provenance，解析 Named
+端口为实际名义类型；无表的 scalar 调用入口拒绝 Named。SDK 的 typed 执行入口留在 M4C。
+
+动态接纳先通过 `estimate_canonical_cost` 无堆扫描全部实际根值，核验完整来源、成员形状、
+深度、节点数、String 容量、聚合与复制费用；调用方先预约费用，再创建 sealed
+`CanonicalBatch`／`BorrowedCanonicalBatch`，最后 materialize。prepare 重验实际输入，
+candidate 的正文与 recipe 不可替换，借用输入在整个 candidate 生命周期内保持不可变。
+返回成本分别列出 retained、copy、temporary，不把 dry scan 当作 Runtime 的预算授权。
+
+materialize 将所有 Library key 归到接收方实际表中的 source Arc。同内容独立来源按完整
+Eq 匹配，并分别归到各 Program 自己的 backing；Arc 地址只用于物理共享与避免复制，
+不授予库身份或访问权限。已经规范的复合值保留整个 immutable body，无正文复制或
+recipe scratch；独占 owned record 可移动 String，共享 record 重建先按 String 正文与
+控制结构预约费用。只需替换 Array header 时继续共享 items。Definition 外壳中的 Library
+成员也会递归规范化，不用全局 UUID／Source registry。
+
+VM 在根／子入口参数、locals、常量、Host 与 Library 入参／返回、事件与 task resume、
+变量写入、effect 缓存和返回边界使用该接纳。恢复先规范化，再预留结果缓存结构及标量
+字符串副本，最后更新恢复状态。库 scalar 校验复用 owned map；Named／String 正文不
+在校验中复制。无类型表的旧 Graph-only Executor 拒绝 Library 值。
+
+`PreparedProgram::preflight_cost` 在准备前无堆扫描 shared index／scratch 与完整来源费用，
+供 Runtime 在创建目录前预约。`public_signature_retained_bytes` 借用扫描 Raw public
+signature、嵌入 Library 合同、类型与参数实际容量，先拒绝超限，再允许复制公开签名；
+来源 backing 的物理共享另计。以上均是保守逻辑 reservation，不是精确进程 RSS。
+
+Native 与实际 Chrome 回归覆盖两份同内容来源归到各自接收表、规范值零正文复制、
+owned move／shared String 收费、批次末项错误与预算不足在复制前失败、Definition 外壳、
+实际 VM 常量／Host 返回／事件恢复／HostTask 和 LibraryTask 恢复，以及 Prepared dry
+费用一致性。可信目录、项目权限和跨实例存活校验继续由正式 Runtime／App 权威完成。

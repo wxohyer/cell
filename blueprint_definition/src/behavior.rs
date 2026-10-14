@@ -57,12 +57,21 @@ impl AuthorValue {
         if matches!(
             self,
             Self::Array { .. } | Self::Struct { .. } | Self::Enum { .. }
-        ) && (!matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. })
-            || !matches!(
-                self.data_type(),
-                Some(PinType::NamedType(_) | PinType::ImportedType { .. })
-            ))
-        {
+        ) && (!matches!(
+            ty,
+            PinType::NamedType(_)
+                | PinType::ImportedType { .. }
+                | PinType::LibraryType { .. }
+                | PinType::ImportedLibraryType { .. }
+        ) || !matches!(
+            self.data_type(),
+            Some(
+                PinType::NamedType(_)
+                    | PinType::ImportedType { .. }
+                    | PinType::LibraryType { .. }
+                    | PinType::ImportedLibraryType { .. }
+            )
+        )) {
             return Err(DefinitionError::InvalidValue);
         }
 
@@ -82,7 +91,13 @@ impl AuthorValue {
             || self.data_type().is_some_and(|actual| {
                 actual != ty
                     && !(ty == PinType::Any
-                        && !matches!(actual, PinType::NamedType(_) | PinType::ImportedType { .. }))
+                        && !matches!(
+                            actual,
+                            PinType::NamedType(_)
+                                | PinType::ImportedType { .. }
+                                | PinType::LibraryType { .. }
+                                | PinType::ImportedLibraryType { .. }
+                        ))
                     && !(matches!(self, Self::Binding(_))
                         && matches!(ty, PinType::Handle | PinType::Resource))
             })

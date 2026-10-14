@@ -204,6 +204,8 @@ pub struct CompiledProgram {
     pub owner: SourceOwner,
     pub definition_source: Option<crate::DefinitionSourceKey>,
     pub types: crate::TypeTable,
+    pub library_type_sources:
+        BTreeMap<blueprint_definition::LibraryImportId, Arc<crate::LibraryTypeSource>>,
     pub locals: BTreeMap<
         GraphId,
         BTreeMap<blueprint_definition::LocalVariableId, crate::CompiledLocalVariable>,
@@ -345,17 +347,70 @@ impl CompiledProgram {
                 }
                 Ok(ValueType::Typed(key))
             }
+            P::LibraryType { import, type_id } => self.library_type(import, type_id),
+            P::ImportedLibraryType {
+                import,
+                library,
+                type_id,
+            } => {
+                let signature = self
+                    .import_signatures
+                    .get(&import)
+                    .ok_or("library type lacks resolved public import")?;
+                let source = signature
+                    .library_type_sources
+                    .get(&library)
+                    .ok_or("public library source is missing")?;
+                self.checked_library_type(source, type_id)
+            }
             _ => builtin_value_type(ty),
         }
+    }
+    pub fn library_type(
+        &self,
+        import: blueprint_definition::LibraryImportId,
+        type_id: blueprint_definition::TypeId,
+    ) -> Result<ValueType, String> {
+        let source = self
+            .library_type_sources
+            .get(&import)
+            .ok_or("library type lacks actual import source")?;
+        self.checked_library_type(source, type_id)
+    }
+    fn checked_library_type(
+        &self,
+        source: &Arc<crate::LibraryTypeSource>,
+        id: blueprint_definition::TypeId,
+    ) -> Result<ValueType, String> {
+        let key = crate::TypeKey {
+            source: crate::TypeSource::Library(source.clone()),
+            id,
+        };
+        let canonical = self
+            .types
+            .get_key_value(&key)
+            .ok_or("library type is undeclared in receiver table")?
+            .0;
+        Ok(ValueType::Typed(canonical.clone()))
     }
     fn contract_source(
         signature: &crate::CompiledPublicSignature,
         id: blueprint_definition::TypeId,
     ) -> Result<crate::DefinitionSourceKey, String> {
-        let (declaration, _) = signature
+        let address = signature
             .declaration
-            .type_contract(id)
+            .unique_definition_type_address(id)
             .map_err(|error| error.to_string())?;
+        let blueprint_definition::PublicTypeContract::Definition {
+            source: declaration,
+            ..
+        } = signature
+            .declaration
+            .type_contract(address)
+            .map_err(|error| error.to_string())?
+        else {
+            return Err("definition contract requires actual definition source".into());
+        };
         let local = signature
             .declaration
             .required_types
@@ -404,6 +459,18 @@ impl CompiledProgram {
                     source: Self::contract_source(resolved, type_id)?.into(),
                     id: type_id,
                 }),
+                P::LibraryType { import, type_id }
+                | P::ImportedLibraryType {
+                    library: import,
+                    type_id,
+                    ..
+                } => {
+                    let source = resolved
+                        .library_type_sources
+                        .get(&import)
+                        .ok_or("public library type has no frozen source")?;
+                    self.checked_library_type(source, type_id)?
+                }
                 ty => builtin_value_type(ty)?,
             };
             if compiled.ty != expected {
@@ -463,6 +530,57 @@ impl CompiledProgram {
             || raw.outputs.len() != resolved.outputs.len()
         {
             return Err("resolved signature declaration/source/arity mismatch".into());
+        }
+        if resolved.library_type_sources.len() != raw.required_library_types.len() {
+            return Err("public library source set differs from retained contract".into());
+        }
+        for import in &raw.required_library_types {
+            let source = resolved
+                .library_type_sources
+                .get(&import.id)
+                .ok_or("public library source missing actual import")?;
+            if source.identity() != &import.library.identity()
+                || source.package_source() != import.package_source
+            {
+                return Err("public library identity/provenance differs".into());
+            }
+            let first = import
+                .callables
+                .first()
+                .ok_or("public library lacks exact publication")?;
+            let publication = match (&source.publication(), &first.implementation) {
+                (
+                    crate::LibraryTypePublication::Builtin { release, targets },
+                    blueprint_definition::function_library::ImplementationRef::Builtin {
+                        implementation_release,
+                        targets: actual,
+                    },
+                ) => {
+                    release == implementation_release
+                        && targets.len() == actual.len()
+                        && targets.iter().all(|target| actual.contains(target))
+                }
+                (
+                    crate::LibraryTypePublication::Wasm { package_digest },
+                    blueprint_definition::function_library::ImplementationRef::Wasm {
+                        package_digest: actual,
+                        ..
+                    },
+                ) => package_digest == actual,
+                _ => false,
+            };
+            if !publication {
+                return Err("public library publication differs".into());
+            }
+            let table = crate::compile_library_type_table(source, &import.library.types)?;
+            for (key, body) in table {
+                if self.types.get(&key) != Some(&body) {
+                    return Err(
+                        "public library declaration closure differs from actual receiver table"
+                            .into(),
+                    );
+                }
+            }
         }
         for (raw, compiled) in raw
             .inputs
@@ -1082,6 +1200,7 @@ impl CompiledProgram {
             owner,
             definition_source: None,
             types: Default::default(),
+            library_type_sources: Default::default(),
             locals: Default::default(),
             required_bindings: Default::default(),
             public_signatures: Default::default(),

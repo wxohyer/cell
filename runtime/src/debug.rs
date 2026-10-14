@@ -508,7 +508,7 @@ impl RunSession {
             .take_debug_call_work(lease.scope)
             .map(|work| work.resume);
         if let Some(Some(payload)) = &resume
-            && let Err(error) = self.validate_resume_references(lease.scope.owner, payload)
+            && let Err(error) = self.validate_resume_references(lease.scope.instance, payload)
         {
             self.retain_debug_task_failure(id, &error.message);
             self.finish_public_vm(id, Err(error.to_string()));

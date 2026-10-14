@@ -1,0 +1,42 @@
+
+running 38 tests
+test application_runtime_host::blueprint_tests::blueprint_create_rejects_foreign_frozen_resource_and_ancestor_or_stale_lifecycle_handles ... ok
+test application_runtime_host::blueprint_tests::blueprint_close_retires_grandchildren_first_keeps_other_instance_and_exact_output_source ... ok
+test application_runtime_host::blueprint_tests::blueprint_paused_start_is_deferred_but_accepted_close_drains_without_advancing_time ... ok
+test application_runtime_host::blueprint_tests::blueprint_exact_debug_install_creates_one_candidate_and_keeps_other_invocation_paused ... ok
+test application_runtime_host::blueprint_tests::blueprint_pending_create_waits_while_paused_and_stop_cancels_without_residual_instances ... ok
+test application_runtime_host::function_tasks::buffer_tests::buffer_failure_with_insufficient_current_live_budget_returns_fatal_stop_not_retry ... ignored, requires final built CELL_M3D_BUFFER_PACKAGE artifact
+test application_runtime_host::function_tasks::buffer_tests::final_buffer_package_frontend_compiles_and_real_native_gzip_roundtrip_runs ... ignored, requires final built CELL_M3D_BUFFER_PACKAGE artifact
+test application_runtime_host::function_tasks::buffer_tests::native_buffer_bad_gzip_and_revoked_start_finish_original_ticket ... ignored, requires final built CELL_M3D_BUFFER_PACKAGE artifact
+test application_runtime_host::function_tasks::buffer_tests::native_buffer_fifo_retry_uses_original_candidate_then_delivers_once ... ignored, requires final built CELL_M3D_BUFFER_PACKAGE artifact
+test application_runtime_host::function_tasks::buffer_tests::native_buffer_guest_credit_refusal_never_executes_or_leaves_suspended_ticket ... ignored, requires final built CELL_M3D_BUFFER_PACKAGE artifact
+test application_runtime_host::function_tasks::buffer_tests::native_buffer_queue_backpressure_keeps_same_permit_and_grant_revocation_discards_it ... ignored, requires final built CELL_M3D_BUFFER_PACKAGE artifact
+test application_runtime_host::function_tasks::buffer_tests::native_buffer_running_grant_revoke_prefers_permission_after_real_exit ... ignored, requires final built CELL_M3D_BUFFER_PACKAGE artifact
+test application_runtime_host::function_tasks::buffer_tests::native_buffer_running_owner_retirement_preserves_credits_until_actual_exit ... ignored, requires final built CELL_M3D_BUFFER_PACKAGE artifact
+test application_runtime_host::function_tasks::buffer_tests::paused_buffer_intent_does_not_start_then_real_terminal_admits_without_tick ... ignored, requires final built CELL_M3D_BUFFER_PACKAGE artifact
+test application_runtime_host::blueprint_tests::blueprint_two_instances_initialize_before_ready_and_isolate_public_tasks ... ok
+test application_runtime_host::function_tasks::tests::grant_revocation_replaces_a_successful_backpressured_receipt_without_reexecuting_guest ... ok
+test application_runtime_host::function_tasks::tests::full_runtime_queue_retains_exact_result_without_resubmitting_guest ... ok
+test application_runtime_host::function_tasks::tests::paused_real_wasm_receipt_queues_once_without_advancing_vm_or_active_clock ... ok
+test application_runtime_host::function_tasks::tests::rejected_tuple_and_business_failure_publish_no_partial_values ... ok
+test application_runtime_host::function_tasks::tests::real_native_result_cannot_revive_a_stopped_run_or_retired_owner_or_enter_a_new_run ... ok
+test application_runtime_host::function_tasks::tests::revoked_grant_becomes_permission_failure_and_tiny_queue_never_retries_forever ... ok
+test application_runtime_host::function_tasks::tests::slot_reservation_cancel_scope_and_owner_retirement_are_bounded ... ok
+test application_runtime_host::function_tasks::tests::revoking_grant_after_paused_fifo_admission_preserves_the_already_accepted_result ... ok
+test application_runtime_host::function_tasks::tests::stop_and_owner_retirement_clear_already_accepted_paused_fifo_receipts ... ok
+test application_runtime_host::navigation_tests::application_stop_cancels_detached_navigation_and_rejects_late_resource ... ok
+test application_runtime_host::navigation_tests::accepted_ui_navigation_survives_origin_close_and_paused_resume ... ok
+test application_runtime_host::navigation_tests::prefab_trial_uses_frozen_model_draws_and_starts_selected_ready_graph_once ... ok
+test application_runtime_host::navigation_tests::cancelled_preparation_returns_terminal_receipt_and_preserves_old_scene ... ok
+test application_runtime_host::tests::constructor_properties_require_the_registered_typed_signature ... ok
+test application_runtime_host::tests::debug_scene_ready_ui_create_install_resumes_without_paused_host_gate ... ok
+test application_runtime_host::tests::debug_start_selects_actual_child_when_ui_root_has_no_behavior ... ok
+test application_runtime_host::navigation_tests::two_accepted_replacements_commit_after_first_retires_both_ui_origins ... ok
+test application_runtime_host::tests::formal_scene_prefab_and_ui_output_keeps_host_origins_after_stop ... ok
+test application_runtime_host::tests::formal_shared_ui_binding_slot_mismatch_rolls_back_all_candidates ... ok
+test application_runtime_host::tests::formal_shared_ui_children_install_ctor_slots_once_and_isolate_variables ... ok
+test application_runtime_host::tests::formal_shared_ui_output_budget_counts_origin_and_rejects_batch_atomically ... ok
+test application_runtime_host::tests::formal_shared_ui_output_keeps_host_assets_and_library_source_after_stop ... ok
+test application_runtime_host::tests::formal_scene_ready_ui_public_calls_control_two_engine_instances_and_preserve_author_head ... ok
+
+test result: ok. 29 passed; 0 failed; 9 ignored; 0 measured; 1137 filtered out; finished in 13.41s

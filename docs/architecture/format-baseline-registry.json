@@ -2238,8 +2238,8 @@
       "owner": "app/cell_editor/src/ui/behavior_slots.rs",
       "function": "entries",
       "serde_call": "serde_json::from_value",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
+      "count": 2,
+      "review": "bounded_readonly_nominal_library_contract_metadata; complete source-qualified DTO retained; oversized metadata is rejected or Null, never truncated author content",
       "families": []
     },
     {
@@ -2738,8 +2738,8 @@
       "owner": "editor/blueprint/src/public_interface.rs",
       "function": "parse_signature_value",
       "serde_call": "serde_json::from_value",
-      "count": 2,
-      "review": "nested_dto_or_third_party",
+      "count": 3,
+      "review": "bounded_readonly_nominal_library_contract_metadata; complete source-qualified DTO retained; oversized metadata is rejected or Null, never truncated author content",
       "families": []
     },
     {
@@ -2770,8 +2770,8 @@
       "owner": "editor/blueprint/src/public_interface.rs",
       "function": "signature_value",
       "serde_call": "serde_json::to_value",
-      "count": 2,
-      "review": "nested_dto_or_third_party",
+      "count": 3,
+      "review": "bounded_readonly_nominal_library_contract_metadata; complete source-qualified DTO retained; oversized metadata is rejected or Null, never truncated author content",
       "families": []
     },
     {
@@ -4597,6 +4597,22 @@
       "families": [
         "cell.buffer_wire"
       ]
+    },
+    {
+      "owner": "editor/blueprint/src/public_interface.rs",
+      "function": "flush",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "bounded_readonly_query_metadata; scanner associates calls in bounded_readonly_metadata after the local Write::flush declaration; actual finite writer stops at 16 KiB before publishing whole DTO or Null, no author writes",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/public_interface.rs",
+      "function": "flush",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "bounded_readonly_query_metadata; scanner associates calls in bounded_readonly_metadata after the local Write::flush declaration; actual finite writer stops at 16 KiB before publishing whole DTO or Null, no author writes",
+      "families": []
     }
   ]
 }

@@ -98,7 +98,10 @@ pub fn frozen_reference(
 const MAX_RUN_COMPILED_NODES: usize = 65_536;
 /// Bound public declarations resolved from exact authorized frozen bodies before compilation.
 /// Import contracts are resolved by `shared::compile`; no concrete compatibility catalog is built.
-fn validate_public_interface_budget(input: &FrozenRunInput) -> Result<(), String> {
+fn validate_public_interface_budget(
+    input: &FrozenRunInput,
+    catalog: &[blueprint_editor::LibraryCatalogEntry],
+) -> Result<(), String> {
     let mut interfaces = std::collections::BTreeSet::new();
     for (key, asset) in &input.assets {
         let record = shared::read(input, asset)?;
@@ -115,7 +118,7 @@ fn validate_public_interface_budget(input: &FrozenRunInput) -> Result<(), String
                 // Existing local functions may suspend, and incomplete exports
                 // can still be authored. They are not a synchronous public ABI;
                 // an actual import will fail exact catalog validation below.
-                if shared::signature(input, resource, qualified, 0).is_err() {
+                if shared::signature(input, catalog, resource, qualified, 0).is_err() {
                     continue;
                 }
                 if !interfaces.insert((resource, qualified)) {
@@ -264,7 +267,7 @@ fn prepare_run_internal(
     let mut binding_plans = BTreeMap::new();
     let mut code_cache = BTreeMap::new();
     let frozen_types = shared::frozen_types(&input)?;
-    validate_public_interface_budget(&input)?;
+    validate_public_interface_budget(&input, &library_catalog)?;
     let mut compiled_budget = CompiledClosureBudget::default();
     for (key, asset) in &input.assets {
         let trial_entry = trial
@@ -512,7 +515,8 @@ mod tests {
             payload_bytes_limit: 1024 * 1024,
             author_cursor: None,
         };
-        validate_public_interface_budget(&input).unwrap();
+        validate_public_interface_budget(&input, crate::builtin_function_libraries::catalog())
+            .unwrap();
     }
     #[test]
     fn cumulative_program_nodes_and_pins_have_a_whole_run_budget() {

@@ -12,6 +12,20 @@ impl LibraryHostPolicy {
 }
 /// Platform adapters have no author-write API. Static mounting happens before Ready.
 pub trait HostDispatcher {
+    /// Metadata/constructors never approve themselves. Trusted application
+    /// adapters match full identity, publication, provenance and declarations.
+    fn authorize_library_type_closure(
+        &self,
+        _run: RunId,
+        _candidate: &crate::LibraryTypeClosureCandidate,
+    ) -> Result<(), LibraryCallError> {
+        Err(LibraryCallError::new(
+            LibraryCallErrorKind::Permission,
+            "cell.library.type_permission",
+            "library type closure is not approved by a frozen catalog",
+        ))
+    }
+
     /// Temporarily authorize only this exact VM invocation's effects during StopWorld.
     fn debug_step_enter(&mut self, _scope: &InvocationScope) -> Result<(), String> {
         Ok(())

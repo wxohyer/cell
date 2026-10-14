@@ -60,11 +60,13 @@ impl GuestLibrary {
             version: identity.version,
             name,
             description,
+            types: Vec::new(),
             functions: callables
                 .iter()
                 .map(|callable| callable.spec.clone())
                 .collect(),
         };
+        native::require_untyped_library(&spec)?;
         spec.validate(Default::default())
             .map_err(|error| NodeError::invalid_contract(error.to_string()))?;
         if callables.is_empty() {
@@ -102,6 +104,7 @@ impl GuestLibrary {
         arguments: buffer::CallArguments,
         limits: buffer::BufferLimits,
     ) -> NodeResult<buffer::CompletedOutputs> {
+        native::require_untyped_library(&self.spec)?;
         let callable = self
             .callables
             .get(entry_key as usize)
@@ -121,6 +124,7 @@ impl GuestLibrary {
         arguments: CallArguments,
         limits: InvocationLimits,
     ) -> NodeResult<OwnedOutputs> {
+        native::require_untyped_library(&self.spec)?;
         let callable = self
             .callables
             .get(entry_key as usize)

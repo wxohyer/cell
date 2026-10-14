@@ -1310,6 +1310,8 @@ pub fn data_type_name(ty: PinType) -> &'static str {
         PinType::Flow => "flow",
         PinType::NamedType(_) => "named",
         PinType::ImportedType { .. } => "imported",
+        PinType::LibraryType { .. } => "library",
+        PinType::ImportedLibraryType { .. } => "imported_library",
     }
 }
 pub fn author_value_semantic(value: &AuthorValue) -> SemanticValue {
@@ -1436,7 +1438,13 @@ fn parse_author_value_at(
             return Err(failure("unknown or missing compound field"));
         }
         let ty = crate::public_interface::parse_pin_type_semantic(&body[&name("behavior.type")])?;
-        if !matches!(ty, PinType::NamedType(_) | PinType::ImportedType { .. }) {
+        if !matches!(
+            ty,
+            PinType::NamedType(_)
+                | PinType::ImportedType { .. }
+                | PinType::LibraryType { .. }
+                | PinType::ImportedLibraryType { .. }
+        ) {
             return Err(failure("compound requires nominal type"));
         }
         return Ok(match kind.as_str() {

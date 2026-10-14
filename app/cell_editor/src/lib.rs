@@ -27,6 +27,7 @@ mod editor_registry;
 pub mod effect_acceptance;
 mod format_registry;
 pub mod frozen_function_input;
+mod frozen_library_types;
 pub mod frozen_resource_input;
 pub mod frozen_scene_input;
 mod function_library_catalog;

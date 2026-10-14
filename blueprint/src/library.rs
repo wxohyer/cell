@@ -110,6 +110,9 @@ pub struct CompiledLibraryCall {
     inputs: BTreeMap<PortId, CallablePortSpec>,
     outputs: BTreeMap<PortId, CallablePortSpec>,
     parameters: BTreeMap<FieldId, ScalarValue>,
+    type_source: Option<std::sync::Arc<crate::LibraryTypeSource>>,
+    resolved_inputs: BTreeMap<PortId, ValueType>,
+    resolved_outputs: BTreeMap<PortId, ValueType>,
 }
 impl CompiledLibraryCall {
     /// The resolver supplies a digest already verified against authorized contract bytes.
@@ -118,6 +121,24 @@ impl CompiledLibraryCall {
         library: &LibrarySpec,
         verified_digest: &str,
         overrides: BTreeMap<String, ScalarValue>,
+    ) -> Result<Self, LibraryCallError> {
+        Self::new_with_source(reference, library, verified_digest, overrides, None)
+    }
+    pub fn new_typed(
+        reference: ExactCallableRef,
+        library: &LibrarySpec,
+        verified_digest: &str,
+        overrides: BTreeMap<String, ScalarValue>,
+        source: std::sync::Arc<crate::LibraryTypeSource>,
+    ) -> Result<Self, LibraryCallError> {
+        Self::new_with_source(reference, library, verified_digest, overrides, Some(source))
+    }
+    fn new_with_source(
+        reference: ExactCallableRef,
+        library: &LibrarySpec,
+        verified_digest: &str,
+        overrides: BTreeMap<String, ScalarValue>,
+        type_source: Option<std::sync::Arc<crate::LibraryTypeSource>>,
     ) -> Result<Self, LibraryCallError> {
         let bad = |message: String| {
             LibraryCallError::new(
@@ -175,12 +196,77 @@ impl CompiledLibraryCall {
         };
         let inputs = ports(CallablePortRole::Input, &spec.inputs)?;
         let outputs = ports(CallablePortRole::Output, &spec.outputs)?;
+        if let Some(source) = &type_source {
+            let publication_ok = match (source.publication(), &reference.implementation) {
+                (
+                    crate::LibraryTypePublication::Builtin { release, targets },
+                    ImplementationRef::Builtin {
+                        implementation_release,
+                        targets: actual,
+                    },
+                ) => {
+                    release == implementation_release && {
+                        let mut actual = actual.clone();
+                        actual.sort();
+                        &actual == targets
+                    }
+                }
+                (
+                    crate::LibraryTypePublication::Wasm { package_digest },
+                    ImplementationRef::Wasm {
+                        package_digest: actual,
+                        ..
+                    },
+                ) => package_digest == actual,
+                _ => false,
+            };
+            if !publication_ok {
+                return Err(bad("library type and callable publication differ".into()));
+            }
+            if source.identity() != &library.identity() {
+                return Err(bad("library type source identity differs".into()));
+            }
+            crate::compile_library_type_table(source, &library.types).map_err(&bad)?;
+        }
+        let resolve = |p: &CallablePortSpec| -> Result<ValueType, LibraryCallError> {
+            match p.value_type {
+                ScalarType::Named(id) => {
+                    let source = type_source.as_ref().ok_or_else(|| {
+                        bad("Named library port requires actual type source context".into())
+                    })?;
+                    if p.default.is_some()
+                        || !matches!(p.constraints, ScalarConstraints::None)
+                        || !library.types.iter().any(|ty| ty.id == id)
+                    {
+                        return Err(bad(
+                            "Named port has invalid declaration/default/constraint".into()
+                        ));
+                    }
+                    Ok(ValueType::Typed(crate::TypeKey {
+                        source: crate::TypeSource::Library(source.clone()),
+                        id,
+                    }))
+                }
+                ty => runtime_scalar_type(ty),
+            }
+        };
+        let resolved_inputs = inputs
+            .iter()
+            .map(|(id, p)| Ok((*id, resolve(p)?)))
+            .collect::<Result<_, LibraryCallError>>()?;
+        let resolved_outputs = outputs
+            .iter()
+            .map(|(id, p)| Ok((*id, resolve(p)?)))
+            .collect::<Result<_, LibraryCallError>>()?;
         let call = Self {
             reference,
             spec,
             inputs,
             outputs,
             parameters,
+            type_source,
+            resolved_inputs,
+            resolved_outputs,
         };
         if call.retained_bytes() > 1024 * 1024 {
             return Err(bad("library binding exceeds byte budget".into()));
@@ -214,38 +300,158 @@ impl CompiledLibraryCall {
     pub fn is_task(&self) -> bool {
         self.spec.call_kind == CallableKind::Task
     }
+    pub fn validate_input_ref_in(
+        &self,
+        table: &crate::TypeTable,
+        id: PortId,
+        value: &Value,
+        limit: usize,
+    ) -> Result<(), LibraryCallError> {
+        let bad = |message: &str| {
+            LibraryCallError::new(LibraryCallErrorKind::Input, "cell.library.input", message)
+        };
+        let p = self
+            .inputs
+            .get(&id)
+            .ok_or_else(|| bad("unknown frozen input port"))?;
+        if crate::run_support::value_bytes(value) > limit {
+            return Err(bad("input exceeds control budget"));
+        }
+        match p.value_type {
+            ScalarType::Named(_) => {
+                crate::estimate_canonical_cost(
+                    table,
+                    std::iter::once((self.resolved_inputs.get(&id).expect("frozen type"), value)),
+                    crate::CanonicalLimits {
+                        value: crate::ValueVisitLimits {
+                            bytes: limit,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                    false,
+                )
+                .map_err(|e| bad(&e))?;
+            }
+            ScalarType::String => {
+                let Value::Str(s) = value else {
+                    return Err(bad("expected exact String"));
+                };
+                p.constraints
+                    .validate_string_value(s)
+                    .map_err(|e| bad(&e.to_string()))?;
+            }
+            ScalarType::Bytes => {
+                let Value::Bytes(v) = value else {
+                    return Err(bad("expected Bytes lease"));
+                };
+                let max = match p.constraints {
+                    ScalarConstraints::Bytes { max_bytes } => max_bytes,
+                    ScalarConstraints::None => MAX_FUNCTION_BYTES,
+                    _ => return Err(bad("invalid Bytes constraint")),
+                };
+                if v.len() > max as usize || v.len() > MAX_FUNCTION_BYTES as usize {
+                    return Err(bad("Bytes bound exceeded"));
+                }
+            }
+            _ => {
+                let scalar = match (p.value_type, value) {
+                    (ScalarType::Boolean, Value::Bool(v)) => ScalarValue::Boolean(*v),
+                    (ScalarType::Integer, Value::Int(v)) => ScalarValue::Integer(*v),
+                    (ScalarType::Number | ScalarType::Number32, Value::Float(v)) => {
+                        ScalarValue::Number(*v)
+                    }
+                    _ => return Err(bad("expected exact scalar type")),
+                };
+                p.constraints
+                    .validate_value(p.value_type, &scalar)
+                    .map_err(|e| bad(&e.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+    pub fn input_value_type(&self, id: &PortId) -> Option<&ValueType> {
+        self.resolved_inputs.get(id)
+    }
+    pub fn output_value_type(&self, id: &PortId) -> Option<&ValueType> {
+        self.resolved_outputs.get(id)
+    }
+    pub fn type_source(&self) -> Option<&std::sync::Arc<crate::LibraryTypeSource>> {
+        self.type_source.as_ref()
+    }
     pub fn input_types(&self) -> BTreeMap<String, ValueType> {
-        self.inputs
+        self.resolved_inputs
             .iter()
-            .map(|(id, p)| (id.to_string(), runtime_scalar_type(p.value_type)))
+            .map(|(id, ty)| (id.to_string(), ty.clone()))
             .collect()
     }
     pub fn output_types(&self) -> BTreeMap<String, ValueType> {
-        self.outputs
+        self.resolved_outputs
             .iter()
-            .map(|(id, p)| (id.to_string(), runtime_scalar_type(p.value_type)))
+            .map(|(id, ty)| (id.to_string(), ty.clone()))
             .collect()
+    }
+    pub fn validate_inputs_in(
+        &self,
+        table: &crate::TypeTable,
+        values: NamedValues,
+        limit: usize,
+    ) -> Result<NamedValues, LibraryCallError> {
+        self.validate_values(
+            values,
+            &self.inputs,
+            limit,
+            LibraryCallErrorKind::Input,
+            Some(table),
+        )
+    }
+    pub fn validate_outputs_in(
+        &self,
+        table: &crate::TypeTable,
+        values: NamedValues,
+        limit: usize,
+    ) -> Result<NamedValues, LibraryCallError> {
+        self.validate_values(
+            values,
+            &self.outputs,
+            limit,
+            LibraryCallErrorKind::Output,
+            Some(table),
+        )
     }
     pub fn validate_inputs(
         &self,
         values: NamedValues,
         limit: usize,
     ) -> Result<NamedValues, LibraryCallError> {
-        self.validate_values(values, &self.inputs, limit, LibraryCallErrorKind::Input)
+        self.validate_values(
+            values,
+            &self.inputs,
+            limit,
+            LibraryCallErrorKind::Input,
+            None,
+        )
     }
     pub fn validate_outputs(
         &self,
         values: NamedValues,
         limit: usize,
     ) -> Result<NamedValues, LibraryCallError> {
-        self.validate_values(values, &self.outputs, limit, LibraryCallErrorKind::Output)
+        self.validate_values(
+            values,
+            &self.outputs,
+            limit,
+            LibraryCallErrorKind::Output,
+            None,
+        )
     }
     fn validate_values(
         &self,
-        values: NamedValues,
+        mut values: NamedValues,
         ports: &BTreeMap<PortId, CallablePortSpec>,
         limit: usize,
         kind: LibraryCallErrorKind,
+        table: Option<&crate::TypeTable>,
     ) -> Result<NamedValues, LibraryCallError> {
         let bad = |m| LibraryCallError::new(kind, "cell.library.value", m);
         if values.len() != ports.len() || values.keys().any(|k| !ports.contains_key(k)) {
@@ -263,19 +469,90 @@ impl CompiledLibraryCall {
                 "library value set exceeds invocation ceiling",
             ));
         }
-        let mut result = BTreeMap::new();
+        // Validate the entire tuple by borrowing before any String normalization copy.
+        for (id, value) in &values {
+            let p = &ports[id];
+            match p.value_type {
+                ScalarType::Named(type_id) => {
+                    let table = table.ok_or_else(|| {
+                        bad("Named values require the actual receiver TypeTable".to_owned())
+                    })?;
+                    let source = self
+                        .type_source
+                        .as_ref()
+                        .ok_or_else(|| bad("missing library type source".to_owned()))?;
+                    let expected = ValueType::Typed(crate::TypeKey {
+                        source: crate::TypeSource::Library(source.clone()),
+                        id: type_id,
+                    });
+                    crate::estimate_canonical_cost(
+                        table,
+                        std::iter::once((&expected, value)),
+                        crate::CanonicalLimits {
+                            value: crate::ValueVisitLimits {
+                                bytes: limit.min(1024 * 1024),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        },
+                        false,
+                    )
+                    .map_err(&bad)?;
+                }
+                ScalarType::String => {
+                    let Value::Str(value) = value else {
+                        return Err(bad("library String requires exact String".to_owned()));
+                    };
+                    p.constraints
+                        .validate_string_value(value)
+                        .map_err(|e| bad(e.to_string()))?;
+                }
+                ScalarType::Bytes => {
+                    let Value::Bytes(bytes) = value else {
+                        return Err(bad("library Bytes requires exact lease".to_owned()));
+                    };
+                    let max = match p.constraints {
+                        ScalarConstraints::Bytes { max_bytes } => max_bytes,
+                        ScalarConstraints::None => MAX_FUNCTION_BYTES,
+                        _ => return Err(bad("incompatible Bytes constraints".to_owned())),
+                    };
+                    if bytes.len() > max as usize || bytes.len() > MAX_FUNCTION_BYTES as usize {
+                        return Err(bad("library Bytes bound exceeded".to_owned()));
+                    }
+                }
+                _ => {
+                    let scalar = match (p.value_type, value) {
+                        (ScalarType::Boolean, Value::Bool(v)) => ScalarValue::Boolean(*v),
+                        (ScalarType::Integer, Value::Int(v)) => ScalarValue::Integer(*v),
+                        (ScalarType::Number | ScalarType::Number32, Value::Float(v)) => {
+                            ScalarValue::Number(*v)
+                        }
+                        _ => return Err(bad("library value requires exact scalar".to_owned())),
+                    };
+                    p.constraints
+                        .validate_value(p.value_type, &scalar)
+                        .map_err(|e| bad(e.to_string()))?;
+                }
+            }
+        }
         let mut logical_bytes = 0usize;
-        for (id, value) in values {
-            if crate::execution::value_bytes(&value) > limit {
+        for (id, value) in &mut values {
+            if crate::execution::value_bytes(value) > limit {
                 return Err(LibraryCallError::new(
                     LibraryCallErrorKind::Budget,
                     "cell.library.value_budget",
                     "library value exceeds byte budget",
                 ));
             }
-            let p = &ports[&id];
+            let p = &ports[id];
+            if matches!(p.value_type, ScalarType::Named(_)) {
+                continue;
+            }
+            if p.value_type == ScalarType::String {
+                continue;
+            }
             if p.value_type == ScalarType::Bytes {
-                let Value::Bytes(bytes) = &value else {
+                let Value::Bytes(bytes) = value else {
                     return Err(bad(
                         "library Bytes requires an exact runtime lease".to_owned()
                     ));
@@ -306,18 +583,17 @@ impl CompiledLibraryCall {
                             "library Bytes processing exceeds invocation ceiling",
                         )
                     })?;
-                result.insert(id, value);
                 continue;
             }
-            let scalar = scalar_from_value(value)
+            let scalar = scalar_from_value(std::mem::replace(value, Value::None))
                 .map_err(|_| bad("library value requires an exact scalar type".to_owned()))?;
             let normalized = p
                 .constraints
                 .validate_value(p.value_type, &scalar)
                 .map_err(|e| bad(e.to_string()))?;
-            result.insert(id, value_from_scalar(normalized));
+            *value = value_from_scalar(normalized);
         }
-        Ok(result)
+        Ok(values)
     }
     pub fn retained_bytes(&self) -> usize {
         let texts = self.spec.id.len()
@@ -363,14 +639,21 @@ impl CompiledLibraryCall {
             .saturating_add(2048)
     }
 }
-pub fn runtime_scalar_type(ty: ScalarType) -> ValueType {
-    match ty {
+pub fn runtime_scalar_type(ty: ScalarType) -> Result<ValueType, LibraryCallError> {
+    Ok(match ty {
         ScalarType::Boolean => ValueType::Bool,
         ScalarType::Integer => ValueType::Int,
         ScalarType::Number | ScalarType::Number32 => ValueType::Float,
         ScalarType::String => ValueType::Str,
         ScalarType::Bytes => ValueType::Bytes,
-    }
+        ScalarType::Named(_) => {
+            return Err(LibraryCallError::new(
+                LibraryCallErrorKind::Protocol,
+                "cell.library.named_context",
+                "Named type requires actual library source context",
+            ));
+        }
+    })
 }
 pub fn scalar_from_value(value: Value) -> Result<ScalarValue, LibraryCallError> {
     Ok(match value {
@@ -415,6 +698,7 @@ mod bytes_tests {
             constraints: constraints.clone(),
         };
         let library = LibrarySpec {
+            types: Default::default(),
             schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
             schema_version: 1,
             id: "test.bytes".into(),
@@ -513,5 +797,171 @@ mod bytes_tests {
             )
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod typed_tests {
+    use super::*;
+    use cell_id::{IdGenerator, IdGeneratorExt};
+    fn fixture() -> (
+        LibrarySpec,
+        ExactCallableRef,
+        std::sync::Arc<crate::LibraryTypeSource>,
+        crate::TypeTable,
+        blueprint_definition::TypeId,
+    ) {
+        let namespace = cell_id::SystemIdGenerator.next_raw();
+        let id = cell_id::SystemIdGenerator.generate();
+        let field = cell_id::SystemIdGenerator.generate();
+        let port = |key: &str| CallablePortSpec {
+            key: key.into(),
+            name: key.into(),
+            value_type: ScalarType::Named(id),
+            default: None,
+            constraints: ScalarConstraints::None,
+        };
+        let library = LibrarySpec {
+            schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
+            schema_version: 1,
+            id: "test.typed".into(),
+            namespace,
+            version: "1.0.0".into(),
+            name: "typed".into(),
+            description: String::new(),
+            types: vec![blueprint_definition::TypeDeclaration {
+                id,
+                name: "Record".into(),
+                body: blueprint_definition::TypeDeclarationKind::Struct {
+                    fields: vec![blueprint_definition::StructFieldDeclaration {
+                        id: field,
+                        name: "number".into(),
+                        data_type: blueprint_definition::PinType::Number,
+                    }],
+                },
+            }],
+            functions: vec![CallableSpec {
+                id: "echo".into(),
+                version: "1.0.0".into(),
+                name: "echo".into(),
+                category: "test".into(),
+                description: String::new(),
+                call_kind: CallableKind::Function,
+                effect: CallableEffect::Compute,
+                determinism: CallableDeterminism::InputDeterministic,
+                query_epoch: QueryEpoch::None,
+                state_model: CallableStateModel::Invocation,
+                inputs: vec![port("input")],
+                outputs: vec![port("output")],
+                parameters: vec![],
+                capabilities: vec![],
+                errors: vec![],
+            }],
+        };
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let reference = ExactCallableRef {
+            identity: CallableIdentity {
+                library: library.identity(),
+                function_id: "echo".into(),
+                contract_version: "1.0.0".into(),
+                contract_digest: digest.clone(),
+            },
+            implementation: ImplementationRef::Builtin {
+                implementation_release: "typed-1".into(),
+                targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+            },
+        };
+        let source = crate::LibraryTypeSource::new(
+            library.identity(),
+            "1".into(),
+            digest,
+            crate::LibraryTypePublication::Builtin {
+                release: "typed-1".into(),
+                targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+            },
+            None,
+        )
+        .unwrap();
+        let table = crate::compile_library_type_table(&source, &library.types).unwrap();
+        (library, reference, source, table, id)
+    }
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn m4b_named_call_requires_actual_context_and_one_receiver_type_table() {
+        let (library, reference, source, table, id) = fixture();
+        let digest = reference.identity.contract_digest.clone();
+        assert!(
+            CompiledLibraryCall::new(reference.clone(), &library, &digest, Default::default())
+                .is_err()
+        );
+        let call = CompiledLibraryCall::new_typed(
+            reference,
+            &library,
+            &digest,
+            Default::default(),
+            source.clone(),
+        )
+        .unwrap();
+        let key = crate::TypeKey {
+            source: crate::TypeSource::Library(source),
+            id,
+        };
+        let crate::CompiledTypeDeclaration::Struct { fields } = table.get(&key).unwrap() else {
+            unreachable!()
+        };
+        let field = *fields.keys().next().unwrap();
+        let value = Value::Struct(
+            crate::TypedStructValue::new(
+                &table,
+                key.clone(),
+                BTreeMap::from([(field, Value::Float(2.5))]),
+            )
+            .unwrap(),
+        );
+        let input = *call.inputs().keys().next().unwrap();
+        let values = NamedValues::from([(input, value.clone())]);
+        assert!(call.validate_inputs(values.clone(), 1024 * 1024).is_err());
+        assert_eq!(
+            call.validate_inputs_in(&table, values, 1024 * 1024)
+                .unwrap()[&input],
+            value
+        );
+        assert!(
+            call.validate_inputs_in(
+                &crate::TypeTable::new(),
+                NamedValues::from([(input, value)]),
+                1024 * 1024
+            )
+            .is_err()
+        );
+        assert_eq!(
+            call.input_types()[&input.to_string()],
+            ValueType::Typed(key)
+        );
+    }
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn m4b_type_projection_rejects_foreign_or_recursive_runtime_leaf_layouts() {
+        let (library, _, source, _, _) = fixture();
+        let mut declarations = library.types.clone();
+        let id = declarations[0].id;
+        {
+            let blueprint_definition::TypeDeclarationKind::Struct { fields } =
+                &mut declarations[0].body
+            else {
+                unreachable!()
+            };
+            fields[0].data_type = blueprint_definition::PinType::Bytes;
+        }
+        assert!(crate::compile_library_type_table(&source, &declarations).is_err());
+        {
+            let blueprint_definition::TypeDeclarationKind::Struct { fields } =
+                &mut declarations[0].body
+            else {
+                unreachable!()
+            };
+            fields[0].data_type = blueprint_definition::PinType::NamedType(id);
+        }
+        assert!(crate::compile_library_type_table(&source, &declarations).is_err());
     }
 }

@@ -1,4 +1,8 @@
 //! Native/Web share the same static admission and MemoryStorage Project transaction.
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+#[path = "../../../blueprint_function_wasm/tests/support/buffer_faults.rs"]
+mod buffer_fixture;
 #[path = "../../../blueprint_function_wasm/tests/common/mod.rs"]
 pub(crate) mod wasm_fixture;
 use blueprint_editor::function_package_adapter::FunctionPackageProjectAdapter;
@@ -82,6 +86,36 @@ fn verify(
         validator.push(reference, data)?;
     }
     validator.finish()
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn buffer_package_uses_shared_module_profile_validation_and_exact_archive_reopen() {
+    let module = buffer_fixture::module("bytes_ok");
+    let archive = write_zip(
+        &pack_library(
+            vec![PackageFile::new(
+                "code/buffer.wasm",
+                module.bytes().to_vec(),
+            )],
+            PackageFile::new("license.txt", b"fixture license\n".to_vec()),
+            vec![],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let document = FunctionPackageDocument::from_archive(&archive).unwrap();
+    assert_eq!(document.modules[0].profile, "cell.buffer.v1");
+    verify(&document, &archive, false).unwrap();
+    let encoded = encode_function_package_document(&document).unwrap();
+    let reopened = decode_function_package_document(&encoded).unwrap();
+    assert_eq!(reopened, document);
+    reopened.validate_archive(&archive).unwrap();
+    for profile in ["cell.scalar.v1", "cell.buffer.v2", "unknown"] {
+        let mut forged = document.clone();
+        forged.modules[0].profile = profile.into();
+        assert!(forged.validate().is_err());
+    }
 }
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]

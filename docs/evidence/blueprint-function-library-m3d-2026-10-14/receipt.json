@@ -1,0 +1,111 @@
+{
+  "phase": "M3D",
+  "status": "implemented-tested-native-web-gui-save-reopen-passed",
+  "baseline": "ac8a5abd10aecc169609e5cb7ebcdc368fa3d7c2",
+  "branch": "codex/blueprint-function-library",
+  "source_manifest": "source-sha256.json",
+  "source_count": 11,
+  "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+  "package_digest": "sha256:2ebba84761efa4a00fdcd2d0a65a99860a7c8c68e20b19bdd48fb1cb7210c9e0",
+  "artifact_directory": "/Volumes/App/codex/cell/blueprint-function-library/m3d",
+  "gui": {
+    "native": {
+      "before_pid": 26502,
+      "after_pid": 29971,
+      "before_instance": "e1b1749d-bd00-4e37-a328-8ed8621f1b0a",
+      "after_instance": "02596855-0411-44e6-9734-aab1b2084769",
+      "full_author_query_equal": true,
+      "project": "project:01a13967-d95f-7f02-95c8-ebff2d36711d",
+      "asset": "asset:01a13980-06cd-70a1-b9c5-ebcfec5f5ab0",
+      "dirty": false,
+      "project_revision": 17,
+      "document_revision": 17
+    },
+    "web": {
+      "oldTab": "1849944367",
+      "newTab": "1849944371",
+      "origin": "http://127.0.0.1:18089",
+      "project": "project:01a139a5-dac9-7852-964f-0dc9a6b661e3",
+      "closure": "explicit tab.close followed by tabs.new; browser process was retained",
+      "verification": "visible GUI only, no complete Web author JSON comparison",
+      "same_project_id_observed": true,
+      "restored_nodes": 6,
+      "restored_wires": 9,
+      "restored_text": "Cell Bytes：你好，世界！1234567890",
+      "same_package_short_digest": "2ebba84761ef",
+      "grant_not_persisted": true,
+      "grant_reissued": true,
+      "first_run_short_id": "9a32ca61f533",
+      "reopened_run_short_id": "32918f35072",
+      "asset_short_id": "b5d6b6535ed6",
+      "first_and_reopened_output": "Cell Bytes：你好，世界！1234567890",
+      "browser_process_restarted": false
+    }
+  },
+  "native_cold_after_user_edit": "query-equality collected before human QA interaction; later human layout edits retained; rerun current six-node/nine-wire pipeline succeeds",
+  "validation": {
+    "native_app": {
+      "passed": 18,
+      "ignored": 0
+    },
+    "node_app_bridge": {
+      "passed": 18
+    },
+    "app_linked_chrome": {
+      "passed": 2,
+      "ignored": 0
+    },
+    "editor_import_chrome": {
+      "passed": 5,
+      "ignored": 0
+    },
+    "additional_native_related_unique": 35,
+    "fmt": "passed",
+    "format_registry": "passed 71 families 77 headers plus self-test",
+    "dependencies": "passed",
+    "docs": "passed",
+    "diff": "passed"
+  },
+  "limits": [
+    "Web reopen is closed old tab and fresh app page, not Chrome process restart or full Web JSON comparison",
+    "M4 compound types and M5 release/product gates remain incomplete",
+    "8 MiB compression performance not claimed; M3C vectors up to 1 MiB",
+    "QA WBT Worker shim isolation applies test only; real GUI used production runner unchanged"
+  ],
+  "evidence_sha256": {
+    "native-cold-proof.json": "52ac75ec5fe8bd3784cd7863a6773e70fc1eb0dd721b9c40a83eb992bdbcf520",
+    "app-receipt.json": "54a3a8e05cf562b8c4abd160484a3fc1e6b02723a3721e94e8d4359c1d9b4451",
+    "import-chrome.txt": "35ccdf5297a9639b7bb52a1b269a062949242e321362680be024e8ea42e61aef",
+    "web-cold-grant.png": "fbf169283f007ca97c40d73455ba8e1f5d4a82a7258c8e29c37c777ca9e5b278",
+    "native-author-output.png": "30e7dc187f4a891182a494641e7b5c5527a6522c40bb6ad7d71e0225e1506545",
+    "native-tests.txt": "879d3ebef5efa0dea12e9f655a79b24e5bd6005e8d18a153d2df8d1d79cfd60e",
+    "native-cold-output.png": "d685edea256a85eaaa096e7c491c5f7aa87ad4e61beccf277859a4979872b299",
+    "web-cold-project-picker.png": "575e2704d2403a65daaa9a370a9a058a3a02e5fbb5aee604f0f0025b50d1f4a6",
+    "native-author-before.json": "07b15fb1ceacebe66ee954b65575fc606f90d9090a7bf48c4b595e97cefb6eb7",
+    "format-registry.txt": "18e7918d9b76c02228a20fba9bab454ad527962d6379449178c10d3f8f9d8319",
+    "source-sha256.json": "32e6ae6819b5afe23213b5c7628dbc59900f7f79cfa3a6c978574eb56285dd03",
+    "editor-frontend-tests.txt": "4357f20e9228f460cbcc216950930106d77f44410d9ddb5edb4e7dbb4d46ef6d",
+    "web-http-proof.json": "7ae5fdd17794fefb24929a23a33b9bc92bffde9e12b3830cd53f6160499d1f4c",
+    "web-author-output.png": "8cca7c60332c3a821f8ec53f8c470a9e4137e480305dd685145ad51f7476aa16",
+    "README.md": "367b3752bc3ce9155325e9797fa9693fea8f3cf0567e0217b1fb646a109f3869",
+    "web-project-before-close.png": "31d18d0416dc1a7ae3396c67cd3ff2559168815391276445d6f670fa2aa7fb64",
+    "package-author-tests.txt": "b50116328aadc715c9e2d28a2ef4a12a3a00b4d576148f1b63dedc5e93bb3c04",
+    "import-before-fix.txt": "051e88822a0bb8ca40f2d2e186f56bba721b50000ad0d4d2bfead0b0897b7fdd",
+    "dependencies.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "fmt.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "web-cold-proof.json": "0850ef22fe4ae71126fd09a5d11b49446d9d488602d908fe23019ef6a9b6f252",
+    "native-normal-exit-proof.json": "69eced478dc01eabe5be86bd14cb57b8b2d25133026c608e9abe611bec06975a",
+    "web-cold-author.png": "46f8c744a89e871b1931edd9c3103a4d00884fe942e1080ecab1c57139ac384f",
+    "node-bridge-tests.txt": "e415e40c8b763cd9ec396306d818a073506729b396cdc149dbdf85fd8f91a300",
+    "author-command-tests.txt": "0612c593e446d8c45c6df6aa8e7289dd4cbbb6d4a924ab58dfabd691dcc1d24e",
+    "web-receipt.json": "2f2a936f331bf7b672db20444e5a57a02ca4569eac2a787aa1c4eee10c586a59",
+    "source-audit.txt": "070ddc2fa7e06c843387dd9b717a13314b4709a44c544e9ce75c9b70166761f5",
+    "app-linked-chrome.txt": "f9af4a94853ed41c53b007d0733886905de3a199f5023f6733372d18e89c7a67",
+    "checks-receipt.json": "d3785b012fbdd6c3aedbe17d87138eae39be5b1cc225f6e58b73f9de83860e06",
+    "import-native.txt": "7f3cba8c437c15b44ebd4561e9c05969f223204b0ab145f16537cb6da4119877",
+    "diff-check.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "native-author-after.json": "90ee97df1527df0c39cc6352283f1d624aea9d38673220b3513dde47aef846f4",
+    "web-cold-output.png": "07ce2907a0d4be216d7454dcdc598740b3959f7614d96e0f883247be5a2c3481",
+    "docs.txt": "fdc673943fb19c8902b99b1a36086e39b4df4ae499177365f51b8d996fef9876"
+  }
+}

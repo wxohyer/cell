@@ -456,7 +456,15 @@ fn real_native_result_cannot_revive_a_stopped_run_or_retired_owner_or_enter_a_ne
         // reproduce a late-delivery race without inventing scalar output values.
         let mut receipt = None;
         until(|| {
-            receipt = host.tasks.pending.get_mut(&ticket).unwrap().task.poll();
+            receipt = host
+                .tasks
+                .pending
+                .get_mut(&ticket)
+                .unwrap()
+                .task
+                .as_mut()
+                .unwrap()
+                .poll();
             receipt.is_some()
         });
         let receipt = receipt.unwrap().unwrap();

@@ -1,7 +1,10 @@
 use super::*;
 use cell_blueprint_function_wasm::{
     ValidatedModule,
-    native::{NativeBackend, NativeError, NativeErrorKind, NativeOutput, NativeTask},
+    native::{
+        NativeBackend, NativeBufferOutput, NativeBufferTask, NativeError, NativeErrorKind,
+        NativeOutput, NativeTask,
+    },
 };
 pub(super) struct Backend(NativeBackend);
 impl Backend {
@@ -18,6 +21,21 @@ impl Backend {
         self.0
             .submit(module, entry, request)
             .map(Task)
+            .map_err(map_error)
+    }
+    pub(super) fn submit_buffer(
+        &mut self,
+        module: Arc<ValidatedModule>,
+        entry: u32,
+        _function: &str,
+        host: cell_blueprint_function::buffer::HostCall,
+        execution_lease: Box<dyn Send>,
+        output_lease: Box<dyn Send>,
+        _output_capacity: usize,
+    ) -> Result<BufferTask, LibraryCallError> {
+        self.0
+            .submit_buffer(module, entry, host, execution_lease, output_lease)
+            .map(BufferTask)
             .map_err(map_error)
     }
 }
@@ -67,4 +85,81 @@ fn map_error(error: NativeError) -> LibraryCallError {
         _ => (LibraryCallErrorKind::Protocol, "protocol"),
     };
     failure(kind, code, error.message)
+}
+
+pub(super) struct BufferTask(NativeBufferTask);
+impl BufferTask {
+    #[cfg(test)]
+    pub(super) fn is_running(&self) -> bool {
+        self.0.is_running()
+    }
+    pub(super) fn poll(&mut self) -> Option<Result<BufferOutput, LibraryCallError>> {
+        self.0
+            .try_recv()
+            .map(|result| result.map(BufferOutput).map_err(map_error))
+    }
+    pub(super) fn cancel(&self) {
+        self.0.cancel();
+    }
+}
+pub(super) struct BufferOutput(NativeBufferOutput);
+impl BufferOutput {
+    pub(super) fn stage(
+        &mut self,
+        binding: &CompiledLibraryCall,
+        session: &mut RunSession,
+        permit: &mut cell_runtime::LibraryTaskBytesPermit,
+    ) -> Result<NamedValues, LibraryCallError> {
+        if !matches!(&binding.reference().implementation, ImplementationRef::Wasm { module_digest, .. } if module_digest == &self.0.module_digest)
+        {
+            return Err(failure(
+                LibraryCallErrorKind::Protocol,
+                "identity_mismatch",
+                "buffer result differs from frozen module",
+            ));
+        }
+        let output = self.0.outputs();
+        if output.buffers.len() + output.scalars.len() != binding.outputs().len()
+            || output
+                .buffers
+                .keys()
+                .chain(output.scalars.keys())
+                .any(|key| !binding.outputs().values().any(|port| &port.key == key))
+        {
+            return Err(failure(
+                LibraryCallErrorKind::Output,
+                "output",
+                "buffer output tuple differs from frozen ports",
+            ));
+        }
+        let mut scalars = NamedValues::new();
+        for (id, port) in binding.outputs() {
+            if port.value_type == cell_blueprint_function::ScalarType::Bytes {
+                let bytes = output.buffers.get(&port.key).ok_or_else(|| {
+                    failure(
+                        LibraryCallErrorKind::Output,
+                        "output",
+                        "missing Bytes member",
+                    )
+                })?;
+                session
+                    .reserve_library_task_output(permit, *id, bytes.len())
+                    .map_err(buffer::runtime_failure)?;
+                permit
+                    .write_output(*id, bytes)
+                    .map_err(buffer::runtime_failure)?;
+                permit.seal_output(*id).map_err(buffer::runtime_failure)?;
+            } else {
+                let scalar = output.scalars.get(&port.key).ok_or_else(|| {
+                    failure(
+                        LibraryCallErrorKind::Output,
+                        "output",
+                        "missing scalar member",
+                    )
+                })?;
+                scalars.insert(*id, value_from_scalar(scalar.clone()));
+            }
+        }
+        Ok(scalars)
+    }
 }

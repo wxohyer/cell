@@ -4499,8 +4499,8 @@
       "owner": "app/cell_editor/src/application_runtime_host/function_tasks/web.rs",
       "function": "poll",
       "serde_call": "serde_json::from_str",
-      "count": 1,
-      "review": "nested_worker_receipt_dto; bounds the trusted bridge JSON string before parsing status or adapter error and retained guest Wire; the shared scalar Wire codec separately validates complete frozen outputs",
+      "count": 2,
+      "review": "nested_worker_receipt_dto; bounds scalar and buffer bridge JSON before deny_unknown_fields receipt parsing; buffer receipts bind frozen module/function and actual slot extents, while shared scalar/buffer Wire codecs validate complete outputs before Runtime staging/seal; no author or package publication",
       "families": []
     },
     {

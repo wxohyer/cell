@@ -13,6 +13,8 @@ use std::{collections::BTreeMap, sync::Arc};
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 use native as platform;
+
+mod buffer;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
@@ -32,7 +34,8 @@ struct Pending {
     call: EffectCallId,
     binding: CompiledLibraryCall,
     grant: FunctionExecutionGrant,
-    task: platform::Task,
+    task: Option<platform::Task>,
+    buffer: Option<buffer::BufferPending>,
     completed: Option<Completion>,
     // Keeps NativeOutput's staging permit alive through admission/cancellation.
     output: Option<platform::Output>,
@@ -147,6 +150,8 @@ impl FunctionTaskHost {
         let ImplementationRef::Wasm {
             module_digest,
             entry_key,
+            profile,
+            abi_version,
             ..
         } = &binding.reference().implementation
         else {
@@ -156,6 +161,16 @@ impl FunctionTaskHost {
                 "WASM Task implementation required",
             ));
         };
+        if *abi_version != 1
+            || module.section().profile != *profile
+            || !matches!(profile.as_str(), "cell.scalar.v1" | "cell.buffer.v1")
+        {
+            return Err(failure(
+                LibraryCallErrorKind::Protocol,
+                "profile",
+                "frozen profile differs from dispatch",
+            ));
+        }
         if module.digest() != module_digest
             || module
                 .entry(&binding.spec().id)
@@ -166,6 +181,51 @@ impl FunctionTaskHost {
                 "identity_mismatch",
                 "frozen module/entry differs",
             ));
+        }
+        if profile == cell_blueprint_function::buffer::PROFILE {
+            let mut scalars = binding.validate_inputs(arguments, 64 * 1024)?;
+            scalars.retain(|id, _| {
+                binding.inputs()[id].value_type != cell_blueprint_function::ScalarType::Bytes
+            });
+            let scalar_bytes = scalars
+                .values()
+                .map(|value| {
+                    visit_value(value, Default::default(), |_| Ok(()))
+                        .map(|cost| cost.bytes)
+                        .unwrap_or(usize::MAX)
+                })
+                .fold(0usize, usize::saturating_add);
+            if scalar_bytes > 64 * 1024 {
+                return Err(failure(
+                    LibraryCallErrorKind::Budget,
+                    "staging",
+                    "buffer start scalar control exceeds intent reservation",
+                ));
+            }
+            self.retained += RESULT_RESERVATION;
+            let ticket = HostTaskHandle {
+                instance: scope.instance,
+                task: SystemIdGenerator.generate(),
+                generation: 1,
+            };
+            self.pending.insert(
+                ticket,
+                Pending {
+                    scope: *scope,
+                    call: call.clone(),
+                    binding: binding.clone(),
+                    grant,
+                    task: None,
+                    buffer: Some({
+                        let mut work = buffer::BufferPending::queued(module, *entry_key, scalars);
+                        work.accept_debug(self.debug_scope == Some(*scope));
+                        work
+                    }),
+                    completed: None,
+                    output: None,
+                },
+            );
+            return Ok(ticket);
         }
         let request = request(binding, arguments)?;
         if self.backend.is_none() {
@@ -196,7 +256,8 @@ impl FunctionTaskHost {
                 call: call.clone(),
                 binding: binding.clone(),
                 grant,
-                task,
+                task: Some(task),
+                buffer: None,
                 completed: None,
                 output: None,
             },
@@ -210,17 +271,35 @@ impl FunctionTaskHost {
         let mut removed = Vec::new();
         let mut fatal = None;
         for (ticket, pending) in &mut self.pending {
+            if pending.buffer.is_some() {
+                match buffer::drain(
+                    *ticket,
+                    pending,
+                    &mut self.backend,
+                    session,
+                    self.state,
+                    self.debug_scope,
+                ) {
+                    Ok(true) => removed.push(*ticket),
+                    Ok(false) => {}
+                    Err(error) => {
+                        fatal = Some(error);
+                        break;
+                    }
+                }
+                continue;
+            }
             if pending.scope.run != run
                 || session
                     .validate_handle(RuntimeHandle::Instance(ticket.instance))
                     .is_err()
             {
-                pending.task.cancel();
+                pending.task.as_ref().unwrap().cancel();
                 removed.push(*ticket);
                 continue;
             }
             if !pending.grant.is_active() {
-                pending.task.cancel();
+                pending.task.as_ref().unwrap().cancel();
                 pending.output = None;
                 pending.completed = Some(Err(failure(
                     LibraryCallErrorKind::Permission,
@@ -229,7 +308,7 @@ impl FunctionTaskHost {
                 )));
             }
             if pending.completed.is_none() {
-                if let Some(output) = pending.task.poll() {
+                if let Some(output) = pending.task.as_mut().unwrap().poll() {
                     match output {
                         Ok(output) => {
                             pending.completed = Some(
@@ -302,8 +381,12 @@ impl FunctionTaskHost {
         if disposition == CancelDisposition::CancelWork
             && self.pending.get(&ticket).is_some_and(|p| p.scope == *scope)
         {
-            if let Some(pending) = self.pending.get(&ticket) {
-                pending.task.cancel();
+            if let Some(pending) = self.pending.get_mut(&ticket) {
+                if let Some(buffer) = &mut pending.buffer {
+                    buffer.cancel();
+                    return;
+                }
+                pending.task.as_ref().unwrap().cancel();
             }
             self.remove(ticket);
         }
@@ -315,15 +398,23 @@ impl FunctionTaskHost {
             .filter_map(|(ticket, p)| (p.scope.owner == owner).then_some(*ticket))
             .collect::<Vec<_>>();
         for ticket in tickets {
-            if let Some(pending) = self.pending.get(&ticket) {
-                pending.task.cancel();
+            if let Some(pending) = self.pending.get_mut(&ticket) {
+                if let Some(buffer) = &mut pending.buffer {
+                    buffer.cancel();
+                    continue;
+                }
+                pending.task.as_ref().unwrap().cancel();
             }
             self.remove(ticket);
         }
     }
     fn close(&mut self) {
-        for pending in self.pending.values() {
-            pending.task.cancel();
+        for pending in self.pending.values_mut() {
+            if let Some(buffer) = &mut pending.buffer {
+                buffer.cancel();
+            } else {
+                pending.task.as_ref().unwrap().cancel();
+            }
         }
         self.pending.clear();
         self.retained = 0;
@@ -432,3 +523,6 @@ fn completion_bytes(result: &Completion) -> usize {
 }
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod buffer_tests;

@@ -26,6 +26,7 @@ function finishTask(task, outcome) {
   task.outcome = JSON.stringify(outcome);
 }
 function failTask(task, error) {
+  if(task.buffer){finishBufferFailure(task,error);if(!task.running)settleBufferResources(task);return;}
   if (task.terminal || task.host.closed) return;
   finishTask(task, {error:normalized(error)});
   // Seal before abort: the executor's rejection cannot publish a second result.
@@ -51,15 +52,59 @@ function preparationTimeout(task) {
     failTask(task, error);
   }
 }
+function callOnce(task, key) {
+  const callback=task[key];task[key]=null;
+  if(callback)callback();
+}
+function detachView(value) {
+  if(value?.buffer instanceof ArrayBuffer && value.buffer.byteLength)value.buffer.transfer(0);
+}
+function clearBufferInputs(task) {
+  for(const input of task.inputs??[])if(input.bytes.byteLength)input.bytes.transfer(0);
+  task.inputs=null;detachView(task.request);task.request=null;detachView(task.bytes);task.bytes=null;
+}
+function disposeBufferOutcome(outcome) {
+  if(!outcome||outcome.disposed)return;
+  if(!outcome.error){
+    outcome.result.releaseBuffers();
+    if(outcome.buffers.some(buffer=>buffer.bytes.byteLength!==0))throw new Error("output transport did not detach");
+  }
+  outcome.disposed=true;outcome.result=null;outcome.wire=null;outcome.buffers=[];
+  const callback=outcome.release;outcome.release=null;if(callback)callback();
+}
+function settleBufferResources(task) {
+  clearBufferInputs(task);callOnce(task,"executionRelease");
+  if(task.outcome?.error&&task.outputRelease){
+    task.outcome.release=task.outputRelease;task.outcome.disposed=false;task.outputRelease=null;
+  }else if(!task.outcome)callOnce(task,"outputRelease");
+}
+function finishBufferFailure(task,error) {
+  if(task.terminal||task.host.closed)return;
+  task.terminal=true;task.phase="terminal";clearPreparationTimer(task);
+  task.outcome={error:normalized(error)};task.controller.abort();
+}
+function finishBufferResult(task,result) {
+  if(task.terminal||task.host.closed){result.releaseBuffers();return;}
+  if(result.module_digest!==task.digest||result.function_id!==task.functionId)throw failure("identity_mismatch","buffer result differs from frozen dispatch");
+  const status=result.status==="ok"?0:result.status==="business_error"?1:-1;
+  if(status<0)throw failure("protocol","unknown buffer status");
+  const wire=JSON.stringify(result.wire);
+  if(new TextEncoder().encode(wire).length>MAX_WIRE)throw failure("budget","buffer control exceeds reserved metadata");
+  task.terminal=true;task.phase="terminal";clearPreparationTimer(task);
+  task.outcome={status,wire,module_digest:task.digest,function_id:task.functionId,buffers:result.buffers,
+    result,release:task.outputRelease,disposed:false};task.outputRelease=null;
+}
 function startTask(task) {
   const host = task.host;
   if (task.terminal || host.closed || task.phase !== "loading") return;
   if (performance.now() >= task.deadline) { preparationTimeout(task); return; }
   task.phase = "preparing";
+  if(task.buffer)task.running=true;
   const executor = host.executor;
   (async () => {
     try {
       const preparation = executor.prepare(task.bytes, task.digest, {signal:task.controller.signal});
+      if(task.buffer)detachView(task.bytes);
       task.bytes = null;
       const handle = await preparation;
       if (task.terminal || host.closed) return;
@@ -68,9 +113,16 @@ function startTask(task) {
       if (performance.now() >= task.deadline) { preparationTimeout(task); return; }
       clearPreparationTimer(task);
       task.phase = "invoking";
-      const promise = executor.invoke(handle, task.functionId, task.request, {signal:task.controller.signal});
+      const promise = task.buffer ? executor.invokeBuffer(handle,task.functionId,task.request,task.inputs,
+        {signal:task.controller.signal,outputCapacity:task.outputCapacity}) :
+        executor.invoke(handle, task.functionId, task.request, {signal:task.controller.signal});
+      if(task.buffer)clearBufferInputs(task);
       task.request = null;
       const result = await promise;
+      if(task.buffer){
+        try{finishBufferResult(task,result);}catch(error){result.releaseBuffers();throw error;}
+        return;
+      }
       if (task.terminal || host.closed) return;
       if (result.module_digest !== task.digest || result.function_id !== task.functionId) throw failure("identity_mismatch", "result identity differs from frozen dispatch");
       const status = result.status === "ok" ? 0 : result.status === "business_error" ? 1 : -1;
@@ -81,6 +133,7 @@ function startTask(task) {
     } catch (error) {
       failTask(task, error);
     } finally {
+      if(task.buffer){task.running=false;settleBufferResources(task);}
       task.bytes = null; task.request = null;
     }
   })();
@@ -135,6 +188,14 @@ export function takeFunctionTask(task) {
   return outcome;
 }
 export function cancelFunctionTask(task) {
+  if(task.buffer){
+    task.terminal=true;task.phase="terminal";clearPreparationTimer(task);
+    task.controller.abort();
+    if(task.outcome)disposeBufferOutcome(task.outcome);
+    task.outcome=null;clearBufferInputs(task);
+    if(!task.running)settleBufferResources(task);
+    task.host.tasks.delete(task);return;
+  }
   task.terminal = true; task.phase = "terminal";
   clearPreparationTimer(task);
   task.outcome = null; task.bytes = null; task.request = null;
@@ -147,4 +208,39 @@ export function closeFunctionTasks(host) {
   for (const task of Array.from(host.tasks)) cancelFunctionTask(task);
   host.executor?.close();
   host.executor = null; host.factory = null;
+}
+
+export function submitBufferFunctionTask(host,bytes,digest,functionId,request,inputs,outputCapacity,executionRelease,outputRelease) {
+  if(host.closed)throw new Error("function host is closed");
+  if(host.tasks.size>=MAX_TASKS||bytes.length>MAX_MODULE||request.length>MAX_WIRE||!Array.isArray(inputs)||inputs.length>256||
+    !Number.isSafeInteger(outputCapacity)||outputCapacity<0||outputCapacity>16777216||typeof executionRelease!=="function"||typeof outputRelease!=="function")
+    throw new Error("buffer App admission budget or resources invalid");
+  const task={host,controller:new AbortController(),terminal:false,outcome:null,bytes,request,inputs,
+    digest,functionId,outputCapacity,executionRelease,outputRelease,buffer:true,running:false,
+    phase:"loading",deadline:performance.now()+PREPARATION_MS,timer:null};
+  host.tasks.add(task);
+  if(host.loadState==="failed")failTask(task,host.loadError);
+  else{task.timer=setTimeout(()=>preparationTimeout(task),Math.max(0,task.deadline-performance.now()));
+    if(host.loadState==="ready")startTask(task);}
+  return task;
+}
+export function takeBufferFunctionTask(task) {
+  if(!task.terminal||task.running||task.outcome===null)return undefined;
+  const outcome=task.outcome;task.outcome=null;task.host.tasks.delete(task);return outcome;
+}
+export function bufferFunctionResultMetadata(outcome) {
+  if(outcome.error)return JSON.stringify({error:outcome.error});
+  return JSON.stringify({status:outcome.status,wire:outcome.wire,module_digest:outcome.module_digest,
+    function_id:outcome.function_id,buffers:outcome.buffers.map(buffer=>({slot:buffer.slot,length:buffer.length,capacity:buffer.bytes.byteLength}))});
+}
+export function bufferFunctionResultView(outcome,slot) {
+  if(outcome.disposed)throw new Error("buffer transport already disposed");
+  const buffer=outcome.buffers.find(buffer=>buffer.slot===slot);
+  if(!buffer)throw new Error("missing output buffer slot");
+  return new Uint8Array(buffer.bytes,0,buffer.length);
+}
+export function disposeBufferFunctionResult(outcome) {disposeBufferOutcome(outcome);}
+export function discardBufferSubmission(bytes,request,inputs) {
+  detachView(bytes);detachView(request);
+  for(const input of inputs)if(input.bytes.byteLength)input.bytes.transfer(0);
 }

@@ -1,0 +1,68 @@
+[
+  {
+    "path": "app-icons/apple-touch-icon.png",
+    "bytes": 37195,
+    "sha256": "ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780",
+    "http_equals_disk": true
+  },
+  {
+    "path": "app-icons/favicon.png",
+    "bytes": 1442,
+    "sha256": "fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab",
+    "http_equals_disk": true
+  },
+  {
+    "path": "app-icons/favicon.svg",
+    "bytes": 715,
+    "sha256": "924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761",
+    "http_equals_disk": true
+  },
+  {
+    "path": "cell-function-wasm/runner.js",
+    "bytes": 55301,
+    "sha256": "9ef6d3ad2b3e242685bdfb03f057ba1b7866cf1d9d8c13e742b8f5802502a669",
+    "http_equals_disk": true
+  },
+  {
+    "path": "cell-function-wasm/worker.js",
+    "bytes": 15743,
+    "sha256": "1078efe03478c493d4ac4169e0a0dfa9f829e168462972de259201a95f257887",
+    "http_equals_disk": true
+  },
+  {
+    "path": "cell_editor-1cf39d1f5a686467.js",
+    "bytes": 213312,
+    "sha256": "dc7e6208f9286c72e04f3b5878cd75ad7369025e5b885c52b3fb8a1d0db8d775",
+    "http_equals_disk": true
+  },
+  {
+    "path": "cell_editor-1cf39d1f5a686467_bg.wasm",
+    "bytes": 221023830,
+    "sha256": "30f2342720da2a590656760da152674f14c10ee673a463c060169b47ab0e42da",
+    "http_equals_disk": true
+  },
+  {
+    "path": "index.html",
+    "bytes": 13000,
+    "sha256": "47949768e71cd8c4c9cd77af8622304c27ccc93ee72825cc56e95c56fc389564",
+    "http_equals_disk": true
+  },
+  {
+    "path": "snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+    "bytes": 557,
+    "sha256": "e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59",
+    "http_equals_disk": true
+  },
+  {
+    "path": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+    "bytes": 12523,
+    "sha256": "1605fb4528be97b6d44a8e96e900aab59e3fe0ac96207d523fe76bf816f42f14",
+    "http_equals_disk": true
+  },
+  {
+    "path": "web-splash-cosmic-ark-v7.png",
+    "bytes": 2077087,
+    "sha256": "2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903",
+    "http_equals_disk": true
+  }
+]

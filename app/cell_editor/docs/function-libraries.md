@@ -1,7 +1,7 @@
 # 项目函数包与本次执行授权
 
 函数节点共用 Blueprint 的作者 Command、参数 Draft、编译器和运行时 continuation。
-内置标量 Function 在正式 Rust 目录中注册；外部 `.cellfn` 中的标量函数作为 Task 运行，
+内置标量 Function 在正式 Rust 目录中注册；外部 `.cellfn` 的 scalar/buffer 函数作为 Task 运行，
 提供 `exec` 和 `completed` 执行引脚。外部目录来自项目中保存的精确包描述，节点不会
 按库名称或最新版本寻找替代代码。
 
@@ -94,4 +94,26 @@ Web runner 与 Worker 作为同源静态资源随应用分发；动态 import、
 精确发行注册，不更改标准库已有函数的合同。整数越界拒绝，不 clamp 或回绕。
 32 位浮点字段仍为数值 Pin，但确认参数后显示其规范舍入值，例如 0.3 确认为
 0.30000001192092896；运行结果与作者值使用同一规则。
-外部 `number32` Task 使用相同静态、Wire 与宿主验证；Bytes 尚未由本次数值版本开放。
+外部 `number32` Task 使用相同静态、Wire 与宿主验证。
+
+## 有限字节流
+
+显式 `cell.buffer.v1` 包支持 Bytes 输入和输出。Bytes 只经数据引脚传递，Inspector 显示
+长度上限与“仅连线输入”，不提供正文默认值或可序列化的 Runtime 句柄。示例包包含
+文本转字节、gzip、gunzip、字节转文本与 byte_info；中文文本经压缩和解压可连接到
+Print String。算法位于实际 WASM 模块中，Native/Web 共用同一个封口模块与精确合同。
+
+应用在原安全点取得真实挂起 ticket、Runtime permit 和完整信用后才启动任务。普通暂停
+不会启动待执行任务；已开始的任务可以结算并进入原 FIFO，恢复后才推进 VM。有限结果
+只冻结一次完整候选，FIFO 满时保留同一候选重试，不再次执行 guest。
+
+输入 pin、guest memory、模块提交副本、输出 transport、终态控制和输出复制分别计费。
+Native 取消后等待真实 Store/job 退出；Web 等待标准 Worker 终止及 owned buffers 明确 detach。
+结果持有的正文与控制信用一直保留到完整 Runtime staging/seal 或失败处置结束，Task drop
+仅请求取消。运行中撤销授权归因 Permission，无法容纳失败回执时终止原 Run，避免永久挂起。
+
+Runtime 的每块 8 MiB、实体/staging 各 32 MiB、peak 64 MiB 仍生效；SDK 输入/输出各
+16 MiB 不代表应用允许每一种组合都启动。应用按冻结输出声明预留容量，超出当前 Run
+预算会在 guest 启动前拒绝。完整所有权契约见
+[Runtime Bytes](../../../docs/architecture/runtime-bytes.md)，双端作者运行与重开见
+[M3D 验收](../../../docs/evidence/blueprint-function-library-m3d-2026-10-14/README.md)。

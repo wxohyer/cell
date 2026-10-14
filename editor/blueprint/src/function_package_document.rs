@@ -203,11 +203,12 @@ impl FunctionPackageDocument {
                 || module.len == 0
                 || module.len > cell_blueprint_function_wasm::profile::MAX_MODULE_BYTES as u64
                 || module.abi_version != 1
-                || module.profile != cell_blueprint_function_wasm::section::PROFILE
             {
                 return Err(invalid("invalid function package module descriptor"));
             }
             previous = Some(module.path.as_str());
+            // The shared section validator owns profile and callable semantics;
+            // Project descriptors must not retain a separate scalar-only gate.
             let mut library = self.library.clone();
             library
                 .functions

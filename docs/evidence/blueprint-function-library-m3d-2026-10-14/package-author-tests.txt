@@ -1,0 +1,34 @@
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.78s
+     Running tests/function_package_author.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/function_package_author-4c8070b071d23e25)
+
+running 12 tests
+test package_tests::package_snapshot_validates_descriptor_and_scopes_the_readonly_root ... ok
+test package_tests::buffer_package_uses_shared_module_profile_validation_and_exact_archive_reopen ... ok
+test package_tests::descriptor_is_strict_bounded_and_content_only_commits_are_forbidden ... ok
+test exact_author_source_is_authorized_atomic_and_retained_by_history ... ok
+test independent_exact_sources_and_foreign_placeholders_coexist_through_project_commands ... ok
+test missing_package_restore_and_compatible_upgrade_keep_author_state_and_undo ... ok
+test package_tests::session_tests::partial_bad_chunk_and_cross_scope_seal_accept_nothing ... ok
+test package_tests::incomplete_changed_or_forged_archive_is_rejected ... ok
+test package_tests::session_tests::imported_package_domain_query_survives_materialization_save_and_cold_reopen ... ok
+test package_tests::session_tests::import_accept_undo_redo_save_reopen ... ok
+test package_tests::two_chunks_validate_in_any_order_and_preserve_package_identity ... ok
+test package_tests::session_tests::resource_package_revalidates_saved_current_and_history ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.80s
+
+     Running tests/function_package_import.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/function_package_import-e82ec5c4edc6f0f6)
+
+running 9 tests
+test package_snapshot_validates_descriptor_and_scopes_the_readonly_root ... ok
+test buffer_package_uses_shared_module_profile_validation_and_exact_archive_reopen ... ok
+test descriptor_is_strict_bounded_and_content_only_commits_are_forbidden ... ok
+test two_chunks_validate_in_any_order_and_preserve_package_identity ... ok
+test session_tests::partial_bad_chunk_and_cross_scope_seal_accept_nothing ... ok
+test incomplete_changed_or_forged_archive_is_rejected ... ok
+test session_tests::import_accept_undo_redo_save_reopen ... ok
+test session_tests::imported_package_domain_query_survives_materialization_save_and_cold_reopen ... ok
+test session_tests::resource_package_revalidates_saved_current_and_history ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s

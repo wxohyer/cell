@@ -269,3 +269,30 @@ Cargo.lock 只新增本地 buffer fixture，原锁定包逐项相等，无第三
 App 的 buffer Task 启动与 Runtime staging 尚未接入，没有以旧窗口冒充 Bytes GUI 运行或重开。
 下一阶段 M3D 将在原安全点取得真实挂起 ticket/permit 和完整 credits 后启动 guest，再实际
 验证双端导入、连线、运行、保存冷重开；整个 M3、M4、M5 仍未完成。
+
+## M3D App 与作者闭环
+
+2026-10-14 完成 App 原安全点的 buffer Task 接入。begin 仅排有界意图，真实 Runtime
+suspended ticket 才能取得 permit/pin/完整信用并提交同一模块。Native 等实际 job/Store 退出，
+Web 等标准 Worker 终止与 owned buffers detach；结果经原 staging、完整候选和 FIFO 接纳。
+撤销、暂停、取消、迟到、一次接纳和有限失败均沿用原 Run/Owner 权威。
+
+独立源码审查发现的运行中 revoke 归因、终态控制信用和非 FIFO Budget 无限重试问题均已
+修复。实际 GUI 导入还发现 Editor 的旧 scalar-only predicate，窄修为共享精确 profile
+校验，新增真实 package/archive/Adapter 重开正反例，未知 profile 与伪 scalar Bytes 仍拒绝。
+
+Native App 18 项、Node bridge 18 项、App-linked Chrome 2 项及 Editor import Chrome 5 项
+通过；额外相关 Native Editor/frontend/作者回归去重 35 项通过，组间重复不累计。
+Native 验收包与 Web 实际产物构建通过，fmt、依赖、格式登记及文档/diff 通过。
+
+双端均通过真实创建项目、文件选择器导入同一 buffer.cellfn、会话授权、节点库添加和
+Inspector 文本参数、撤销/重做、实际连线、运行与停止。六节点九连线为
+BeginPlay → 文本转字节 → gzip → gunzip → 字节转文本 → Print String，输出
+`Cell Bytes：你好，世界！1234567890`。Native 正常 Quit 后新 PID 的完整作者查询相等
+（Project/document Revision 17，clean），重新授权后复跑成功。其后用户手动修改了布局，
+保留该修改，未把它计入原重开相等证明。Web 明确关闭旧 tab 后从新 tab 打开同一 ProjectId，
+参数、包、六节点九连线保留，重新授权并复跑相同输出；未宣称 Chrome 进程重启或完整
+Web JSON 权威比对。详细来源与截图见
+[M3D 验收](../evidence/blueprint-function-library-m3d-2026-10-14/README.md)。
+
+M3 作者闭环已完成，M4 复合类型与 M5 发布/产品验收继续实施，整体功能库尚未收尾。

@@ -1,6 +1,6 @@
 # 蓝图函数库实施里程碑
 
-> 状态：2026-10-14 M0/M1/M1A/M2/M2A、M3A 数值、M3B Runtime 与 M3C buffer 双宿主已完成各自门禁；M3D、M4/M5 尚未完成。
+> 状态：2026-10-14 M0/M1/M1A/M2/M2A 与 M3A/M3B/M3C/M3D 已完成各自门禁；M4/M5 尚未完成。
 > 基线：`5730aef29c9054435b6ccadc5e83f4f9f35aa2e6`。
 > 唯一设计入口：[蓝图函数库统一设计](../architecture/blueprint-function-library-design.md)。
 
@@ -39,6 +39,11 @@ SDK buffer/WASM 算法及 Bytes 作者窗口/视觉闭环继续在 M3C/M3D，不
 M3C 的[scoped buffer/真实算法验收](../evidence/blueprint-function-library-m3c-2026-10-14/README.md)
 完成独立 profile、有限 Context、真实 gzip/gunzip/UTF-8 五函数同模块 Native/Web 25 个向量。
 Web 总 transport 与容量伪装审查问题已有正式修复和真实 Chrome 回归，App/作者闭环继续 M3D。
+
+M3D 的[App 与作者验收](../evidence/blueprint-function-library-m3d-2026-10-14/README.md)
+完成原安全点 buffer Task bridge、正式包导入、真实双端六节点九连线的压缩解压与保存重开。
+Native 正常退出后新进程的完整作者查询相等；Web 为旧标签明确关闭后的新页面重开及复跑，
+未将其写成浏览器进程重启或完整 Web JSON 比对。后续进入 M4 与 M5。
 
 ## 2 M0 必须固定的设计材料
 

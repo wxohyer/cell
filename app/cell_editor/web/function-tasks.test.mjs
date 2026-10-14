@@ -10,7 +10,7 @@ assert.equal(source.split("import(url.href)").length, 2, "one controlled module-
 // replaced. Each test gets an isolated environment; no real timers or globals.
 const instantiate = new Function("load", "performance", "setTimeout", "clearTimeout", "document", "location",
   source.replace("import(url.href)", "load(url.href)").replace(/^export /gm, "") +
-  "\nreturn {createFunctionTasks,submitFunctionTask,takeFunctionTask,cancelFunctionTask,closeFunctionTasks};");
+  "\nreturn {createFunctionTasks,submitFunctionTask,takeFunctionTask,cancelFunctionTask,closeFunctionTasks,submitBufferFunctionTask,takeBufferFunctionTask,bufferFunctionResultMetadata,bufferFunctionResultView,disposeBufferFunctionResult};");
 function deferred() {
   let resolve, reject;
   const promise = new Promise((a, b) => { resolve = a; reject = b; });
@@ -40,6 +40,11 @@ function harness() {
     }
     invoke(handle, functionId, request, {signal}) {
       return controlled(metrics.invocations, {digest:handle.digest, functionId}, signal);
+    }
+    invokeBuffer(handle,functionId,request,inputs,{signal,outputCapacity}) {
+      const copied=inputs.map(input=>({slot:input.slot,bytes:input.bytes.slice(0)}));
+      const promise=controlled(metrics.invocations,{digest:handle.digest,functionId,buffer:true,outputCapacity,copied},signal);
+      return promise.finally(()=>{for(const input of copied)if(input.bytes.byteLength)input.bytes.transfer(0);});
     }
     close() { metrics.closed++; }
   }
@@ -73,7 +78,15 @@ function harness() {
   };
   const take = task => { const value = bridge.takeFunctionTask(task); return value === undefined ? undefined : JSON.parse(value); };
   const timeout = task => { const result = take(task); assert.equal(result.error.kind,"timeout"); assert.equal(result.error.code,"cell.wasm.timeout"); assert.equal(take(task),undefined); };
-  return {bridge, host, submit, advance, load, prepare, complete, take, timeout, timers, metrics, loading};
+  const resources={execution:0,output:0};
+  const submitBuffer=(capacity=8)=>bridge.submitBufferFunctionTask(host,new Uint8Array([1]),"digest","function",new Uint8Array([1]),
+    [{slot:1,bytes:new Uint8Array([1,2,3]).buffer}],capacity,()=>{resources.execution++;assert(metrics.invocations.every(i=>!i.buffer||i.copied.every(v=>v.bytes.byteLength===0)),"execution guard follows runner cleanup");},()=>resources.output++);
+  const completeBuffer=async(index=0,identity={})=>{
+    const p=metrics.invocations[index],bytes=new Uint8Array(8).buffer;
+    const result={status:"ok",module_digest:p.digest,function_id:p.functionId,wire:{wire_version:1,outputs:{output:{kind:"bytes",slot:1,length:3}}},
+      buffers:[{slot:1,bytes,length:3}],releaseBuffers(){if(bytes.byteLength)bytes.transfer(0);},...identity};
+    p.resolve(result);await flush();return{result,bytes};};
+  return {bridge, host, submit, submitBuffer,completeBuffer,resources,advance, load, prepare, complete, take, timeout, timers, metrics, loading};
 }
 
 test("eight cancelled loading tasks release slots, payloads and timers", async () => {
@@ -242,4 +255,70 @@ test("module loading rejection produces one bounded failure and releases all tim
   assert.equal(h.host.tasks.size,0);
   assert.equal(h.host.factory,null);
   h.bridge.closeFunctionTasks(h.host);
+});
+
+test('buffer submit passes bounded credit only after preparation, one take preserves raw capacity until detach',async()=>{
+  const h=harness(),task=h.submitBuffer(8);
+  assert.equal(h.metrics.invocations.length,0);await h.load();assert.equal(h.metrics.invocations.length,0);
+  await h.prepare();assert.equal(h.metrics.invocations[0].outputCapacity,8);
+  assert.equal(task.inputs,null,'App source buffers detached after runner transfer copy');
+  const {bytes}=await h.completeBuffer();assert.equal(h.resources.execution,1);assert.equal(h.resources.output,0);
+  const outcome=h.bridge.takeBufferFunctionTask(task);assert.equal(h.bridge.takeBufferFunctionTask(task),undefined);
+  const metadata=JSON.parse(h.bridge.bufferFunctionResultMetadata(outcome));
+  assert.equal(metadata.buffers[0].capacity,8);assert.equal(metadata.buffers[0].length,3);
+  assert.equal(h.bridge.bufferFunctionResultView(outcome,1).length,3);
+  h.bridge.cancelFunctionTask(task);assert.equal(bytes.byteLength,8,'taken outcome owns the output guard');
+  h.bridge.disposeBufferFunctionResult(outcome);assert.equal(bytes.byteLength,0);assert.equal(h.resources.output,1);
+  h.bridge.disposeBufferFunctionResult(outcome);assert.equal(h.resources.output,1);h.bridge.closeFunctionTasks(h.host);
+});
+test('buffer cancellation waits for actual executor rejection before execution/output credits retire',async()=>{
+  const h=harness(),task=h.submitBuffer();await h.load();await h.prepare();
+  const late=h.metrics.invocations[0];h.bridge.cancelFunctionTask(task);
+  assert.equal(h.resources.execution,0);assert.equal(h.resources.output,0,'logical cancel is not physical completion');
+  assert.equal(h.bridge.takeBufferFunctionTask(task),undefined);await flush();
+  assert.equal(h.resources.execution,1);assert.equal(h.resources.output,1);
+  late.resolve({});await flush();assert.equal(h.resources.execution,1);assert.equal(h.host.tasks.size,0);h.bridge.closeFunctionTasks(h.host);
+});
+test('cancel during buffer loading detaches App source copies and prevents late guest creation',async()=>{
+  const h=harness(),task=h.submitBuffer();const input=task.inputs[0].bytes;
+  h.bridge.cancelFunctionTask(task);assert.equal(input.byteLength,0);
+  assert.equal(h.resources.execution,1);assert.equal(h.resources.output,1);
+  await h.load();assert.equal(h.metrics.invocations.length,0);assert.equal(h.metrics.preparations.length,0);h.bridge.closeFunctionTasks(h.host);
+});
+test('unconsumed successful buffer is explicitly detached on cancel and scope mismatch never publishes',async()=>{
+  const h=harness(),first=h.submitBuffer();await h.load();await h.prepare();const output=await h.completeBuffer();
+  h.bridge.cancelFunctionTask(first);assert.equal(output.bytes.byteLength,0);assert.equal(h.resources.output,1);
+  const next=h.submitBuffer();await h.prepare(1);const bad=await h.completeBuffer(1,{module_digest:'foreign'});
+  assert.equal(bad.bytes.byteLength,0);const receipt=h.bridge.takeBufferFunctionTask(next);
+  assert.equal(receipt.error.kind,'identity_mismatch');assert.equal(h.resources.execution,2);assert.equal(h.resources.output,1,'terminal error metadata retains output credit');h.bridge.disposeBufferFunctionResult(receipt);assert.equal(h.resources.output,2);h.bridge.closeFunctionTasks(h.host);
+});
+test('buffer business errors keep code and field while transport disposal precedes output credit',async()=>{
+  const h=harness(),task=h.submitBuffer();await h.load();await h.prepare();
+  const p=h.metrics.invocations[0];let disposed=false;
+  p.resolve({status:'business_error',module_digest:p.digest,function_id:p.functionId,
+    wire:{wire_version:1,error:{code:'org.cell.buffer.codec',message:'invalid UTF-8',field:'input'}},buffers:[],releaseBuffers(){disposed=true;}});
+  await flush();const outcome=h.bridge.takeBufferFunctionTask(task);
+  const receipt=JSON.parse(h.bridge.bufferFunctionResultMetadata(outcome));
+  assert.equal(receipt.status,1);assert.equal(JSON.parse(receipt.wire).error.field,'input');assert.equal(h.resources.output,0);
+  h.bridge.disposeBufferFunctionResult(outcome);assert(disposed);assert.equal(h.resources.output,1);h.bridge.closeFunctionTasks(h.host);
+});
+
+test('close during buffer preparation leaves credits until the actual rejection continuation cleans copies',async()=>{
+  const h=harness(),task=h.submitBuffer();await h.load();
+  assert.equal(task.running,true);h.bridge.closeFunctionTasks(h.host);
+  assert.equal(h.resources.execution,0);assert.equal(h.resources.output,0);
+  assert.equal(h.bridge.takeBufferFunctionTask(task),undefined);await flush();
+  assert.equal(h.resources.execution,1);assert.equal(h.resources.output,1);
+  h.metrics.preparations[0].resolve({digest:'digest'});await flush();
+  assert.equal(h.metrics.invocations.length,0);assert.equal(h.resources.execution,1);assert.equal(h.resources.output,1);
+});
+test('terminal buffer failure retains control credit until its single take is explicitly disposed',async()=>{
+  const h=harness(),task=h.submitBuffer();await h.load();await h.prepare();
+  h.metrics.invocations[0].reject({kind:'budget',code:'cell.wasm.budget',message:'capacity refused'});await flush();
+  assert.equal(h.resources.execution,1);assert.equal(h.resources.output,0);
+  const outcome=h.bridge.takeBufferFunctionTask(task);assert.equal(h.bridge.takeBufferFunctionTask(task),undefined);
+  assert.equal(JSON.parse(h.bridge.bufferFunctionResultMetadata(outcome)).error.kind,'budget');
+  h.bridge.disposeBufferFunctionResult(outcome);assert.equal(h.resources.output,1);
+  h.bridge.disposeBufferFunctionResult(outcome);h.bridge.cancelFunctionTask(task);
+  assert.equal(h.resources.output,1);h.bridge.closeFunctionTasks(h.host);
 });

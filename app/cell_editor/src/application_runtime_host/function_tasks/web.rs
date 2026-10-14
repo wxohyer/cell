@@ -30,7 +30,15 @@ pub(super) struct Backend {
 impl Backend {
     pub(super) fn new() -> Result<Self, LibraryCallError> {
         let factory: Factory = Closure::new(|bytes: Uint8Array, digest: String| {
-            WebValidatedModule::new(&bytes.to_vec(), &digest).map(JsValue::from)
+            #[cfg(test)]
+            let started = js_sys::Date::now();
+            let result = WebValidatedModule::new(&bytes.to_vec(), &digest).map(JsValue::from);
+            #[cfg(test)]
+            wasm_bindgen_test::console_log!(
+                "App linked validator ms={}",
+                js_sys::Date::now() - started
+            );
+            result
         });
         let host = create(factory.as_ref().unchecked_ref()).map_err(js_error)?;
         Ok(Self {
@@ -203,3 +211,338 @@ fn js_error(value: JsValue) -> LibraryCallError {
             .unwrap_or_else(|| "browser function host bridge failed".into()),
     )
 }
+
+#[wasm_bindgen(module = "/web/function-tasks.js")]
+extern "C" {
+    #[wasm_bindgen(catch, js_name = submitBufferFunctionTask)]
+    fn submit_buffer_js(
+        host: &JsValue,
+        bytes: &Uint8Array,
+        digest: &str,
+        function: &str,
+        request: &Uint8Array,
+        inputs: &js_sys::Array,
+        output_capacity: usize,
+        execution_release: &JsValue,
+        output_release: &JsValue,
+    ) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch, js_name = discardBufferSubmission)]
+    fn discard_buffer_submission(
+        bytes: &Uint8Array,
+        request: &Uint8Array,
+        inputs: &js_sys::Array,
+    ) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_name = takeBufferFunctionTask)]
+    fn take_buffer_js(task: &JsValue) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch, js_name = bufferFunctionResultMetadata)]
+    fn buffer_metadata(value: &JsValue) -> Result<String, JsValue>;
+    #[wasm_bindgen(catch, js_name = bufferFunctionResultView)]
+    fn buffer_view(value: &JsValue, slot: u32) -> Result<Uint8Array, JsValue>;
+    #[wasm_bindgen(catch, js_name = disposeBufferFunctionResult)]
+    fn dispose_buffer(value: &JsValue) -> Result<(), JsValue>;
+}
+impl Backend {
+    pub(super) fn submit_buffer(
+        &mut self,
+        module: Arc<ValidatedModule>,
+        entry: u32,
+        function: &str,
+        host: cell_blueprint_function::buffer::HostCall,
+        execution_lease: Box<dyn Send>,
+        output_lease: Box<dyn Send>,
+        output_capacity: usize,
+    ) -> Result<BufferTask, LibraryCallError> {
+        if module.section().profile != "cell.buffer.v1"
+            || module.entry(function).is_none_or(|e| e.entry_key != entry)
+            || module
+                .section()
+                .library
+                .functions
+                .iter()
+                .find(|s| s.id == function)
+                != Some(host.spec())
+        {
+            return Err(failure(
+                LibraryCallErrorKind::Protocol,
+                "identity_mismatch",
+                "buffer submission differs from frozen module/contract",
+            ));
+        }
+        let inputs = js_sys::Array::new();
+        for (slot, bytes) in host.inputs() {
+            let record = js_sys::Object::new();
+            js_sys::Reflect::set(&record, &"slot".into(), &JsValue::from_f64(*slot as f64))
+                .map_err(js_error)?;
+            let bytes = Uint8Array::from(bytes.as_slice());
+            js_sys::Reflect::set(&record, &"bytes".into(), &bytes.buffer()).map_err(js_error)?;
+            inputs.push(&record);
+        }
+        let request = Uint8Array::from(host.control());
+        drop(host); // SDK backing precedes the runner's second transfer copy.
+        let execution_release = Closure::once_into_js(move || drop(execution_lease));
+        let output_release = Closure::once_into_js(move || drop(output_lease));
+        let module_bytes = Uint8Array::from(module.bytes().as_ref());
+        let result = submit_buffer_js(
+            &self.host,
+            &module_bytes,
+            module.digest(),
+            function,
+            &request,
+            &inputs,
+            output_capacity,
+            &execution_release,
+            &output_release,
+        );
+        match result {
+            Ok(value) => Ok(BufferTask {
+                value,
+                taken: false,
+                digest: module.digest().into(),
+                function: function.into(),
+            }),
+            Err(error) => {
+                // No JS task was admitted: detach source copies before refund.
+                let _ = discard_buffer_submission(&module_bytes, &request, &inputs);
+                // Reclaim the two once callbacks now.
+                let _ = execution_release
+                    .unchecked_ref::<Function>()
+                    .call0(&JsValue::UNDEFINED);
+                let _ = output_release
+                    .unchecked_ref::<Function>()
+                    .call0(&JsValue::UNDEFINED);
+                Err(js_error(error))
+            }
+        }
+    }
+}
+pub(super) struct BufferTask {
+    value: JsValue,
+    taken: bool,
+    digest: String,
+    function: String,
+}
+impl BufferTask {
+    pub(super) fn cancel(&self) {
+        cancel(&self.value);
+    }
+    pub(super) fn poll(&mut self) -> Option<Result<BufferOutput, LibraryCallError>> {
+        if self.taken {
+            return None;
+        }
+        let value = match take_buffer_js(&self.value) {
+            Ok(v) => v,
+            Err(e) => {
+                self.taken = true;
+                return Some(Err(js_error(e)));
+            }
+        };
+        if value.is_undefined() {
+            return None;
+        }
+        self.taken = true;
+        Some(
+            (|| {
+                let text = buffer_metadata(&value).map_err(js_error)?;
+                if text.len() > 2 * 65536 + 32768 {
+                    return Err(failure(
+                        LibraryCallErrorKind::Budget,
+                        "staging",
+                        "buffer receipt exceeds reserved metadata",
+                    ));
+                }
+                let receipt: BufferReceipt = serde_json::from_str(&text).map_err(|e| {
+                    failure(LibraryCallErrorKind::Protocol, "protocol", e.to_string())
+                })?;
+                if let Some(error) = receipt.error {
+                    return Err(error.into_library());
+                }
+                let output = BufferOutput {
+                    value: value.clone(),
+                    receipt,
+                    digest: self.digest.clone(),
+                    function: self.function.clone(),
+                    disposed: false,
+                };
+                if output.receipt.module_digest.as_deref() != Some(&self.digest)
+                    || output.receipt.function_id.as_deref() != Some(&self.function)
+                {
+                    return Err(failure(
+                        LibraryCallErrorKind::Protocol,
+                        "identity_mismatch",
+                        "buffer outcome differs from frozen dispatch",
+                    ));
+                }
+                Ok(output)
+            })()
+            .map_err(|error| {
+                let _ = dispose_buffer(&value);
+                error
+            }),
+        )
+    }
+}
+impl Drop for BufferTask {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BufferReceipt {
+    status: Option<i32>,
+    wire: Option<String>,
+    module_digest: Option<String>,
+    function_id: Option<String>,
+    #[serde(default)]
+    buffers: Vec<BufferExtent>,
+    error: Option<ErrorReceipt>,
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BufferExtent {
+    slot: u32,
+    length: usize,
+    capacity: usize,
+}
+pub(super) struct BufferOutput {
+    value: JsValue,
+    receipt: BufferReceipt,
+    digest: String,
+    function: String,
+    disposed: bool,
+}
+impl BufferOutput {
+    fn release(&mut self) -> Result<(), LibraryCallError> {
+        if !self.disposed {
+            // Release owned Rust control copies before the JS output callback
+            // returns the terminal metadata/body reservation.
+            self.receipt.wire = None;
+            self.receipt.buffers = Vec::new();
+            dispose_buffer(&self.value).map_err(js_error)?;
+            self.disposed = true;
+        }
+        Ok(())
+    }
+    pub(super) fn stage(
+        &mut self,
+        binding: &CompiledLibraryCall,
+        session: &mut RunSession,
+        permit: &mut cell_runtime::LibraryTaskBytesPermit,
+    ) -> Result<NamedValues, LibraryCallError> {
+        let result = (|| {
+            if let ImplementationRef::Wasm { module_digest, .. } =
+                &binding.reference().implementation
+            {
+                if module_digest != &self.digest || binding.spec().id != self.function {
+                    return Err(failure(
+                        LibraryCallErrorKind::Protocol,
+                        "identity_mismatch",
+                        "buffer output belongs to another binding",
+                    ));
+                }
+            } else {
+                return Err(LibraryCallError::unavailable());
+            }
+            let mut extents = BTreeMap::new();
+            let mut total_capacity = 0usize;
+            for extent in &self.receipt.buffers {
+                total_capacity = total_capacity.checked_add(extent.capacity).ok_or_else(|| {
+                    failure(
+                        LibraryCallErrorKind::Budget,
+                        "staging",
+                        "buffer capacity overflow",
+                    )
+                })?;
+                if extent.length > extent.capacity
+                    || extent.capacity > 8388608
+                    || total_capacity > 16777216
+                    || extents.insert(extent.slot, extent.length).is_some()
+                {
+                    return Err(failure(
+                        LibraryCallErrorKind::Protocol,
+                        "protocol",
+                        "invalid whole output transport extent table",
+                    ));
+                }
+            }
+            let control = self.receipt.wire.as_deref().ok_or_else(|| {
+                failure(
+                    LibraryCallErrorKind::Protocol,
+                    "protocol",
+                    "missing buffer control",
+                )
+            })?;
+            let status = self.receipt.status.ok_or_else(|| {
+                failure(
+                    LibraryCallErrorKind::Protocol,
+                    "protocol",
+                    "missing buffer status",
+                )
+            })?;
+            let complete = cell_blueprint_function::buffer::validate_completed_lengths(
+                binding.spec(),
+                status,
+                control.as_bytes(),
+                &extents,
+                cell_blueprint_function::buffer::BufferLimits::default(),
+            )
+            .map_err(crate::builtin_function_libraries::sdk_error)?;
+            let mut named = NamedValues::new();
+            for (port, field) in binding.outputs() {
+                if let Some(scalar) = complete.scalars.get(&field.key) {
+                    named.insert(*port, value_from_scalar(scalar.clone()));
+                    continue;
+                }
+                let (slot, length) = complete.buffers.get(&field.key).ok_or_else(|| {
+                    failure(
+                        LibraryCallErrorKind::Output,
+                        "output",
+                        "missing frozen output port",
+                    )
+                })?;
+                let copy = session
+                    .reserve_bytes_copy(permit.scope().owner, *length)
+                    .map_err(runtime_buffer_error)?;
+                let view = buffer_view(&self.value, *slot).map_err(js_error)?;
+                if view.length() as usize != *length {
+                    return Err(failure(
+                        LibraryCallErrorKind::Protocol,
+                        "protocol",
+                        "output extent changed before stage",
+                    ));
+                }
+                let bytes = view.to_vec();
+                session
+                    .reserve_library_task_output(permit, *port, bytes.len())
+                    .map_err(runtime_buffer_error)?;
+                permit
+                    .write_output(*port, &bytes)
+                    .map_err(runtime_buffer_error)?;
+                permit.seal_output(*port).map_err(runtime_buffer_error)?;
+                drop(bytes);
+                drop(copy);
+            }
+            Ok(named)
+        })();
+        // Core seals the complete scalar/Bytes candidate before dropping this
+        // transport. Keep body and terminal metadata credits until that point.
+        result
+    }
+}
+impl Drop for BufferOutput {
+    fn drop(&mut self) {
+        let _ = self.release();
+    }
+}
+fn runtime_buffer_error(error: cell_runtime::RuntimeError) -> LibraryCallError {
+    let kind = if error.kind == RuntimeErrorKind::Budget {
+        LibraryCallErrorKind::Budget
+    } else {
+        LibraryCallErrorKind::Protocol
+    };
+    failure(kind, "buffer_stage", error.to_string())
+}
+
+#[cfg(test)]
+#[path = "web_task_tests.rs"]
+mod web_task_tests;

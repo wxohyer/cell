@@ -103,5 +103,28 @@ cargo check --locked -p cell_blueprint_function --target wasm32-unknown-unknown
 `/Volumes/App/codex/cell/blueprint-function-library/`；上述命令是验证入口，不代表所有平台已经通过。
 
 数值边界的真实 guest、直接 Rust 对照和 Native/Web 向量见
-[numeric_functions](../examples/blueprint/numeric_functions/README.md)。Bytes 的受控 store、
-调用上下文和 staging 仍属后续 M3 工作，不以数值适配验收替代。
+[numeric_functions](../examples/blueprint/numeric_functions/README.md)。Bytes 的 Runtime authority 与接纳边界独立于数值适配；当前有限 Task API 见下节，不以数值验收替代字节流执行验收。
+
+## 有限 Bytes Task
+
+M3C 新增显式 `buffer=true` 标签与 `cell.buffer.v1`。`buffer::Bytes` 仅是当前调用的
+不透明 marker/slot，没有 serde、FromVec、公开构造器或 Runtime 引用权限。`BufferContext`
+提供有限只读 input read 与本 call 自有 output create/write/seal，流式 Reader/Writer 共享
+局部上下文；没有 global/TLS。`NativeLibrary::new_buffer` / `invoke_buffer_task_exact`
+和 `GuestLibrary::new_buffer` / `invoke_buffer_task_body` 保持完整冻结合同/实现身份。
+原 scalar 注册、调用、Wire 和 raw/profile 仍拒绝 Bytes。
+
+控制消息64KiB、错误4KiB、片段64KiB、host calls4096、单块8MiB、输入/输出各16MiB、
+累计处理128MiB、slot256，调用方只可收紧。输入 Vec 实际 capacity 与输出预约 capacity 均受限。
+`HostCall` 和 CompletedOutputs 是短命 transport DTO，不能自行发布 Runtime Bytes；平台宿主
+须在物理复制前预约预算，并把完整候选交给 Runtime 的 scope/ticket/staging 接纳门。
+status1 只接纳已声明业务错误、没有输出传输；成功输出要求精确完整字段和当前调用已封口的 owned
+slots。共享 length-only validator 让 Web 校验标量、slot和预算而不额外复制大payload。
+
+真实标签、gzip/gunzip、UTF-8来源和可复现同模块对照见
+[buffer_functions](../examples/blueprint/buffer_functions/README.md)。
+
+buffer ABI 保持终态0成功、1已声明业务错误、2系统/协议拒绝。SDK 本地容量或处理预算失败可在调用
+Host import前发生，此时status2不携带输出，宿主不能仅凭guest终态推断实际Host Budget原因。
+宿主确已观察到容量、调用、fuel或deadline超限时由该宿主证据分类。错误、取消和迟到都不得发布
+部分tuple；输入pins与实际复制预算要保持到guest真正退出。

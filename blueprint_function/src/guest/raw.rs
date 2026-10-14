@@ -3,6 +3,8 @@
 
 use crate::*;
 
+pub const BUFFER_RAW_SECTION_NAME: &str = "cell.blueprint.functions.raw.buffer.v1";
+const BUFFER_MAGIC: &[u8; 8] = b"CELLBBF1";
 pub const RAW_SECTION_NAME: &str = "cell.blueprint.functions.raw.v1";
 pub const RAW_RECORD_MAX_BYTES: usize = 1024 * 1024;
 pub const RAW_RECORD_VERSION: u32 = 1;
@@ -30,6 +32,7 @@ pub enum StaticConstraints {
     Integer { min: Option<i64>, max: Option<i64> },
     Number { min: Option<f64>, max: Option<f64> },
     String { max_bytes: u32 },
+    Bytes { max_bytes: u32 },
 }
 #[derive(Clone, Copy)]
 pub struct StaticField {
@@ -68,12 +71,26 @@ impl StaticConstraints {
             max: Some(max),
         }
     }
+    pub const fn for_max_bytes(ty: ScalarType, max_bytes: u32) -> Self {
+        match ty {
+            ScalarType::String => Self::String { max_bytes },
+            ScalarType::Bytes => {
+                assert!(
+                    max_bytes <= MAX_FUNCTION_BYTES,
+                    "Bytes max_bytes exceeds 8MiB"
+                );
+                Self::Bytes { max_bytes }
+            }
+            _ => panic!("max_bytes requires String or Bytes"),
+        }
+    }
     pub fn to_constraints(self) -> ScalarConstraints {
         match self {
             Self::None => ScalarConstraints::None,
             Self::Integer { min, max } => ScalarConstraints::Integer { min, max },
             Self::Number { min, max } => ScalarConstraints::Number { min, max },
             Self::String { max_bytes } => ScalarConstraints::String { max_bytes },
+            Self::Bytes { max_bytes } => ScalarConstraints::Bytes { max_bytes },
         }
     }
 }
@@ -95,6 +112,9 @@ impl StaticField {
             "bytes is unsupported by the scalar static/raw profile"
         );
         match self.constraints {
+            StaticConstraints::Bytes { .. } => {
+                panic!("Bytes constraints unsupported by scalar profile")
+            }
             StaticConstraints::None => {}
             StaticConstraints::Integer { min, max } => {
                 assert!(
@@ -168,6 +188,26 @@ impl StaticField {
             self.default = Some(value);
         }
         self
+    }
+    pub const fn checked_buffer(self, parameter: bool) -> Self {
+        if matches!(self.value_type, ScalarType::Bytes) {
+            assert!(!parameter, "Bytes cannot be a parameter");
+            assert!(
+                self.default.is_none(),
+                "Bytes cannot have a persistent default"
+            );
+            match self.constraints {
+                StaticConstraints::None => {}
+                StaticConstraints::Bytes { max_bytes } => assert!(
+                    max_bytes <= MAX_FUNCTION_BYTES,
+                    "Bytes max_bytes exceeds 8MiB"
+                ),
+                _ => panic!("Bytes constraints mismatch"),
+            };
+            self
+        } else {
+            self.checked()
+        }
     }
     pub fn to_port(self) -> CallablePortSpec {
         CallablePortSpec {
@@ -243,10 +283,10 @@ pub struct GuestLibraryDescription {
 
 /// Both measuring and writing validate the contract class and fixed budgets.
 pub const fn raw_record_len(library: &StaticLibrary) -> usize {
-    record::<0>(library).position
+    record::<0>(library, false).position
 }
 pub const fn encode_raw_library<const N: usize>(library: &StaticLibrary) -> [u8; N] {
-    let writer = record::<N>(library);
+    let writer = record::<N>(library, false);
     assert!(
         N == writer.position,
         "raw guest record length does not match encoded data"
@@ -254,9 +294,18 @@ pub const fn encode_raw_library<const N: usize>(library: &StaticLibrary) -> [u8;
     writer.bytes
 }
 
+pub const fn buffer_raw_record_len(library: &StaticLibrary) -> usize {
+    record::<0>(library, true).position
+}
+pub const fn encode_buffer_raw_library<const N: usize>(library: &StaticLibrary) -> [u8; N] {
+    let writer = record::<N>(library, true);
+    assert!(N == writer.position, "buffer raw record length mismatch");
+    writer.bytes
+}
 struct Writer<const N: usize> {
     bytes: [u8; N],
     position: usize,
+    buffer_profile: bool,
 }
 impl<const N: usize> Writer<N> {
     const fn bytes(&mut self, bytes: &[u8]) {
@@ -336,12 +385,16 @@ impl<const N: usize> Writer<N> {
             }
         }
     }
-    const fn fields(&mut self, fields: &[StaticField], output: bool) {
+    const fn fields(&mut self, fields: &[StaticField], output: bool, parameter: bool) {
         assert!(fields.len() <= 256, "static field group exceeds 256 fields");
         self.u32(fields.len() as u32);
         let mut index = 0;
         while index < fields.len() {
-            let field = fields[index].checked();
+            let field = if self.buffer_profile {
+                fields[index].checked_buffer(parameter)
+            } else {
+                fields[index].checked()
+            };
             self.text(field.key);
             self.text(field.name);
             self.u8(match field.value_type {
@@ -350,7 +403,10 @@ impl<const N: usize> Writer<N> {
                 ScalarType::Number => 2,
                 ScalarType::String => 3,
                 ScalarType::Number32 => 4,
-                ScalarType::Bytes => panic!("bytes is unsupported by the scalar raw profile"),
+                ScalarType::Bytes => {
+                    assert!(self.buffer_profile, "Bytes unsupported by scalar raw");
+                    5
+                }
             });
             match field.default {
                 Some(value) => {
@@ -372,6 +428,14 @@ impl<const N: usize> Writer<N> {
                     self.optional_number(min);
                     self.optional_number(max);
                 }
+                StaticConstraints::Bytes { max_bytes } => {
+                    assert!(
+                        self.buffer_profile,
+                        "Bytes constraints unsupported by scalar raw"
+                    );
+                    self.u8(4);
+                    self.u32(max_bytes);
+                }
                 StaticConstraints::String { max_bytes } => {
                     self.u8(3);
                     self.u32(max_bytes);
@@ -382,7 +446,7 @@ impl<const N: usize> Writer<N> {
     }
 }
 
-const fn record<const N: usize>(library: &StaticLibrary) -> Writer<N> {
+const fn record<const N: usize>(library: &StaticLibrary, buffer_profile: bool) -> Writer<N> {
     assert!(
         !library.functions.is_empty() && library.functions.len() <= 256,
         "guest library requires 1 to 256 explicit exports"
@@ -390,8 +454,9 @@ const fn record<const N: usize>(library: &StaticLibrary) -> Writer<N> {
     let mut writer = Writer {
         bytes: [0; N],
         position: 0,
+        buffer_profile,
     };
-    writer.bytes(MAGIC);
+    writer.bytes(if buffer_profile { BUFFER_MAGIC } else { MAGIC });
     writer.u32(0);
     writer.text(library.id);
     writer.text(library.namespace);
@@ -445,9 +510,9 @@ const fn record<const N: usize>(library: &StaticLibrary) -> Writer<N> {
         });
         writer.u8(0); // query epoch none
         writer.u8(0); // invocation state
-        writer.fields(function.inputs, false);
-        writer.fields(function.parameters, false);
-        writer.fields(function.outputs, true);
+        writer.fields(function.inputs, false, false);
+        writer.fields(function.parameters, false, true);
+        writer.fields(function.outputs, true, false);
         writer.u32(0); // no capabilities in scalar guest
         assert!(
             function.errors.len() <= 64,
@@ -482,6 +547,7 @@ struct Reader<'a> {
     bytes: &'a [u8],
     position: usize,
     fields: usize,
+    buffer_profile: bool,
 }
 impl<'a> Reader<'a> {
     fn take(&mut self, length: usize) -> NodeResult<&'a [u8]> {
@@ -574,6 +640,7 @@ impl<'a> Reader<'a> {
                 2 => ScalarType::Number,
                 3 => ScalarType::String,
                 4 => ScalarType::Number32,
+                5 if self.buffer_profile => ScalarType::Bytes,
                 5 => return Err(invalid("bytes is unsupported by the scalar raw profile")),
                 _ => return Err(invalid("unknown raw field type")),
             };
@@ -591,6 +658,9 @@ impl<'a> Reader<'a> {
                 2 => ScalarConstraints::Number {
                     min: self.optional_number()?,
                     max: self.optional_number()?,
+                },
+                4 if self.buffer_profile => ScalarConstraints::Bytes {
+                    max_bytes: self.u32()?,
                 },
                 3 => ScalarConstraints::String {
                     max_bytes: self.u32()?,
@@ -619,13 +689,23 @@ impl<'a> Reader<'a> {
 /// Decode exactly one complete compiler-produced raw record. It grants no
 /// trust to its contents: normal descriptor validation still runs in full.
 pub fn decode_raw_library(bytes: &[u8]) -> NodeResult<GuestLibraryDescription> {
-    if bytes.len() < 12 || bytes.len() > RAW_RECORD_MAX_BYTES || &bytes[..8] != MAGIC {
+    decode_profile(bytes, false)
+}
+pub fn decode_buffer_raw_library(bytes: &[u8]) -> NodeResult<GuestLibraryDescription> {
+    decode_profile(bytes, true)
+}
+fn decode_profile(bytes: &[u8], buffer_profile: bool) -> NodeResult<GuestLibraryDescription> {
+    if bytes.len() < 12
+        || bytes.len() > RAW_RECORD_MAX_BYTES
+        || &bytes[..8] != if buffer_profile { BUFFER_MAGIC } else { MAGIC }
+    {
         return Err(invalid("invalid raw guest record header or size"));
     }
     let mut reader = Reader {
         bytes,
         position: 8,
         fields: 0,
+        buffer_profile,
     };
     if reader.u32()? as usize != bytes.len() - 12 {
         return Err(invalid("raw guest payload length or trailing bytes differ"));
@@ -743,7 +823,11 @@ pub fn decode_raw_library(bytes: &[u8]) -> NodeResult<GuestLibraryDescription> {
             capabilities,
             errors,
         };
-        crate::wire::task_spec(&function)?;
+        if buffer_profile {
+            crate::buffer::task_spec(&function)?;
+        } else {
+            crate::wire::task_spec(&function)?;
+        }
         entries.push(GuestEntry {
             function_id,
             entry_key: index as u32,

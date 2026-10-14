@@ -1089,6 +1089,38 @@
         "blueprint_function_wasm/src/pack.rs"
       ],
       "decode_policy": "compiler_only_fixed_custom_section_CELLBPF_magic_version_digit_bounded_typed_records_no_guest_execution"
+    },
+    {
+      "schema_id": "cell.buffer_wire",
+      "schema_version": 1,
+      "owner": "blueprint_function/src/buffer/wire.rs",
+      "type": null,
+      "version_field": "wire_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_literal": 1,
+      "codec_sources": [
+        "blueprint_function/src/buffer/wire.rs",
+        "blueprint_function/src/buffer/abi.rs",
+        "blueprint_function_wasm/src/native/buffer.rs",
+        "blueprint_function_wasm/src/web.rs"
+      ],
+      "decode_policy": "fixed_buffer_abi_role_strict_unique_complete_frozen_fields_call_local_owned_sealed_slots_actual_lengths_bounded_control_depth_declared_business_no_runtime_authority"
+    },
+    {
+      "schema_id": "cell.blueprint.functions.raw.buffer.v1",
+      "schema_version": 1,
+      "owner": "blueprint_function/src/guest/raw.rs",
+      "type": null,
+      "version_field": "magic_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_constant": "RAW_RECORD_VERSION",
+      "codec_sources": [
+        "blueprint_function/src/guest/raw.rs",
+        "blueprint_function_wasm/src/pack.rs"
+      ],
+      "decode_policy": "compiler_only_fixed_buffer_custom_section_CELLBBF1_bounded_real_typed_static_records_explicit_profile_no_guest_execution"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1519,6 +1551,16 @@
       "owner": "editor/blueprint/src/function_package_document.rs",
       "format": "cell.blueprint_function_package_document",
       "policy": "current_project_asset_descriptor_decode_then_validate_and_validate_before_encode; immutable_archive_chunks_are_project_blobs_not_embedded_guest_execution"
+    },
+    {
+      "owner": "blueprint_function/src/buffer/wire.rs",
+      "format": "cell.buffer_wire",
+      "policy": "fixed_buffer_abi_role_strict_unique_complete_frozen_fields_call_local_owned_sealed_slots_actual_lengths_bounded_control_depth_declared_business_no_runtime_authority"
+    },
+    {
+      "owner": "blueprint_function/src/guest/raw.rs",
+      "format": "cell.blueprint.functions.raw.buffer.v1",
+      "policy": "compiler_only_fixed_buffer_custom_section_CELLBBF1_bounded_real_typed_static_records_explicit_profile_no_guest_execution"
     }
   ],
   "serialization_boundary_audit": [
@@ -4409,9 +4451,10 @@
       "function": "flush",
       "serde_call": "serde_json::to_writer",
       "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload; bounded serialize_bounded writer after its nested Write::flush declaration; request or full response shares byte limits",
+      "review": "owned_envelope_codec_or_nested_payload; bounded serialize_bounded writer after its nested Write::flush declaration; request or full response shares byte limits; the same bounded writer also encodes the distinct buffer control role, never binary payload",
       "families": [
-        "cell.scalar_wire"
+        "cell.scalar_wire",
+        "cell.buffer_wire"
       ]
     },
     {
@@ -4534,6 +4577,26 @@
       "count": 2,
       "review": "nested_rebind_baseline_dto; bounded old exact callable reference and optional Project package source must match the actual owning node before restore/upgrade candidate planning",
       "families": []
+    },
+    {
+      "owner": "blueprint_function/src/buffer/wire.rs",
+      "function": "decode_request",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "bounded strict map-only buffer request; unique exact field sets and scalar parameters; actual transport lengths separately validated before copy",
+      "families": [
+        "cell.buffer_wire"
+      ]
+    },
+    {
+      "owner": "blueprint_function/src/buffer/wire.rs",
+      "function": "validate_completed_lengths",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "bounded strict success or declared business failure; full output set, owned slot set and actual lengths; no Runtime reference mint or partial output admission",
+      "families": [
+        "cell.buffer_wire"
+      ]
     }
   ]
 }

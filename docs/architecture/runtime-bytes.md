@@ -59,7 +59,8 @@ start、变量、事件、Host、局部值、完成与恢复边界递归校验�
 
 ## 开放范围
 
-Bytes 描述只允许 input/output，Inspector 显示只读“仅连线输入”。当前 NativeLibrary、
-GuestLibrary、scalar Wire/static raw 和 `cell.scalar.v1` 仍拒 Bytes。正式自定义
-HostDispatcher 回归可验证真实 VM Task，但不代表 SDK buffer 或 WASM gzip 已开放。
+Bytes 描述只允许 input/output，Inspector 显示只读“仅连线输入”。旧 scalar 注册/调用、
+Wire/static raw 和 `cell.scalar.v1` 继续拒 Bytes。M3C 通过独立 `new_buffer`、有限 Context、
+buffer raw/Wire 与 `cell.buffer.v1` 开放真实双端 guest 算法；不把原 scalar profile 放宽。
+M3B 的自定义 HostDispatcher 回归只验证 Runtime；M3C SDK/backend 与 M3D App/GUI 分别验收。
 阶段和实际平台证据见[函数库进展](../development/blueprint-function-library-progress.md)。

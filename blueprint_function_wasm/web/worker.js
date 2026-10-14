@@ -110,6 +110,135 @@ function invoke({ exports, entryKey, request, instantiateMs }) {
   } };
 }
 
+// Independently bounded cell.buffer.v1 imports. These tables belong to this
+// invocation only; their integer slots are transport tokens, never Runtime IDs.
+const BUFFER_LIMITS = Object.freeze({ controlBytes: 65536, errorBytes: 4096,
+  chunkBytes: 65536, hostCalls: 4096, blockBytes: 8388608, inputBytes: 16777216,
+  outputBytes: 16777216, processingBytes: 134217728, slots: 256 });
+function prepareBufferInvocation(module, entryKey, request, inputs, admittedOutputCapacity) {
+  if (!(module instanceof WebAssembly.Module) || !Number.isInteger(entryKey) ||
+      entryKey < 0 || entryKey > 0xffffffff || !(request instanceof ArrayBuffer) ||
+      !request.byteLength || request.byteLength > BUFFER_LIMITS.controlBytes ||
+      !Array.isArray(inputs) || inputs.length > BUFFER_LIMITS.slots ||
+      !Number.isSafeInteger(admittedOutputCapacity) || admittedOutputCapacity < 0 ||
+      admittedOutputCapacity > BUFFER_LIMITS.outputBytes) {
+    throw new AbiError("invalid buffer invocation envelope");
+  }
+  const inputTable = new Map(), outputTable = new Map();
+  let inputBytes = 0, outputCapacity = 0, processed = 0, calls = 0;
+  let completed = null, instance = null, fault = null;
+  const positive = (n, label) => {
+    if (!Number.isInteger(n) || n < 0) throw new AbiError(`${label} is negative`);
+    return n;
+  };
+  for (const input of inputs) {
+    if (!input || Object.keys(input).length !== 2 || !Number.isInteger(input.slot) ||
+        input.slot < 1 || input.slot > 0x7fffffff || inputTable.has(input.slot) ||
+        !(input.bytes instanceof ArrayBuffer) || input.bytes.byteLength > BUFFER_LIMITS.blockBytes) {
+      throw new AbiError("invalid or duplicate input buffer slot");
+    }
+    inputBytes += input.bytes.byteLength;
+    if (inputBytes > BUFFER_LIMITS.inputBytes) throw new AbiError("input aggregate budget", "budget");
+    inputTable.set(input.slot, new Uint8Array(input.bytes));
+  }
+  const count = n => {
+    if (completed) throw new AbiError("host call after complete");
+    if (++calls > BUFFER_LIMITS.hostCalls || (processed += n) > BUFFER_LIMITS.processingBytes)
+      throw new AbiError("buffer processing budget", "budget");
+  };
+  const view = (ptr, len) => {
+    positive(ptr, "pointer"); positive(len, "length");
+    if (len > BUFFER_LIMITS.chunkBytes) throw new AbiError("chunk budget", "budget");
+    const memory = memoryView(instance.exports.memory); // memory.grow can detach a former view
+    if (len === 0) return new Uint8Array(memory.buffer, 0, 0);
+    const [start] = range(ptr, len, memory.byteLength, "buffer range");
+    return new Uint8Array(memory.buffer, start, len);
+  };
+  const guarded = fn => (...args) => {
+    try { if (fault) return -1; return fn(...args); }
+    catch (error) { fault = error; return -1; }
+  };
+  const imports = { "cell.buffer.v1": {
+    control_len: guarded(() => { count(0); return request.byteLength; }),
+    control_read: guarded((dst, capacity) => {
+      positive(capacity, "control capacity");
+      if (capacity < request.byteLength) throw new AbiError("control capacity too small");
+      count(request.byteLength); view(dst, request.byteLength).set(new Uint8Array(request));
+      return request.byteLength;
+    }),
+    input_len: guarded(slot => { count(0); const b = inputTable.get(slot);
+      if (!b) throw new AbiError("unknown input slot"); return b.byteLength; }),
+    input_read: guarded((slot, offset, dst, length) => {
+      positive(offset, "input offset"); positive(length, "input length"); count(length);
+      const b = inputTable.get(slot);
+      if (!b || offset + length > b.byteLength) throw new AbiError("input range");
+      view(dst, length).set(b.subarray(offset, offset + length)); return length;
+    }),
+    output_create: guarded(capacity => {
+      positive(capacity, "output capacity"); count(0);
+      if (capacity > BUFFER_LIMITS.blockBytes || outputTable.size >= BUFFER_LIMITS.slots ||
+          outputCapacity + capacity > admittedOutputCapacity) throw new AbiError(`output capacity budget: reserved=${outputCapacity}, requested=${capacity}, admitted=${admittedOutputCapacity}`, "budget");
+      const slot = outputTable.size + 1;
+      outputTable.set(slot, {bytes: new Uint8Array(capacity), length: 0, sealed: false});
+      outputCapacity += capacity; return slot;
+    }),
+    output_write: guarded((slot, src, length) => {
+      positive(length, "output length"); count(length);
+      const b = outputTable.get(slot);
+      if (!b || b.sealed || b.length + length > b.bytes.byteLength) throw new AbiError("output write ownership/capacity", "budget");
+      b.bytes.set(view(src, length), b.length); b.length += length; return 0;
+    }),
+    output_seal: guarded(slot => {
+      count(0); const b = outputTable.get(slot);
+      if (!b || b.sealed) throw new AbiError("unknown or already sealed output");
+      b.sealed = true; return 0;
+    }),
+    complete: guarded((status, src, length) => {
+      positive(length, "completion length"); count(length);
+      if (![0, 1].includes(status) || !length || length > BUFFER_LIMITS.controlBytes ||
+          (status === 1 && length > BUFFER_LIMITS.errorBytes)) throw new AbiError("completion status/size");
+      completed = {status, response: view(src, length).slice()}; return 0;
+    }),
+  }};
+  const instantiateStarted = now();
+  instance = guestBoundary(() => new WebAssembly.Instance(module, imports));
+  if (typeof instance.exports.cell_buffer_abi_version !== "function" ||
+      typeof instance.exports.cell_buffer_invoke !== "function") throw new AbiError("missing buffer ABI exports");
+  memoryView(instance.exports.memory);
+  return {run() {
+    const started = now(); self.postMessage({type: "started", id: currentId, started});
+    if (guestBoundary(() => instance.exports.cell_buffer_abi_version()) !== 1) throw new AbiError("buffer ABI version");
+    const invokeStarted = now();
+    const status = guestBoundary(() => instance.exports.cell_buffer_invoke(entryKey | 0));
+    const invokeFinished = now();
+    if (fault) throw fault;
+    if (!completed || completed.status !== status) throw new AbiError("missing or inconsistent buffer completion");
+    let control;
+    try { control = JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(completed.response)); }
+    catch { throw new AbiError("buffer completion control is not valid UTF-8 JSON"); }
+    const buffers = [], used = new Set();
+    if (status === 0 && [...outputTable.values()].some(b => !b.sealed)) throw new AbiError("unsealed owned output at completion");
+    if (status === 0) {
+      if (!control.outputs || typeof control.outputs !== "object" || Array.isArray(control.outputs)) throw new AbiError("missing output tuple");
+      for (const value of Object.values(control.outputs)) {
+        if (value?.kind !== "bytes") continue;
+        const b = outputTable.get(value.slot);
+        if (!b || !b.sealed || used.has(value.slot) || value.length !== b.length) throw new AbiError("unowned/unsealed/duplicate output reference");
+        used.add(value.slot);
+        // Transfer the existing capacity allocation. Main Rust validates the
+        // exact logical length; no unreserved output-sized copy is made here.
+        buffers.push({slot: value.slot, bytes: b.bytes.buffer, length: b.length});
+      }
+    }
+    if (status === 0 && used.size !== outputTable.size) throw new AbiError("unreturned owned output slot");
+    const finished = now();
+    return {status, response: completed.response, buffers, started, finished,
+      metrics: {instantiate_ms: invokeStarted - instantiateStarted, invoke_ms: invokeFinished - invokeStarted,
+        memory_bytes: memoryView(instance.exports.memory).byteLength, request_bytes: request.byteLength,
+        input_bytes: inputBytes, output_capacity_bytes: outputCapacity, admitted_output_capacity: admittedOutputCapacity, host_calls: calls, processing_bytes: processed}};
+  }};
+}
+
 let phase = "idle";
 let currentId = 0;
 let pendingInvocation = null;
@@ -133,12 +262,13 @@ self.onmessage = async ({ data }) => {
       phase = "executing";
       const invocation = pendingInvocation;
       pendingInvocation = null;
-      const result = invoke(invocation);
+      const result = invocation.run ? invocation.run() : invoke(invocation);
       phase = "complete";
       self.postMessage({ type: "result", id: currentId,
         status: result.status, response: result.response.buffer,
         started: result.started, finished: result.finished, metrics: result.metrics,
-      }, [result.response.buffer]);
+      ...(result.buffers ? {buffers: result.buffers} : {}),
+      }, [result.response.buffer, ...(result.buffers ?? []).map(b => b.bytes)]);
     } catch (error) { fail(error); }
     return;
   }
@@ -159,7 +289,9 @@ self.onmessage = async ({ data }) => {
     } else if (data.type === "invoke") {
       // The profile forbids start sections. Instantiating and checking exports
       // here runs no guest export; wait for the supervisor's timed permit.
-      pendingInvocation = prepareInvocation(data.module, data.entry_key, data.request);
+      pendingInvocation = data.profile === "cell.buffer.v1" ?
+        prepareBufferInvocation(data.module, data.entry_key, data.request, data.inputs, data.output_capacity) :
+        prepareInvocation(data.module, data.entry_key, data.request);
       phase = "awaiting_go";
       self.postMessage({ type: "ready", id: currentId });
     } else {

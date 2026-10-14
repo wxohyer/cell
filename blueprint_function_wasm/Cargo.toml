@@ -44,3 +44,7 @@ required-features = ["native-backend"]
 [[example]]
 name = "native_vector_probe"
 required-features = ["native-backend"]
+
+[[example]]
+name = "native_buffer_vector_probe"
+required-features = ["native-backend"]

@@ -1,6 +1,6 @@
 # cell_blueprint_function_wasm
 
-标量 WASM 函数库的静态包校验、打包工具与有界 Native/Web 执行器。它消费
+WASM 函数库的静态包校验、打包工具与有界 Native/Web 执行器。它消费
 `blueprint_definition` 的唯一函数合同和 `cell_blueprint_function` 的共享 Wire，不拥有项目
 作者状态、权限权威、编辑器节点或 Blueprint VM。M2 提供双宿主探针；M2A 的
 项目导入、冻结准备、执行权限和运行 ticket 由 `blueprint_editor` / `cell_editor` 接入，
@@ -13,7 +13,7 @@
 ## 静态入口
 
 - `ValidatedModule::validate` 先限制原始字节和解析预算，再执行 Core WASM/profile 验证，
-  校验最终 JCS section、完整合同和 entry 映射，返回不可变模块。拒绝 imports、start、
+  校验最终 JCS section、完整合同和 entry 映射，返回不可变模块。标量 profile 拒绝 imports；buffer profile 仅允许精确八个受控传输 imports。两个 profile 均拒绝 start、
   非白名单 exports、未限制的 memory/table 与禁用提案。
 - `pack::seal_module` 读取 SDK 的固定静态 raw 记录，生成最终
   `cell.blueprint.functions.v1` section，再重验最终模块。全程不实例化、不调用客体。
@@ -58,6 +58,42 @@ Web 使用相同 Rust 静态与 Wire 校验；受控 `worker.js` 执行无 impor
 每次调用新 Worker/实例，主控持有截止与取消。具体 API、缓存/队列限制、CSP 和浏览器
 计时边界见 [Web 执行器](web/README.md)。它不将 guest JavaScript 或任意 Host 接口接入页面。
 Web staging 计数覆盖响应校验与接纳；返回值保留期间的 Runtime 预算属于 M2A。
+
+## Buffer Native 传输
+
+`cell.buffer.v1` 是显式独立 profile：只允许 `cell.buffer.v1` 模块内的
+`control_len`、`control_read`、`input_len`、`input_read`、`output_create`、
+`output_write`、`output_seal`、`complete` 八个精确签名的函数导入；导出仅为 memory、
+`cell_buffer_abi_version`、`cell_buffer_invoke` 与可选不可变 linker globals。
+静态封包保留 profile 身份，并核对 manifest 与实际 WASM profile。它不自动升级
+`cell.scalar.v1`，旧 profile、Wire、零 imports 与 Bytes 拒绝继续有效。
+
+Native buffer 使用同一个编译缓存、单编译队列和 2 并发 / 16 排队的执行通道。
+每调用全新 Store 内放短命 SDK `HostCall`；没有 Runtime issuer、跨调用 token 或持久
+payload store。有限读写从当前 memory view 取得范围，零长度允许空指针；负整数、
+越界、重复完成、状态错配、未封口、伪造 output slots 与不完整 tuple 均拒绝。
+控制消息 64 KiB、单 chunk 64 KiB、单块 8 MiB、单调用输入/输出各 16 MiB、
+4096 imports / 128 MiB 累计处理、256 slots 来自 SDK 的有限 `BufferLimits`。
+buffer 独立累计 fuel 为 200,000,000，仍用 2 秒截止与 10 ms epoch；scalar fuel 未改。
+
+`NativeBackend::submit_buffer` 需要冻结 module/entry、已验证 `HostCall` 和两份调用方
+credit guards。execution guard 覆盖 guest memory 与输入 transport，直到实际 Store /
+HostCall / job 退出才释放；output guard 随不可拆出的 `NativeBufferOutput` 保留。
+`outputs()` / `control()` 只读借用使调用方不能取走 payload 后提前归还 credit。
+取消只请求逻辑终止；`try_recv` 和 `is_finished` 要等实际 job 退出后的 receipt。
+Host 实际观察到的容量、处理或调用预算失败保留预算类别与 SDK code / field。
+SDK 在 guest 内部先拒绝而只返回 ABI 2、没有完成控制消息时，Host 只能报告 ABI / 协议失败；
+不能从这个返回码推断具体预算原因，也不接受 guest 自报的 Host 预算权威。
+Backend 另有各 32 MiB 的累计输入 transport 与 output staging 预算；输出容量在分配前
+预约，返回值保留期间继续收费。`buffer_transport_stats`、返回 timings / stats 可观察
+实际计数。该执行器不代替应用的 RunSession resident / staging 权威和原子发布。
+
+新运行门禁使用 `native_buffer`、`buffer_profile` 及同字节
+`native_buffer_fault_vectors`。[`buffer_functions`](../examples/blueprint/buffer_functions/README.md)
+由同一标签实现提供真实 gzip/gunzip、UTF-8 来源与还原以及混合 tuple。
+`native_buffer_vector_probe` 消费它的共享计划，核对封口模块摘要、控制消息、每个 payload
+文件的完整字节与 SHA-256、业务错误，以及失败/退出后的 transport 回收。
+真正 Native/Web 与编辑器验收仍须阅读阶段证据；合成 ABI 故障回归不代表算法或项目作品已经验收。
 
 ## 可复现探针
 

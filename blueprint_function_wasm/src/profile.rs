@@ -1,10 +1,10 @@
 //! One platform-independent allowlist for both Native and Web execution.
-use crate::section::{ModuleEntry, ModuleSection, SECTION_NAME};
+use crate::section::{BUFFER_PROFILE, ModuleEntry, ModuleSection, SECTION_NAME};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt, sync::Arc};
 use wasmparser::{
-    ExternalKind, FuncType, GlobalType, Operator, Parser, Payload, RefType, ValType, Validator,
-    WasmFeatures,
+    ExternalKind, FuncType, GlobalType, Operator, Parser, Payload, RefType, TypeRef, ValType,
+    Validator, WasmFeatures,
 };
 
 pub const MAX_MODULE_BYTES: usize = 8 * 1024 * 1024;
@@ -148,6 +148,7 @@ fn validate_binary(bytes: &[u8]) -> Result<ModuleSection, ModuleError> {
     let mut memory_count = 0;
     let mut exports = BTreeMap::new();
     let mut custom_bytes = 0usize;
+    let mut imports = BTreeMap::new();
     let mut parser = Parser::new(0);
     parser.set_features(scalar_features());
     for payload in parser.parse_all(bytes) {
@@ -191,12 +192,29 @@ fn validate_binary(bytes: &[u8]) -> Result<ModuleSection, ModuleError> {
                 }
             }
             Payload::ImportSection(reader) => {
-                if reader.count() != 0 {
-                    return Err(profile("guest imports are forbidden"));
+                if reader.count() > 8 {
+                    return Err(profile("guest imports exceed buffer ABI count"));
+                }
+                for import in reader.into_imports() {
+                    let import = import?;
+                    if imports.len() >= 8 || import.name.len() > 64 {
+                        return Err(profile("buffer import count/name budget"));
+                    }
+                    let TypeRef::Func(index) = import.ty else {
+                        return Err(profile("only buffer function imports allowed"));
+                    };
+                    if import.module != BUFFER_PROFILE
+                        || imports.insert(import.name.to_owned(), index).is_some()
+                    {
+                        return Err(profile("foreign or duplicate buffer import"));
+                    }
+                    functions.push(index);
                 }
             }
             Payload::FunctionSection(reader) => {
-                if reader.count() > MAX_FUNCTIONS {
+                if (reader.count() as usize).saturating_add(functions.len())
+                    > MAX_FUNCTIONS as usize
+                {
                     return Err(budget("too many functions"));
                 }
                 for function in reader {
@@ -364,10 +382,31 @@ fn validate_binary(bytes: &[u8]) -> Result<ModuleSection, ModuleError> {
     if memory_count != 1 {
         return Err(profile("defined memory is absent"));
     }
+    let section = section
+        .ok_or_else(|| ModuleError::new(ModuleErrorKind::Section, "callable section is absent"))?;
+    let buffer = section.profile == BUFFER_PROFILE;
+    if buffer {
+        if imports.len() != BUFFER_IMPORTS.len() {
+            return Err(profile("buffer profile requires exactly eight imports"));
+        }
+        for (name, count) in BUFFER_IMPORTS {
+            let ty = imports
+                .get(name)
+                .and_then(|index| types.get(*index as usize))
+                .ok_or_else(|| profile(format!("missing buffer import {name}")))?;
+            if ty.params() != vec![ValType::I32; count] || ty.results() != [ValType::I32] {
+                return Err(profile(format!("invalid buffer import signature {name}")));
+            }
+        }
+    } else if !imports.is_empty() {
+        return Err(profile("guest imports are forbidden"));
+    }
     for (name, (kind, index)) in &exports {
         match name.as_str() {
             "memory" if *kind == ExternalKind::Memory && *index == 0 => {}
-            "cell_abi_version" | "cell_alloc" | "cell_invoke" if *kind == ExternalKind::Func => {
+            "cell_abi_version" | "cell_alloc" | "cell_invoke"
+                if !buffer && *kind == ExternalKind::Func =>
+            {
                 let ty = functions
                     .get(*index as usize)
                     .and_then(|index| types.get(*index as usize))
@@ -384,6 +423,18 @@ fn validate_binary(bytes: &[u8]) -> Result<ModuleSection, ModuleError> {
                     return Err(profile(format!("invalid ABI signature for {name}")));
                 }
             }
+            "cell_buffer_abi_version" | "cell_buffer_invoke"
+                if buffer && *kind == ExternalKind::Func =>
+            {
+                let ty = functions
+                    .get(*index as usize)
+                    .and_then(|index| types.get(*index as usize))
+                    .ok_or_else(|| profile("buffer ABI function type missing"))?;
+                let count = usize::from(name == "cell_buffer_invoke");
+                if ty.params() != vec![ValType::I32; count] || ty.results() != [ValType::I32] {
+                    return Err(profile(format!("invalid buffer ABI signature for {name}")));
+                }
+            }
             "__data_end" | "__heap_base" if *kind == ExternalKind::Global => {
                 let global = globals
                     .get(*index as usize)
@@ -395,10 +446,27 @@ fn validate_binary(bytes: &[u8]) -> Result<ModuleSection, ModuleError> {
             _ => return Err(profile(format!("unexpected export {name}"))),
         }
     }
-    for required in ["memory", "cell_abi_version", "cell_alloc", "cell_invoke"] {
-        if !exports.contains_key(required) {
+    let required: &[&str] = if buffer {
+        &["memory", "cell_buffer_abi_version", "cell_buffer_invoke"]
+    } else {
+        &["memory", "cell_abi_version", "cell_alloc", "cell_invoke"]
+    };
+    for required in required {
+        if !exports.contains_key(*required) {
             return Err(profile(format!("missing export {required}")));
         }
     }
-    section.ok_or_else(|| ModuleError::new(ModuleErrorKind::Section, "callable section is absent"))
+    Ok(section)
 }
+
+/// Exact function imports for the independent bounded buffer transport profile.
+pub const BUFFER_IMPORTS: [(&str, usize); 8] = [
+    ("control_len", 0),
+    ("control_read", 2),
+    ("input_len", 1),
+    ("input_read", 4),
+    ("output_create", 1),
+    ("output_write", 3),
+    ("output_seal", 1),
+    ("complete", 3),
+];

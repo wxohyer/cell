@@ -1,6 +1,6 @@
 //! Closed, content-addressed packages. No paths are followed during validation.
 use crate::profile::{MAX_MODULE_BYTES, ModuleError, ValidatedModule, sha256};
-use crate::section::{PROFILE, object_struct};
+use crate::section::object_struct;
 use cell_blueprint_function::{LibraryIdentity, LibrarySpec};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt, sync::Arc};
@@ -222,7 +222,7 @@ impl ValidatedPackage {
             if !module.path.starts_with("code/")
                 || !module.path.ends_with(".wasm")
                 || module.abi_version != 1
-                || module.profile != PROFILE
+                || !crate::section::supported_profile(&module.profile)
             {
                 return Err(failure(
                     PackageErrorKind::Contract,
@@ -238,6 +238,14 @@ impl ValidatedPackage {
                     .ok_or_else(|| failure(PackageErrorKind::Integrity, "module file absent"))?
                     .clone(),
             )?;
+            if module.profile != verified.section().profile
+                || module.abi_version != verified.section().abi_version
+            {
+                return Err(failure(
+                    PackageErrorKind::Contract,
+                    "manifest module profile differs from actual module",
+                ));
+            }
             if !same_library_header(&library, &verified.section().library) {
                 return Err(failure(
                     PackageErrorKind::Contract,

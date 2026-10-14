@@ -1,5 +1,8 @@
-//! Validated scalar WASM packages and bounded platform executors.
+//! Validated scalar and buffer WASM packages and bounded platform executors.
 //! This adapter owns no project author state, editor widgets, or Blueprint VM.
+
+#[cfg(test)]
+extern crate self as cell_blueprint_function_wasm;
 
 pub mod cli;
 pub mod pack;

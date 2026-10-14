@@ -1,0 +1,495 @@
+{
+  "cases": [
+    {
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 20,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 0.415458,
+      "fuel_consumed": 726807,
+      "guest_memory_bytes": 1572864,
+      "host_calls": 9,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gzip-empty",
+      "outcome": "success",
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:ac73670af3abed54ac6fb4695131f4099be9fbe39d6076c5d0264a6bbdae9d83"
+      },
+      "passed": true,
+      "processed_bytes": 270
+    },
+    {
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 0,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 0.164,
+      "fuel_consumed": 417629,
+      "guest_memory_bytes": 1245184,
+      "host_calls": 7,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-empty",
+      "outcome": "success",
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "passed": true,
+      "processed_bytes": 231
+    },
+    {
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 279,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 0.214334,
+      "fuel_consumed": 1002502,
+      "guest_memory_bytes": 1572864,
+      "host_calls": 10,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gzip-binary",
+      "outcome": "success",
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:7cdf3099c7c28fd1912440ccf6a251ca02ff97c9fce3ab53dec36977d6210923"
+      },
+      "passed": true,
+      "processed_bytes": 788
+    },
+    {
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 256,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 0.14737499999999998,
+      "fuel_consumed": 348991,
+      "guest_memory_bytes": 1245184,
+      "host_calls": 8,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-binary",
+      "outcome": "success",
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880"
+      },
+      "passed": true,
+      "processed_bytes": 749
+    },
+    {
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 65,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 0.291333,
+      "fuel_consumed": 3581766,
+      "guest_memory_bytes": 1572864,
+      "host_calls": 13,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gzip-repetitive",
+      "outcome": "success",
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:6a6bba853879301d5e3ce6a666f9dc7cfb705543dffbf81ecd28879628da9a89"
+      },
+      "passed": true,
+      "processed_bytes": 33087
+    },
+    {
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 32768,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 0.17650000000000002,
+      "fuel_consumed": 925679,
+      "guest_memory_bytes": 1245184,
+      "host_calls": 11,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-repetitive",
+      "outcome": "success",
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:e1319fe98edde6e1fb2bed9422ee3b250239b1d8ae1fa88d0f8c10b7cdb81236"
+      },
+      "passed": true,
+      "processed_bytes": 33048
+    },
+    {
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 65569,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 1.885458,
+      "fuel_consumed": 32859460,
+      "guest_memory_bytes": 1572864,
+      "host_calls": 19,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gzip-random",
+      "outcome": "success",
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:d1d77e3e6488855abb429874c56d4fad155b0a97bb1457cf15d305af1bb45374"
+      },
+      "passed": true,
+      "processed_bytes": 131362
+    },
+    {
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 65536,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 0.223625,
+      "fuel_consumed": 1297436,
+      "guest_memory_bytes": 1245184,
+      "host_calls": 24,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-random",
+      "outcome": "success",
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:4e96ef13d8454ffa9c30dd5117e0afd1c49ee539e185c7a8b3c8de2667b26586"
+      },
+      "passed": true,
+      "processed_bytes": 131323
+    },
+    {
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1052,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 3.199917,
+      "fuel_consumed": 91152494,
+      "guest_memory_bytes": 1572864,
+      "host_calls": 137,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gzip-large",
+      "outcome": "success",
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:6d8c78e19ba4f74a29311e7d058a6fee6a845270a68d51b042eaf58e1b2e893c"
+      },
+      "passed": true,
+      "processed_bytes": 1049886
+    },
+    {
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 1048576,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 1.258334,
+      "fuel_consumed": 16945615,
+      "guest_memory_bytes": 1245184,
+      "host_calls": 135,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-large",
+      "outcome": "success",
+      "output_capacity_bytes": 8388608,
+      "output_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      },
+      "passed": true,
+      "processed_bytes": 1049847
+    },
+    {
+      "kind": "Business",
+      "message": "org.cell.buffer.codec: invalid gzip header",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-bad-header",
+      "outcome": "error",
+      "passed": true
+    },
+    {
+      "kind": "Business",
+      "message": "org.cell.buffer.codec: corrupt gzip stream does not have a matching checksum",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-bad-crc",
+      "outcome": "error",
+      "passed": true
+    },
+    {
+      "kind": "Business",
+      "message": "org.cell.buffer.codec: unexpected end of file",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-truncated",
+      "outcome": "error",
+      "passed": true
+    },
+    {
+      "kind": "Business",
+      "message": "org.cell.buffer.codec: trailing gzip data",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gunzip-trailing",
+      "outcome": "error",
+      "passed": true
+    },
+    {
+      "kind": "Abi",
+      "message": "invoke status differs from completed control",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "bomb",
+      "outcome": "error",
+      "passed": true
+    },
+    {
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 0,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 0.13608399999999998,
+      "fuel_consumed": 416863,
+      "guest_memory_bytes": 1245184,
+      "host_calls": 7,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "empty-limit-zero",
+      "outcome": "success",
+      "output_capacity_bytes": 0,
+      "output_sha256": {
+        "output": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "passed": true,
+      "processed_bytes": 225
+    },
+    {
+      "kind": "Abi",
+      "message": "invoke status differs from completed control",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gzip-limit-zero",
+      "outcome": "error",
+      "passed": true
+    },
+    {
+      "kind": "Abi",
+      "message": "invoke status differs from completed control",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "gzip-limit-small",
+      "outcome": "error",
+      "passed": true
+    },
+    {
+      "control": {
+        "outputs": {
+          "length": {
+            "kind": "scalar",
+            "value": {
+              "kind": "integer",
+              "value": "256"
+            }
+          },
+          "output": {
+            "kind": "bytes",
+            "length": 256,
+            "slot": 1
+          },
+          "rounded": {
+            "kind": "scalar",
+            "value": {
+              "kind": "number",
+              "value": 0.10000000149011612
+            }
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 0.14975,
+      "fuel_consumed": 308446,
+      "guest_memory_bytes": 1245184,
+      "host_calls": 8,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "byte-info-binary",
+      "outcome": "success",
+      "output_capacity_bytes": 256,
+      "output_sha256": {
+        "output": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880"
+      },
+      "passed": true,
+      "processed_bytes": 913
+    },
+    {
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 30,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 0.14408300000000002,
+      "fuel_consumed": 278351,
+      "guest_memory_bytes": 1245184,
+      "host_calls": 6,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "from-utf8-unicode",
+      "outcome": "success",
+      "output_capacity_bytes": 30,
+      "output_sha256": {
+        "output": "sha256:c2c46ef41a083d9c67c349d97721c8a6229541c5ba1518f85570129fbe4873fd"
+      },
+      "passed": true,
+      "processed_bytes": 245
+    },
+    {
+      "control": {
+        "outputs": {
+          "output": {
+            "kind": "bytes",
+            "length": 0,
+            "slot": 1
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 0.12445800000000001,
+      "fuel_consumed": 273454,
+      "guest_memory_bytes": 1245184,
+      "host_calls": 6,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "from-utf8-empty",
+      "outcome": "success",
+      "output_capacity_bytes": 0,
+      "output_sha256": {
+        "output": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "passed": true,
+      "processed_bytes": 183
+    },
+    {
+      "control": {
+        "outputs": {
+          "text": {
+            "kind": "scalar",
+            "value": {
+              "kind": "string",
+              "value": "Hello，Cell 函数库！🙂\n"
+            }
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 0.116083,
+      "fuel_consumed": 274030,
+      "guest_memory_bytes": 1245184,
+      "host_calls": 5,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "to-utf8-unicode",
+      "outcome": "success",
+      "output_capacity_bytes": 0,
+      "output_sha256": {},
+      "passed": true,
+      "processed_bytes": 244
+    },
+    {
+      "control": {
+        "outputs": {
+          "text": {
+            "kind": "scalar",
+            "value": {
+              "kind": "string",
+              "value": ""
+            }
+          }
+        },
+        "wire_version": 1
+      },
+      "execution_ms": 0.10787500000000001,
+      "fuel_consumed": 272035,
+      "guest_memory_bytes": 1245184,
+      "host_calls": 5,
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "to-utf8-empty",
+      "outcome": "success",
+      "output_capacity_bytes": 0,
+      "output_sha256": {},
+      "passed": true,
+      "processed_bytes": 182
+    },
+    {
+      "kind": "Business",
+      "message": "org.cell.buffer.codec: invalid UTF-8",
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "to-utf8-invalid",
+      "outcome": "error",
+      "passed": true
+    },
+    {
+      "module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2",
+      "name": "wrong-input-type",
+      "outcome": "rejected_before_queue",
+      "passed": true
+    }
+  ],
+  "failed": 0,
+  "final_transport": {
+    "input_bytes": 0,
+    "output_bytes": 0
+  },
+  "passed": 25,
+  "schema_version": 1
+}

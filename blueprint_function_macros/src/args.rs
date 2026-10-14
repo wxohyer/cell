@@ -32,6 +32,7 @@ pub(crate) struct FunctionArgs {
     pub call: Call,
     pub host_reads: bool,
     pub deterministic: bool,
+    pub buffer: bool,
     pub inputs: Vec<Field>,
     pub parameters: Vec<Field>,
     pub outputs: Vec<Field>,
@@ -78,6 +79,7 @@ pub(crate) struct LibraryArgs {
     pub category: Option<LitStr>,
     pub functions: Vec<Path>,
     pub guest: bool,
+    pub buffer_profile: bool,
 }
 
 fn metas(input: ParseStream<'_>) -> Result<Punctuated<Meta, Token![,]>> {
@@ -199,6 +201,7 @@ impl Parse for FunctionArgs {
         let (mut id, mut ver, mut name, mut category) = (None, None, None, None);
         let (mut purity, mut call, mut reads) = (None, None, None);
         let mut deterministic = false;
+        let mut buffer = false;
         let (mut inputs, mut parameters, mut outputs) = (vec![], vec![], vec![]);
         let (mut capabilities, mut errors) = (vec![], vec![]);
         for meta in metas(input)? {
@@ -259,6 +262,21 @@ impl Parse for FunctionArgs {
                             ));
                         }
                     });
+                }
+                "buffer" => {
+                    if let Meta::NameValue(value) = &meta
+                        && let Expr::Lit(ExprLit {
+                            lit: Lit::Bool(value),
+                            ..
+                        }) = &value.value
+                    {
+                        buffer = value.value;
+                    } else {
+                        return Err(syn::Error::new_spanned(
+                            meta,
+                            "buffer requires explicit true or false",
+                        ));
+                    }
                 }
                 "deterministic" => {
                     flag(&meta)?;
@@ -329,6 +347,17 @@ impl Parse for FunctionArgs {
                 "M1 only generates compute Task descriptors; host tasks need a later executor",
             ));
         }
+        if buffer
+            && (effect != Effect::Compute
+                || call != Call::Task
+                || host_reads
+                || !capabilities.is_empty())
+        {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                "buffer context requires host-free Compute Task",
+            ));
+        }
         let mut keys = BTreeSet::new();
         for field in inputs.iter().chain(&parameters).chain(&outputs) {
             unique(&mut keys, &field.id.value(), field.id.span())?;
@@ -342,6 +371,7 @@ impl Parse for FunctionArgs {
             call,
             host_reads,
             deterministic,
+            buffer,
             inputs,
             parameters,
             outputs,
@@ -628,6 +658,7 @@ impl Parse for LibraryArgs {
         ) = (None, None, None, None, None, None, None);
         let mut seen = BTreeSet::new();
         let mut guest = false;
+        let mut buffer_profile = false;
         while !input.is_empty() {
             let option: Ident = input.parse()?;
             unique(&mut seen, &option.to_string(), option.span())?;
@@ -690,6 +721,19 @@ impl Parse for LibraryArgs {
                     functions = Some(paths.into_iter().collect());
                 }
                 "guest" => guest = input.parse::<syn::LitBool>()?.value,
+                "profile" => {
+                    let profile: LitStr = input.parse()?;
+                    match profile.value().as_str() {
+                        "cell.scalar.v1" => buffer_profile = false,
+                        "cell.buffer.v1" => buffer_profile = true,
+                        _ => {
+                            return Err(syn::Error::new(
+                                profile.span(),
+                                "unsupported guest profile",
+                            ));
+                        }
+                    }
+                }
                 _ => {
                     return Err(syn::Error::new(
                         option.span(),
@@ -710,6 +754,7 @@ impl Parse for LibraryArgs {
             category,
             functions: required(functions, "functions")?,
             guest,
+            buffer_profile,
         })
     }
 }

@@ -1,0 +1,20 @@
+[package]
+name = "blueprint_buffer_functions"
+version = "0.1.0"
+edition = "2024"
+[lib]
+crate-type = ["rlib", "cdylib"]
+[dependencies]
+cell_blueprint_function = { workspace = true, features = ["macros"] }
+flate2 = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[features]
+default = []
+vectors = []
+
+[[bin]]
+name = "cell-function-buffer-vectors"
+path = "src/bin/vectors.rs"
+required-features = ["vectors"]

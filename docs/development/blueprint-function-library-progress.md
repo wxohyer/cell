@@ -241,3 +241,31 @@ Number32 枚举，版本仍为 1。详细结果和明确未验证范围见
 [M3B Runtime Bytes 验收](../evidence/blueprint-function-library-m3b-2026-10-14/README.md)。
 本阶段没有 actual buffer guest/gzip、真实 guest 退出确认或 Bytes GUI/视觉/保存重开证据；
 这些继续在 M3C/M3D，M4/M5 仍未完成。
+
+## M3C scoped buffer 与真实双宿主算法
+
+2026-10-14 完成独立 cell.buffer.v1、有限 SDK Context、opaque marker/slot、混合标量/Bytes
+输出、真实 trait 共源宏/static/raw、严格八个 imports 与 Native/Web 后端。
+旧 scalar ABI/Wire/raw、零 imports 和 Bytes 拒绝保持，当前格式均为版本 1。
+buffer Wire/raw 两个新固定角色协议人工登记，全库格式门当前为 71 类、77 个 header。
+
+同一 2211402 字节模块 sha256:6dd7e139…da9d2 在 Native 与 Chrome 各完成 25 个实际向量，
+16 个成功的完整 control/全部 payload SHA 与 Direct SDK 相同；5 个声明业务错误、3 个
+SDK 本地系统 ABI 拒绝与 1 个入队前错误类型也按契约拒绝。gzip/gunzip、CRC/头/截断/尾随、
+解压上限、空/二进制/随机/1 MiB、Unicode/非法 UTF-8 均为 guest 内真实算法。
+没有凭 SDK 本地 return2 推断未观察的 Host Budget，也没有声明 8 MiB 压缩性能已验证。
+
+SDK/macros/fixture 57 项、Native/static 43 项及容量增量 1 项、最终 Node 40 项通过。
+共享同字节恶意 guest 双端各 16 项通过；Chrome 最终实际 wasm-bindgen 1 项显式启用，
+25 个算法向量及 5 个生命周期/saturation 通过，容量专项 5、intrinsic 伪装专项 4 通过。
+Native/Web transport 总量各有 32 MiB 接纳门，返回数据实际容量持到 drop/detach；
+取消的终态与退款等待实际退出/终止。源码独立审查提出的 held output 无总额度门和
+TypedArray 容量伪装均已正式修补并用实际 Chrome 复验。
+
+Root profile/retained LibraryImport 5 项通过，Native/wasm32 Editor/Frontend/App 调用方编译
+通过；共享调用方与 App function 回归、环境、文档、格式、依赖、fmt/diff 最终结果见
+[M3C 算法验收](../evidence/blueprint-function-library-m3c-2026-10-14/README.md)。
+Cargo.lock 只新增本地 buffer fixture，原锁定包逐项相等，无第三方升级。
+App 的 buffer Task 启动与 Runtime staging 尚未接入，没有以旧窗口冒充 Bytes GUI 运行或重开。
+下一阶段 M3D 将在原安全点取得真实挂起 ticket/permit 和完整 credits 后启动 guest，再实际
+验证双端导入、连线、运行、保存冷重开；整个 M3、M4、M5 仍未完成。

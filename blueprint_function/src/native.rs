@@ -132,6 +132,12 @@ pub enum NativeCallContext<'a> {
 #[derive(Clone, Copy)]
 pub enum NativeInvoker {
     Compute(fn(&PreparedInputs) -> NodeResult<OwnedOutputs>),
+    BufferCompute(
+        for<'a> fn(
+            &buffer::PreparedInputs,
+            &mut buffer::BufferContext<'a>,
+        ) -> NodeResult<buffer::OwnedOutputs>,
+    ),
     Query(for<'a> fn(&PreparedInputs, &QueryContext<'a>) -> NodeResult<OwnedOutputs>),
     Effect(for<'a> fn(&PreparedInputs, &mut EffectContext<'a>) -> NodeResult<OwnedOutputs>),
 }
@@ -183,6 +189,43 @@ impl NativeLibrary {
         implementation_release: String,
         targets: Vec<LibraryTarget>,
     ) -> NodeResult<Self> {
+        Self::new_profile(
+            identity,
+            name,
+            description,
+            callables,
+            implementation_release,
+            targets,
+            false,
+        )
+    }
+    pub fn new_buffer(
+        identity: LibraryIdentity,
+        name: String,
+        description: String,
+        callables: Vec<NativeCallable>,
+        implementation_release: String,
+        targets: Vec<LibraryTarget>,
+    ) -> NodeResult<Self> {
+        Self::new_profile(
+            identity,
+            name,
+            description,
+            callables,
+            implementation_release,
+            targets,
+            true,
+        )
+    }
+    fn new_profile(
+        identity: LibraryIdentity,
+        name: String,
+        description: String,
+        callables: Vec<NativeCallable>,
+        implementation_release: String,
+        targets: Vec<LibraryTarget>,
+        buffer_profile: bool,
+    ) -> NodeResult<Self> {
         let spec = LibrarySpec {
             schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
             schema_version: FUNCTION_LIBRARY_SCHEMA_VERSION,
@@ -197,7 +240,11 @@ impl NativeLibrary {
                 .collect(),
         };
         for callable in &spec.functions {
-            require_scalar_contract(callable)?;
+            if buffer_profile {
+                buffer::task_spec(callable)?;
+            } else {
+                require_scalar_contract(callable)?;
+            }
         }
         spec.validate(Default::default())
             .map_err(|error| NodeError::invalid_contract(error.to_string()))?;
@@ -209,8 +256,15 @@ impl NativeLibrary {
         let mut references = BTreeMap::new();
         for callable in callables {
             let correct = match callable.invoker {
+                NativeInvoker::BufferCompute(_) => {
+                    buffer_profile
+                        && callable.spec.call_kind == CallableKind::Task
+                        && callable.spec.effect == CallableEffect::Compute
+                }
+
                 NativeInvoker::Compute(_) => {
-                    callable.spec.effect == CallableEffect::Compute
+                    !buffer_profile
+                        && callable.spec.effect == CallableEffect::Compute
                         && callable.spec.capabilities.is_empty()
                 }
                 NativeInvoker::Query(_) => {
@@ -255,6 +309,39 @@ impl NativeLibrary {
         })
     }
 
+    pub fn invoke_buffer_task_exact(
+        &self,
+        reference: &ExactCallableRef,
+        arguments: buffer::CallArguments,
+        limits: buffer::BufferLimits,
+    ) -> NodeResult<buffer::CompletedOutputs> {
+        let id = &reference.identity.function_id;
+        if self.references.get(id) != Some(reference) {
+            return Err(NodeError::sdk(
+                NodeErrorKind::IdentityMismatch,
+                "buffer contract/implementation differs from registration",
+            ));
+        }
+        let ImplementationRef::Builtin { targets, .. } = &reference.implementation else {
+            return Err(NodeError::invalid_contract(
+                "buffer direct call requires builtin registration",
+            ));
+        };
+        let target = if cfg!(target_arch = "wasm32") {
+            LibraryTarget::Web
+        } else {
+            LibraryTarget::Native
+        };
+        if !targets.contains(&target) {
+            return Err(NodeError::sdk(
+                NodeErrorKind::UnsupportedCall,
+                "buffer implementation target unavailable",
+            ));
+        }
+        let callable = &self.callables[id];
+        let host = buffer::HostCall::prepare(&callable.spec, arguments, limits)?;
+        buffer::execute(callable, host)
+    }
     pub fn spec(&self) -> &LibrarySpec {
         &self.spec
     }

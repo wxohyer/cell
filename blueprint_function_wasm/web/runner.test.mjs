@@ -2,7 +2,7 @@
 // separately performed by index.html with the real compiled shared validator.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { WasmTaskError, WasmTaskExecutor, runProbe } from "./runner.js";
+import { WasmTaskError, WasmTaskExecutor, runProbe, BUFFER_TASK_LIMITS } from "./runner.js";
 
 const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
 const module = new WebAssembly.Module(bytes);
@@ -418,4 +418,138 @@ test("replaced fault-module bytes cannot count as a successful profile rejection
   assert.equal(report.pass, false);
   assert.equal(WorkerMock.workers.length, 0);
   await assert.rejects(executor.prepare(bytes, "not-an-approved-digest"), { kind: "identity_mismatch" });
+});
+
+class BufferValidator extends Validator {
+  buffer_limits_json(){return JSON.stringify(BUFFER_TASK_LIMITS);}
+  descriptor_json(){return JSON.stringify({module_digest:this.digest,section:{profile:'cell.buffer.v1',library:{functions:['gzip','bad','large','loop'].map(id=>({id,outputs:id==='large'||id==='loop'?[]:[{value_type:'bytes',constraints:{kind:'bytes',max_bytes:8388608}}]}))}}});}
+  validate_buffer_request(id,control,inputs){if(id!=='large'&&id!=='loop')assert.equal(inputs[0].bytes.byteLength,3);return 0;}
+  validate_buffer_response(id,_status,control,outputs){
+    assert.equal(invocations().at(-1).terminated,true,'terminate guest before validating response');
+    if(id==='bad')throw 'invalid tuple';
+    assert.equal(outputs[0].length,3);return new TextDecoder().decode(control);
+  }
+}
+function bufferFixture(limits={}) {
+  fixture();return new WasmTaskExecutor({validator:{WebValidatedModule:BufferValidator},limits});
+}
+function bufferResult(worker,capacity=8,overrides={}){
+  const bytes=new Uint8Array(capacity).buffer;
+  worker.emit({type:'result',status:0,response:new TextEncoder().encode('{"wire_version":1,"outputs":{"output":{"kind":"bytes","slot":1,"length":3}}}').buffer,
+    buffers:[{slot:1,bytes,length:3}],started:worker.started,finished:now(),metrics:{},...overrides});
+  return bytes;
+}
+test('accepted buffer transport retains allocated capacity until explicit idempotent disposal',async()=>{
+  const executor=bufferFixture(),handle=await executor.prepare(bytes,digest('a'));
+  const pending=executor.invokeBuffer(handle,'gzip',request,[{slot:1,bytes:new Uint8Array([1,2,3])}]);
+  const worker=invocations().at(-1);worker.start();const allocation=bufferResult(worker);
+  const result=await pending;
+  assert.equal(executor.statistics.outputTransportBytes,8);
+  assert.equal(allocation.byteLength,8);assert.equal(result.buffers[0].length,3);
+  assert.equal(result.releaseBuffers(),true);assert.equal(allocation.byteLength,0);
+  assert.equal(result.releaseBuffers(),true);assert.equal(executor.statistics.outputTransportBytes,0);
+  executor.close();
+});
+test('rejected buffer tuples and late cancelled transports are detached without acceptance',async()=>{
+  const executor=bufferFixture(),handle=await executor.prepare(bytes,digest('a'));
+  const pending=executor.invokeBuffer(handle,'bad',request,[{slot:1,bytes:new Uint8Array([1,2,3])}]);
+  const worker=invocations().at(-1);worker.start();const allocation=bufferResult(worker);
+  await assert.rejects(pending,{kind:'protocol'});assert.equal(allocation.byteLength,0);
+  const controller=new AbortController();
+  const cancelled=executor.invokeBuffer(handle,'gzip',request,[{slot:1,bytes:new Uint8Array([1,2,3])}],{signal:controller.signal});
+  const next=invocations().at(-1);next.start();const lateHandler=next.onmessage;controller.abort();
+  await assert.rejects(cancelled,{kind:'cancelled'});
+  const late=new ArrayBuffer(8);lateHandler({data:{id:next.message.id,type:'result',buffers:[{slot:1,bytes:late,length:3}]}});
+  assert.equal(late.byteLength,0);assert.equal(executor.statistics.accepted,0);
+  assert.equal(executor.statistics.outputTransportBytes,0);executor.close();
+});
+test('invalid buffer request and unsupported disposal fail before Worker admission',async()=>{
+  const executor=bufferFixture(),handle=await executor.prepare(bytes,digest('a'));
+  await assert.rejects(executor.invokeBuffer(handle,'gzip',request,[{slot:0,bytes:new Uint8Array(3)}]),{kind:'input'});
+  await assert.rejects(executor.invokeBuffer(handle,'gzip',request,[{slot:1,bytes:new Uint8Array(8388609)}]),{kind:'budget'});
+  assert.equal(invocations().length,0);executor.close();
+});
+
+test('per-call outputCapacity is normalized before admission and survives queued option mutation',async()=>{
+  const executor=bufferFixture({active:1,queued:2}),handle=await executor.prepare(bytes,digest('a'));
+  for(const outputCapacity of [-1,NaN,Infinity,16777217,1.5,'8',null])
+    await assert.rejects(executor.invokeBuffer(handle,'gzip',request,[{slot:1,bytes:new Uint8Array(3)}],{outputCapacity}),{kind:'input'});
+  assert.equal(invocations().length,0);
+  const firstControl=new AbortController(),secondControl=new AbortController();
+  const first=executor.invokeBuffer(handle,'gzip',request,[{slot:1,bytes:new Uint8Array(3)}],{signal:firstControl.signal,outputCapacity:0}).catch(e=>e);
+  const options={signal:secondControl.signal,outputCapacity:8};
+  const second=executor.invokeBuffer(handle,'gzip',request,[{slot:1,bytes:new Uint8Array(3)}],options);
+  options.outputCapacity=16777216;
+  assert.equal(invocations()[0].message.output_capacity,0);
+  firstControl.abort();await first;
+  const worker=invocations()[1];assert.equal(worker.message.output_capacity,8);
+  worker.start();const allocation=bufferResult(worker,8);
+  const result=await second;assert.equal(executor.statistics.outputTransportBytes,8);
+  result.releaseBuffers();assert.equal(allocation.byteLength,0);executor.close();
+});
+test('output transports exceeding the admitted call capacity are rejected and detached',async()=>{
+  const executor=bufferFixture(),handle=await executor.prepare(bytes,digest('a'));
+  const pending=executor.invokeBuffer(handle,'gzip',request,[{slot:1,bytes:new Uint8Array(3)}],{outputCapacity:3});
+  const worker=invocations()[0];worker.start();const allocation=bufferResult(worker,8);
+  await assert.rejects(pending,{kind:'budget'});assert.equal(allocation.byteLength,0);
+  assert.equal(executor.statistics.outputTransportBytes,0);assert.equal(executor.statistics.active,0);executor.close();
+});
+
+test('held accepted allocations saturate 32MiB and explicit release permits the next admission',async()=>{
+  const executor=bufferFixture(),handle=await executor.prepare(bytes,digest('a')),held=[];
+  for(let i=0;i<4;i++){
+    const pending=executor.invokeBuffer(handle,'gzip',request,[{slot:1,bytes:new Uint8Array(3)}]);
+    const worker=invocations().at(-1);worker.start();bufferResult(worker,8388608);held.push(await pending);
+  }
+  assert.equal(executor.statistics.outputTransportBytes,33554432);assert.equal(executor.statistics.outputReservedBytes,0);
+  const count=invocations().length;
+  await assert.rejects(executor.invokeBuffer(handle,'gzip',request,[{slot:1,bytes:new Uint8Array(3)}]),{kind:'budget'});
+  assert.equal(invocations().length,count);
+  held.shift().releaseBuffers();
+  const pending=executor.invokeBuffer(handle,'gzip',request,[{slot:1,bytes:new Uint8Array(3)}]);
+  const worker=invocations().at(-1);worker.start();bufferResult(worker,8388608);held.push(await pending);
+  for(const result of held)result.releaseBuffers();
+  assert.equal(executor.statistics.outputTransportBytes,0);assert.equal(executor.statistics.outputReservedBytes,0);
+  assert.equal(executor.statistics.inputTransportBytes,0);executor.close();
+});
+test('queued input copies share a 32MiB admission budget and cancellation refunds each copy',async()=>{
+  const executor=bufferFixture({active:1,queued:5}),handle=await executor.prepare(bytes,digest('a'));
+  const input=new Uint8Array(8388608),controllers=[],pending=[];
+  for(let i=0;i<4;i++){
+    const controller=new AbortController();controllers.push(controller);
+    pending.push(executor.invokeBuffer(handle,'large',request,[{slot:1,bytes:input}],{signal:controller.signal}).catch(e=>e));
+  }
+  assert.equal(executor.statistics.inputTransportBytes,33554432);assert.equal(executor.statistics.outputReservedBytes,0);
+  await assert.rejects(executor.invokeBuffer(handle,'large',request,[{slot:1,bytes:input}]),{kind:'budget'});
+  assert.equal(invocations().length,1,'aggregate budget refuses before another Worker');
+  for(const controller of controllers.slice(1))controller.abort();controllers[0].abort();
+  assert.ok((await Promise.all(pending)).every(e=>e.kind==='cancelled'));
+  assert.equal(executor.statistics.inputTransportBytes,0);assert.equal(executor.statistics.outputReservedBytes,0);executor.close();
+});
+test('output reservations refund on cancellation and unused credit refunds after success',async()=>{
+  const executor=bufferFixture(),handle=await executor.prepare(bytes,digest('a')),controller=new AbortController();
+  const pending=executor.invokeBuffer(handle,'gzip',request,[{slot:1,bytes:new Uint8Array(3)}],{signal:controller.signal});
+  assert.equal(executor.statistics.outputReservedBytes,8388608);controller.abort();
+  await assert.rejects(pending,{kind:'cancelled'});assert.equal(executor.statistics.outputReservedBytes,0);
+  const next=executor.invokeBuffer(handle,'gzip',request,[{slot:1,bytes:new Uint8Array(3)}],{outputCapacity:16777216});
+  assert.equal(executor.statistics.outputReservedBytes,8388608,'requested credit clamps to frozen contract sum');
+  const worker=invocations().at(-1);worker.start();bufferResult(worker,8);const result=await next;
+  assert.equal(executor.statistics.outputReservedBytes,0);assert.equal(executor.statistics.outputTransportBytes,8);
+  result.releaseBuffers();assert.equal(executor.statistics.outputTransportBytes,0);executor.close();
+});
+
+test('shadowed Uint8Array and ArrayBuffer length getters cannot underreport input or control allocation',async()=>{
+  const executor=bufferFixture(),handle=await executor.prepare(bytes,digest('a'));
+  class ReportedSmall extends Uint8Array {get byteLength(){return 3;}get length(){return 3;}get buffer(){return new ArrayBuffer(3);}}
+  class ReportedBuffer extends ArrayBuffer {get byteLength(){return 3;}}
+  await assert.rejects(executor.invokeBuffer(handle,'large',request,[{slot:1,bytes:new ReportedSmall(8388609)}]),{kind:'budget'});
+  await assert.rejects(executor.invokeBuffer(handle,'large',request,[{slot:1,bytes:new ReportedBuffer(8388609)}]),{kind:'budget'});
+  await assert.rejects(executor.invokeBuffer(handle,'gzip',new ReportedSmall(65537),[{slot:1,bytes:new Uint8Array(3)}]),{kind:'budget'});
+  assert.equal(executor.statistics.inputTransportBytes,0);assert.equal(invocations().length,0);
+  const controller=new AbortController(),data=new ReportedSmall(10);
+  const pending=executor.invokeBuffer(handle,'large',request,[{slot:1,bytes:data}],{signal:controller.signal});
+  assert.equal(executor.statistics.inputTransportBytes,10);
+  assert.equal(invocations()[0].message.inputs[0].bytes.byteLength,10);
+  controller.abort();await assert.rejects(pending,{kind:'cancelled'});
+  assert.equal(executor.statistics.inputTransportBytes,0);executor.close();
 });

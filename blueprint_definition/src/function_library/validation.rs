@@ -571,11 +571,13 @@ impl ExactCallableRef {
             } => {
                 digest(package_digest, "implementation.package_digest")?;
                 digest(module_digest, "implementation.module_digest")?;
-                if *abi_version != 1 || profile != SCALAR_WASM_PROFILE {
+                if *abi_version != 1
+                    || !matches!(profile.as_str(), SCALAR_WASM_PROFILE | BUFFER_WASM_PROFILE)
+                {
                     return Err(reject(
                         LibraryErrorCode::InvalidImplementation,
                         "implementation",
-                        "unsupported scalar WASM ABI/profile",
+                        "unsupported WASM ABI/profile",
                     ));
                 }
             }
@@ -609,17 +611,38 @@ impl ExactCallableRef {
             ));
         }
         let function = function.expect("checked function presence");
-        if matches!(self.implementation, ImplementationRef::Wasm { .. })
-            && (function.call_kind != CallableKind::Task
-                || function.effect != CallableEffect::Compute
-                || !function.capabilities.is_empty())
-        {
-            return Err(reject(
-                LibraryErrorCode::InvalidImplementation,
-                "implementation",
-                "scalar WASM profile supports compute Task without host capabilities only",
-            ));
+        if let ImplementationRef::Wasm { profile, .. } = &self.implementation {
+            validate_wasm_callable(function, profile)?;
         }
         Ok(())
     }
+}
+
+/// Author snapshots and exact resolved calls share the same profile semantics.
+pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> Result {
+    if !matches!(profile, SCALAR_WASM_PROFILE | BUFFER_WASM_PROFILE)
+        || function.call_kind != CallableKind::Task
+        || function.effect != CallableEffect::Compute
+        || !function.capabilities.is_empty()
+    {
+        return Err(reject(
+            LibraryErrorCode::InvalidImplementation,
+            "implementation",
+            "WASM profiles require host-free compute Task",
+        ));
+    }
+    if profile == SCALAR_WASM_PROFILE
+        && function
+            .inputs
+            .iter()
+            .chain(&function.outputs)
+            .any(|port| port.value_type == ScalarType::Bytes)
+    {
+        return Err(reject(
+            LibraryErrorCode::InvalidImplementation,
+            "implementation.profile",
+            "scalar WASM profile cannot carry Bytes",
+        ));
+    }
+    Ok(())
 }

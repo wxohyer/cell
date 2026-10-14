@@ -3,6 +3,7 @@
 
 extern crate self as cell_blueprint_function;
 
+pub mod buffer;
 mod canonical;
 mod error;
 pub mod guest;

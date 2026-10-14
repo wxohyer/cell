@@ -55,21 +55,33 @@ pub(crate) fn validate(args: &FunctionArgs, function: &ItemFn) -> syn::Result<Si
                 ));
             };
             let context_name = path.path.segments.last().map(|part| part.ident.to_string());
-            let expected = if args.effect == Effect::Query {
+            let expected = if args.buffer {
+                "BufferContext"
+            } else if args.effect == Effect::Query {
                 "QueryContext"
             } else {
                 "EffectContext"
             };
-            if index != 0
-                || !args.host_reads
-                || args.call != Call::Function
-                || context_name.as_deref() != Some(expected)
-                || reference.mutability.is_some() != (args.effect == Effect::Write)
-                || args.effect == Effect::Compute
-            {
+            let valid = if args.buffer {
+                index == 0
+                    && context_name.as_deref() == Some("BufferContext")
+                    && reference.mutability.is_some()
+            } else {
+                index == 0
+                    && args.host_reads
+                    && args.call == Call::Function
+                    && context_name.as_deref() == Some(expected)
+                    && reference.mutability.is_some() == (args.effect == Effect::Write)
+                    && args.effect != Effect::Compute
+            };
+            if !valid {
                 return Err(syn::Error::new_spanned(
                     reference,
-                    "only the first declared host-context parameter may be borrowed: &QueryContext or &mut EffectContext",
+                    if args.buffer {
+                        "buffer requires the first &mut BufferContext parameter"
+                    } else {
+                        "only the first declared host-context parameter may be borrowed: &QueryContext or &mut EffectContext"
+                    },
                 ));
             }
             context = true;
@@ -77,6 +89,12 @@ pub(crate) fn validate(args: &FunctionArgs, function: &ItemFn) -> syn::Result<Si
             validate_owned_type(&argument.ty)?;
             parameters.push((pattern.ident.clone(), (*argument.ty).clone()));
         }
+    }
+    if args.buffer && !context {
+        return Err(syn::Error::new_spanned(
+            signature,
+            "buffer=true requires the first &mut BufferContext parameter",
+        ));
     }
     if args.host_reads && !context {
         return Err(syn::Error::new_spanned(

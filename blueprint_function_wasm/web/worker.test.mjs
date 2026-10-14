@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
+import {BUFFER_TASK_LIMITS} from "./runner.js";
 
 const source = await readFile(new URL("./worker.js", import.meta.url), "utf8");
 const module = new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
@@ -144,4 +145,97 @@ test("host RangeError outside guest export and instance boundaries remains a wor
   const { messages } = await run({ hostMemoryFailure: true });
   assert.equal(messages.at(-1).type, "host_error");
   assert.equal(messages.at(-1).kind, "worker");
+});
+
+async function runBuffer(body, input = new Uint8Array([1,2,3]), outputCapacity=BUFFER_TASK_LIMITS.outputBytes) {
+  const memory = new WebAssembly.Memory({initial:1, maximum:512});
+  const messages = [];
+  const self = {postMessage: message => messages.push(message)};
+  const realm = vm.createContext({self,performance,ArrayBuffer,Uint8Array,DataView,TextDecoder,RangeError,
+    WebAssembly:{...WebAssembly,Module:WebAssembly.Module,Memory:WebAssembly.Memory,
+      RuntimeError:WebAssembly.RuntimeError,CompileError:WebAssembly.CompileError,
+      Instance:class {constructor(_module,imports) {this.exports={memory,cell_buffer_abi_version:()=>1,
+        cell_buffer_invoke:()=>body(imports['cell.buffer.v1'],memory)};}}}});
+  vm.runInContext(source,realm,{filename:'worker.js'});
+  await self.onmessage({data:{id:1,type:'invoke',profile:'cell.buffer.v1',module,entry_key:0,
+    request:new TextEncoder().encode('{"wire_version":1,"inputs":{"input":{"kind":"bytes","slot":1,"length":3}},"parameters":{}}').buffer,
+    inputs:[{slot:1,bytes:input.buffer}],output_capacity:outputCapacity}});
+  if(messages.at(-1)?.type==='ready') await self.onmessage({data:{type:'go',id:1}});
+  return messages;
+}
+function completeBuffer(host,memory,value={kind:'bytes',slot:1,length:3}) {
+  const response=new TextEncoder().encode(JSON.stringify({wire_version:1,outputs:{output:value}}));
+  new Uint8Array(memory.buffer).set(response,1024);
+  return host.complete(0,1024,response.length);
+}
+test('buffer imports refresh memory after growth and transfer a sealed owned output',async()=>{
+  const messages=await runBuffer((host,memory)=>{
+    assert.equal(host.input_len(1),3);
+    memory.grow(1);
+    assert.equal(host.input_read(1,0,128,3),3);
+    const slot=host.output_create(8);
+    assert.equal(host.output_write(slot,128,3),0);
+    assert.equal(host.output_seal(slot),0);
+    assert.equal(completeBuffer(host,memory),0);
+    return 0;
+  });
+  assert.deepEqual(messages.map(m=>m.type),['ready','started','result']);
+  const output=messages.at(-1).buffers[0];
+  assert.equal(output.bytes.byteLength,8);assert.equal(output.length,3);
+  assert.deepEqual(new Uint8Array(output.bytes).slice(0,3),new Uint8Array([1,2,3]));
+});
+test('input slot cannot become an output without owned creation and seal',async()=>{
+  for(const mode of ['missing','unsealed','wrong_length']) {
+    const messages=await runBuffer((host,memory)=>{
+      if(mode!=='missing') {host.output_create(3);host.output_write(1,128,3);}
+      if(mode==='wrong_length')host.output_seal(1);
+      completeBuffer(host,memory,{kind:'bytes',slot:1,length:mode==='wrong_length'?2:3});return 0;
+    });
+    assert.equal(messages.at(-1).type,'host_error');
+    assert.ok(messages.every(m=>m.type!=='result'));
+  }
+});
+test('buffer pointer, call count, capacity, duplicate complete and postseal mutation reject atomically',async()=>{
+  const bad=[
+    (h)=>h.input_read(1,0,-1,1),
+    (h)=>h.input_read(1,3,128,1),
+    (h)=>h.output_create(8388609),
+    (h)=>{h.output_create(1);h.output_seal(1);return h.output_write(1,128,1);},
+    (h,m)=>{completeBuffer(h,m);return completeBuffer(h,m);},
+    (h)=>{for(let i=0;i<4097;i++)h.input_len(1);},
+    (h)=>h.input_read(1,0,128,65537),
+  ];
+  for(const fn of bad){const messages=await runBuffer((h,m)=>{fn(h,m);return 0;});
+    assert.equal(messages.at(-1).type,'host_error');assert.ok(messages.every(m=>m.type!=='result'));}
+});
+test('empty buffer and zero-length IO accept with null pointer, while unknown slots reject',async()=>{
+  const messages=await runBuffer((h,m)=>{
+    const slot=h.output_create(0);assert.equal(h.output_write(slot,0,0),0);
+    h.output_seal(slot);completeBuffer(h,m,{kind:'bytes',slot,length:0});return 0;
+  });
+  assert.equal(messages.at(-1).type,'result');assert.equal(messages.at(-1).buffers[0].length,0);
+  const rejected=await runBuffer((h)=>{h.input_len(0);return 0;});
+  assert.equal(rejected.at(-1).type,'host_error');
+});
+
+test('Worker buffer limits exactly match the SDK-checked supervisor limits',()=>{
+  const realm=vm.createContext({self:{},performance});vm.runInContext(source,realm);
+  const limits=JSON.parse(vm.runInContext('JSON.stringify(BUFFER_LIMITS)',realm));
+  assert.deepEqual(limits,BUFFER_TASK_LIMITS);
+});
+
+test('per-call output capacity accepts exact capacity and zero, rejects before overcapacity allocation',async()=>{
+  const exact=await runBuffer((h,m)=>{const slot=h.output_create(3);h.input_read(1,0,128,3);
+    h.output_write(slot,128,3);h.output_seal(slot);completeBuffer(h,m);return 0;},undefined,3);
+  assert.equal(exact.at(-1).type,'result');assert.equal(exact.at(-1).metrics.output_capacity_bytes,3);
+  const zero=await runBuffer((h,m)=>{const slot=h.output_create(0);h.output_seal(slot);
+    completeBuffer(h,m,{kind:'bytes',slot,length:0});return 0;},undefined,0);
+  assert.equal(zero.at(-1).type,'result');assert.equal(zero.at(-1).buffers[0].bytes.byteLength,0);
+  for(const cap of [0,2]) {
+    const refused=await runBuffer(h=>{assert.equal(h.output_create(3),-1);return 2;},undefined,cap);
+    assert.equal(refused.at(-1).kind,'budget');assert.ok(refused.every(m=>m.type!=='result'));
+  }
+  const two=await runBuffer(h=>{assert.equal(h.output_create(8388608),1);
+    assert.equal(h.output_create(8388608),-1);return 2;},undefined,8388608);
+  assert.equal(two.at(-1).kind,'budget');assert.ok(two.every(m=>m.type!=='result'));
 });

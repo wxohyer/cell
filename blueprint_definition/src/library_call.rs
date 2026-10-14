@@ -192,14 +192,8 @@ impl LibraryImport {
                     "library reference differs from retained library/function identity",
                 ));
             }
-            if matches!(reference.implementation, ImplementationRef::Wasm { .. })
-                && (spec.call_kind != CallableKind::Task
-                    || spec.effect != CallableEffect::Compute
-                    || !spec.capabilities.is_empty())
-            {
-                return Err(invalid(
-                    "scalar WASM reference requires a host-free compute Task",
-                ));
+            if let ImplementationRef::Wasm { profile, .. } = &reference.implementation {
+                validate_wasm_callable(spec, profile).map_err(contract_error)?;
             }
         }
         Ok(())

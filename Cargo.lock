@@ -471,6 +471,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "blueprint_buffer_functions"
+version = "0.1.0"
+dependencies = [
+ "cell_blueprint_function",
+ "flate2",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "blueprint_definition"
 version = "0.1.0"
 dependencies = [

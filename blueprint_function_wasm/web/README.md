@@ -199,3 +199,88 @@ These tests use controlled Worker/validator doubles and real WebAssembly.Memory 
 queue/cancel races, delayed start clocks, duplicate messages, pinning/eviction, staging and ABI range
 checks including `memory.grow`. They do not substitute for the real shared-Rust validator and actual
 Rust guest in a browser. The production bridge/worker is unchanged by these doubles.
+
+## Buffer Task transport
+
+`cell.buffer.v1` uses the same executor lifecycle, sealed module identity and
+Rust contract validator with independent finite `BUFFER_TASK_LIMITS`. Scalar
+`invoke` remains confined to `cell.scalar.v1`. The independent entry is:
+
+```javascript
+const result = await executor.invokeBuffer(handle, functionId, control,
+  [{slot: 1, bytes: inputUint8Array}], {signal, onStarted});
+try {
+  // All tuple members/control metadata have passed the shared Rust validator.
+  const buffer = result.buffers[0];
+  const logicalBytes = new Uint8Array(buffer.bytes, 0, buffer.length);
+  // Consume/copy while the caller's output transport capacity credit is held.
+} finally {
+  result.releaseBuffers(); // transfer(0), verify original ArrayBuffers detached
+}
+```
+
+Returned `buffers` contain `{slot, bytes: ArrayBuffer, length}`. `bytes.byteLength`
+is the allocated capacity, while `length` is the verified logical extent. The
+host charges capacity until `releaseBuffers()` explicitly detaches every original
+allocation; it never treats dropping a JS reference as synchronous physical free.
+The profile requires `ArrayBuffer.prototype.transfer`. Worker termination occurs
+before Rust response validation and Promise acceptance. Queued input copies and
+unaccepted output transports are explicitly disposed on cancellation/failure.
+`outputTransportBytes` counts accepted capacity until disposal, independently of
+transient control `stagingBytes`.
+
+Rust request/response validators inspect actual buffer extents and share the
+SDK's strict control/length validators. Payload bytes never enter control JSON or
+a second validator WASM copy. The Worker implements only eight finite imports;
+it never compresses/decompresses on the host, and only sealed owned output slots
+can appear in a successful complete tuple. Error control discards partial outputs
+without publishing them. Per-call slot integers have no Runtime authority.
+
+`runBufferProbe` consumes a schema 1 plan with `profile: "cell.buffer.v1"`, shared
+`module`/`module_digest`, bounded `cases`, raw `inputs:[{slot,path}]`, strict
+`request` control, `expected` response control and `output_sha256` keyed by output
+port. Business errors use `expected_error_wire`; host rejection cases use
+`expect_host_kind`. Optional `fault_cases` and `lifecycle` use independently sealed
+malicious guests, with actual wall timeout, running cancellation and queue cleanup.
+`tests/buffer_web.rs` requires the explicitly built HTTP probe and executes it in
+real Chrome; Node doubles only verify host edge cases.
+
+Buffer ABI keeps status 0 success, 1 declared business error and 2 protocol/system
+refusal. A host-observed capacity, processing or import-count violation is a
+`budget` failure. When the SDK refuses locally before a host import and returns
+2 without completion control, the host reports `protocol`; it does not infer a
+host budget event from untrusted guest status. Those cases still accept no
+outputs and terminate the actual Worker. Wall timeout is independently owned by
+the supervisor. The shared probe records these distinctions explicitly.
+
+`invokeBuffer` also accepts `outputCapacity` in its options. It must be a safe
+integer from 0 through 16 MiB and only tightens allocation before the guest runs.
+The admitted value is the lesser of the requested capacity and the frozen
+contract's total Bytes output bounds (each unconstrained Bytes port uses 8 MiB,
+with a 16 MiB call maximum). When omitted, that contract total is used; a callable
+with only scalar outputs reserves zero output capacity. Zero is a caller credit
+overlay, while SDK `BufferLimits` still requires its own limits to be positive.
+The Worker checks aggregate `output_create` capacity before allocation, and the
+supervisor verifies returned logical extents and allocated capacity against the
+admitted value. Negative, fractional, nonfinite or oversized options fail before
+admission; options cannot mutate the SDK/global limits.
+
+The executor independently owns finite transport credits, separate from the
+App/Runtime's Run ledger: aggregate input copies and output reservations are each
+limited to 32 MiB. Admission reserves the actual input-copy size and the entire
+call output capacity before creating copies or a Worker. Queued calls retain those
+credits. Accepted results retain only their actual allocated capacity; unused
+credit refunds on completion, input credit refunds after actual Worker termination
+or queued-copy disposal, and output capacity refunds only after explicit detach.
+Held outputs therefore prevent further admissions at 32 MiB until consumed.
+`inputTransportBytes` and `outputReservedBytes` expose pending credits;
+`outputTransportBytes` exposes accepted allocated capacity. No additional
+resident Bytes store or Runtime authority is created. Root-level Run credits may
+be stricter and must still be reserved by the App before dispatch.
+
+Input capacity uses captured TypedArray/ArrayBuffer intrinsic getters, followed
+by plain normalized views shared between Rust preflight and the actual clone.
+Caller subclasses, own `length`/`byteLength`/`buffer` properties and proxies cannot
+underreport a copy reservation. The public Rust bridge independently reads actual
+intrinsic extents. The same intrinsic normalization protects bounded control and
+module copies before allocation.

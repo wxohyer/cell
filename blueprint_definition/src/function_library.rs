@@ -15,12 +15,15 @@ pub(crate) mod strict_serde;
 mod validation;
 pub use validation::validate_catalog_identities;
 pub(crate) use validation::validate_key;
+pub(crate) use validation::validate_wasm_callable;
 
 pub const FUNCTION_LIBRARY_SCHEMA_ID: &str = "cell.blueprint_function_library";
 pub const FUNCTION_LIBRARY_SCHEMA_VERSION: u32 = 1;
 /// Maximum bytes in one runtime-only function buffer; no persistent scalar encoding.
 pub const MAX_FUNCTION_BYTES: u32 = 8 * 1024 * 1024;
 pub const SCALAR_WASM_PROFILE: &str = "cell.scalar.v1";
+/// A distinct host-free Task ABI for call-scoped buffer transport.
+pub const BUFFER_WASM_PROFILE: &str = "cell.buffer.v1";
 
 strict_map_struct! {
 #[derive(Clone, Debug, PartialEq, Serialize)]

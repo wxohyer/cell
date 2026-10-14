@@ -6,7 +6,11 @@ use cell_blueprint_function::{
 use serde::{Deserialize, Deserializer};
 use std::{collections::BTreeSet, fmt, marker::PhantomData};
 
-pub const PROFILE: &str = "cell.scalar.v1";
+pub const PROFILE: &str = blueprint_definition::function_library::SCALAR_WASM_PROFILE;
+pub const BUFFER_PROFILE: &str = blueprint_definition::function_library::BUFFER_WASM_PROFILE;
+pub fn supported_profile(profile: &str) -> bool {
+    matches!(profile, PROFILE | BUFFER_PROFILE)
+}
 pub const SECTION_NAME: &str = "cell.blueprint.functions.v1";
 pub const MAX_SECTION_BYTES: usize = 1024 * 1024;
 
@@ -96,7 +100,7 @@ impl ModuleSection {
     }
     pub fn validate(&self) -> Result<(), ModuleError> {
         let invalid = |message| ModuleError::new(ModuleErrorKind::Contract, message);
-        if self.schema_version != 1 || self.abi_version != 1 || self.profile != PROFILE {
+        if self.schema_version != 1 || self.abi_version != 1 || !supported_profile(&self.profile) {
             return Err(ModuleError::new(
                 ModuleErrorKind::Section,
                 "unsupported section schema, ABI or profile",
@@ -105,17 +109,19 @@ impl ModuleSection {
         self.library
             .validate(Default::default())
             .map_err(|error| invalid(error.to_string()))?;
-        if self.library.functions.iter().any(|function| {
-            function
-                .inputs
-                .iter()
-                .chain(&function.outputs)
-                .any(|field| field.value_type == ScalarType::Bytes)
-                || function
-                    .parameters
+        if self.profile == PROFILE
+            && self.library.functions.iter().any(|function| {
+                function
+                    .inputs
                     .iter()
+                    .chain(&function.outputs)
                     .any(|field| field.value_type == ScalarType::Bytes)
-        }) {
+                    || function
+                        .parameters
+                        .iter()
+                        .any(|field| field.value_type == ScalarType::Bytes)
+            })
+        {
             return Err(invalid(
                 "bytes requires a buffer context and is unsupported by cell.scalar.v1".into(),
             ));
@@ -143,7 +149,7 @@ impl ModuleSection {
                 || !function.capabilities.is_empty()
             {
                 return Err(invalid(
-                    "scalar guest requires host-free compute Tasks with invocation state".into(),
+                    "guest profile requires host-free compute Tasks with invocation state".into(),
                 ));
             }
             if entry.contract_version != function.version

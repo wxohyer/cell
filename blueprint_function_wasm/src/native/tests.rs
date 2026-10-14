@@ -136,6 +136,9 @@ fn occupied_backend() -> NativeBackend {
             live_workers: Arc::new(AtomicUsize::new(0)),
             epoch_running: Arc::new(AtomicBool::new(false)),
             task_controls: Mutex::new(vec![]),
+            buffer_controls: Mutex::new(vec![]),
+            buffer_inputs: Arc::new(AtomicUsize::new(0)),
+            buffer_outputs: Arc::new(AtomicUsize::new(0)),
             preparation_controls: Mutex::new(vec![]),
         }),
     }
@@ -252,7 +255,9 @@ fn hot_module_runs_while_the_cold_preparation_lane_is_full() {
         QUEUED_PREPARATIONS
     );
     let task = backend.submit(hot.clone(), 0, request(&hot)).unwrap();
-    let job = backend.inner.tasks.pop().unwrap();
+    let Work::Scalar(job) = backend.inner.tasks.pop().unwrap() else {
+        panic!("expected scalar work");
+    };
     let completion = Arc::new(Completion::new());
     let admitted = Instant::now();
     request_preparation(
@@ -331,4 +336,47 @@ fn compiled_cache_does_not_evict_pinned_instances_and_close_releases_unpinned_co
     assert!(pinned.upgrade().is_some());
     drop(active);
     assert!(pinned.upgrade().is_none());
+}
+
+#[test]
+fn queued_buffer_cancel_drops_physical_guards_before_terminal_receipt() {
+    use cell_blueprint_function::buffer::{BufferLimits, CallArguments, HostCall};
+    struct Guard(Arc<AtomicUsize>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+    #[path = "../../tests/support/buffer_faults.rs"]
+    mod buffer_faults;
+    let backend = occupied_backend();
+    let module = buffer_faults::module("ok");
+    let exited = Arc::new(AtomicUsize::new(0));
+    let output = Arc::new(AtomicUsize::new(0));
+    let host = HostCall::prepare(
+        &module.section().library.functions[0],
+        CallArguments::default(),
+        BufferLimits::default(),
+    )
+    .unwrap();
+    let task = backend
+        .submit_buffer(
+            module,
+            0,
+            host,
+            Box::new(Guard(exited.clone())),
+            Box::new(Guard(output.clone())),
+        )
+        .unwrap();
+    assert!(backend.buffer_transport_stats().input_bytes > 0);
+    assert_eq!(exited.load(Ordering::Acquire), 0);
+    assert!(task.try_recv().is_none());
+    task.cancel();
+    assert_eq!(exited.load(Ordering::Acquire), 1);
+    assert_eq!(output.load(Ordering::Acquire), 1);
+    assert_eq!(backend.buffer_transport_stats().input_bytes, 0);
+    assert_eq!(
+        task.try_recv().unwrap().unwrap_err().kind,
+        NativeErrorKind::Cancelled
+    );
 }

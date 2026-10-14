@@ -20,6 +20,7 @@ pub fn seal_module(bytes: &[u8]) -> Result<ValidatedModule, ModuleError> {
         ));
     }
     let mut raw = None;
+    let mut raw_profile = PROFILE;
     let mut already_sealed = false;
     let mut module = Module::new();
     for payload in Parser::new(0).parse_all(bytes) {
@@ -33,6 +34,22 @@ pub fn seal_module(bytes: &[u8]) -> Result<ValidatedModule, ModuleError> {
             }
         }
         if let Payload::CustomSection(section) = &payload {
+            if section.name() == cell_blueprint_function::guest::BUFFER_RAW_SECTION_NAME {
+                if raw.is_some() {
+                    return Err(ModuleError::new(
+                        ModuleErrorKind::Section,
+                        "multiple SDK raw records are forbidden",
+                    ));
+                }
+                raw = Some(
+                    cell_blueprint_function::guest::decode_buffer_raw_library(section.data())
+                        .map_err(|error| {
+                            ModuleError::new(ModuleErrorKind::Section, error.to_string())
+                        })?,
+                );
+                raw_profile = crate::section::BUFFER_PROFILE;
+                continue;
+            }
             if section.name() == cell_blueprint_function::guest::RAW_SECTION_NAME {
                 if raw.is_some() {
                     return Err(ModuleError::new(
@@ -125,7 +142,7 @@ pub fn seal_module(bytes: &[u8]) -> Result<ValidatedModule, ModuleError> {
     let section = ModuleSection {
         schema_version: 1,
         abi_version: 1,
-        profile: PROFILE.into(),
+        profile: raw_profile.into(),
         library: raw.library,
         entries,
     };
@@ -223,7 +240,7 @@ pub fn pack_library(
         declarations.push(PackageModule {
             path: source.path.clone(),
             abi_version: 1,
-            profile: PROFILE.into(),
+            profile: module.section().profile.clone(),
         });
         if files.insert(source.path, module.bytes().clone()).is_some() {
             return Err(PackageError::new(

@@ -19,6 +19,50 @@ fn bytes_library() -> LibrarySpec {
 }
 
 #[test]
+fn buffer_profile_is_explicit_and_author_snapshot_cannot_upgrade_scalar_bytes() {
+    let spec = bytes_library();
+    let reference = |profile: &str| ExactCallableRef {
+        identity: CallableIdentity {
+            library: spec.identity(),
+            function_id: spec.functions[0].id.clone(),
+            contract_version: spec.functions[0].version.clone(),
+            contract_digest: format!("sha256:{}", "a".repeat(64)),
+        },
+        implementation: ImplementationRef::Wasm {
+            package_digest: format!("sha256:{}", "b".repeat(64)),
+            module_digest: format!("sha256:{}", "c".repeat(64)),
+            entry_key: 0,
+            abi_version: 1,
+            profile: profile.into(),
+        },
+    };
+    for profile in [SCALAR_WASM_PROFILE, BUFFER_WASM_PROFILE] {
+        let reference = reference(profile);
+        reference.validate().unwrap();
+        let resolved = reference.validate_against_library(
+            &spec,
+            &reference.identity.contract_digest,
+            Default::default(),
+        );
+        let retained = blueprint_definition::LibraryImport {
+            id: blueprint_definition::LibraryImportId::from_raw(spec.namespace),
+            library: spec.clone(),
+            callables: vec![reference],
+            package_source: None,
+        }
+        .validate(Default::default());
+        assert_eq!(resolved.is_ok(), profile == BUFFER_WASM_PROFILE);
+        assert_eq!(retained.is_ok(), profile == BUFFER_WASM_PROFILE);
+    }
+    assert!(reference("cell.buffer.v2").validate().is_err());
+    let mut bad = reference(BUFFER_WASM_PROFILE);
+    if let ImplementationRef::Wasm { abi_version, .. } = &mut bad.implementation {
+        *abi_version = 2;
+    }
+    assert!(bad.validate().is_err());
+}
+
+#[test]
 fn bytes_stream_descriptor_roundtrip_preserves_exact_type_and_budget() {
     let spec = bytes_library();
     spec.validate(Default::default()).unwrap();

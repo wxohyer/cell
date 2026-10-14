@@ -86,3 +86,16 @@ cargo check --locked -p cell_blueprint_function --target wasm32-unknown-unknown
 
 契约详见 [M0 规范](../docs/architecture/blueprint-function-library-contract-v1.md)。宏/SDK 测试通过
 不代表蓝图 VM、GUI、保存重开或外部 WASM 已验收。
+
+## 显式 buffer profile
+
+`buffer=true` 仅用于无 Host 能力的 Compute Task，要求首个 `&mut BufferContext`。
+Inputs/Outputs 用 sealed BlueprintBufferField/BlueprintBufferOutputs 支持标量与当前调用的
+SDK Bytes；别名、tuple、NodeResult 仍取真实 Rust trait。Bytes 参数、default、数值约束、超过8MiB
+的 max_bytes，以及 Vec/普通引用冒充 Bytes 均拒绝。库表显式选择 `profile:"cell.buffer.v1"`，
+每个函数的上下文常量必须与库 profile 匹配；未选时仍为原 scalar。
+
+相同 const 静态字段生成 Native metadata 与独立 buffer raw 记录；scalar raw 编码器/decoder
+仍拒 Bytes。buffer guest 导出 cell_buffer_abi_version/cell_buffer_invoke，栈内有限 Context 使用
+严格窄 buffer imports，没有新的 global/TLS arena。实际编译和算法 fixture 见
+[buffer_functions](../examples/blueprint/buffer_functions/README.md)。

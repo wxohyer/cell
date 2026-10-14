@@ -1,8 +1,9 @@
-//! Browser bridge to the same sealed module and scalar Wire validator as Native.
+//! Browser bridge to the same sealed module and profile-specific validators as Native.
 //! This module never instantiates guest code; the JavaScript task host uses Workers.
 use crate::ValidatedModule;
+use cell_blueprint_function::buffer::{self, BufferLimits};
 use cell_blueprint_function::{CallableSpec, NodeError, wire};
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 use wasm_bindgen::prelude::*;
 
 fn error(code: &str, message: impl std::fmt::Display) -> JsValue {
@@ -72,6 +73,7 @@ impl WebValidatedModule {
     /// Reject missing/extra/duplicate fields before any Worker is allocated.
     /// Defaults must already be expanded by the caller's frozen contract plan.
     pub fn validate_request(&self, function_id: &str, bytes: &[u8]) -> Result<u32, JsValue> {
+        self.require_profile("cell.scalar.v1")?;
         let (entry, spec) = self.resolve(function_id)?;
         wire::decode_request(spec, bytes, wire::WireLimits::default()).map_err(node_error)?;
         Ok(entry)
@@ -86,6 +88,7 @@ impl WebValidatedModule {
         status: i32,
         bytes: &[u8],
     ) -> Result<String, JsValue> {
+        self.require_profile("cell.scalar.v1")?;
         let (_, spec) = self.resolve(function_id)?;
         let limits = wire::WireLimits::default();
         let result = wire::decode_response(spec, status, bytes, limits);
@@ -99,9 +102,66 @@ impl WebValidatedModule {
         }
         String::from_utf8(encoded).map_err(|failure| error("cell.wasm.protocol", failure))
     }
+    /// SDK-owned hard limits used by the independent buffer Worker ABI.
+    pub fn buffer_limits_json(&self) -> String {
+        let l = BufferLimits::default();
+        serde_json::json!({"controlBytes":l.control_bytes,"errorBytes":l.error_bytes,
+            "chunkBytes":l.chunk_bytes,"hostCalls":l.host_calls,"blockBytes":l.block_bytes,
+            "inputBytes":l.input_bytes,"outputBytes":l.output_bytes,"processingBytes":l.processing_bytes,
+            "slots":l.slots}).to_string()
+    }
+
+    /// Validate the entire input table against the frozen buffer contract before
+    /// Worker allocation. The payload arrays are bounded ephemeral transport.
+    pub fn validate_buffer_request(
+        &self,
+        function_id: &str,
+        control: &[u8],
+        inputs: &js_sys::Array,
+    ) -> Result<u32, JsValue> {
+        self.require_profile("cell.buffer.v1")?;
+        let (entry, spec) = self.resolve(function_id)?;
+        let inputs = transport_table(inputs, false)?;
+        buffer::validate_request_lengths(spec, control, &inputs, BufferLimits::default())
+            .map_err(node_error)?;
+        Ok(entry)
+    }
+
+    /// A Worker proves output ownership/seal and transfers its allocations;
+    /// Rust independently checks exact tuple keys, slot sets, lengths and types.
+    /// The whole response is accepted atomically, including mixed scalar members.
+    pub fn validate_buffer_response(
+        &self,
+        function_id: &str,
+        status: i32,
+        control: &[u8],
+        outputs: &js_sys::Array,
+    ) -> Result<String, JsValue> {
+        self.require_profile("cell.buffer.v1")?;
+        let (_, spec) = self.resolve(function_id)?;
+        let outputs = transport_table(outputs, true)?;
+        let validated = buffer::validate_completed_control(
+            spec,
+            status,
+            control,
+            &outputs,
+            BufferLimits::default(),
+        )
+        .map_err(node_error)?;
+        String::from_utf8(validated).map_err(|e| error("cell.wasm.protocol", e))
+    }
 }
 
 impl WebValidatedModule {
+    fn require_profile(&self, expected: &str) -> Result<(), JsValue> {
+        if self.module.section().profile != expected {
+            return Err(error(
+                "cell.wasm.validation",
+                "invocation profile differs from frozen module",
+            ));
+        }
+        Ok(())
+    }
     fn resolve(&self, function_id: &str) -> Result<(u32, &CallableSpec), JsValue> {
         let entry = self.module.entry(function_id).ok_or_else(|| {
             error(
@@ -124,4 +184,86 @@ impl WebValidatedModule {
             })?;
         Ok((entry.entry_key, spec))
     }
+}
+
+// Intrinsic extents, independent of caller-shadowed TypedArray length getters.
+#[wasm_bindgen(inline_js = r#"
+const ta = Object.getPrototypeOf(Uint8Array.prototype);
+const length = Object.getOwnPropertyDescriptor(ta, "byteLength").get;
+const backing = Object.getOwnPropertyDescriptor(ta, "buffer").get;
+const abLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
+export function actualUnsharedExtent(value) {
+ if (value instanceof Uint8Array) {abLength.call(backing.call(value));return length.call(value);}
+ if (value instanceof ArrayBuffer) return abLength.call(value);
+ throw new TypeError("unshared actual byte buffer required");
+}
+"#)]
+extern "C" {
+    #[wasm_bindgen(catch, js_name = actualUnsharedExtent)]
+    fn actual_unshared_extent(value: &JsValue) -> Result<f64, JsValue>;
+}
+
+fn transport_table(array: &js_sys::Array, output: bool) -> Result<BTreeMap<u32, usize>, JsValue> {
+    let limits = BufferLimits::default();
+    if array.length() as usize > limits.slots {
+        return Err(error("cell.wasm.budget", "transport slot budget"));
+    }
+    let mut table = BTreeMap::new();
+    let mut total = 0usize;
+    let mut capacity = 0usize;
+    for record in array.iter() {
+        let keys = js_sys::Object::keys(&js_sys::Object::from(record.clone()));
+        let expected = if output { 3 } else { 2 };
+        if keys.length() != expected
+            || keys.iter().any(|key| {
+                !matches!(key.as_string().as_deref(), Some("slot" | "bytes"))
+                    && !(output && key.as_string().as_deref() == Some("length"))
+            })
+        {
+            return Err(error(
+                "cell.wasm.protocol",
+                "unexpected transport record fields",
+            ));
+        }
+        let get = |name: &str| js_sys::Reflect::get(&record, &JsValue::from_str(name));
+        let slot = get("slot")?
+            .as_f64()
+            .filter(|n| n.fract() == 0.0 && *n >= 1.0 && *n <= i32::MAX as f64)
+            .ok_or_else(|| error("cell.wasm.protocol", "invalid transport slot"))?
+            as u32;
+        if table.contains_key(&slot) {
+            return Err(error("cell.wasm.protocol", "duplicate transport slot"));
+        }
+        let value = get("bytes")?;
+        let actual_length = actual_unshared_extent(&value)?;
+        let actual_length = actual_length as usize;
+        let length = if output {
+            get("length")?
+                .as_f64()
+                .filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n <= actual_length as f64)
+                .ok_or_else(|| error("cell.wasm.protocol", "invalid output logical length"))?
+                as u32
+        } else {
+            actual_length as u32
+        };
+        capacity = capacity
+            .checked_add(actual_length)
+            .ok_or_else(|| error("cell.wasm.budget", "transport capacity overflow"))?;
+        total = total
+            .checked_add(length as usize)
+            .ok_or_else(|| error("cell.wasm.budget", "transport length overflow"))?;
+        let maximum = if output {
+            limits.output_bytes
+        } else {
+            limits.input_bytes
+        };
+        if actual_length > limits.block_bytes || capacity > maximum || total > maximum {
+            return Err(error(
+                "cell.wasm.budget",
+                "transport exceeds finite buffer budget",
+            ));
+        }
+        table.insert(slot, length as usize);
+    }
+    Ok(table)
 }

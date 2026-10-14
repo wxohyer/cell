@@ -35,7 +35,8 @@ M3B 的 `Value::Bytes(BytesLease)` 只携带不透明引用，正文不进入作
 逻辑长度 16 MiB、Invocation 累计处理量 `MAX_BYTES_PROCESSING = 128 MiB` 独立计量。
 实体共享计一次，别名的实际交付按长度收费；普通缓存校验不重复收处理量。
 实体、staging、复制和后台读取保留由唯一 Runtime store 计费，见
-[Runtime Bytes 契约](../docs/architecture/runtime-bytes.md)。SDK buffer 与 guest 算法仍属后续阶段。
+[Runtime Bytes 契约](../docs/architecture/runtime-bytes.md)。M3C 已提供独立 buffer SDK/guest，
+App 的正式 Bytes Task 桥接与作者窗口验收继续在 M3D。
 
 - `blueprint` 拥有运行语义，`blueprint_editor` 负责把可视图编译为运行时图。
 - 执行器不读取 Widget、Shape、窗口或 GPU 状态。

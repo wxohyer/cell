@@ -3,9 +3,10 @@
 
 mod raw;
 pub use raw::{
-    GuestEntry, GuestLibraryDescription, RAW_RECORD_MAX_BYTES, RAW_SECTION_NAME, StaticCallable,
-    StaticConstraints, StaticError, StaticField, StaticLibrary, StaticScalar, decode_raw_library,
-    encode_raw_library, raw_record_len,
+    BUFFER_RAW_SECTION_NAME, GuestEntry, GuestLibraryDescription, RAW_RECORD_MAX_BYTES,
+    RAW_SECTION_NAME, StaticCallable, StaticConstraints, StaticError, StaticField, StaticLibrary,
+    StaticScalar, buffer_raw_record_len, decode_buffer_raw_library, decode_raw_library,
+    encode_buffer_raw_library, encode_raw_library, raw_record_len,
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -34,6 +35,23 @@ impl GuestLibrary {
         description: String,
         callables: Vec<NativeCallable>,
     ) -> NodeResult<Self> {
+        Self::new_profile(identity, name, description, callables, false)
+    }
+    pub fn new_buffer(
+        identity: LibraryIdentity,
+        name: String,
+        description: String,
+        callables: Vec<NativeCallable>,
+    ) -> NodeResult<Self> {
+        Self::new_profile(identity, name, description, callables, true)
+    }
+    fn new_profile(
+        identity: LibraryIdentity,
+        name: String,
+        description: String,
+        callables: Vec<NativeCallable>,
+        buffer_profile: bool,
+    ) -> NodeResult<Self> {
         let spec = LibrarySpec {
             schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
             schema_version: FUNCTION_LIBRARY_SCHEMA_VERSION,
@@ -55,8 +73,15 @@ impl GuestLibrary {
             ));
         }
         for callable in &callables {
-            wire::task_spec(&callable.spec)?;
-            if !matches!(callable.invoker, NativeInvoker::Compute(_)) {
+            if buffer_profile {
+                buffer::task_spec(&callable.spec)?;
+            } else {
+                wire::task_spec(&callable.spec)?;
+            }
+            if !matches!(
+                (buffer_profile, callable.invoker),
+                (false, NativeInvoker::Compute(_)) | (true, NativeInvoker::BufferCompute(_))
+            ) {
                 return Err(NodeError::invalid_contract(
                     "guest can only invoke a compute Task adapter",
                 ));
@@ -65,6 +90,25 @@ impl GuestLibrary {
         Ok(Self { spec, callables })
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn buffer_callable(&self, entry_key: u32) -> NodeResult<&NativeCallable> {
+        self.callables
+            .get(entry_key as usize)
+            .ok_or_else(|| NodeError::invalid_input("unknown buffer entry_key"))
+    }
+    pub fn invoke_buffer_task_body(
+        &self,
+        entry_key: u32,
+        arguments: buffer::CallArguments,
+        limits: buffer::BufferLimits,
+    ) -> NodeResult<buffer::CompletedOutputs> {
+        let callable = self
+            .callables
+            .get(entry_key as usize)
+            .ok_or_else(|| NodeError::invalid_input("unknown buffer entry_key"))?;
+        let host = buffer::HostCall::prepare(&callable.spec, arguments, limits)?;
+        buffer::execute(callable, host)
+    }
     pub fn spec(&self) -> &LibrarySpec {
         &self.spec
     }

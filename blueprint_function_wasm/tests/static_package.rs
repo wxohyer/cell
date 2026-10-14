@@ -223,3 +223,37 @@ fn packer_never_rewrites_function_kind_or_hides_conflicting_modules() {
         .is_err()
     );
 }
+
+#[path = "support/buffer_faults.rs"]
+mod buffer_faults;
+#[test]
+fn buffer_package_preserves_profile_and_refuses_manifest_profile_substitution() {
+    let module = buffer_faults::module("bytes_ok");
+    let buffer = pack_library(
+        vec![PackageFile::new("code/buffer.wasm", module.bytes().clone())],
+        PackageFile::new("license.txt", b"test fixture license".to_vec()),
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(buffer.manifest().modules[0].profile, "cell.buffer.v1");
+    let reopened = read_zip(&write_zip(&buffer).unwrap()).unwrap();
+    assert_eq!(buffer.digest(), reopened.digest());
+    assert_eq!(
+        reopened.modules()["code/buffer.wasm"].digest(),
+        module.digest()
+    );
+    for (package, forged_profile) in [(buffer, "cell.scalar.v1"), (packed(), "cell.buffer.v1")] {
+        let mut forged = files(&package);
+        let manifest = forged
+            .iter_mut()
+            .find(|f| f.path == "manifest.json")
+            .unwrap();
+        let mut value: serde_json::Value = serde_json::from_slice(&manifest.bytes).unwrap();
+        value["modules"][0]["profile"] = forged_profile.into();
+        manifest.bytes = serde_json_canonicalizer::to_vec(&value).unwrap().into();
+        reindex(&mut forged);
+        let error = ValidatedPackage::validate(forged).unwrap_err();
+        assert_eq!(error.kind, PackageErrorKind::Contract);
+        assert!(error.message.contains("actual module"));
+    }
+}

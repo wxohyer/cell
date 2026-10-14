@@ -1,7 +1,7 @@
 # 蓝图函数库 M0 契约 v1
 
 > 状态：M0 标量契约，2026-10-11；M1 已实现纯描述、SDK、标签宏与受控运行调用。
-> M2/M2A 已实现标量双宿主及项目闭环；M3A 已实现数值扩展；M3B 增加 Bytes 字段和 Runtime 边界，buffer guest 仍待 M3C。
+> M2/M2A 已实现标量双宿主及项目闭环；M3A 数值、M3B Runtime 与 M3C buffer 双宿主已实现；Bytes App/GUI 继续 M3D。
 > 总体边界见[统一设计](blueprint-function-library-design.md)，阶段见[实施里程碑](../development/blueprint-function-library-milestones.md)。
 
 本契约固定标量函数库的作者声明、静态描述和后续执行适配边界。M0 不修改现有作品格式，
@@ -10,10 +10,17 @@ Bytes、复合类型、外部同步 Function、外部 Host 效果均不在 `cell
 
 M3B 在同一描述版本中增加 `bytes` 字段类型及 `bytes { max_bytes }` 约束，限 input/output；
 `max_bytes` 不超过 8 MiB，零允许空块，none 约束采用 Runtime 全局上限。
-没有 ScalarValue::Bytes、字节持久默认值或字节参数。当前标量 SDK、raw/static 记录与
+没有 ScalarValue::Bytes、字节持久默认值或字节参数。标量 SDK、raw/static 记录与
 `cell.scalar.v1` profile 显式拒绝 Bytes，正确摘要也不能绕过门禁。
 Number32 的 Schema 枚举在 M3B 补齐，修正 M3A 代码已支持而结构 Schema 未同步的差异；
 Rust 校验和既有数值摘要向量不变。详见[Runtime Bytes 契约](runtime-bytes.md)。
+
+M3C 独立 `cell.buffer.v1` 使用八个严格传输 imports、栈内 finite BufferContext、本 call
+只读 input 和 owned/sealed output。buffer 控制消息与 raw 记录单独登记为版本 1，旧 scalar
+ABI、Wire、imports 拒绝保持不变。完整 profile、预算、退出和平台边界见
+[WASM 模块](../../blueprint_function_wasm/README.md)与[SDK](../../blueprint_function/README.md)。
+无 SDK Runtime Bytes 权限，不通过 JSON 传正文；完整 slot/type/length 集合验证后仍需
+App 在真正 suspended ticket 上完成 Runtime staging 接纳。该作者运行闭环属 M3D。
 
 ## 1 版本、身份与最小描述
 

@@ -38,6 +38,7 @@ pub(crate) fn function_with_sdk(
     let helper = generated_ident(name, "__cell_blueprint_");
     let id_const = generated_ident(name, "__cell_blueprint_id_");
     let static_const = generated_ident(name, "__cell_blueprint_static_");
+    let buffer_const = generated_ident(name, "__cell_blueprint_buffer_");
     // Every local name includes an extra prefix before the original identifier,
     // so even a function named __cell_inputs cannot be shadowed by its wrapper.
     let invoke_name = generated_ident(name, "__cell_invoke_");
@@ -61,6 +62,22 @@ pub(crate) fn function_with_sdk(
     let description = LitStr::new(&signature::description(&item), name.span());
     let output_type = &shape.output;
     let output_count = args.outputs.len();
+    let buffer = args.buffer;
+    let outputs_trait = if buffer {
+        quote!(#sdk::buffer::BlueprintBufferOutputs)
+    } else {
+        quote!(#sdk::BlueprintOutputs)
+    };
+    let prepared_type = if buffer {
+        quote!(#sdk::buffer::PreparedInputs)
+    } else {
+        quote!(#sdk::PreparedInputs)
+    };
+    let owned_type = if buffer {
+        quote!(#sdk::buffer::OwnedOutputs)
+    } else {
+        quote!(#sdk::OwnedOutputs)
+    };
     let mut assertions = vec![];
     let inputs = args
         .inputs
@@ -72,7 +89,7 @@ pub(crate) fn function_with_sdk(
                 .find(|(name, _)| *name == field.binding)
                 .map(|(_, ty)| ty)
                 .expect("validated parameter");
-            field_spec(field, Some(ty), None, &sdk, false, &mut assertions)
+            field_spec(field, Some(ty), None, &sdk, false, buffer, &mut assertions)
         })
         .collect::<Vec<_>>();
     let parameters = args
@@ -85,7 +102,7 @@ pub(crate) fn function_with_sdk(
                 .find(|(name, _)| *name == field.binding)
                 .map(|(_, ty)| ty)
                 .expect("validated parameter");
-            field_spec(field, Some(ty), None, &sdk, true, &mut assertions)
+            field_spec(field, Some(ty), None, &sdk, true, buffer, &mut assertions)
         })
         .collect::<Vec<_>>();
     let outputs = args
@@ -99,6 +116,7 @@ pub(crate) fn function_with_sdk(
                 Some((output_type, index)),
                 &sdk,
                 false,
+                buffer,
                 &mut assertions,
             )
         })
@@ -113,7 +131,7 @@ pub(crate) fn function_with_sdk(
                 .find(|(name, _)| *name == field.binding)
                 .map(|(_, ty)| ty)
                 .expect("validated parameter");
-            static_field(field, Some(ty), None, &sdk)
+            static_field(field, Some(ty), None, &sdk, buffer, false)
         })
         .collect::<Vec<_>>();
     let static_parameters = args
@@ -126,14 +144,16 @@ pub(crate) fn function_with_sdk(
                 .find(|(name, _)| *name == field.binding)
                 .map(|(_, ty)| ty)
                 .expect("validated parameter");
-            static_field(field, Some(ty), None, &sdk)
+            static_field(field, Some(ty), None, &sdk, buffer, true)
         })
         .collect::<Vec<_>>();
     let static_outputs = args
         .outputs
         .iter()
         .enumerate()
-        .map(|(index, field)| static_field(field, None, Some((output_type, index)), &sdk))
+        .map(|(index, field)| {
+            static_field(field, None, Some((output_type, index)), &sdk, buffer, false)
+        })
         .collect::<Vec<_>>();
     let output_keys = args
         .outputs
@@ -191,16 +211,23 @@ pub(crate) fn function_with_sdk(
         .as_ref()
         .map(|category| quote!(::std::option::Option::Some(#category)))
         .unwrap_or_else(|| quote!(::std::option::Option::None));
-    let (context_arg, invoker) = match args.effect {
-        Effect::Compute => (quote!(), quote!(#sdk::NativeInvoker::Compute(#invoke_name))),
-        Effect::Query => (
-            quote!(, #context_name: &#sdk::QueryContext<'_>),
-            quote!(#sdk::NativeInvoker::Query(#invoke_name)),
-        ),
-        Effect::Write => (
-            quote!(, #context_name: &mut #sdk::EffectContext<'_>),
-            quote!(#sdk::NativeInvoker::Effect(#invoke_name)),
-        ),
+    let (context_arg, invoker) = if buffer {
+        (
+            quote!(, #context_name: &mut #sdk::buffer::BufferContext<'_>),
+            quote!(#sdk::NativeInvoker::BufferCompute(#invoke_name)),
+        )
+    } else {
+        match args.effect {
+            Effect::Compute => (quote!(), quote!(#sdk::NativeInvoker::Compute(#invoke_name))),
+            Effect::Query => (
+                quote!(, #context_name: &#sdk::QueryContext<'_>),
+                quote!(#sdk::NativeInvoker::Query(#invoke_name)),
+            ),
+            Effect::Write => (
+                quote!(, #context_name: &mut #sdk::EffectContext<'_>),
+                quote!(#sdk::NativeInvoker::Effect(#invoke_name)),
+            ),
+        }
     };
     let call_args = if shape.context {
         quote!(#context_name, #(#values),*)
@@ -214,6 +241,9 @@ pub(crate) fn function_with_sdk(
         #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         #visibility const #id_const: &str = #id;
+        #(#cfg)*
+        #[doc(hidden)]#[allow(non_upper_case_globals)]
+        #visibility const #buffer_const:bool=#buffer;
 
         #(#cfg)*
         #[doc(hidden)]
@@ -228,7 +258,7 @@ pub(crate) fn function_with_sdk(
 
         #(#cfg)*
         const _: () = {
-            assert!(<#output_type as #sdk::BlueprintOutputs>::TYPES.len() == #output_count,
+            assert!(<#output_type as #outputs_trait>::TYPES.len() == #output_count,
                 "Blueprint output count does not match the resolved Rust return type");
             #(#assertions)*
         };
@@ -236,9 +266,9 @@ pub(crate) fn function_with_sdk(
         #(#cfg)*
         #[doc(hidden)]
         #visibility fn #helper(#library_name: &str, #category_name: &str) -> #sdk::NativeCallable {
-            fn #invoke_name(#inputs_name: &#sdk::PreparedInputs #context_arg) -> #sdk::NodeResult<#sdk::OwnedOutputs> {
+            fn #invoke_name(#inputs_name: &#prepared_type #context_arg) -> #sdk::NodeResult<#owned_type> {
                 let __cell_result = #name(#call_args);
-                #sdk::OwnedOutputs::from_return(__cell_result, &[#(#output_keys),*])
+                #owned_type::from_return(__cell_result, &[#(#output_keys),*])
             }
             #sdk::NativeCallable::new(#sdk::CallableSpec {
                 id: ::std::string::String::from(#id), version: ::std::string::String::from(#version),
@@ -266,6 +296,8 @@ fn static_field(
     input_type: Option<&Type>,
     output: Option<(&Type, usize)>,
     sdk: &TokenStream,
+    buffer: bool,
+    parameter: bool,
 ) -> TokenStream {
     let key = &field.id;
     let name = field.name.clone().unwrap_or_else(|| {
@@ -274,11 +306,21 @@ fn static_field(
             field.binding.span(),
         )
     });
+    let field_trait = if buffer {
+        quote!(#sdk::buffer::BlueprintBufferField)
+    } else {
+        quote!(#sdk::BlueprintScalar)
+    };
+    let outputs_trait = if buffer {
+        quote!(#sdk::buffer::BlueprintBufferOutputs)
+    } else {
+        quote!(#sdk::BlueprintOutputs)
+    };
     let value_type = if let Some(ty) = input_type {
-        quote!(<#ty as #sdk::BlueprintScalar>::TYPE)
+        quote!(<#ty as #field_trait>::TYPE)
     } else {
         let (ty, index) = output.expect("output type");
-        quote!(<#ty as #sdk::BlueprintOutputs>::TYPES[#index])
+        quote!(<#ty as #outputs_trait>::TYPES[#index])
     };
     let default = field
         .default
@@ -295,7 +337,11 @@ fn static_field(
         })
         .unwrap_or_else(|| quote!(::std::option::Option::None));
     let constraints = if let Some(max_bytes) = field.max_bytes {
-        quote!(#sdk::guest::StaticConstraints::String { max_bytes: #max_bytes })
+        if buffer {
+            quote!(#sdk::guest::StaticConstraints::for_max_bytes(#value_type,#max_bytes))
+        } else {
+            quote!(#sdk::guest::StaticConstraints::String { max_bytes: #max_bytes })
+        }
     } else if let Some(bound) = field.min.as_ref().or(field.max.as_ref()) {
         let variant = match bound.value {
             LiteralValue::Integer(_) => format_ident!("Integer"),
@@ -318,12 +364,17 @@ fn static_field(
         quote!(#sdk::guest::StaticConstraints::None)
     };
     let range = if let Some(ty) = input_type {
-        quote!(<#ty as #sdk::BlueprintScalar>::INTEGER_BOUNDS)
+        quote!(<#ty as #field_trait>::INTEGER_BOUNDS)
     } else {
         let (ty, index) = output.expect("output type");
-        quote!(<#ty as #sdk::BlueprintOutputs>::INTEGER_BOUNDS[#index])
+        quote!(<#ty as #outputs_trait>::INTEGER_BOUNDS[#index])
     };
-    quote!((#sdk::guest::StaticField { key: #key, name: #name, value_type: #value_type, default: #default, constraints: (#constraints).with_integer_bounds(#range) }).checked())
+    let checked = if buffer {
+        quote!(checked_buffer(#parameter))
+    } else {
+        quote!(checked())
+    };
+    quote!((#sdk::guest::StaticField { key: #key, name: #name, value_type: #value_type, default: #default, constraints: (#constraints).with_integer_bounds(#range) }).#checked)
 }
 
 fn field_spec(
@@ -332,9 +383,10 @@ fn field_spec(
     output: Option<(&Type, usize)>,
     sdk: &TokenStream,
     parameter: bool,
+    buffer: bool,
     assertions: &mut Vec<TokenStream>,
 ) -> TokenStream {
-    let field = static_field(field, input_type, output, sdk);
+    let field = static_field(field, input_type, output, sdk, buffer, parameter);
     assertions.push(quote!(let _ = #field;));
     if parameter {
         quote!((#field).to_parameter())
@@ -357,6 +409,7 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
         category,
         functions,
         guest,
+        buffer_profile,
     } = args;
     let name = name.unwrap_or_else(|| id.clone());
     let description = description.unwrap_or_else(|| LitStr::new("", Span::call_site()));
@@ -369,6 +422,52 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
         .iter()
         .map(|path| helper_path(path, "__cell_blueprint_id_"))
         .collect::<Vec<_>>();
+    let native_constructor = if buffer_profile {
+        quote!(new_buffer)
+    } else {
+        quote!(new)
+    };
+    let guest_constructor = if buffer_profile {
+        quote!(new_buffer)
+    } else {
+        quote!(new)
+    };
+    let raw_len = if buffer_profile {
+        quote!(buffer_raw_record_len)
+    } else {
+        quote!(raw_record_len)
+    };
+    let raw_encode = if buffer_profile {
+        quote!(encode_buffer_raw_library)
+    } else {
+        quote!(encode_raw_library)
+    };
+    let section_name = if buffer_profile {
+        "cell.blueprint.functions.raw.buffer.v1"
+    } else {
+        "cell.blueprint.functions.raw.v1"
+    };
+    let abi_exports = if buffer_profile {
+        quote! {
+            #[cfg(target_arch="wasm32")]
+            #[unsafe(no_mangle)]pub extern "C" fn cell_buffer_abi_version()->i32{1}
+            #[cfg(target_arch="wasm32")]
+            #[unsafe(no_mangle)]pub extern "C" fn cell_buffer_invoke(entry_key:i32)->i32{#sdk::buffer::invoke(blueprint_guest_library,entry_key as u32)}
+        }
+    } else {
+        quote! {
+            #[cfg(target_arch="wasm32")]
+            #[unsafe(no_mangle)]pub extern "C" fn cell_abi_version()->i32{#sdk::guest::ABI_VERSION as i32}
+            #[cfg(target_arch="wasm32")]
+            #[unsafe(no_mangle)]pub extern "C" fn cell_alloc(length:i32)->i32{#sdk::guest::allocate(length as u32)as i32}
+            #[cfg(target_arch="wasm32")]
+            #[unsafe(no_mangle)]pub extern "C" fn cell_invoke(entry_key:i32,request_ptr:i32,request_len:i32,response_meta_ptr:i32)->i32{#sdk::guest::invoke(blueprint_guest_library,entry_key as u32,request_ptr as u32,request_len as u32,response_meta_ptr as u32)}
+        }
+    };
+    let buffer_flags = functions
+        .iter()
+        .map(|path| helper_path(path, "__cell_blueprint_buffer_"))
+        .collect::<Vec<_>>();
     let guest_exports = if guest {
         let descriptors = functions
             .iter()
@@ -379,18 +478,18 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
                 id: #id, namespace: #namespace, version: #version, name: #name,
                 description: #description, category: #category, functions: &[#(#descriptors),*],
             };
-            const __CELL_BLUEPRINT_RAW_LEN: usize = #sdk::guest::raw_record_len(&__CELL_BLUEPRINT_STATIC_LIBRARY);
-            #[cfg_attr(target_arch = "wasm32", unsafe(link_section = "cell.blueprint.functions.raw.v1"))]
+            const __CELL_BLUEPRINT_RAW_LEN: usize = #sdk::guest::#raw_len(&__CELL_BLUEPRINT_STATIC_LIBRARY);
+            #[cfg_attr(target_arch = "wasm32", unsafe(link_section = #section_name))]
             #[cfg_attr(target_arch = "wasm32", used)]
             static __CELL_BLUEPRINT_RAW: [u8; __CELL_BLUEPRINT_RAW_LEN] =
-                #sdk::guest::encode_raw_library::<__CELL_BLUEPRINT_RAW_LEN>(&__CELL_BLUEPRINT_STATIC_LIBRARY);
+                #sdk::guest::#raw_encode::<__CELL_BLUEPRINT_RAW_LEN>(&__CELL_BLUEPRINT_STATIC_LIBRARY);
 
             /// Native conformance tooling reads exactly the record compiled into the guest.
             #[cfg(not(target_arch = "wasm32"))]
             pub fn blueprint_guest_record() -> &'static [u8] { &__CELL_BLUEPRINT_RAW }
 
             pub fn blueprint_guest_library() -> #sdk::NodeResult<#sdk::guest::GuestLibrary> {
-                #sdk::guest::GuestLibrary::new(
+                #sdk::guest::GuestLibrary::#guest_constructor(
                     #sdk::LibraryIdentity {
                         id: ::std::string::String::from(#id),
                         namespace: #namespace.parse::<#sdk::CellId>().expect("macro-validated non-nil UUID"),
@@ -401,17 +500,7 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
                 )
             }
 
-            #[cfg(target_arch = "wasm32")]
-            #[unsafe(no_mangle)]
-            pub extern "C" fn cell_abi_version() -> i32 { #sdk::guest::ABI_VERSION as i32 }
-            #[cfg(target_arch = "wasm32")]
-            #[unsafe(no_mangle)]
-            pub extern "C" fn cell_alloc(length: i32) -> i32 { #sdk::guest::allocate(length as u32) as i32 }
-            #[cfg(target_arch = "wasm32")]
-            #[unsafe(no_mangle)]
-            pub extern "C" fn cell_invoke(entry_key: i32, request_ptr: i32, request_len: i32, response_meta_ptr: i32) -> i32 {
-                #sdk::guest::invoke(blueprint_guest_library, entry_key as u32, request_ptr as u32, request_len as u32, response_meta_ptr as u32)
-            }
+            #abi_exports
         }
     } else {
         quote!()
@@ -425,6 +514,7 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
                 while i < a.len() { if a[i] != b[i] { return false; } i += 1; }
                 true
             }
+            let __cell_flags:&[bool]=&[#(#buffer_flags),*];let mut __cell_flag_i=0;while __cell_flag_i<__cell_flags.len(){assert!(__cell_flags[__cell_flag_i]==#buffer_profile,"function context and library profile must match");__cell_flag_i+=1;}
             let __cell_ids: &[&str] = &[#(#ids),*];
             let mut i = 0;
             while i < __cell_ids.len() {
@@ -446,7 +536,7 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
                 namespace: #namespace.parse::<#sdk::CellId>().expect("macro-validated non-nil UUID"),
                 version: ::std::string::String::from(#version),
             };
-            #sdk::NativeLibrary::new(
+            #sdk::NativeLibrary::#native_constructor(
                 __cell_identity, ::std::string::String::from(#name), ::std::string::String::from(#description),
                 ::std::vec![#(#helpers(#id, #category)),*],
                 ::std::string::String::from(implementation_release), targets,

@@ -366,7 +366,7 @@ pub(crate) fn check_json(bytes: &[u8], max_bytes: usize, max_depth: usize) -> Re
     Ok(())
 }
 
-fn serialize_bounded<T: Serialize>(value: &T, limit: usize) -> NodeResult<Vec<u8>> {
+pub(crate) fn serialize_bounded<T: Serialize>(value: &T, limit: usize) -> NodeResult<Vec<u8>> {
     struct Bounded {
         bytes: Vec<u8>,
         limit: usize,
@@ -429,7 +429,7 @@ impl<'de> Deserialize<'de> for Values {
     }
 }
 
-fn map_only<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(crate) fn map_only<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<T, D::Error> {
     struct MapOnly<T>(PhantomData<T>);

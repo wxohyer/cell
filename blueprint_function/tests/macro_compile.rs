@@ -251,6 +251,41 @@ blueprint_library!{id:"org.example.numeric",namespace:"8e5b814c-0e90-47a2-ae2a-d
 
     let cases = [
         (
+            "buffer_missing_context",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="task",buffer=true)]fn x(){}"#,
+            "first &mut BufferContext",
+        ),
+        (
+            "buffer_sync_function",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,buffer=true)]fn x(){}"#,
+            "host-free Compute Task",
+        ),
+        (
+            "buffer_vector_not_token",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="task",buffer=true,inputs(input(id="input")))]fn x(ctx: &mut renamed_sdk::buffer::BufferContext<'_>,input:Vec<u8>){}"#,
+            "BlueprintBufferField",
+        ),
+        (
+            "buffer_default_forbidden",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="task",buffer=true,inputs(input(id="input",default="fake")))]fn x(ctx:&mut renamed_sdk::buffer::BufferContext<'_>,input:renamed_sdk::buffer::Bytes){}"#,
+            "Bytes cannot have a persistent default",
+        ),
+        (
+            "buffer_parameter_forbidden",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="task",buffer=true,parameters(input(id="input")))]fn x(ctx:&mut renamed_sdk::buffer::BufferContext<'_>,input:renamed_sdk::buffer::Bytes){}"#,
+            "Bytes cannot be a parameter",
+        ),
+        (
+            "buffer_max_oversized",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="task",buffer=true,inputs(input(id="input",max_bytes=8388609)))]fn x(ctx:&mut renamed_sdk::buffer::BufferContext<'_>,input:renamed_sdk::buffer::Bytes){}"#,
+            "Bytes max_bytes exceeds 8MiB",
+        ),
+        (
+            "buffer_library_context_mismatch",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="task")]fn x(){} renamed_sdk::blueprint_library!{id:"org.example.buffer",namespace:"d82fd7a6-1929-4f25-b385-80a8a40a9f16",version:"1.0.0",profile:"cell.buffer.v1",guest:true,functions:[x]}"#,
+            "function context and library profile must match",
+        ),
+        (
             "narrow_default_overflow",
             r#"type Alias=u8; #[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x",default=256)),outputs(result(id="result")))] fn x(x:Alias)->Alias{x}"#,
             "default is above maximum",

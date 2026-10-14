@@ -7,6 +7,10 @@ export const SCALAR_PROBE_LIMITS = Object.freeze({
   cacheEntries: 8, cacheBytes: 32 * 1024 * 1024,
   stagingBytes: 1024 * 1024,
 });
+export const BUFFER_TASK_LIMITS = Object.freeze({controlBytes: 65536, errorBytes: 4096,
+  chunkBytes: 65536, hostCalls: 4096, blockBytes: 8388608, inputBytes: 16777216,
+  outputBytes: 16777216, processingBytes: 134217728, slots: 256});
+export const BUFFER_TRANSPORT_LIMITS = Object.freeze({inputBytes: 32 * 1024 * 1024, outputBytes: 32 * 1024 * 1024});
 const clock = () => performance.now();
 const digestPattern = /^sha256:[0-9a-f]{64}$/;
 const encoder = new TextEncoder();
@@ -64,15 +68,27 @@ function sameOriginUrl(value, base = import.meta.url) {
   return url.href;
 }
 
+// Capture intrinsics once: caller subclasses/own properties must not underreport
+// allocation capacity or replace the backing buffer between preflight and copy.
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength").get;
+const typedArrayByteOffset = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset").get;
+const typedArrayBuffer = Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer").get;
+const arrayBufferByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
+function actualByteView(value) {
+  if (value instanceof Uint8Array) {
+    const buffer = typedArrayBuffer.call(value);
+    arrayBufferByteLength.call(buffer); // rejects SharedArrayBuffer and proxies
+    return new Uint8Array(buffer, typedArrayByteOffset.call(value), typedArrayByteLength.call(value));
+  }
+  if (value instanceof ArrayBuffer) return new Uint8Array(value, 0, arrayBufferByteLength.call(value));
+  throw new WasmTaskError("input", "unshared actual byte buffer required");
+}
+
 function ownedBytes(value, maximum, label, kind = "input") {
   let bytes;
-  if (value instanceof Uint8Array && value.buffer instanceof ArrayBuffer) {
-    bytes = value;
-  } else if (value instanceof ArrayBuffer) {
-    bytes = new Uint8Array(value);
-  } else {
-    throw new WasmTaskError(kind, `${label} must be an unshared byte buffer`);
-  }
+  try { bytes = actualByteView(value); }
+  catch { throw new WasmTaskError(kind, `${label} must be an unshared byte buffer`); }
   if (!bytes.byteLength || bytes.byteLength > maximum) {
     throw new WasmTaskError("budget", `${label} exceeds its nonempty ${maximum}-byte budget`);
   }
@@ -104,6 +120,7 @@ const exactKeys = (value, keys) => value && typeof value === "object" &&
   keys.every(key => Object.hasOwn(value, key));
 
 function freezeTree(value) {
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return value;
   if (value && typeof value === "object") {
     for (const child of Object.values(value)) freezeTree(child);
     Object.freeze(value);
@@ -152,6 +169,9 @@ export class WasmTaskExecutor {
   #preparing = new Set();
   #active = new Set();
   #staging = 0;
+  #outputTransportBytes = 0;
+  #inputTransportBytes = 0;
+  #outputReservedBytes = 0;
   #counts = { accepted: 0, failed: 0, cancelled: 0, lateMessages: 0 };
 
   constructor({ validator, workerUrl = new URL("./worker.js", import.meta.url), limits = {} }) {
@@ -181,7 +201,7 @@ export class WasmTaskExecutor {
   get statistics() {
     return Object.freeze({ ...this.#counts, active: this.#active.size, queued: this.#taskQueue.length,
       preparing: this.#preparing.size, prepareQueued: this.#prepareQueue.length,
-      cacheEntries: this.#cache.size, cacheBytes: this.#cacheBytes, stagingBytes: this.#staging,
+      cacheEntries: this.#cache.size, cacheBytes: this.#cacheBytes, stagingBytes: this.#staging, outputTransportBytes: this.#outputTransportBytes, inputTransportBytes: this.#inputTransportBytes, outputReservedBytes: this.#outputReservedBytes,
     });
   }
 
@@ -239,6 +259,65 @@ export class WasmTaskExecutor {
     this.#touch(entry);
     return this.#admit("invoke", { entry, functionId, entryKey, bytes, onStarted,
       requestValidationMs: clock() - validationStarted }, signal);
+  }
+
+  invokeBuffer(handle, functionId, control, inputs, {signal, onStarted, outputCapacity} = {}) {
+    if (this.#closed) return Promise.reject(new WasmTaskError("unavailable", "executor is closed"));
+    if (signal?.aborted) return Promise.reject(new WasmTaskError("cancelled", "task cancelled"));
+    if (this.#active.size >= this.#limits.active && this.#taskQueue.length >= this.#limits.queued)
+      return Promise.reject(new WasmTaskError("queue_full", "task queue is full"));
+    const token = this.#handles.get(handle), entry = token && this.#cache.get(token.digest);
+    if (!entry || entry.token !== token.token) return Promise.reject(new WasmTaskError("unavailable", "foreign or evicted module"));
+    let bytes, entryKey, buffers, inputReservation = 0, outputReservation = 0;
+    const validationStarted = clock();
+    try {
+      if (outputCapacity !== undefined && (!Number.isSafeInteger(outputCapacity) || outputCapacity < 0 || outputCapacity > BUFFER_TASK_LIMITS.outputBytes))
+        throw new WasmTaskError("input", "outputCapacity must be an integer from zero through the SDK output limit");
+      if (typeof ArrayBuffer.prototype.transfer !== "function") throw new WasmTaskError("unavailable", "buffer profile requires explicit ArrayBuffer transfer disposal");
+      if (entry.descriptor.section.profile !== "cell.buffer.v1") throw new WasmTaskError("input", "buffer profile required");
+      if (typeof entry.wrapper.buffer_limits_json !== "function" ||
+          !equivalent(JSON.parse(entry.wrapper.buffer_limits_json()), BUFFER_TASK_LIMITS))
+        throw new WasmTaskError("validation", "Worker buffer limits differ from shared SDK limits");
+      const spec = entry.descriptor.section.library.functions.find(spec => spec.id === functionId);
+      if (!spec) throw new WasmTaskError("input", "function is absent from the frozen contract");
+      const declaredCapacity = Math.min(BUFFER_TASK_LIMITS.outputBytes, spec.outputs.reduce((sum, field) =>
+        sum + (field.value_type === "bytes" ? Math.min(BUFFER_TASK_LIMITS.blockBytes,
+          field.constraints?.kind === "bytes" ? field.constraints.max_bytes : BUFFER_TASK_LIMITS.blockBytes) : 0), 0));
+      outputCapacity = Math.min(declaredCapacity, outputCapacity ?? declaredCapacity);
+      bytes = requestBytes(control);
+      if (!Array.isArray(inputs) || inputs.length > BUFFER_TASK_LIMITS.slots) throw new WasmTaskError("input", "finite input table required");
+      const used = new Set(), normalizedInputs = []; let total = 0;
+      // Validate lengths before allocating transport copies.
+      for (const input of inputs) {
+        if (normalizedInputs.length >= BUFFER_TASK_LIMITS.slots || !exactKeys(input, ["slot", "bytes"]))
+          throw new WasmTaskError("input", "finite exact input transport records required");
+        const slot = input.slot, source = actualByteView(input.bytes);
+        if (!Number.isInteger(slot) || slot < 1 || slot > 0x7fffffff || used.has(slot))
+          throw new WasmTaskError("input", "invalid or duplicate input transport slot");
+        used.add(slot); total += source.byteLength;
+        if (source.byteLength > BUFFER_TASK_LIMITS.blockBytes || total > BUFFER_TASK_LIMITS.inputBytes)
+          throw new WasmTaskError("budget", "input transport budget exceeded");
+        normalizedInputs.push({slot, bytes: source});
+      }
+      // Rust borrows the caller buffers for preflight. Copies are made only
+      // after whole request validation, and transferred once to its Worker.
+      entryKey = entry.wrapper.validate_buffer_request(functionId, bytes, normalizedInputs);
+      if (this.#inputTransportBytes + total > BUFFER_TRANSPORT_LIMITS.inputBytes ||
+          this.#outputReservedBytes + this.#outputTransportBytes + outputCapacity > BUFFER_TRANSPORT_LIMITS.outputBytes)
+        throw new WasmTaskError("budget", "aggregate buffer transport capacity is full");
+      this.#inputTransportBytes += total; inputReservation = total;
+      this.#outputReservedBytes += outputCapacity; outputReservation = outputCapacity;
+      buffers = [];
+      for (const input of normalizedInputs) buffers.push({slot: input.slot, bytes: new Uint8Array(input.bytes).buffer});
+    } catch (error) {
+      this.#inputTransportBytes -= inputReservation; this.#outputReservedBytes -= outputReservation;
+      for (const buffer of buffers ?? []) if (buffer.bytes.byteLength) buffer.bytes.transfer(0);
+      if (bytes?.buffer.byteLength) bytes.buffer.transfer(0);
+      return Promise.reject(bridgeError("input", error));
+    }
+    entry.users += 1; this.#touch(entry);
+    return this.#admit("invoke", {entry, functionId, entryKey, bytes, buffers, onStarted, outputCapacity, inputReservation, outputReservation,
+      requestValidationMs: clock() - validationStarted}, signal);
   }
 
   close() {
@@ -313,7 +392,10 @@ export class WasmTaskExecutor {
         job.worker.postMessage({ type: "prepare", id: job.id, bytes: job.bytes.buffer }, [job.bytes.buffer]);
       } else {
         job.worker.postMessage({ type: "invoke", id: job.id, module: job.entry.module,
-          entry_key: job.entryKey, request: job.bytes.buffer }, [job.bytes.buffer]);
+          entry_key: job.entryKey, request: job.bytes.buffer,
+          ...(job.buffers ? {profile: "cell.buffer.v1", inputs: job.buffers, output_capacity: job.outputCapacity} : {}) },
+          [job.bytes.buffer, ...(job.buffers ?? []).map(b => b.bytes)]);
+        job.buffers = null;
       }
       job.bytes = null;
     } catch (error) { this.#finish(job, null, bridgeError("worker", error)); }
@@ -327,12 +409,18 @@ export class WasmTaskExecutor {
   }
 
   #message(job, data) {
-    if (job.done) { this.#counts.lateMessages += 1; return; }
+    const disposeIncoming = () => {
+      if (job.entry?.descriptor.section.profile !== "cell.buffer.v1" || !Array.isArray(data?.buffers)) return;
+      for (const b of data.buffers) if (b?.bytes instanceof ArrayBuffer && b.bytes.byteLength) b.bytes.transfer(0);
+    };
+    if (job.done) { this.#counts.lateMessages += 1; disposeIncoming(); return; }
     if (data?.id !== job.id) {
+      disposeIncoming();
       this.#finish(job, null, new WasmTaskError("protocol", "worker response identity mismatch"));
       return;
     }
     if (clock() >= job.deadline) {
+      disposeIncoming();
       this.#finish(job, null, new WasmTaskError("timeout", "late worker response rejected"));
       return;
     }
@@ -378,7 +466,7 @@ export class WasmTaskExecutor {
       } else {
         this.#completeInvocation(job, data);
       }
-    } catch (error) { this.#finish(job, null, bridgeError("protocol", error)); }
+    } catch (error) { disposeIncoming(); this.#finish(job, null, bridgeError("protocol", error)); }
   }
 
   #install(job, data) {
@@ -408,7 +496,8 @@ export class WasmTaskExecutor {
 
   #completeInvocation(job, data) {
     const receivedAt = clock();
-    if (!exactKeys(data, ["type", "id", "status", "response", "started", "finished", "metrics"]) ||
+    const bufferProfile = job.entry.descriptor.section.profile === "cell.buffer.v1";
+    if (!exactKeys(data, ["type", "id", "status", "response", "started", "finished", "metrics", ...(bufferProfile ? ["buffers"] : [])]) ||
         data.type !== "result" || job.executionIssuedAt === null || job.started === null || data.started !== job.started ||
         !Number.isFinite(data.finished) || data.finished < data.started ||
         ![0, 1].includes(data.status)) {
@@ -422,13 +511,43 @@ export class WasmTaskExecutor {
       throw new WasmTaskError("budget", "aggregate response staging is full");
     }
     this.#staging += bytes.length;
+    let retained = false;
     try {
       const validationStarted = clock();
-      const validated = job.entry.wrapper.validate_response(job.functionId, data.status, bytes);
+      let buffers;
+      if (bufferProfile) {
+        if (!Array.isArray(data.buffers) || data.buffers.length > BUFFER_TASK_LIMITS.slots) throw new WasmTaskError("protocol", "invalid output transports");
+        let capacity = 0;
+        for (const b of data.buffers) {
+          if (!exactKeys(b, ["slot", "bytes", "length"]) || !(b.bytes instanceof ArrayBuffer) ||
+              !Number.isInteger(b.length) || b.length < 0 || b.length > b.bytes.byteLength || b.bytes.byteLength > BUFFER_TASK_LIMITS.blockBytes)
+            throw new WasmTaskError("protocol", "invalid output transport range");
+          capacity += b.bytes.byteLength;
+          if (capacity > job.outputCapacity) throw new WasmTaskError("budget", "output transport exceeds the admitted call capacity");
+        }
+        buffers = data.buffers;
+      }
+      if (bufferProfile) {
+        // The synchronous guest returned and its Worker is terminated before
+        // acceptance/Promise completion. No input table or guest memory survives.
+        job.worker.onmessage = null; job.worker.onerror = null; job.worker.onmessageerror = null;
+        job.worker.terminate(); job.worker = null;
+      }
+      const validated = bufferProfile ? job.entry.wrapper.validate_buffer_response(job.functionId, data.status, bytes, buffers) :
+        job.entry.wrapper.validate_response(job.functionId, data.status, bytes);
       const wire = freezeTree(JSON.parse(validated));
       if (clock() >= job.deadline) throw new WasmTaskError("timeout", "validated response arrived too late");
+      const outputCapacity = (buffers ?? []).reduce((n,b) => n+b.bytes.byteLength,0);
+      let disposed = false;
+      const releaseBuffers = () => {
+        if (disposed) return true;
+        for (const buffer of buffers) if (buffer.bytes.byteLength) buffer.bytes.transfer(0);
+        if (buffers.some(buffer => buffer.bytes.byteLength !== 0)) throw new WasmTaskError("protocol", "buffer transport disposal failed");
+        disposed = true; this.#outputTransportBytes -= outputCapacity; this.#pump(); return true;
+      };
       const result = freezeTree({ status: data.status === 0 ? "ok" : "business_error", wire,
         module_digest: job.entry.digest, function_id: job.functionId,
+        ...(bufferProfile ? {buffers, releaseBuffers} : {}),
         metrics: { ...data.metrics, request_validation_ms: job.requestValidationMs,
           response_validation_ms: clock() - validationStarted,
           queue_ms: job.dispatchedAt - job.queuedAt,
@@ -437,8 +556,15 @@ export class WasmTaskExecutor {
           admission_ms: clock() - receivedAt,
         },
       });
-      this.#finish(job, result);
-    } finally { this.#staging -= bytes.length; }
+      this.#outputTransportBytes += outputCapacity;
+      this.#finish(job, result); retained = true;
+    } finally {
+      this.#staging -= bytes.length;
+      if (bufferProfile && !retained && Array.isArray(data.buffers)) {
+        for (const buffer of data.buffers) if (buffer?.bytes instanceof ArrayBuffer && buffer.bytes.byteLength)
+          buffer.bytes.transfer(0);
+      }
+    }
   }
 
   #finish(job, result, failure = null) {
@@ -461,7 +587,12 @@ export class WasmTaskExecutor {
     if (job.entry) job.entry.users -= 1;
     job.wrapper?.free();
     job.wrapper = null;
+    if (job.buffers && job.bytes?.buffer?.byteLength) job.bytes.buffer.transfer(0);
     job.bytes = null;
+    for (const buffer of job.buffers ?? []) if (buffer.bytes.byteLength) buffer.bytes.transfer(0);
+    job.buffers = null;
+    this.#inputTransportBytes -= job.inputReservation ?? 0; job.inputReservation = 0;
+    this.#outputReservedBytes -= job.outputReservation ?? 0; job.outputReservation = 0;
     if (failure) {
       this.#counts.failed += 1;
       if (failure.kind === "cancelled") this.#counts.cancelled += 1;
@@ -765,4 +896,136 @@ export function mountProbePage(root = document) {
     }
   };
   if (new URL(location.href).searchParams.get("autorun") === "1") run.click();
+}
+
+/** Actual buffer guest probe. Inputs are raw bounded assets; expected hashes
+ * come from direct Rust/Native vectors, never a host gzip/gunzip replacement. */
+export async function runBufferProbe({executor,plan,loadModule,loadInput,onCase=()=>{}}) {
+  if(plan?.schema_version!==1 || plan.profile!=="cell.buffer.v1" || !Array.isArray(plan.cases) ||
+      !plan.cases.length || plan.cases.length+(plan.fault_cases?.length??0)>256)
+    throw new WasmTaskError("validation","bounded buffer probe schema required");
+  const report={schema_version:1,profile:"cell.buffer.v1",browser:await browserIdentity(),
+    module_digest:plan.module_digest,limits:BUFFER_TASK_LIMITS,cases:[],faults:[],lifecycle:[],started_at:new Date().toISOString()};
+  const handles=new Map();
+  async function prepared(test) {
+    const path=test.module??plan.module,digest=test.module_digest??plan.module_digest,key=`${path}\0${digest}`;
+    if(!handles.has(key) || !executor.isPrepared(handles.get(key))) handles.set(key,await executor.prepare(await loadModule(path),digest));
+    return handles.get(key);
+  }
+  async function inputs(test) {
+    if(!Array.isArray(test.inputs??[]))throw new WasmTaskError("validation","input assets required");
+    const values=[];let total=0;
+    for(const input of test.inputs??[]) {
+      const bytes=await loadInput(input.path);
+      total+=bytes.byteLength;
+      if(bytes.byteLength>BUFFER_TASK_LIMITS.blockBytes||total>BUFFER_TASK_LIMITS.inputBytes)
+        throw new WasmTaskError("budget","probe input asset budget");
+      values.push({slot:input.slot,bytes});
+    }
+    return values;
+  }
+  const hash=async bytes=>`sha256:${Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))).map(n=>n.toString(16).padStart(2,"0")).join("")}`;
+  for(const test of [...plan.cases,...(plan.fault_cases??[])]) {
+    const started=clock(),record={name:test.name,function_id:test.function_id,module_digest:test.module_digest??plan.module_digest};
+    let result;
+    try {
+      const handle=await prepared(test),rawInputs=await inputs(test);
+      result=await executor.invokeBuffer(handle,test.function_id,test.request_text??test.request??test.control,rawInputs,
+        {outputCapacity:test.output_capacity});
+      record.wire=result.wire;record.status=result.status;record.metrics=result.metrics;
+      record.output_sha256={};
+      for(const [key,value]of Object.entries(result.wire.outputs??{}))if(value.kind==="bytes"){
+        const buffer=result.buffers.find(b=>b.slot===value.slot);
+        record.output_sha256[key]=await hash(new Uint8Array(buffer.bytes,0,buffer.length));
+      }
+      record.pass=matchesExpectedResult(result,test)&&
+        (!test.output_sha256||equivalent(record.output_sha256,test.output_sha256));
+    }catch(error){record.error=bridgeError("worker",error).toJSON();record.pass=record.error.kind===test.expect_host_kind ||
+        (test.expected_request_rejection===true && record.error.kind==="input") ||
+        (test.expected_protocol_failure===true && ["protocol","budget"].includes(record.error.kind));}
+    finally{result?.releaseBuffers();}
+    record.elapsed_ms=clock()-started;(plan.cases.includes(test)?report.cases:report.faults).push(record);onCase(record);
+  }
+  if(plan.lifecycle) {
+    const loop=plan.lifecycle,handle=await prepared(loop),rawInputs=await inputs(loop),control=loop.request??loop.control;
+    const run=async(name,operation)=>{const started=clock();let record;
+      try{record={name,...await operation()};}catch(error){record={name,pass:false,error:bridgeError("worker",error).toJSON()};}
+      record.elapsed_ms=clock()-started;report.lifecycle.push(record);onCase(record);};
+    await run("real-buffer-guest-wall-timeout",async()=>{
+      try{const result=await executor.invokeBuffer(handle,loop.function_id,control,rawInputs);result.releaseBuffers();return{pass:false};}
+      catch(error){return{pass:error.kind==="timeout",error:error.toJSON()};}});
+    await run("real-buffer-running-cancel",async()=>{
+      const controller=new AbortController();let requested=false;
+      try{const result=await executor.invokeBuffer(handle,loop.function_id,control,rawInputs,{signal:controller.signal,onStarted:()=>{requested=true;controller.abort();}});
+        result.releaseBuffers();return{pass:false};}catch(error){return{pass:requested&&error.kind==="cancelled",error:error.toJSON()};}});
+    await run("buffer-queue-bound-queued-cancel",async()=>{
+      const controllers=[],jobs=[];
+      for(let i=0;i<executor.limits.active+executor.limits.queued;i++){
+        const controller=new AbortController();controllers.push(controller);
+        jobs.push(executor.invokeBuffer(handle,loop.function_id,control,rawInputs,{signal:controller.signal})
+          .then(result=>{result.releaseBuffers();return{unexpected:true};},error=>error.toJSON()));
+      }
+      const full=executor.statistics;let overflow;
+      try{const result=await executor.invokeBuffer(handle,loop.function_id,control,rawInputs);result.releaseBuffers();}
+      catch(error){overflow=error.toJSON();}
+      for(const c of controllers.slice(executor.limits.active))c.abort();
+      for(const c of controllers.slice(0,executor.limits.active))c.abort();
+      const outcomes=await Promise.all(jobs),after=executor.statistics;
+      return{pass:full.active===executor.limits.active&&full.queued===executor.limits.queued&&overflow?.kind==="queue_full"&&
+        outcomes.every(v=>v.kind==="cancelled")&&after.active===0&&after.queued===0&&after.outputTransportBytes===0,full,overflow,after};
+    });
+  }
+  if (plan.transport_lifecycle) {
+    const resource = plan.transport_lifecycle;
+    const heldHandle = await prepared(resource.held), heldInputs = await inputs(resource.held);
+    const held = [];
+    const started = clock(); let record;
+    try {
+      let starts = 0;
+      const invokeHeld = () => executor.invokeBuffer(heldHandle, resource.held.function_id,
+        resource.held.request ?? resource.held.control, heldInputs, {onStarted: () => {starts += 1;}});
+      for (let i = 0; i < 4; i++) held.push(await invokeHeld());
+      const full = executor.statistics; let refused;
+      try {const unexpected = await invokeHeld(); unexpected.releaseBuffers();}
+      catch (error) {refused = error.toJSON();}
+      const startsAtRefusal = starts;
+      held.shift().releaseBuffers();
+      held.push(await invokeHeld());
+      for (const result of held) result.releaseBuffers(); held.length = 0;
+      const after = executor.statistics;
+      record = {name: "actual-held-output-saturation-refund", pass: full.outputTransportBytes === BUFFER_TRANSPORT_LIMITS.outputBytes &&
+        refused?.kind === "budget" && startsAtRefusal === 4 && starts === 5 && after.outputTransportBytes === 0 &&
+        after.outputReservedBytes === 0 && after.inputTransportBytes === 0, full, refused, starts, after};
+    } catch (error) {record = {name: "actual-held-output-saturation-refund", pass: false, error: bridgeError("worker",error).toJSON()};}
+    finally {for (const result of held) result.releaseBuffers();}
+    record.elapsed_ms = clock()-started; report.lifecycle.push(record); onCase(record);
+
+    const queued = resource.queued, queuedHandle = await prepared(queued);
+    const payload = new Uint8Array(BUFFER_TASK_LIMITS.blockBytes);
+    const controllers = [], tasks = []; let queueRecord;
+    const queueStarted = clock();
+    try {
+      for (let i=0;i<4;i++) {
+        const controller = new AbortController(); controllers.push(controller);
+        tasks.push(executor.invokeBuffer(queuedHandle,queued.function_id,queued.request,
+          [{slot:1,bytes:payload}],{signal:controller.signal,outputCapacity:0}).then(result=>{
+            result.releaseBuffers();return {unexpected:true};},error=>error.toJSON()));
+      }
+      const full=executor.statistics;let refused;
+      try {const unexpected=await executor.invokeBuffer(queuedHandle,queued.function_id,queued.request,[{slot:1,bytes:payload}],{outputCapacity:0});unexpected.releaseBuffers();}
+      catch(error){refused=error.toJSON();}
+      for (const controller of controllers.slice(executor.limits.active)) controller.abort();
+      for (const controller of controllers.slice(0,executor.limits.active)) controller.abort();
+      const outcomes = await Promise.all(tasks), after = executor.statistics;
+      queueRecord = {name: "actual-queued-input-aggregate-refund", pass: full.inputTransportBytes===BUFFER_TRANSPORT_LIMITS.inputBytes &&
+        refused?.kind==="budget" && outcomes.every(outcome=>outcome.kind==="cancelled") && after.inputTransportBytes===0 &&
+        after.outputReservedBytes===0 && after.outputTransportBytes===0, full, refused, after};
+    } catch(error){queueRecord={name:"actual-queued-input-aggregate-refund",pass:false,error:bridgeError("worker",error).toJSON()};}
+    finally {for(const controller of controllers)controller.abort();payload.buffer.transfer(0);}
+    queueRecord.elapsed_ms=clock()-queueStarted;report.lifecycle.push(queueRecord);onCase(queueRecord);
+  }
+  report.statistics=executor.statistics;report.finished_at=new Date().toISOString();
+  report.pass=[...report.cases,...report.faults,...report.lifecycle].every(v=>v.pass)&&
+    ["active","queued","preparing","prepareQueued","stagingBytes","outputTransportBytes","inputTransportBytes","outputReservedBytes"].every(k=>report.statistics[k]===0);
+  return report;
 }

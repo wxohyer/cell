@@ -1,6 +1,10 @@
-//! Bounded native scalar-WASM execution. Every invocation owns a fresh Store;
+//! Bounded native WASM execution with explicit scalar and buffer profiles. Every invocation owns a fresh Store;
 //! only the verified compiled Module is shared, never guest memory or state.
 use crate::ValidatedModule;
+mod buffer;
+pub use buffer::{
+    NativeBufferOutput, NativeBufferStats, NativeBufferTask, NativeBufferTransportStats,
+};
 use cell_blueprint_function::{NodeError, NodeErrorKind, OwnedOutputs, wire};
 use std::{
     collections::VecDeque,
@@ -262,6 +266,26 @@ struct PreparationJob {
     admitted: Instant,
     deadline: Instant,
 }
+enum Work {
+    Scalar(TaskJob),
+    Buffer(buffer::BufferJob),
+}
+impl Work {
+    fn cancel(&self) {
+        match self {
+            Self::Scalar(j) => j.completion.cancel(),
+            Self::Buffer(j) => j.completion.cancel(),
+        }
+    }
+}
+impl QueuedJob for Work {
+    fn id(&self) -> usize {
+        match self {
+            Self::Scalar(j) => j.id(),
+            Self::Buffer(j) => j.id(),
+        }
+    }
+}
 struct TaskJob {
     verified: Arc<ValidatedModule>,
     entry: u32,
@@ -274,7 +298,7 @@ pub struct NativeBackend {
     inner: Arc<BackendInner>,
 }
 struct BackendInner {
-    tasks: Arc<PendingQueue<TaskJob>>,
+    tasks: Arc<PendingQueue<Work>>,
     preparations: Arc<PendingQueue<PreparationJob>>,
     cache: Arc<Mutex<ModuleCache>>,
     shutdown: Arc<AtomicBool>,
@@ -283,6 +307,9 @@ struct BackendInner {
     #[cfg(test)]
     epoch_running: Arc<AtomicBool>,
     task_controls: Mutex<Vec<Weak<Completion<NativeOutput>>>>,
+    buffer_controls: Mutex<Vec<Weak<Completion<NativeBufferOutput>>>>,
+    buffer_inputs: Arc<AtomicUsize>,
+    buffer_outputs: Arc<AtomicUsize>,
     preparation_controls: Mutex<Vec<Weak<Completion<Prepared>>>>,
 }
 impl Drop for BackendInner {
@@ -290,7 +317,7 @@ impl Drop for BackendInner {
         self.shutdown.store(true, Ordering::Release);
         // Drain outside queue locks. A cancellation hook may revisit its queue.
         for job in self.tasks.close() {
-            job.completion.cancel();
+            job.cancel();
         }
         for job in self.preparations.close() {
             job.completion.cancel();
@@ -298,6 +325,16 @@ impl Drop for BackendInner {
         self.cache.lock().unwrap_or_else(|p| p.into_inner()).clear();
         for weak in self
             .task_controls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+        {
+            if let Some(control) = weak.upgrade() {
+                control.cancel();
+            }
+        }
+        for weak in self
+            .buffer_controls
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .iter()
@@ -339,6 +376,9 @@ impl NativeBackend {
             #[cfg(test)]
             epoch_running: epoch_running.clone(),
             task_controls: Mutex::new(vec![]),
+            buffer_controls: Mutex::new(vec![]),
+            buffer_inputs: Arc::new(AtomicUsize::new(0)),
+            buffer_outputs: Arc::new(AtomicUsize::new(0)),
             preparation_controls: Mutex::new(vec![]),
         });
         let compile_engine = engine.clone();
@@ -418,19 +458,25 @@ impl NativeBackend {
         request: Vec<u8>,
     ) -> Result<NativeTask, NativeError> {
         self.check_open()?;
+        if verified.section().profile != crate::section::PROFILE {
+            return Err(NativeError::new(
+                NativeErrorKind::Abi,
+                "scalar submit refuses buffer profile",
+            ));
+        }
         let spec = callable(&verified, entry)?;
         wire::decode_request(spec, &request, wire::WireLimits::default())
             .map_err(NativeError::wire)?;
         let completion = Arc::new(Completion::new());
         register(&self.inner.task_controls, &completion);
         completion.bind_queue(&self.inner.tasks);
-        self.inner.tasks.push(TaskJob {
+        self.inner.tasks.push(Work::Scalar(TaskJob {
             verified,
             entry,
             request,
             completion: completion.clone(),
             admitted: Instant::now(),
-        })?;
+        }))?;
         Ok(NativeTask { completion })
     }
     fn check_open(&self) -> Result<(), NativeError> {
@@ -754,13 +800,20 @@ fn preparation_worker(
 }
 fn task_worker(
     engine: Engine,
-    queue: Arc<PendingQueue<TaskJob>>,
+    queue: Arc<PendingQueue<Work>>,
     preparations: Arc<PendingQueue<PreparationJob>>,
     cache: Arc<Mutex<ModuleCache>>,
     shutdown: Arc<AtomicBool>,
     staging: Arc<AtomicUsize>,
 ) {
-    while let Some(job) = queue.pop() {
+    while let Some(work) = queue.pop() {
+        let job = match work {
+            Work::Scalar(job) => job,
+            Work::Buffer(job) => {
+                buffer::run_job(&engine, &preparations, &cache, &shutdown, job);
+                continue;
+            }
+        };
         if shutdown.load(Ordering::Acquire) {
             job.completion.cancel();
             continue;

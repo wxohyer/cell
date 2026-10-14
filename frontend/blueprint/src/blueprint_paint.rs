@@ -797,6 +797,7 @@ pub fn pin_color(data_type: PinType) -> Color32 {
         PinType::Any => Color32::from_rgb(82, 176, 230),
         PinType::Handle => Color32::from_rgb(166, 120, 226),
         PinType::Resource => Color32::from_rgb(220, 172, 87),
+        PinType::Bytes => Color32::from_rgb(103, 197, 196),
         PinType::NamedType(_) => Color32::from_rgb(56, 184, 166),
         PinType::ImportedType { .. } => Color32::from_rgb(111, 197, 185),
     }

@@ -51,6 +51,9 @@ impl AuthorValue {
         })
     }
     pub fn validate_type(&self, ty: PinType) -> Result<(), DefinitionError> {
+        if ty == PinType::Bytes {
+            return Err(DefinitionError::InvalidValue);
+        }
         if matches!(
             self,
             Self::Array { .. } | Self::Struct { .. } | Self::Enum { .. }

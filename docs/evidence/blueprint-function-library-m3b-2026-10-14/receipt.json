@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "date": "2026-10-14",
+  "stage": "M3B",
+  "status": "passed",
+  "source_base": "79ebff7fea1d7661a314627af530d4360f04ee4b",
+  "raw_evidence_directory": "/Volumes/App/codex/cell/blueprint-function-library/m3/bytes",
+  "scope": "Runtime Bytes ownership, budgets, atomic task admission and current scalar refusal",
+  "tests": {
+    "blueprint_native_all_targets": 167,
+    "runtime_native_all": 164,
+    "chrome_core_vm_binding": 14,
+    "chrome_runtime_real_api": 12,
+    "opaque_compile_fail": 3,
+    "definition_final": 59,
+    "descriptor_sdk_static_joint_overlapping": 122,
+    "sdk_default_overlapping": 38,
+    "schema_structure_overlapping": 4,
+    "editor_all_targets": 221,
+    "frontend_all_targets": 263,
+    "frontend_existing_ignored": 2,
+    "app_bytes_filter": 9
+  },
+  "native_lifecycle": "passed",
+  "limits": {
+    "block_bytes": 8388608,
+    "resident_bytes": 33554432,
+    "staging_bytes": 33554432,
+    "peak_bytes": 67108864,
+    "objects": 4096,
+    "pins": 4096,
+    "logical_collection_bytes": 16777216,
+    "invocation_processing_bytes": 134217728,
+    "scalar_value_bytes": 1048576,
+    "retained_control_bytes": 16777216
+  },
+  "not_verified": [
+    "SDK buffer profile/Wire",
+    "Native/Web real compression guest",
+    "actual guest exit/Worker transfer cancellation",
+    "Bytes GUI author/run/save/reopen/visual",
+    "M4 LibraryType and M5 release"
+  ],
+  "schema_validation": "Rust semantics + structure regression; no standalone generic validator",
+  "checks": {
+    "docs": {
+      "exit_code": 0,
+      "command": [
+        "python3",
+        "scripts/check_docs.py"
+      ],
+      "log": "docs-check-final.log",
+      "output": "Documentation checks passed (647 Markdown files)."
+    },
+    "format": {
+      "exit_code": 0,
+      "command": [
+        "python3",
+        "scripts/check_format_baseline.py",
+        "--check"
+      ],
+      "log": "format-check-final.log",
+      "output": "Current Cell baseline verified: 69 format families, 77 envelope/codec header types; schema identity, current version and automation inventory agree."
+    },
+    "dependencies": {
+      "exit_code": 0,
+      "command": [
+        "python3",
+        "scripts/workspace_dependencies.py",
+        "--check"
+      ],
+      "log": "dependencies-check-final.log",
+      "output": ""
+    },
+    "fmt": {
+      "exit_code": 0,
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "log": "fmt-check-final.log",
+      "output": ""
+    },
+    "diff": {
+      "exit_code": 0,
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "log": "diff-check-final.log",
+      "output": ""
+    }
+  },
+  "audit": "Independent source audit passed; raw m3b-code-audit.md",
+  "source_files": 61,
+  "source_manifest_sha256": "0f029dd868e79708bd8ec939cfcf648b9f99ce4270bb5cebb1cff872074a425a",
+  "artifact_sha256": {
+    "README.md": "be411012582a0485176be847ea20df49d742d29fa28505760f166b72dedbb78c",
+    "chrome-core-bytes.txt": "ed0f3995002716319494c34379c4f14b3136fb3af9875709299c1d5e38be4d0b",
+    "chrome-runtime-bytes.txt": "e91d8296cb15067001cc6f16ea85ad8f92a8d05d1b9d81c74b25057ffe879596",
+    "descriptor-receipt.json": "c8873610e33f898940771c7d5e395ce738b1b2630a8f614cde30a5e9666a9fdd",
+    "native-lifecycle.json": "0129c5dd21d699173efa294fa3e7373e94e31b8af2370db58e87eddfaf90b02a",
+    "runtime-receipt.json": "e0c2e3a584b7942974406edb46539de147596f95d57d2bdafac1d4bc7418550d",
+    "source-sha256.json": "0f029dd868e79708bd8ec939cfcf648b9f99ce4270bb5cebb1cff872074a425a",
+    "value-receipt.json": "5e9db67effba8bd1269a745b2e9d5c39208b9930d4af2975578f6e5ca554f6b5"
+  },
+  "native_example_sha256": "7b025c0e04624ebe0f46092f62af8d63ec35f520048815cb7e09b524a207c6a8"
+}

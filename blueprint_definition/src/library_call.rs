@@ -450,6 +450,7 @@ pub fn library_scalar_pin_type(ty: ScalarType) -> PinType {
         ScalarType::Integer => PinType::Integer,
         ScalarType::Number | ScalarType::Number32 => PinType::Number,
         ScalarType::String => PinType::String,
+        ScalarType::Bytes => PinType::Bytes,
     }
 }
 

@@ -84,6 +84,7 @@ pub fn runtime_type(ty: PinType) -> Result<ValueType, ProgramCompileError> {
         PinType::Object => ValueType::Object,
         PinType::Handle => ValueType::Handle,
         PinType::Resource => ValueType::Resource,
+        PinType::Bytes => ValueType::Bytes,
         PinType::Any => ValueType::Any,
         PinType::NamedType(_) | PinType::ImportedType { .. } => {
             return Err(error(
@@ -106,6 +107,7 @@ pub fn author_type(ty: ValueType) -> Result<PinType, ProgramCompileError> {
         ValueType::Object => PinType::Object,
         ValueType::Handle => PinType::Handle,
         ValueType::Resource => PinType::Resource,
+        ValueType::Bytes => PinType::Bytes,
         ValueType::Any => PinType::Any,
         ValueType::Typed(_) => {
             return Err(error(

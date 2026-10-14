@@ -103,6 +103,7 @@ fn default_value_bounded(
         return Err("类型深度超出预算".into());
     }
     Ok(match ty {
+        PinType::Bytes => return Err("字节值仅在运行时产生，不能声明持久默认值".into()),
         PinType::Boolean => AuthorValue::Boolean(false),
         PinType::Integer => AuthorValue::Integer(0),
         PinType::Number => AuthorValue::Number(0.),

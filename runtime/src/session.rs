@@ -1,4 +1,5 @@
 use crate::{
+    bytes::bytes_error,
     events::{EventQueue, value_bytes},
     instance::{BehaviorInstance, PreparedProgramRecord, checked_value},
     registry::OwnerRegistry,
@@ -59,6 +60,8 @@ pub struct RunSession {
     pub(crate) debug: crate::debug::RuntimeDebug,
     pub(crate) public_slots: crate::public_slot::PublicSlots,
     pub(crate) run: RunId,
+    pub(crate) bytes: BytesIssuer,
+    pub(crate) library_bytes_inputs: BTreeMap<HostTaskHandle, crate::bytes::LibraryBytesInputs>,
     pub(crate) state: RunState,
     pub(crate) limits: RunLimits,
     pub(crate) execution_limits: ExecutionLimits,
@@ -87,6 +90,21 @@ pub struct RunSession {
 }
 impl RunSession {
     pub fn new(limits: RunLimits, execution_limits: ExecutionLimits) -> RuntimeResult<Self> {
+        Self::new_with_bytes_limits(limits, execution_limits, BytesLimits::default())
+    }
+    pub fn new_with_bytes_limits(
+        limits: RunLimits,
+        execution_limits: ExecutionLimits,
+        bytes_limits: BytesLimits,
+    ) -> RuntimeResult<Self> {
+        if bytes_limits.block_bytes
+            > blueprint_definition::function_library::MAX_FUNCTION_BYTES as usize
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::InvalidLimits,
+                "Bytes block ceiling exceeds contract limit",
+            ));
+        }
         limits
             .validate()
             .map_err(|e| RuntimeError::new(RuntimeErrorKind::InvalidLimits, e))?;
@@ -104,10 +122,22 @@ impl RunSession {
                 "invalid invocation limits",
             ));
         }
+        let run = SystemIdGenerator.generate();
+        let bytes = BytesIssuer::new(run, bytes_limits).map_err(|error| {
+            RuntimeError::new(RuntimeErrorKind::InvalidLimits, error.to_string())
+        })?;
+        if bytes.stats().current_peak_bytes > limits.live_bytes {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::InvalidLimits,
+                "Bytes authority metadata exceeds session capacity",
+            ));
+        }
         Ok(Self {
+            bytes,
+            library_bytes_inputs: Default::default(),
             debug: Default::default(),
             public_slots: Default::default(),
-            run: SystemIdGenerator.generate(),
+            run,
             state: RunState::Preparing,
             limits,
             execution_limits,
@@ -175,8 +205,22 @@ impl RunSession {
         parent: Option<OwnerHandle>,
     ) -> RuntimeResult<OwnerHandle> {
         self.ensure_open()?;
-        self.owners
-            .insert(self.run, kind, parent, self.limits.owners)
+        let owner = self
+            .owners
+            .insert(self.run, kind, parent, self.limits.owners)?;
+        if self
+            .bytes_budget_live()
+            .checked_add(128)
+            .is_none_or(|bytes| bytes > self.limits.live_bytes)
+        {
+            self.owners.records.remove(&owner.owner);
+            return Err(bytes_error("Bytes Owner metadata exceeds session budget"));
+        }
+        if let Err(error) = self.bytes.register_owner(owner) {
+            self.owners.records.remove(&owner.owner);
+            return Err(bytes_error(error));
+        }
+        Ok(owner)
     }
     /// Establish the Host context before static candidates, objects and bindings are built.
     /// Repeated preparation of the same live Owner does not call the Host again.
@@ -424,14 +468,27 @@ impl RunSession {
             self.limits.variables_per_instance,
             self.limits.variable_bytes_per_instance,
         )?;
-        for value in instance.variables.values() {
-            self.validate_value_references(value)?;
-        }
+        self.validate_values_for_owner(instance.handle.owner, instance.variables.values())?;
         self.preflight_inherited_debug_policy(&instance.prepared)?;
         self.publish_prepared_instance(instance)
     }
     pub fn variable(&self, instance: InstanceHandle, id: VariableId) -> RuntimeResult<Value> {
-        self.instance(instance)?.get(id)
+        let record = self.instance(instance)?;
+        let value = record.get(id)?;
+        if record
+            .program
+            .variables
+            .get(&id)
+            .is_some_and(|(ty, _)| *ty == ValueType::Bytes)
+            && value == Value::None
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::NotReady,
+                "Bytes variable has not been initialized",
+            ));
+        }
+        self.validate_value_for_owner(instance.owner, &value)?;
+        Ok(value)
     }
     pub fn set_variable(
         &mut self,
@@ -440,7 +497,7 @@ impl RunSession {
         value: Value,
     ) -> RuntimeResult<()> {
         let record = self.instance(instance)?;
-        self.validate_value_references(&value)?;
+        self.validate_value_for_owner(instance.owner, &value)?;
         let old = record.variables.get(&id).ok_or_else(|| {
             RuntimeError::new(
                 RuntimeErrorKind::TypeMismatch,
@@ -525,9 +582,7 @@ impl RunSession {
             )
         })?;
         validate_program_arguments(&record.program, schema, &values, self.value_limits())?;
-        for value in values.values() {
-            self.validate_value_references(value)?;
-        }
+        self.validate_values_for_owner(instance.owner, values.values())?;
         self.events.enqueue(
             instance,
             event,
@@ -641,8 +696,14 @@ impl RunSession {
             .iter()
             .map(|completion| crate::events::values_bytes(&completion.values).unwrap_or(usize::MAX))
             .fold(0usize, usize::saturating_add);
+        let bytes = self.bytes.stats();
+
         self.events
             .bytes
+            .saturating_add(bytes.resident_bytes)
+            .saturating_add(bytes.staging_bytes)
+            .saturating_add(bytes.copy_bytes)
+            .saturating_add(bytes.metadata_bytes)
             .saturating_add(self.prepared_index_bytes)
             .saturating_add(self.public_bytes())
             .saturating_add(self.service_bytes())

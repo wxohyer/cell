@@ -786,12 +786,14 @@ fn library_row(field: Field, descriptor: LibraryField<'_>) -> Result<FieldSpec, 
         ScalarType::Integer => FieldEditorKind::Integer,
         ScalarType::Number | ScalarType::Number32 => FieldEditorKind::Decimal,
         ScalarType::String => FieldEditorKind::Text,
+        ScalarType::Bytes => FieldEditorKind::ReadOnly,
     };
     let value = match value {
         Some(ScalarValue::Boolean(value)) => value.to_string(),
         Some(ScalarValue::Integer(value)) => value.to_string(),
         Some(ScalarValue::Number(value)) => value.to_string(),
         Some(ScalarValue::String(value)) => value,
+        None if descriptor.value_type == ScalarType::Bytes => "仅连线输入".into(),
         None => String::new(),
     };
     Ok(FieldSpec {
@@ -801,6 +803,44 @@ fn library_row(field: Field, descriptor: LibraryField<'_>) -> Result<FieldSpec, 
         editor,
         value,
     })
+}
+
+#[cfg(test)]
+mod bytes_field_tests {
+    use super::*;
+    use crate::function_library_contract::{ScalarConstraints, ScalarType, ScalarValue};
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    #[test]
+    fn bytes_input_row_is_read_only_and_cannot_accept_a_persistent_scalar_default() {
+        let field = Field::LibraryInput(SystemIdGenerator.generate());
+        let constraints = ScalarConstraints::Bytes { max_bytes: 1024 };
+        let row = library_row(
+            field,
+            LibraryField {
+                name: "输入数据",
+                value_type: ScalarType::Bytes,
+                constraints: &constraints,
+                value: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(row.editor, FieldEditorKind::ReadOnly);
+        assert_eq!(row.value, "仅连线输入");
+        assert!(row.label.contains("1024"));
+        assert!(
+            library_row(
+                field,
+                LibraryField {
+                    name: "输入数据",
+                    value_type: ScalarType::Bytes,
+                    constraints: &constraints,
+                    value: Some(&ScalarValue::String("forged bytes".into())),
+                },
+            )
+            .is_err()
+        );
+    }
 }
 
 fn library_field_label(
@@ -821,6 +861,7 @@ fn library_field_label(
             .chain(max.map(|value| format!("≤ {value}")))
             .collect(),
         ScalarConstraints::String { max_bytes } => vec![format!("UTF-8 ≤ {max_bytes} 字节")],
+        ScalarConstraints::Bytes { max_bytes } => vec![format!("≤ {max_bytes} 字节")],
     };
     if bounds.is_empty() {
         name.into()
@@ -862,6 +903,7 @@ pub fn parse_field_with_context(
                 .ok_or_else(|| "请输入有限数值".to_owned())?,
         ),
         ScalarType::String => V::Text(text.into()),
+        ScalarType::Bytes => return Err("字节输入只能通过运行时连线提供".into()),
     };
     library_edit(node, field, value, ctx)
 }

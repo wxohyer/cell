@@ -17,10 +17,12 @@ mod limits;
 pub use clock::{ClockError, FakeClock, RuntimeClock};
 pub use limits::RunLimits;
 
+mod bytes;
 mod error;
 mod events;
 mod registry;
 mod value_boundary;
+pub use bytes::{LibraryTaskBytesCompletion, LibraryTaskBytesPermit};
 pub use error::{RuntimeError, RuntimeErrorKind, RuntimeResult};
 pub use registry::{OwnerKind, OwnerState};
 
@@ -56,3 +58,6 @@ mod debug_inspection_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "tests/debug_host_p5.rs"]
 mod debug_host_p5;
+
+#[cfg(test)]
+mod bytes_tests;

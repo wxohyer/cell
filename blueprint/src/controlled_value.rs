@@ -52,7 +52,10 @@ impl Default for ValueVisitLimits {
 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ValueVisitCost {
+    /// Retained value/reference structure; excludes issuer-owned payload.
     pub bytes: usize,
+    /// Bytes processing length, counted once per visited alias, not allocation.
+    pub logical_bytes: usize,
     pub nodes: usize,
     pub depth: usize,
 }
@@ -299,6 +302,7 @@ pub fn validate_type_table(table: &TypeTable) -> Result<(), String> {
 fn preflight_children<'a>(children: impl Iterator<Item = &'a Value>) -> Result<(), String> {
     let mut bytes = std::mem::size_of::<Value>() + std::mem::size_of::<TypeKey>();
     let mut nodes = 1usize;
+    let mut logical_bytes = 0usize;
     for value in children {
         let cost = match value {
             Value::Array(value) => value.cost(),
@@ -306,10 +310,15 @@ fn preflight_children<'a>(children: impl Iterator<Item = &'a Value>) -> Result<(
             Value::Enum(value) => value.cost(),
             _ => ValueVisitCost {
                 bytes: own_bytes(value),
+                logical_bytes: bytes_logical_length(value),
                 nodes: 1,
                 depth: 1,
             },
         };
+        logical_bytes = logical_bytes
+            .checked_add(cost.logical_bytes)
+            .filter(|n| *n <= 16 * 1024 * 1024)
+            .ok_or("composite Bytes logical budget exceeded")?;
         bytes = bytes
             .checked_add(cost.bytes)
             .ok_or("composite bytes overflow")?;
@@ -324,6 +333,12 @@ fn preflight_children<'a>(children: impl Iterator<Item = &'a Value>) -> Result<(
         }
     }
     Ok(())
+}
+fn bytes_logical_length(value: &Value) -> usize {
+    match value {
+        Value::Bytes(bytes) => bytes.len(),
+        _ => 0,
+    }
 }
 fn own_bytes(value: &Value) -> usize {
     std::mem::size_of::<Value>().saturating_add(match value {
@@ -357,8 +372,16 @@ pub fn visit_value(
             .bytes
             .checked_add(own_bytes(value))
             .ok_or("value byte budget overflow")?;
+        cost.logical_bytes = cost
+            .logical_bytes
+            .checked_add(bytes_logical_length(value))
+            .ok_or("Bytes logical length overflow")?;
         cost.depth = cost.depth.max(depth);
-        if cost.nodes > limits.nodes || cost.bytes > limits.bytes || depth > limits.depth {
+        if cost.nodes > limits.nodes
+            || cost.bytes > limits.bytes
+            || depth > limits.depth
+            || cost.logical_bytes > 16 * 1024 * 1024
+        {
             return Err("composite value visit budget exceeded".into());
         }
         visitor(value)?;

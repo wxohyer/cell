@@ -264,6 +264,7 @@ impl CompiledLibraryCall {
             ));
         }
         let mut result = BTreeMap::new();
+        let mut logical_bytes = 0usize;
         for (id, value) in values {
             if crate::execution::value_bytes(&value) > limit {
                 return Err(LibraryCallError::new(
@@ -273,6 +274,41 @@ impl CompiledLibraryCall {
                 ));
             }
             let p = &ports[&id];
+            if p.value_type == ScalarType::Bytes {
+                let Value::Bytes(bytes) = &value else {
+                    return Err(bad(
+                        "library Bytes requires an exact runtime lease".to_owned()
+                    ));
+                };
+                let max_bytes = match p.constraints {
+                    ScalarConstraints::Bytes { max_bytes } => max_bytes,
+                    ScalarConstraints::None => MAX_FUNCTION_BYTES,
+                    _ => {
+                        return Err(bad(
+                            "library Bytes has an incompatible constraint".to_owned()
+                        ));
+                    }
+                };
+                if bytes.len() > max_bytes as usize || bytes.len() > MAX_FUNCTION_BYTES as usize {
+                    return Err(LibraryCallError::new(
+                        LibraryCallErrorKind::Budget,
+                        "cell.library.bytes_budget",
+                        "library Bytes exceeds its frozen length bound",
+                    ));
+                }
+                logical_bytes = logical_bytes
+                    .checked_add(bytes.len())
+                    .filter(|n| *n <= 16 * 1024 * 1024)
+                    .ok_or_else(|| {
+                        LibraryCallError::new(
+                            LibraryCallErrorKind::Budget,
+                            "cell.library.bytes_aggregate_budget",
+                            "library Bytes processing exceeds invocation ceiling",
+                        )
+                    })?;
+                result.insert(id, value);
+                continue;
+            }
             let scalar = scalar_from_value(value)
                 .map_err(|_| bad("library value requires an exact scalar type".to_owned()))?;
             let normalized = p
@@ -333,6 +369,7 @@ pub fn runtime_scalar_type(ty: ScalarType) -> ValueType {
         ScalarType::Integer => ValueType::Int,
         ScalarType::Number | ScalarType::Number32 => ValueType::Float,
         ScalarType::String => ValueType::Str,
+        ScalarType::Bytes => ValueType::Bytes,
     }
 }
 pub fn scalar_from_value(value: Value) -> Result<ScalarValue, LibraryCallError> {
@@ -362,5 +399,119 @@ fn scalar_bytes(value: &ScalarValue) -> usize {
     match value {
         ScalarValue::String(v) => v.len().saturating_add(32),
         _ => 32,
+    }
+}
+
+#[cfg(test)]
+mod bytes_tests {
+    use super::*;
+    use cell_id::{IdGenerator, IdGeneratorExt};
+    fn call(constraints: ScalarConstraints) -> CompiledLibraryCall {
+        let field = |key: &str| CallablePortSpec {
+            key: key.into(),
+            name: key.into(),
+            value_type: ScalarType::Bytes,
+            default: None,
+            constraints: constraints.clone(),
+        };
+        let library = LibrarySpec {
+            schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
+            schema_version: 1,
+            id: "test.bytes".into(),
+            namespace: cell_id::SystemIdGenerator.next_raw(),
+            version: "1.0.0".into(),
+            name: "bytes".into(),
+            description: String::new(),
+            functions: vec![CallableSpec {
+                id: "pass".into(),
+                version: "1.0.0".into(),
+                name: "pass".into(),
+                category: "test".into(),
+                description: String::new(),
+                effect: CallableEffect::Compute,
+                call_kind: CallableKind::Task,
+                determinism: CallableDeterminism::InputDeterministic,
+                query_epoch: QueryEpoch::None,
+                state_model: CallableStateModel::Invocation,
+                inputs: vec![field("input")],
+                parameters: vec![],
+                outputs: vec![field("output")],
+                capabilities: vec![],
+                errors: vec![],
+            }],
+        };
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let reference = ExactCallableRef {
+            identity: CallableIdentity {
+                library: library.identity(),
+                function_id: "pass".into(),
+                contract_version: "1.0.0".into(),
+                contract_digest: digest.clone(),
+            },
+            implementation: ImplementationRef::Builtin {
+                implementation_release: "test-1".into(),
+                targets: vec![LibraryTarget::Native],
+            },
+        };
+        CompiledLibraryCall::new(reference, &library, &digest, Default::default()).unwrap()
+    }
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn library_bytes_is_exact_lease_and_none_constraints_use_global_finite_bound() {
+        let call = call(ScalarConstraints::None);
+        let id = *call.inputs.keys().next().unwrap();
+        let run = cell_id::SystemIdGenerator.generate();
+        let owner = crate::OwnerHandle {
+            run,
+            owner: cell_id::SystemIdGenerator.generate(),
+            generation: 1,
+        };
+        let issuer = crate::BytesIssuer::new(run, Default::default()).unwrap();
+        issuer.register_owner(owner).unwrap();
+        let lease = issuer.input(owner, &vec![0; 2 * 1024 * 1024]).unwrap();
+        let values = call
+            .validate_inputs(
+                NamedValues::from([(id, Value::Bytes(lease.clone()))]),
+                1024 * 1024,
+            )
+            .unwrap();
+        assert_eq!(values[&id], Value::Bytes(lease));
+        for value in [Value::None, Value::Str("bytes".into()), Value::Int(1)] {
+            assert!(
+                call.validate_inputs(NamedValues::from([(id, value)]), 1024 * 1024)
+                    .is_err()
+            );
+        }
+        assert!(scalar_from_value(values[&id].clone()).is_err());
+    }
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn library_bytes_zero_bound_allows_only_empty_and_preserves_control_gate() {
+        let call = call(ScalarConstraints::Bytes { max_bytes: 0 });
+        let id = *call.inputs.keys().next().unwrap();
+        let run = cell_id::SystemIdGenerator.generate();
+        let owner = crate::OwnerHandle {
+            run,
+            owner: cell_id::SystemIdGenerator.generate(),
+            generation: 1,
+        };
+        let issuer = crate::BytesIssuer::new(run, Default::default()).unwrap();
+        issuer.register_owner(owner).unwrap();
+        let empty = Value::Bytes(issuer.input(owner, &[]).unwrap());
+        assert!(
+            call.validate_inputs(NamedValues::from([(id, empty.clone())]), 1024 * 1024)
+                .is_ok()
+        );
+        assert!(
+            call.validate_inputs(NamedValues::from([(id, empty)]), 0)
+                .is_err()
+        );
+        assert!(
+            call.validate_inputs(
+                NamedValues::from([(id, Value::Bytes(issuer.input(owner, b"x").unwrap()))]),
+                1024 * 1024
+            )
+            .is_err()
+        );
     }
 }

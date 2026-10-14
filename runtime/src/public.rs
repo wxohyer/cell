@@ -442,7 +442,7 @@ impl RunSession {
                     }
                     self.validate_handle(*handle).map_err(|e| e.to_string())?;
                 }
-                Value::Object(_) | Value::Resource(_) => {
+                Value::Object(_) | Value::Resource(_) | Value::Bytes(_) => {
                     return Err(
                         "private/dynamic objects and resources cannot cross public interfaces"
                             .into(),

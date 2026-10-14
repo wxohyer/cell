@@ -635,6 +635,8 @@ pub enum PinType {
     Object,
     Handle,
     Resource,
+    /// Runtime-owned opaque buffer; never author-persisted as a value.
+    Bytes,
     Any,
 }
 
@@ -655,13 +657,14 @@ impl PinType {
             Self::Object => "对象",
             Self::Handle => "运行句柄",
             Self::Resource => "冻结资源",
+            Self::Bytes => "字节流",
             Self::Any => "任意",
         }
     }
 
     pub fn accepts(self, other: Self) -> bool {
-        // Execution wires never become data wires through Any coercion.
-        if self == Self::Flow || other == Self::Flow {
+        // Execution and opaque Bytes wires require exact types; Any is no authority bypass.
+        if matches!(self, Self::Flow | Self::Bytes) || matches!(other, Self::Flow | Self::Bytes) {
             return self == other;
         }
         if matches!(self, Self::NamedType(_) | Self::ImportedType { .. })

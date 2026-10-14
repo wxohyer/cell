@@ -114,3 +114,28 @@ fn untrusted_lengths_and_nonfinite_scalar_bits_cannot_reach_descriptor_acceptanc
     bad[position..position + 8].copy_from_slice(&f64::INFINITY.to_bits().to_le_bytes());
     assert!(guest::decode_raw_library(&bad).is_err());
 }
+
+#[test]
+fn manually_forged_bytes_raw_type_tag_is_rejected_without_sealing_or_execution() {
+    let mut raw = blueprint_guest_record().to_vec();
+    // First input has identical stable key and name; locate its length-prefixed
+    // metadata rather than relying on an implementation-dependent absolute offset.
+    let mut prefix = Vec::new();
+    for _ in 0..2 {
+        prefix.extend_from_slice(&5u32.to_le_bytes());
+        prefix.extend_from_slice(b"value");
+    }
+    let offset = raw
+        .windows(prefix.len())
+        .position(|bytes| bytes == prefix)
+        .unwrap()
+        + prefix.len();
+    assert_eq!(
+        raw[offset], 2,
+        "fixture's actual Rust alias remains Number64"
+    );
+    raw[offset] = 5; // Not an admitted scalar ABI tag.
+    let error = guest::decode_raw_library(&raw).unwrap_err();
+    assert_eq!(error.kind(), NodeErrorKind::InvalidContract);
+    assert!(error.message().contains("bytes is unsupported"));
+}

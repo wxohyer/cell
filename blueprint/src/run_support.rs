@@ -44,14 +44,23 @@ pub(crate) fn private_rows_bytes<T>(count: usize, text: usize) -> Result<usize, 
 
 pub(crate) const MAX_RUN_STEPS: usize = 100_000;
 pub(crate) const MAX_RETAINED_BYTES: usize = 16 * 1024 * 1024;
+/// Cumulative Bytes work across invocation ingress, library and return boundaries.
+/// Distinct from the 16 MiB per-collection ceiling and retained control budget.
+pub const MAX_BYTES_PROCESSING: usize = 128 * 1024 * 1024;
 pub(crate) const MAX_VALUE_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_RECORDS: usize = 4096;
 
 /// Clones and nested graphs share cancellation and resource accounting.
+#[derive(Debug)]
+struct ByteBudget {
+    retained: AtomicUsize,
+    logical: AtomicUsize,
+}
+
 #[derive(Clone, Debug)]
 pub struct RunBudget {
     steps: Arc<AtomicUsize>,
-    bytes: Arc<AtomicUsize>,
+    bytes: Arc<ByteBudget>,
     cancelled: Arc<AtomicBool>,
     pub(crate) depth: usize,
 }
@@ -61,7 +70,10 @@ impl Default for RunBudget {
         record_budget_allocations();
         Self {
             steps: Arc::new(AtomicUsize::new(MAX_RUN_STEPS)),
-            bytes: Arc::new(AtomicUsize::new(MAX_RETAINED_BYTES)),
+            bytes: Arc::new(ByteBudget {
+                retained: AtomicUsize::new(MAX_RETAINED_BYTES),
+                logical: AtomicUsize::new(MAX_BYTES_PROCESSING),
+            }),
             cancelled: Arc::new(AtomicBool::new(false)),
             depth: 0,
         }
@@ -69,7 +81,7 @@ impl Default for RunBudget {
 }
 impl RunBudget {
     pub(crate) fn control_allocation_bytes() -> usize {
-        3 * (std::mem::size_of::<AtomicUsize>() + 64)
+        2 * (std::mem::size_of::<AtomicUsize>() + 64) + std::mem::size_of::<ByteBudget>() + 64
     }
 
     pub fn with_limits(limits: crate::ExecutionLimits) -> Self {
@@ -79,7 +91,10 @@ impl RunBudget {
             steps: Arc::new(AtomicUsize::new(
                 limits.steps.min(usize::MAX as u64) as usize
             )),
-            bytes: Arc::new(AtomicUsize::new(limits.retained_bytes)),
+            bytes: Arc::new(ByteBudget {
+                retained: AtomicUsize::new(limits.retained_bytes),
+                logical: AtomicUsize::new(MAX_BYTES_PROCESSING),
+            }),
             cancelled: Arc::new(AtomicBool::new(false)),
             depth: 0,
         }
@@ -88,9 +103,22 @@ impl RunBudget {
         self.steps.load(Ordering::Relaxed)
     }
     pub fn remaining_bytes(&self) -> usize {
-        self.bytes.load(Ordering::Relaxed)
+        self.bytes.retained.load(Ordering::Relaxed)
     }
 
+    pub fn remaining_bytes_processing(&self) -> usize {
+        self.bytes.logical.load(Ordering::Relaxed)
+    }
+    pub(crate) fn process_value(&self, value: &Value) -> Result<(), String> {
+        let logical = check_bytes_lengths(value)?;
+        self.bytes
+            .logical
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                n.checked_sub(logical)
+            })
+            .map(|_| ())
+            .map_err(|_| "execution Bytes processing budget exhausted".into())
+    }
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }
@@ -105,6 +133,7 @@ impl RunBudget {
     }
     pub(crate) fn retain(&self, bytes: usize) -> Result<(), String> {
         self.bytes
+            .retained
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 n.checked_sub(bytes)
             })
@@ -127,4 +156,24 @@ pub(crate) fn check_value_size(bytes: usize) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+
+/// Separate payload work validation; ordinary retained-value limits remain 1 MiB.
+pub(crate) fn check_bytes_lengths(value: &Value) -> Result<usize, String> {
+    crate::visit_value(
+        value,
+        crate::ValueVisitLimits {
+            bytes: usize::MAX,
+            ..Default::default()
+        },
+        |value| {
+            if let Value::Bytes(bytes) = value
+                && bytes.len() > 8 * 1024 * 1024
+            {
+                return Err("execution Bytes block budget exhausted".into());
+            }
+            Ok(())
+        },
+    )
+    .map(|cost| cost.logical_bytes)
 }

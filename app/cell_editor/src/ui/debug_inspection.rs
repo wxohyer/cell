@@ -64,6 +64,7 @@ fn type_name(ty: ValueType) -> &'static str {
         ValueType::None => "Null",
         ValueType::Handle => "Handle",
         ValueType::Resource => "Resource",
+        ValueType::Bytes => "Bytes",
         ValueType::Object => "Object",
         ValueType::Any => "Any",
         ValueType::Typed(_) => "Typed",

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:cell:blueprint-function-library:1",
-  "title": "Cell scalar function library contract",
-  "description": "Structural exchange schema. Rust LibrarySpec::validate remains authoritative for identity, types, finite numbers, i64 range, role rules, aggregate budgets and callable semantics.",
+  "title": "Cell function library contract",
+  "description": "Structural exchange schema including runtime-only Bytes input/output fields without author defaults or parameters. Rust LibrarySpec::validate remains authoritative for identity, types, finite numbers, i64 range, role rules, aggregate budgets and callable semantics.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -193,6 +193,24 @@
             "kind",
             "max_bytes"
           ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "bytes"
+            },
+            "max_bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8388608
+            }
+          },
+          "required": [
+            "kind",
+            "max_bytes"
+          ]
         }
       ]
     },
@@ -215,7 +233,9 @@
             "boolean",
             "integer",
             "number",
-            "string"
+            "number32",
+            "string",
+            "bytes"
           ]
         },
         "default": {
@@ -230,6 +250,71 @@
         "name",
         "value_type",
         "constraints"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "value_type": {
+                "const": "bytes"
+              }
+            },
+            "required": [
+              "value_type"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "default"
+              ]
+            },
+            "properties": {
+              "constraints": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "none"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "bytes"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "constraints": {
+                "not": {
+                  "properties": {
+                    "kind": {
+                      "const": "bytes"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              }
+            }
+          }
+        }
       ]
     },
     "error": {
@@ -324,14 +409,14 @@
         "parameters": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/field"
+            "$ref": "#/$defs/parameter"
           },
           "maxItems": 256
         },
         "outputs": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/field"
+            "$ref": "#/$defs/output"
           },
           "maxItems": 256
         },
@@ -367,6 +452,36 @@
         "outputs",
         "capabilities",
         "errors"
+      ]
+    },
+    "parameter": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/field"
+        },
+        {
+          "properties": {
+            "value_type": {
+              "not": {
+                "const": "bytes"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "output": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/field"
+        },
+        {
+          "not": {
+            "required": [
+              "default"
+            ]
+          }
+        }
       ]
     }
   }

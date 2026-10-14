@@ -732,3 +732,62 @@ fn scalar_aliases_and_negative_zero_follow_the_same_native_boundary() {
     assert!(f64::NAN.into_value().is_err());
     assert!(i64::from_value(&ScalarValue::Number(1.0)).is_err());
 }
+
+#[test]
+fn current_scalar_sdk_native_guest_and_wire_refuse_bytes_even_without_scalar_values() {
+    let mut declaration = spec("bytes");
+    declaration.call_kind = CallableKind::Task;
+    declaration.inputs[0].value_type = ScalarType::Bytes;
+    declaration.inputs[0].default = None;
+    declaration.outputs[0].value_type = ScalarType::Bytes;
+    let callable = NativeCallable::new(declaration.clone(), NativeInvoker::Compute(invoke_double));
+    let error = match NativeLibrary::new(
+        identity(),
+        "Bytes".into(),
+        "".into(),
+        vec![callable.clone()],
+        "bytes-test-1".into(),
+        vec![LibraryTarget::Native],
+    ) {
+        Ok(_) => panic!("scalar native library accepted a bytes descriptor"),
+        Err(error) => error,
+    };
+    assert_eq!(error.kind(), NodeErrorKind::InvalidContract);
+    assert!(error.message().contains("buffer context"));
+    let error =
+        match guest::GuestLibrary::new(identity(), "Bytes".into(), "".into(), vec![callable]) {
+            Ok(_) => panic!("scalar guest library accepted a bytes descriptor"),
+            Err(error) => error,
+        };
+    assert_eq!(error.kind(), NodeErrorKind::InvalidContract);
+    assert!(error.message().contains("buffer context"));
+    assert_eq!(
+        wire::encode_request(&declaration, &CallArguments::default(), Default::default())
+            .unwrap_err()
+            .kind(),
+        NodeErrorKind::InvalidContract
+    );
+    assert_eq!(
+        wire::encode_response(
+            &declaration,
+            Ok(OwnedOutputs::default()),
+            Default::default()
+        )
+        .unwrap_err()
+        .kind(),
+        NodeErrorKind::InvalidContract
+    );
+}
+
+#[test]
+fn scalar_static_field_explicitly_refuses_bytes_before_emission() {
+    let field = guest::StaticField {
+        key: "bytes",
+        name: "Bytes",
+        value_type: ScalarType::Bytes,
+        default: None,
+        constraints: guest::StaticConstraints::None,
+    };
+    let refused = std::panic::catch_unwind(|| field.checked());
+    assert!(refused.is_err());
+}

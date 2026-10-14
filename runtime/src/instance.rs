@@ -324,7 +324,8 @@ pub(crate) fn invocation_constructor_error(message: String) -> RuntimeError {
     let kind = match message.as_str() {
         "invocation private control budget exhausted"
         | "execution retained data budget exhausted"
-        | "execution value size budget exhausted" => RuntimeErrorKind::Budget,
+        | "execution value size budget exhausted"
+        | "execution Bytes processing budget exhausted" => RuntimeErrorKind::Budget,
         _ => RuntimeErrorKind::Protocol,
     };
     RuntimeError::new(kind, message)
@@ -334,7 +335,11 @@ pub(crate) fn checked_value(expected: ValueType, value: Value) -> RuntimeResult<
     if value == Value::None
         && matches!(
             expected,
-            ValueType::Object | ValueType::Any | ValueType::Handle | ValueType::Resource
+            ValueType::Object
+                | ValueType::Any
+                | ValueType::Handle
+                | ValueType::Resource
+                | ValueType::Bytes
         )
     {
         return Ok(Value::None);

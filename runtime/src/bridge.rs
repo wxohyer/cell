@@ -46,13 +46,10 @@ impl RuntimeHost<'_> {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
-    fn values(&self, values: &HostValues) -> Result<(), String> {
-        for value in values.values() {
-            self.session
-                .validate_value_references(value)
-                .map_err(|e| e.to_string())?;
-        }
-        Ok(())
+    fn values(&self, scope: &InvocationScope, values: &HostValues) -> Result<(), String> {
+        self.session
+            .validate_values_for_owner(scope.owner, values.values())
+            .map_err(|error| error.to_string())
     }
     fn parameters(
         &self,
@@ -102,7 +99,7 @@ impl Host for RuntimeHost<'_> {
     ) -> Result<(), String> {
         self.scope(scope)?;
         self.session
-            .validate_value_references(value)
+            .validate_value_for_owner(scope.owner, value)
             .map_err(|e| e.to_string())?;
         self.session
             .validate_private_targets(scope, value)
@@ -338,7 +335,7 @@ impl Host for RuntimeHost<'_> {
             .cloned()
             .ok_or_else(|| "binding is not in this instance".to_owned())?;
         self.session
-            .validate_value_references(&value)
+            .validate_value_for_owner(scope.owner, &value)
             .map_err(|e| e.to_string())?;
         Ok(value)
     }
@@ -381,6 +378,11 @@ impl Host for RuntimeHost<'_> {
             ));
         }
         let args = binding.validate_inputs(arguments, self.session.execution_limits.value_bytes)?;
+        for value in args.values() {
+            self.session
+                .validate_value_for_owner(scope.owner, value)
+                .map_err(|error| library_protocol(&error.to_string()))?;
+        }
         let policy = crate::LibraryHostPolicy {
             allow_lifecycle_effects: self.session.cleanup_owner.is_none()
                 && !self.session.public.requests.values().any(|request| {
@@ -400,7 +402,14 @@ impl Host for RuntimeHost<'_> {
                     .ok_or_else(|| library_protocol("host state epoch exhausted"))?;
             }
         }
-        binding.validate_outputs(result?, self.session.execution_limits.value_bytes)
+        let outputs =
+            binding.validate_outputs(result?, self.session.execution_limits.value_bytes)?;
+        for value in outputs.values() {
+            self.session
+                .validate_value_for_owner(scope.owner, value)
+                .map_err(|error| library_protocol(&error.to_string()))?;
+        }
+        Ok(outputs)
     }
     fn begin_library_task(
         &mut self,
@@ -416,12 +425,40 @@ impl Host for RuntimeHost<'_> {
             ));
         }
         let args = binding.validate_inputs(arguments, self.session.execution_limits.value_bytes)?;
+        for value in args.values() {
+            self.session
+                .validate_value_for_owner(scope.owner, value)
+                .map_err(|error| library_protocol(&error.to_string()))?;
+        }
+        let uses_bytes = binding
+            .inputs()
+            .values()
+            .chain(binding.outputs().values())
+            .any(|port| {
+                port.value_type == blueprint_definition::function_library::ScalarType::Bytes
+            });
+        let input = if uses_bytes {
+            Some(
+                self.session
+                    .pin_library_bytes_inputs(scope, &args)
+                    .map_err(|error| library_protocol(&error.to_string()))?,
+            )
+        } else {
+            None
+        };
         let ticket = self
             .dispatcher
             .begin_library_task(scope, call, binding, args)?;
         if ticket.instance != scope.instance {
             self.dispatcher.cancel_task(scope, ticket);
             return Err(library_protocol("library task returned foreign ticket"));
+        }
+        if self.session.library_bytes_inputs.contains_key(&ticket) {
+            self.dispatcher.cancel_task(scope, ticket);
+            return Err(library_protocol("library task reused a live ticket"));
+        }
+        if let Some(input) = input {
+            self.session.library_bytes_inputs.insert(ticket, input);
         }
         Ok(ticket)
     }
@@ -447,11 +484,11 @@ impl Host for RuntimeHost<'_> {
         self.scope(scope)?;
         let spec = self.spec(op)?;
         self.parameters(scope, &args, &spec.inputs)?;
-        self.values(&args)?;
+        self.values(scope, &args)?;
         self.private_targets(scope, &args)?;
         let output = self.dispatcher.query(scope, call, op, args)?;
         self.parameters(scope, &output, &spec.outputs)?;
-        self.values(&output)?;
+        self.values(scope, &output)?;
         Ok(output)
     }
     fn command(
@@ -486,11 +523,11 @@ impl Host for RuntimeHost<'_> {
         }
         let spec = self.spec(op)?;
         self.parameters(scope, &args, &spec.inputs)?;
-        self.values(&args)?;
+        self.values(scope, &args)?;
         self.private_targets(scope, &args)?;
         let output = self.dispatcher.command(scope, call, op, args)?;
         self.parameters(scope, &output, &spec.outputs)?;
-        self.values(&output)?;
+        self.values(scope, &output)?;
         if let Some(instance) = self.session.instances.get_mut(&scope.instance.instance) {
             instance.state_epoch = instance
                 .state_epoch
@@ -512,7 +549,7 @@ impl Host for RuntimeHost<'_> {
         }
         let spec = self.spec(op)?;
         self.parameters(scope, &args, &spec.inputs)?;
-        self.values(&args)?;
+        self.values(scope, &args)?;
         self.private_targets(scope, &args)?;
         let lifetime = self.dispatcher.task_lifetime(scope, op);
         if let HostTaskLifetime::Application(application) = lifetime {
@@ -544,6 +581,7 @@ impl Host for RuntimeHost<'_> {
         Ok(ticket)
     }
     fn cancel_task(&mut self, scope: &InvocationScope, ticket: HostTaskHandle) {
+        self.session.library_bytes_inputs.remove(&ticket);
         if self
             .session
             .detach_service_receipt(scope, ticket, self.dispatcher)

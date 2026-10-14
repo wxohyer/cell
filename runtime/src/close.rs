@@ -57,6 +57,7 @@ impl RunSession {
             .collect::<BTreeSet<_>>();
         for handle in &descendants {
             self.owners.records.get_mut(&handle.owner).unwrap().state = OwnerState::Closing;
+            self.bytes.retire_owner(*handle);
         }
         self.cancel_owner_work(&ids, host);
         let mut report = CloseReport::default();

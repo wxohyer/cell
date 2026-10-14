@@ -601,3 +601,56 @@ fn publication_keys_group_modules_but_distinguish_builtin_releases_and_platform_
     }
     import.validate(Default::default()).unwrap();
 }
+
+#[test]
+fn bytes_task_contract_has_precise_pins_reopens_without_values_and_refuses_author_override() {
+    let mut definition = fixture();
+    let spec = &mut definition.library_imports[0].library.functions[0];
+    spec.call_kind = CallableKind::Task;
+    spec.inputs.truncate(1);
+    spec.inputs[0].value_type = ScalarType::Bytes;
+    spec.inputs[0].default = None;
+    spec.inputs[0].constraints = ScalarConstraints::Bytes {
+        max_bytes: MAX_FUNCTION_BYTES,
+    };
+    spec.outputs[0].value_type = ScalarType::Bytes;
+    spec.outputs[0].constraints = ScalarConstraints::None;
+    refresh(&mut definition);
+    definition.validate(Default::default()).unwrap();
+    let node = &definition.graphs[0].data.nodes[0];
+    assert_eq!(
+        node.dynamic_pins
+            .iter()
+            .filter(|pin| pin.data_type == PinType::Bytes)
+            .count(),
+        2
+    );
+    assert_eq!(
+        node.dynamic_pins
+            .iter()
+            .filter(|pin| pin.data_type == PinType::Flow)
+            .count(),
+        2
+    );
+    let pins = node.pins.clone();
+    let reopened: BlueprintDefinition =
+        serde_json::from_slice(&serde_json::to_vec(&definition).unwrap()).unwrap();
+    reopened.validate(Default::default()).unwrap();
+    assert_eq!(reopened, definition);
+    assert_eq!(reopened.graphs[0].data.nodes[0].pins, pins);
+    let port = derive_port_id(
+        definition.library_imports[0].library.namespace,
+        "lerp",
+        CallablePortRole::Input,
+        &definition.library_imports[0].library.functions[0].inputs[0].key,
+    )
+    .unwrap();
+    let NodeProperty::LibraryCall(property) = &mut definition.graphs[0].data.nodes[0].property
+    else {
+        panic!()
+    };
+    property
+        .input_overrides
+        .insert(port, ScalarValue::String("not buffer authority".into()));
+    assert!(definition.validate(Default::default()).is_err());
+}

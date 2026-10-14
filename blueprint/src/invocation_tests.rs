@@ -1870,3 +1870,75 @@ mod local_tests;
 
 #[path = "invocation_library_tests.rs"]
 mod library_tests;
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn runtime_bytes_variable_passes_vm_without_scalar_budget_or_body_cast() {
+    let scope = scope();
+    let issuer = crate::BytesIssuer::new(scope.run, Default::default()).unwrap();
+    issuer.register_owner(scope.owner).unwrap();
+    let lease = issuer
+        .input(scope.owner, &vec![7; 2 * 1024 * 1024])
+        .unwrap();
+    let variable = cell_id::SystemIdGenerator.generate();
+    let output: PortId = cell_id::SystemIdGenerator.generate();
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("start", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "bytes",
+        NodeKind::GetVariable {
+            variable,
+            ty: ValueType::Bytes,
+        },
+    ));
+    graph.add_node(Node::new(
+        "return",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(output.to_string(), ValueType::Bytes)]),
+        },
+    ));
+    graph
+        .connect("bytes", "out", "return", &output.to_string())
+        .unwrap();
+    graph.connect_execution("start", "then", "return").unwrap();
+    let (mut program, key) = program(
+        graph,
+        "start",
+        vec![EntryPort {
+            id: output,
+            name: "bytes".into(),
+            ty: ValueType::Bytes,
+        }],
+    );
+    program
+        .variables
+        .insert(variable, (ValueType::Bytes, Value::None));
+    let mut host = FakeHost::default();
+    host.variables.insert(variable, Value::Bytes(lease.clone()));
+    let mut vm = ProgramInvocation::new(
+        Arc::new(program),
+        key,
+        scope,
+        NamedValues::new(),
+        Default::default(),
+    )
+    .unwrap();
+    let outcome = vm.step(&mut host, 1000);
+    let InvocationState::Completed(outputs) = outcome.state else {
+        panic!("Bytes VM did not complete: {:?}", outcome.state);
+    };
+    let result = &outputs[&output];
+    assert_eq!(result, &Value::Bytes(lease.clone()));
+    assert!(vm.budget.remaining_bytes() > 1024 * 1024);
+    assert_eq!(
+        vm.budget.remaining_bytes_processing(),
+        crate::MAX_BYTES_PROCESSING - 2 * 1024 * 1024
+    );
+    drop(vm);
+    drop(host);
+    drop(lease);
+    let Value::Bytes(result) = result else {
+        panic!("exact Bytes output")
+    };
+    assert_eq!(issuer.pin(scope.owner, result).unwrap().as_slice()[0], 7);
+}

@@ -17,6 +17,7 @@ pub enum ValueType {
     None,
     Any,
     Typed(TypeKey),
+    Bytes,
 }
 
 impl ValueType {
@@ -24,7 +25,9 @@ impl ValueType {
         if self == from {
             return true;
         }
-        if matches!(self, Self::Typed(_)) || matches!(from, Self::Typed(_)) {
+        if matches!(self, Self::Typed(_) | Self::Bytes)
+            || matches!(from, Self::Typed(_) | Self::Bytes)
+        {
             return false;
         }
         matches!(
@@ -78,6 +81,7 @@ pub enum Value {
     Array(Arc<TypedArrayValue>),
     Struct(Arc<TypedStructValue>),
     Enum(Arc<TypedEnumValue>),
+    Bytes(crate::BytesLease),
 }
 
 impl Value {
@@ -118,6 +122,7 @@ impl Value {
             Value::Array(value) => format!("<array: {} items>", value.items().len()),
             Value::Struct(value) => format!("<struct: {} fields>", value.fields().len()),
             Value::Enum(_) => "<enum>".into(),
+            Value::Bytes(value) => format!("<bytes: {} bytes>", value.len()),
         }
     }
 
@@ -138,15 +143,16 @@ impl Value {
             Value::Array(value) => ValueType::Typed(value.ty()),
             Value::Struct(value) => ValueType::Typed(value.ty()),
             Value::Enum(value) => ValueType::Typed(value.ty()),
+            Value::Bytes(_) => ValueType::Bytes,
         }
     }
 
     pub fn cast_to(&self, target: ValueType) -> Option<Value> {
-        if matches!(self.value_type(), ValueType::Typed(_)) {
+        if matches!(self.value_type(), ValueType::Typed(_) | ValueType::Bytes) {
             return (target == self.value_type()).then(|| self.clone());
         }
         match target {
-            ValueType::Typed(_) => None,
+            ValueType::Typed(_) | ValueType::Bytes => None,
             ValueType::Any => Some(self.clone()),
             ValueType::Int => match self {
                 Value::Int(i) => Some(Value::Int(*i)),

@@ -270,9 +270,7 @@ impl RunSession {
             self.limits.variables_per_instance,
             self.limits.variable_bytes_per_instance,
         )?;
-        for value in record.variables.values() {
-            self.validate_value_references(value)?;
-        }
+        self.validate_values_for_owner(owner, record.variables.values())?;
         for (export, signature) in &record.program.public_signatures {
             if signature.definition_source != plan.definition_source
                 || signature.declaration.qualified.project != record.program.owner.project

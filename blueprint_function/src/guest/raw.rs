@@ -80,7 +80,20 @@ impl StaticConstraints {
 impl StaticField {
     /// One const validation path for native metadata and the guest raw record.
     /// Float defaults are checked after their declared binary32 rounding.
+    /// The scalar raw ABI cannot emit runtime buffers, including manually built metadata.
+    ///
+    /// ```compile_fail
+    /// use cell_blueprint_function::{guest::{StaticField, StaticConstraints}, ScalarType};
+    /// const FIELD: StaticField = StaticField {
+    ///     key: "bytes", name: "Bytes", value_type: ScalarType::Bytes,
+    ///     default: None, constraints: StaticConstraints::None,
+    /// }.checked();
+    /// ```
     pub const fn checked(mut self) -> Self {
+        assert!(
+            !matches!(self.value_type, ScalarType::Bytes),
+            "bytes is unsupported by the scalar static/raw profile"
+        );
         match self.constraints {
             StaticConstraints::None => {}
             StaticConstraints::Integer { min, max } => {
@@ -337,6 +350,7 @@ impl<const N: usize> Writer<N> {
                 ScalarType::Number => 2,
                 ScalarType::String => 3,
                 ScalarType::Number32 => 4,
+                ScalarType::Bytes => panic!("bytes is unsupported by the scalar raw profile"),
             });
             match field.default {
                 Some(value) => {
@@ -560,6 +574,7 @@ impl<'a> Reader<'a> {
                 2 => ScalarType::Number,
                 3 => ScalarType::String,
                 4 => ScalarType::Number32,
+                5 => return Err(invalid("bytes is unsupported by the scalar raw profile")),
                 _ => return Err(invalid("unknown raw field type")),
             };
             let default = if self.flag()? {

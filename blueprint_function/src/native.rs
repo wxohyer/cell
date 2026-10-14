@@ -196,6 +196,9 @@ impl NativeLibrary {
                 .map(|callable| callable.spec.clone())
                 .collect(),
         };
+        for callable in &spec.functions {
+            require_scalar_contract(callable)?;
+        }
         spec.validate(Default::default())
             .map_err(|error| NodeError::invalid_contract(error.to_string()))?;
         let implementation = ImplementationRef::Builtin {
@@ -419,11 +422,32 @@ impl ValueBudget {
     }
 }
 
+/// The current SDK/Wire has no scoped buffer context. Reject runtime stream
+/// descriptors before any scalar business invocation or transport encoding.
+pub(crate) fn require_scalar_contract(spec: &CallableSpec) -> NodeResult<()> {
+    if spec
+        .inputs
+        .iter()
+        .chain(&spec.outputs)
+        .any(|field| field.value_type == ScalarType::Bytes)
+        || spec
+            .parameters
+            .iter()
+            .any(|field| field.value_type == ScalarType::Bytes)
+    {
+        return Err(NodeError::invalid_contract(
+            "bytes requires a buffer context and is unsupported by the scalar SDK/profile",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn prepare_inputs(
     spec: &CallableSpec,
     arguments: CallArguments,
     budget: &mut ValueBudget,
 ) -> NodeResult<PreparedInputs> {
+    require_scalar_contract(spec)?;
     if arguments
         .inputs
         .keys()
@@ -477,6 +501,7 @@ pub(crate) fn validate_outputs(
     outputs: &mut OwnedOutputs,
     budget: &mut ValueBudget,
 ) -> NodeResult<()> {
+    require_scalar_contract(spec)?;
     if outputs.values.len() != spec.outputs.len()
         || outputs
             .values

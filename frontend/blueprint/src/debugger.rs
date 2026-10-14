@@ -471,6 +471,7 @@ pub fn redacted_value(value: Option<&blueprint::Value>) -> String {
         Some(Enum(_)) => "[枚举]".into(),
         Some(Handle(_)) => "[运行句柄]".into(),
         Some(Resource(_)) => "[冻结资源]".into(),
+        Some(Bytes(_)) => "[字节数据已隐藏]".into(),
         Option::None => "[未提供]".into(),
     }
 }
@@ -486,6 +487,23 @@ mod tests {
         ] {
             assert_eq!(redacted_value(Some(&value)), "[文本已隐藏]");
         }
+    }
+
+    #[test]
+    fn bytes_debug_projection_never_reads_or_formats_payload() {
+        use cell_id::{IdGeneratorExt, SystemIdGenerator};
+        let run = SystemIdGenerator.generate();
+        let owner = blueprint::OwnerHandle {
+            run,
+            owner: SystemIdGenerator.generate(),
+            generation: 1,
+        };
+        let issuer = blueprint::BytesIssuer::new(run, Default::default()).unwrap();
+        issuer.register_owner(owner).unwrap();
+        let value = blueprint::Value::Bytes(issuer.input(owner, b"secret bytes body").unwrap());
+        assert_eq!(redacted_value(Some(&value)), "[字节数据已隐藏]");
+        assert!(!redacted_value(Some(&value)).contains("secret"));
+        assert_eq!(issuer.stats().pins, 0);
     }
 }
 

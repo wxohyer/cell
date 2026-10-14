@@ -1286,6 +1286,7 @@ pub fn parse_data_type(value: &str) -> Result<PinType, ProjectCommandError> {
         "object" => PinType::Object,
         "handle" => PinType::Handle,
         "resource" => PinType::Resource,
+        "bytes" => PinType::Bytes,
         "any" => PinType::Any,
         _ => return Err(failure("invalid behavior data type")),
     })
@@ -1304,6 +1305,7 @@ pub fn data_type_name(ty: PinType) -> &'static str {
         PinType::Object => "object",
         PinType::Handle => "handle",
         PinType::Resource => "resource",
+        PinType::Bytes => "bytes",
         PinType::Any => "any",
         PinType::Flow => "flow",
         PinType::NamedType(_) => "named",

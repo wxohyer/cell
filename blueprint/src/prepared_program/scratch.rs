@@ -61,12 +61,14 @@ impl Scan {
             Value::Str(value) | Value::Text(value) | Value::Name(value) | Value::Object(value) => {
                 self.text(value)?;
                 crate::ValueVisitCost {
+                    logical_bytes: 0,
                     nodes: 1,
                     bytes: value.len(),
                     depth: 1,
                 }
             }
             _ => crate::ValueVisitCost {
+                logical_bytes: 0,
                 nodes: 1,
                 bytes: 0,
                 depth: 1,

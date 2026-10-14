@@ -333,7 +333,7 @@ Impure Function 和所有 Task 使用 EffectCallId 与访问序号：同一次�
 | Result<T, E> | T 的输出或调用失败 | M1；受限错误转换，不是新的动态 Pin |
 | i8/i16/i32/u8/u16/u32 | Integer 加固有范围与声明范围的交集 | M3A 已实现；进入函数前检查范围，不截断或回绕 |
 | f32 | Number / `number32` binary32 转换声明 | M3A 已实现；显式舍入、有限性与舍入后约束检查，签名保留该规则 |
-| SDK Bytes | Bytes / 不透明运行期引用 | M3；见 7.3，无持久字节默认值 |
+| SDK Bytes | Bytes / 不透明运行期引用 | M3B 已实现 Runtime lease 与接纳；SDK buffer 与 guest 算法仍属 M3C；无持久字节默认值 |
 | SDK Color/Vector | 现有 Color/Vector | M4；逐分量有限性与数值规则 |
 | SDK Handle/Resource | 现有类型化引用 | 内置受控适配；外部首版只给字节快照，不传活动对象身份 |
 
@@ -363,7 +363,10 @@ Wire 仅是 TypeTable 校验后的传输表示。解析成功、字段形状相�
 ### 7.3 Bytes 与临时输出
 
 新增 Bytes 是正式运行值扩展，不把临时 buffer 伪装成 FrozenResourceRef 或 Object 字符串。
-拟议 RuntimeBytesRef 包含 Run、Owner、对象 ID、generation 和长度，只有 Runtime 能签发。
+M3B 采用 `Value::Bytes(BytesLease)` 与正式 `OwnerHandle`，字段私有；验证同时匹配
+RunSession 安装的真实 authority allocation、完整 Run/Owner/generation 和对象 allocation。
+实体身份不能由公开 ID 或原始字段重新构造；不另建可序列化 RuntimeBytesRef 或第二种 Owner。
+最窄 API、分账与门禁见[Runtime Bytes 契约](runtime-bytes.md)。
 底层存储不可变；guest 仅能读取本次输入，并写自己申请的 staging 输出。
 
 生命周期：

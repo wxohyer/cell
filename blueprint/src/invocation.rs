@@ -196,6 +196,7 @@ fn cast(value: Value, ty: ValueType) -> Result<Value, String> {
     }
 }
 fn validate_value(value: &Value, limit: usize) -> Result<(), String> {
+    crate::run_support::check_bytes_lengths(value)?;
     if value_bytes(value) > limit {
         return Err("execution value size budget exhausted".into());
     }
@@ -294,6 +295,8 @@ impl ProgramInvocation {
         budget.retain(Self::body_control_bytes())?;
         for value in args.values() {
             validate_value(value, limits.value_bytes)?;
+            // Invocation ingress is one logical delivery, separate from reference retention.
+            budget.process_value(value)?;
             if matches!(value.value_type(), ValueType::Typed(_)) {
                 crate::validate_typed_value(
                     &program.types,
@@ -1034,6 +1037,8 @@ impl ProgramInvocation {
         };
         for value in values.values() {
             validate_value(value, self.limits.value_bytes)?;
+            // A completed host task delivers outputs once; cached aliases do not charge again.
+            self.budget.process_value(value)?;
             if matches!(value.value_type(), ValueType::Typed(_)) {
                 crate::validate_typed_value(
                     &self.program.types,
@@ -1674,6 +1679,8 @@ impl ProgramInvocation {
                     )
                 })?;
                 for value in args.values() {
+                    // Each actual library invocation processes all input aliases.
+                    self.budget.process_value(value)?;
                     self.budget.retain(value_bytes(value)).map_err(|m| {
                         self.record_library_error(
                             binding,
@@ -1727,6 +1734,8 @@ impl ProgramInvocation {
                     .validate_outputs(outputs, self.limits.value_bytes)
                     .map_err(|e| self.record_library_error(binding, e))?;
                 for value in outputs.values() {
+                    // Synchronous library output delivery mirrors task resume.
+                    self.budget.process_value(value)?;
                     self.budget
                         .retain(value_bytes(value).saturating_add(node.id.len()))
                         .map_err(|m| {
@@ -2231,6 +2240,8 @@ impl ProgramInvocation {
                 .ok_or("entry did not produce a declared output")?;
             let value = cast(value, port.ty)?;
             validate_value(&value, self.limits.value_bytes)?;
+            // Returning a frame delivers its declared outputs, not intermediate cache slots.
+            self.budget.process_value(&value)?;
             output.insert(port.id, value.clone());
             values.insert(key.clone(), value.clone());
             // A canonical output always wins over an equal display-name alias,

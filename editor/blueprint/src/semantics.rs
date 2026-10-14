@@ -1617,6 +1617,7 @@ fn pin_kind(pin: PinType) -> SemanticName {
         PinType::Object => "blueprint.pin.object",
         PinType::Handle => "blueprint.pin.handle",
         PinType::Resource => "blueprint.pin.resource",
+        PinType::Bytes => "blueprint.pin.bytes",
         PinType::Any => "blueprint.pin.any",
         PinType::NamedType(_) => "blueprint.pin.named",
         PinType::ImportedType { .. } => "blueprint.pin.imported",

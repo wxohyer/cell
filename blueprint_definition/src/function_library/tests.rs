@@ -254,7 +254,7 @@ fn unknown_contract_fields_types_and_null_defaults_are_rejected() {
     value["functions"][0]["inputs"][0]["default"] = Json::Null;
     assert!(serde_json::from_value::<LibrarySpec>(value).is_err());
     let mut value = serde_json::to_value(fixture()).unwrap();
-    value["functions"][0]["inputs"][0]["value_type"] = json!("bytes");
+    value["functions"][0]["inputs"][0]["value_type"] = json!("u64");
     assert!(serde_json::from_value::<LibrarySpec>(value).is_err());
 }
 

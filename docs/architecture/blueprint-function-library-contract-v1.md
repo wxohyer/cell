@@ -1,12 +1,19 @@
 # 蓝图函数库 M0 契约 v1
 
 > 状态：M0 标量契约，2026-10-11；M1 已实现纯描述、SDK、标签宏与受控运行调用。
-> M2 已实现 guest Wire、静态打包/profile 与双宿主探针，验收状态见阶段进展；项目导入闭环仍属 M2A。
+> M2/M2A 已实现标量双宿主及项目闭环；M3A 已实现数值扩展；M3B 增加 Bytes 字段和 Runtime 边界，buffer guest 仍待 M3C。
 > 总体边界见[统一设计](blueprint-function-library-design.md)，阶段见[实施里程碑](../development/blueprint-function-library-milestones.md)。
 
 本契约固定标量函数库的作者声明、静态描述和后续执行适配边界。M0 不修改现有作品格式，
 不把函数库 DTO 接入 BlueprintDefinition 正文，不增加可运行的 LibraryCall。
 Bytes、复合类型、外部同步 Function、外部 Host 效果均不在 `cell.scalar.v1` 内。
+
+M3B 在同一描述版本中增加 `bytes` 字段类型及 `bytes { max_bytes }` 约束，限 input/output；
+`max_bytes` 不超过 8 MiB，零允许空块，none 约束采用 Runtime 全局上限。
+没有 ScalarValue::Bytes、字节持久默认值或字节参数。当前标量 SDK、raw/static 记录与
+`cell.scalar.v1` profile 显式拒绝 Bytes，正确摘要也不能绕过门禁。
+Number32 的 Schema 枚举在 M3B 补齐，修正 M3A 代码已支持而结构 Schema 未同步的差异；
+Rust 校验和既有数值摘要向量不变。详见[Runtime Bytes 契约](runtime-bytes.md)。
 
 ## 1 版本、身份与最小描述
 

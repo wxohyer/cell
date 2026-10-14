@@ -1,3 +1,7 @@
+#[cfg(all(test, target_arch = "wasm32"))]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+pub mod bytes;
+pub use bytes::*;
 pub mod library;
 pub use library::*;
 pub mod execution;
@@ -24,5 +28,6 @@ pub use value::{Value, ValueType};
 mod prepared_program;
 pub use prepared_program::MAX_PREPARED_SCRATCH_BYTES;
 mod run_support;
+pub use run_support::MAX_BYTES_PROCESSING;
 mod value_compute;
 pub use prepared_program::{MAX_PREPARED_INDEX_BYTES, PreparedProgram};

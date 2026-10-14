@@ -29,7 +29,7 @@ pub fn value_type(value: ValueType) -> Json {
             json!({"kind":"nominal","source":definition(key.source),"type":key.id})
         }
         _ => {
-            json!({"kind":match value{ValueType::None=>"null",ValueType::Float=>"number",ValueType::Int=>"integer",ValueType::Bool=>"boolean",ValueType::Str=>"string",ValueType::Text=>"text",ValueType::Name=>"name",ValueType::Color=>"color",ValueType::Vector=>"vector",ValueType::Object=>"object",ValueType::Handle=>"handle",ValueType::Resource=>"resource",ValueType::Any=>"any",ValueType::Typed(_)=>unreachable!()}})
+            json!({"kind":match value{ValueType::None=>"null",ValueType::Float=>"number",ValueType::Int=>"integer",ValueType::Bool=>"boolean",ValueType::Str=>"string",ValueType::Text=>"text",ValueType::Name=>"name",ValueType::Color=>"color",ValueType::Vector=>"vector",ValueType::Object=>"object",ValueType::Handle=>"handle",ValueType::Resource=>"resource",ValueType::Bytes=>"bytes",ValueType::Any=>"any",ValueType::Typed(_)=>unreachable!()}})
         }
     }
 }
@@ -106,6 +106,18 @@ mod tests {
             redacted(Some(&Value::Int(42))),
             json!({"kind":"integer","value":42})
         );
+    }
+
+    #[test]
+    fn runtime_bytes_debug_output_keeps_payload_and_authority_opaque() {
+        let mut run = RunSession::new(Default::default(), Default::default()).unwrap();
+        let owner = run.create_owner(OwnerKind::Ui, None).unwrap();
+        let value = Value::Bytes(run.bytes_input(owner, b"secret bytes body").unwrap());
+        assert_eq!(redacted(Some(&value)), json!({"redacted": true}));
+        assert_eq!(value_type(value.value_type()), json!({"kind": "bytes"}));
+        let output = redacted(Some(&value)).to_string();
+        assert!(!output.contains("secret"));
+        assert!(!output.contains(&owner.run.to_string()));
     }
 }
 

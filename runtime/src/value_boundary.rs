@@ -10,8 +10,29 @@ impl RunSession {
         }
     }
     pub(crate) fn validate_value_references(&self, value: &Value) -> RuntimeResult<()> {
-        visit_value(value, self.value_limits(), |value| {
+        self.validate_value_in_owner(None, value)
+    }
+    pub(crate) fn validate_value_for_owner(
+        &self,
+        owner: OwnerHandle,
+        value: &Value,
+    ) -> RuntimeResult<()> {
+        self.validate_value_in_owner(Some(owner), value)
+    }
+    fn validate_value_in_owner(
+        &self,
+        owner: Option<OwnerHandle>,
+        value: &Value,
+    ) -> RuntimeResult<()> {
+        let cost = visit_value(value, self.value_limits(), |value| {
             match value {
+                Value::Bytes(lease) => {
+                    let owner =
+                        owner.ok_or_else(|| "Bytes require an exact receiving Owner".to_owned())?;
+                    self.bytes
+                        .validate(owner, lease)
+                        .map_err(|e| e.to_string())?;
+                }
                 Value::Handle(handle) => {
                     self.validate_handle(*handle).map_err(|e| e.to_string())?
                 }
@@ -41,6 +62,34 @@ impl RunSession {
             Ok(())
         })
         .map_err(|m| RuntimeError::new(RuntimeErrorKind::InvalidHandle, m))?;
+        if cost.logical_bytes > 16 * 1024 * 1024 {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "Bytes logical value exceeds ceiling",
+            ));
+        }
+        Ok(())
+    }
+    pub(crate) fn validate_values_for_owner<'a>(
+        &self,
+        owner: OwnerHandle,
+        values: impl IntoIterator<Item = &'a Value>,
+    ) -> RuntimeResult<()> {
+        let mut logical = 0usize;
+        for value in values {
+            self.validate_value_for_owner(owner, value)?;
+            let cost = visit_value(value, self.value_limits(), |_| Ok(()))
+                .map_err(|error| RuntimeError::new(RuntimeErrorKind::Budget, error))?;
+            logical = logical.checked_add(cost.logical_bytes).ok_or_else(|| {
+                RuntimeError::new(RuntimeErrorKind::Budget, "Bytes logical aggregate overflow")
+            })?;
+        }
+        if logical > 16 * 1024 * 1024 {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "Bytes logical aggregate exceeds ceiling",
+            ));
+        }
         Ok(())
     }
     pub(crate) fn validate_private_targets(
@@ -67,7 +116,11 @@ impl RunSession {
         .map_err(|m| RuntimeError::new(RuntimeErrorKind::InvalidHandle, m))?;
         Ok(())
     }
-    pub(crate) fn validate_resume_references(&self, payload: &ResumePayload) -> RuntimeResult<()> {
+    pub(crate) fn validate_resume_references(
+        &self,
+        owner: OwnerHandle,
+        payload: &ResumePayload,
+    ) -> RuntimeResult<()> {
         match payload {
             ResumePayload::HostTask {
                 result: Ok(values), ..
@@ -75,14 +128,10 @@ impl RunSession {
             | ResumePayload::LibraryTask {
                 result: Ok(values), ..
             } => {
-                for value in values.values() {
-                    self.validate_value_references(value)?;
-                }
+                self.validate_values_for_owner(owner, values.values())?;
             }
             ResumePayload::Event { values, .. } => {
-                for value in values.values() {
-                    self.validate_value_references(value)?;
-                }
+                self.validate_values_for_owner(owner, values.values())?;
             }
             _ => {}
         }

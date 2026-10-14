@@ -336,3 +336,37 @@ Delay/Event/HostTask 等待。Task 来源不是同步栈帧。终态历史有界
 暂停中的 Host 访问匹配确切单步或安装 scope；效果及取消连续 panic 时也收回临时能力，
 取消不重试。实现与平台证据分别见[跨实例调试契约](../docs/architecture/blueprint-debug-calls.md)
 及[实施记录](../docs/development/blueprint-debugging-implementation-2026-10-11.md)。
+
+## M3B 运行期 Bytes（2026-10-14）
+
+`RunSession` 私有 `BytesIssuer` 是本会话唯一发行权威。`bytes_input` 接受当前完整 Owner，
+`pin_bytes` 返回执行读取 pin；同 Run/Owner 公共 ID 的外部 issuer 仍因物理权威不同被拒绝。
+输入、变量、事件、Host、locals、Library Task 完成及普通/调试恢复都递归核验接收 Owner；
+公开接口递归禁止 Bytes。Bytes 变量可以有未注入的 `None` 槽，读取它返回 NotReady；
+它不是空 buffer，也不能用作库输入。Bytes 不进入作者默认值、参数或作品编码。
+
+默认单块 8 MiB、居民实体 32 MiB、staging 32 MiB、物理峰值 64 MiB、对象/pin 各 4096。
+`new_with_bytes_limits` 只接受收紧的有限配置。每个值集合累计 Bytes 逻辑长度最多 16 MiB；
+VM 独立累计处理量上限 128 MiB，计真实参数、guest 输入、同步/异步输出和返回边界。
+原 scalar 单值 1 MiB、队列控制载荷 1 MiB 与 VM 私有保留 16 MiB 保持。
+Run live-bytes 加入唯一居民、staging、copy/control reservation 与元数据；pin 的正文是
+居民实体的子集，不重复计费。clone 只保留实体；正式容器接纳仍校验控制槽与逻辑聚合额度。
+`reserve_bytes_copy` 在实际复制或候选控制结构分配前预留费用，Drop 后归还。
+所有申请新 reservation 的 Runtime API 使用独占会话借用。
+
+`prepare_library_task_bytes` 只接受真实 suspended Library Task 的确切 ticket，输入 pin
+在原 VM dispatch 时取得，调用方不能提供 scope 或替换输入。`LibraryTaskBytesPermit`
+保留冻结 binding、输入 pin 与未发布输出：`reserve_library_task_output` 预留各稳定 PortId，
+`write_output`/`seal_output` 填充 buffer，`seal_library_task_outputs` 冻结完整 scalar/alias/staging
+候选。`complete_staged_library_task` 先校验所有端口、类型、长度、实际 Owner、完整 ticket、
+冻结 binding、居民/控制预算及原 FIFO 容量，然后一次 `transfer_batch`，替换预先准备的
+输出槽并消费 ticket。提交段不再建立字符串 key 或第二个可失败完成门。
+`RetryableNotAccepted` 保留同一候选，容量恢复后只重试交付；`Accepted` 不可再次提交。
+拒绝、迟到与取消清除未发布 stage，执行 input pin 直到真实后台执行退出并 Drop permit
+才释放。Owner Closing/Destroy、Stop 和会话 Drop 立即撤权；已持有 pin 的物理数据继续
+计账。完成值按实际 Owner 清退，关闭其他 Owner 不删除仍活跃 Owner 的完成结果。
+
+同源 Native/浏览器回归位于 `src/bytes_tests.rs`，覆盖实际 VM 输入→Task→返回与下个 Task、
+完整权限身份、整批坏输出、队列重试、暂停/关闭/Stop、物理 pin 生命周期、嵌套接收边界，
+以及 8 MiB 成功与 scalar 1 MiB 保留。此 Runtime 阶段不构成 SDK buffer profile、Native/Web
+压缩 guest、Editor 导入、接线或保存重开验收；这些属于后续 M3C/M3D。

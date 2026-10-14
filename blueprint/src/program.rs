@@ -627,6 +627,12 @@ impl CompiledProgram {
                     bytes = bytes.saturating_add(key.len());
                 }
                 if let crate::NodeKind::Const { value } = &node.kind {
+                    crate::visit_value(value, Default::default(), |value| {
+                        if matches!(value, Value::Bytes(_)) {
+                            return Err("compiled constants cannot contain runtime Bytes".into());
+                        }
+                        Ok(())
+                    })?;
                     if crate::run_support::value_bytes(value) > 1024 * 1024 {
                         return Err("compiled constant exceeds single-value budget".into());
                     }
@@ -654,7 +660,7 @@ impl CompiledProgram {
                 crate::visit_value(&local.default, Default::default(), |value| {
                     if matches!(
                         value,
-                        Value::Handle(_) | Value::Resource(_) | Value::Object(_)
+                        Value::Handle(_) | Value::Resource(_) | Value::Object(_) | Value::Bytes(_)
                     ) {
                         return Err("local defaults cannot contain runtime references".into());
                     }
@@ -719,8 +725,16 @@ impl CompiledProgram {
                             })
                     })
                     .is_some_and(|binding| ty.can_cast_from(binding));
+            crate::visit_value(value, Default::default(), |value| {
+                if matches!(value, Value::Bytes(_)) {
+                    return Err("compiled variable defaults cannot contain runtime Bytes".into());
+                }
+                Ok(())
+            })?;
             if crate::run_support::value_bytes(value) > 1024 * 1024
-                || !pending_binding && !ty.can_cast_from(value.value_type())
+                || !pending_binding
+                    && !(*ty == ValueType::Bytes && *value == Value::None)
+                    && !ty.can_cast_from(value.value_type())
             {
                 return Err("compiled variable default has invalid type or size".into());
             }

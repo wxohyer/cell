@@ -7,6 +7,13 @@ mod sealed {
 
 /// Only the SDK's scalar whitelist is implementable. Rust aliases inherit the
 /// actual type's implementation; spelling a new type name does not grant an ABI.
+/// A byte vector remains ordinary Rust memory, with no runtime buffer authority.
+///
+/// ```compile_fail
+/// use cell_blueprint_function::BlueprintScalar;
+/// fn require_scalar<T: BlueprintScalar>() {}
+/// require_scalar::<Vec<u8>>();
+/// ```
 pub trait BlueprintScalar: sealed::Scalar + Sized {
     const TYPE: ScalarType;
     const INTEGER_BOUNDS: Option<(i64, i64)> = None;

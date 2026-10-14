@@ -215,3 +215,29 @@ Native 应用打包、Web Trunk、环境、wasm 数值实际测试及文档/依�
 本机完整生成物位于 `/Volumes/App/codex/cell/blueprint-function-library/m3/numeric/`。
 本阶段没有实现 Bytes，也未将数值 guest 的双宿主执行冒充 Editor 导入 GUI；
 M3B/M3C/M3D、M4 和 M5 继续实施。
+
+## M3B Runtime Bytes 所有权与原子接纳
+
+2026-10-14 完成具体 opaque lease、RunSession 唯一发行权威、完整 Run/Owner/allocation 校验、
+递归接收边界、分开的 resident/staging/copy/control/处理预算与原 Scheduler 整批完成门。
+完成候选冻结实际输入、签名、scope/ticket 与全部输出；预检后一次发布/入队/消费。
+队列暂满保留同一候选，重交付不重跑算法。Owner Closing/Run Stop 撤权并退休 completed
+真值，后台 pin 在实际 drop 前继续计物理费用；最后消费者回收实体。
+
+相同 8 MiB Task 复现了累计处理预算与集合限额混用的问题，现已拆开；同一数据最终通过。
+Host slice 中暂时移出 Scheduler 的真实 VM 费用也进入预留门。原失败、修复后与独立审查
+均留证。普通 scalar 单值 1 MiB、retained 16 MiB 不变，Bytes 单块 8 MiB、集合 16 MiB、
+累计处理 128 MiB；实体 32 MiB、staging 32 MiB、peak 64 MiB，配置只能收紧。
+
+Blueprint Native 167 项、Runtime Native 164 项、Chrome 低层/VM 14 项与 Chrome Runtime
+同源 12 项通过。Editor/Frontend all-targets 221/263 项通过，Frontend 两个既有跳过。
+定义最终 59 项、SDK/宏/static 联合 122 项和 SDK default 38 项通过，组间有重叠不累加。
+App bytes 过滤 9 项通过，Native/wasm32 调用方编译与 8 MiB 无窗口生命周期实际运行通过。
+不透明构造/FromVec/读取的三项 compile-fail 通过；文档、格式、依赖、fmt、diff 门禁通过。
+
+Bytes 仅为流值，无作者默认/参数。Inspector 提供只读连线提示，安全调试投影不读正文。
+当前 scalar SDK/Wire/raw/profile 继续显式拒 Bytes；结构 Schema 补齐 Bytes 与 M3A 遗漏的
+Number32 枚举，版本仍为 1。详细结果和明确未验证范围见
+[M3B Runtime Bytes 验收](../evidence/blueprint-function-library-m3b-2026-10-14/README.md)。
+本阶段没有 actual buffer guest/gzip、真实 guest 退出确认或 Bytes GUI/视觉/保存重开证据；
+这些继续在 M3C/M3D，M4/M5 仍未完成。

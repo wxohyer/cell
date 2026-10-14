@@ -160,9 +160,7 @@ impl RunSession {
             })?;
             envelopes.push((event, filter, payload));
         }
-        for value in values.values() {
-            self.validate_value_references(value)?;
-        }
+        self.validate_values_for_owner(instance.owner, values.values())?;
         if self
             .events
             .events

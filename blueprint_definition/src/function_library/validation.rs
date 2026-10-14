@@ -165,6 +165,17 @@ impl ScalarConstraints {
                 }
             }
             Self::String { .. } if ty == ScalarType::String => Ok(()),
+            Self::Bytes { max_bytes } if ty == ScalarType::Bytes => {
+                if *max_bytes > MAX_FUNCTION_BYTES {
+                    Err(reject(
+                        LibraryErrorCode::BudgetExceeded,
+                        "constraints",
+                        "bytes maximum exceeds the 8 MiB runtime buffer limit",
+                    ))
+                } else {
+                    Ok(())
+                }
+            }
             _ => Err(reject(
                 LibraryErrorCode::InvalidType,
                 "constraints",
@@ -351,6 +362,13 @@ impl CallableSpec {
             )?;
         }
         for field in &self.parameters {
+            if field.value_type == ScalarType::Bytes {
+                return Err(reject(
+                    LibraryErrorCode::InvalidSemantics,
+                    &path,
+                    "bytes is a runtime stream and cannot be an author parameter",
+                ));
+            }
             if !keys.insert(&field.key) {
                 return Err(reject(
                     LibraryErrorCode::DuplicateIdentity,
@@ -398,6 +416,13 @@ fn validate_field(
         error.path = path.clone();
         error
     })?;
+    if ty == ScalarType::Bytes && default.is_some() {
+        return Err(reject(
+            LibraryErrorCode::InvalidSemantics,
+            &path,
+            "bytes ports cannot declare persistent defaults",
+        ));
+    }
     if let Some(value) = default {
         constraints.validate_value(ty, value).map_err(|mut error| {
             error.path = path.clone();

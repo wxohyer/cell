@@ -1,7 +1,7 @@
 //! Static, canonical callable metadata. Parsing never instantiates a guest.
 use crate::profile::{ModuleError, ModuleErrorKind};
 use cell_blueprint_function::{
-    CallableEffect, CallableKind, CallableStateModel, LibrarySpec, contract_digest,
+    CallableEffect, CallableKind, CallableStateModel, LibrarySpec, ScalarType, contract_digest,
 };
 use serde::{Deserialize, Deserializer};
 use std::{collections::BTreeSet, fmt, marker::PhantomData};
@@ -105,6 +105,21 @@ impl ModuleSection {
         self.library
             .validate(Default::default())
             .map_err(|error| invalid(error.to_string()))?;
+        if self.library.functions.iter().any(|function| {
+            function
+                .inputs
+                .iter()
+                .chain(&function.outputs)
+                .any(|field| field.value_type == ScalarType::Bytes)
+                || function
+                    .parameters
+                    .iter()
+                    .any(|field| field.value_type == ScalarType::Bytes)
+        }) {
+            return Err(invalid(
+                "bytes requires a buffer context and is unsupported by cell.scalar.v1".into(),
+            ));
+        }
         if self.library.functions.is_empty() || self.entries.len() != self.library.functions.len() {
             return Err(invalid(
                 "entries must exactly cover a nonempty module function set".into(),

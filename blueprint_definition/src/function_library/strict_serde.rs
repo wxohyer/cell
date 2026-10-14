@@ -235,12 +235,15 @@ impl<'de> Deserialize<'de> for ScalarConstraints {
                     "string" if min.is_none() && max.is_none() => Ok(ScalarConstraints::String {
                         max_bytes: max_bytes.ok_or_else(|| M::Error::missing_field("max_bytes"))?,
                     }),
-                    "none" | "integer" | "number" | "string" => Err(M::Error::custom(
+                    "bytes" if min.is_none() && max.is_none() => Ok(ScalarConstraints::Bytes {
+                        max_bytes: max_bytes.ok_or_else(|| M::Error::missing_field("max_bytes"))?,
+                    }),
+                    "none" | "integer" | "number" | "string" | "bytes" => Err(M::Error::custom(
                         "constraints contain fields not allowed by their kind",
                     )),
                     _ => Err(M::Error::unknown_variant(
                         &kind,
-                        &["none", "integer", "number", "string"],
+                        &["none", "integer", "number", "string", "bytes"],
                     )),
                 }
             }

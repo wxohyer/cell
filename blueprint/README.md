@@ -6,6 +6,7 @@
 ## 模块结构
 
 - `value.rs`：`Value` 与 `ValueType`；
+- `bytes.rs`：不透明字节 lease、读取 pin、staging 与物理预算机制；正式签发由 Runtime 安装；
 - `graph.rs`：`Graph`、`Node`、`NodeKind` 和连接关系；
 - `execution.rs`：保留真实调用方使用的旧图求值、可恢复控制流与调试适配；
 - `run_support.rs` / `value_compute.rs`：共享预算、取消、值计算与消息生成，不拥有执行控制器；
@@ -18,7 +19,7 @@
 - 只缓存传递依赖全部为纯计算的节点；输入更新、循环迭代和恢复执行开始新缓存阶段；
 - 事件、异步结果、输出、日志和子图不缓存，循环中的副作用按次执行；
 - 同次运行和子图共享 100,000 步、累计 16 MiB 数据记账与取消标志；跨子图求值深度最多 64；
-- 单值上限 1 MiB，日志/诊断列表最多保留 4,096 条；格式替换在分配前检查增长；
+- 普通单值上限 1 MiB，日志/诊断列表最多保留 4,096 条；格式替换在分配前检查增长；
 - BeginPlay、Branch、Delay、PrintString 等执行流；
 - `Format Text`、`Append` 和类型化输入；
 - 可恢复的 `FlowExecution`，由宿主逐帧推进 Delay；
@@ -27,6 +28,14 @@
 - Delay/PrintString 共用可失败的时长转换，超出 Duration 范围返回错误；PrintString 在输出副作用前校验。
 
 ## 边界
+
+M3B 的 `Value::Bytes(BytesLease)` 只携带不透明引用，正文不进入作者默认值、参数或
+序列化。Bytes 只能按精确类型传递，不能隐式转换成 Any、String、Object 或 None。
+普通 retained/control 预算仍为 16 MiB、普通单值仍为 1 MiB；Bytes 单块 8 MiB、集合
+逻辑长度 16 MiB、Invocation 累计处理量 `MAX_BYTES_PROCESSING = 128 MiB` 独立计量。
+实体共享计一次，别名的实际交付按长度收费；普通缓存校验不重复收处理量。
+实体、staging、复制和后台读取保留由唯一 Runtime store 计费，见
+[Runtime Bytes 契约](../docs/architecture/runtime-bytes.md)。SDK buffer 与 guest 算法仍属后续阶段。
 
 - `blueprint` 拥有运行语义，`blueprint_editor` 负责把可视图编译为运行时图。
 - 执行器不读取 Widget、Shape、窗口或 GPU 状态。

@@ -18,6 +18,8 @@ pub(crate) use validation::validate_key;
 
 pub const FUNCTION_LIBRARY_SCHEMA_ID: &str = "cell.blueprint_function_library";
 pub const FUNCTION_LIBRARY_SCHEMA_VERSION: u32 = 1;
+/// Maximum bytes in one runtime-only function buffer; no persistent scalar encoding.
+pub const MAX_FUNCTION_BYTES: u32 = 8 * 1024 * 1024;
 pub const SCALAR_WASM_PROFILE: &str = "cell.scalar.v1";
 
 strict_map_struct! {
@@ -105,6 +107,8 @@ pub enum ScalarType {
     Number => "number",
     Number32 => "number32",
     String => "string",
+    // Runtime-only stream field. It deliberately has no ScalarValue representation.
+    Bytes => "bytes",
 }
 }
 
@@ -135,6 +139,13 @@ impl ScalarValue {
     /// Descriptor-directed normalization. Number32 retains Number(f64) transport
     /// while declaring IEEE binary32 rounding before any field constraints.
     pub fn normalized_for(&self, value_type: ScalarType) -> Result<Self, LibraryValidationError> {
+        if value_type == ScalarType::Bytes {
+            return Err(LibraryValidationError::new(
+                LibraryErrorCode::InvalidType,
+                "value",
+                "bytes has no persistent or scalar value representation",
+            ));
+        }
         if value_type == ScalarType::Number32 {
             let Self::Number(value) = self else {
                 return Err(LibraryValidationError::new(
@@ -214,6 +225,9 @@ pub enum ScalarConstraints {
         max: Option<f64>,
     },
     String {
+        max_bytes: u32,
+    },
+    Bytes {
         max_bytes: u32,
     },
 }

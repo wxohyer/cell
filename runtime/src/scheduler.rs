@@ -93,9 +93,7 @@ impl RunSession {
             &arguments,
             self.value_limits(),
         )?;
-        for value in arguments.values() {
-            self.validate_value_references(value)?;
-        }
+        self.validate_values_for_owner(instance.owner, arguments.values())?;
         if self.total_task_count() >= self.limits.tasks
             || self.scheduler.ready_count() >= self.limits.ready_items
         {
@@ -424,7 +422,6 @@ impl RunSession {
         library_error: Option<LibraryCallError>,
         library: bool,
     ) -> RuntimeResult<()> {
-        self.instance(ticket.instance)?;
         let bytes = match &result {
             Ok(values) => values.iter().try_fold(0usize, |n, (key, value)| {
                 n.checked_add(key.len())
@@ -440,6 +437,20 @@ impl RunSession {
                 .as_ref()
                 .map_or(0, LibraryCallError::retained_bytes),
         );
+        let scope = self.completion_preflight(ticket, bytes, library)?;
+        if let Ok(values) = &result {
+            self.validate_values_for_owner(scope.owner, values.values())?;
+        }
+        self.commit_completion(ticket, scope, result, library_error, library);
+        Ok(())
+    }
+    pub(crate) fn completion_preflight(
+        &self,
+        ticket: HostTaskHandle,
+        bytes: usize,
+        library: bool,
+    ) -> RuntimeResult<InvocationScope> {
+        let scope = self.completion_scope(ticket, library)?;
         if bytes > self.limits.event_bytes
             || self
                 .live_bytes()
@@ -451,49 +462,54 @@ impl RunSession {
                 "host completion payload exceeds queue budget",
             ));
         }
-        if let Ok(values) = &result {
-            for value in values.values() {
-                self.validate_value_references(value)?;
-            }
-        }
-        let task = *self.scheduler.host_tickets.get(&ticket).ok_or_else(|| {
-            RuntimeError::new(
-                RuntimeErrorKind::InvalidHandle,
-                "late, consumed or foreign host ticket",
-            )
-        })?;
-        if self
-            .scheduler
-            .tasks
-            .get(&task)
-            .is_some_and(|task| task.vm.suspended_library_call().is_some())
-            != library
-        {
-            return Err(RuntimeError::new(
-                RuntimeErrorKind::Protocol,
-                "completion protocol differs from suspended call",
-            ));
-        }
         if self.scheduler.ready_count() >= self.limits.ready_items {
             return Err(RuntimeError::new(
                 RuntimeErrorKind::Budget,
                 "host completion queue full",
             ));
         }
+        Ok(scope)
+    }
+    pub(crate) fn completion_scope(
+        &self,
+        ticket: HostTaskHandle,
+        library: bool,
+    ) -> RuntimeResult<InvocationScope> {
+        self.instance(ticket.instance)?;
+        let task_id = self.scheduler.host_tickets.get(&ticket).ok_or_else(|| {
+            RuntimeError::new(
+                RuntimeErrorKind::InvalidHandle,
+                "late, consumed or foreign host ticket",
+            )
+        })?;
+        let task = self.scheduler.tasks.get(task_id).ok_or_else(|| {
+            RuntimeError::new(
+                RuntimeErrorKind::InvalidHandle,
+                "host completion task is gone",
+            )
+        })?;
+        if task.scope.instance != ticket.instance
+            || task.vm.suspended_library_call().is_some() != library
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Protocol,
+                "completion protocol differs from suspended call",
+            ));
+        }
+        Ok(task.scope)
+    }
+    pub(crate) fn commit_completion(
+        &mut self,
+        ticket: HostTaskHandle,
+        scope: InvocationScope,
+        result: Result<HostValues, String>,
+        library_error: Option<LibraryCallError>,
+        library: bool,
+    ) {
+        self.library_bytes_inputs.remove(&ticket);
         self.scheduler.host_tickets.remove(&ticket);
-        let owner = self
-            .scheduler
-            .tasks
-            .get(&task)
-            .ok_or_else(|| {
-                RuntimeError::new(
-                    RuntimeErrorKind::InvalidHandle,
-                    "host completion task is gone",
-                )
-            })?
-            .scope
-            .owner
-            .owner;
+        let task = scope.task;
+        let owner = scope.owner.owner;
         self.scheduler.enqueue(
             owner,
             ReadyWork {
@@ -511,7 +527,6 @@ impl RunSession {
                 }),
             },
         );
-        Ok(())
     }
     /// Correlate a failed structural Host installation to its exact paused continuation.
     /// Retires only that invocation; the shared Run and independent mounted owners survive.
@@ -708,8 +723,14 @@ impl RunSession {
                         self.scheduler.active.insert(owner, work.task);
                         work.task
                     } else {
+                        let Some(receiving_scope) =
+                            self.scheduler.tasks.get(&work.task).map(|task| task.scope)
+                        else {
+                            continue;
+                        };
                         if let Some(payload) = &work.resume
-                            && let Err(error) = self.validate_resume_references(payload)
+                            && let Err(error) =
+                                self.validate_resume_references(receiving_scope.owner, payload)
                         {
                             self.retain_debug_task_failure(work.task, &error.message);
                             self.diagnose(error);
@@ -855,6 +876,8 @@ impl RunSession {
                     }
                 }
                 InvocationState::Completed(values) => {
+                    self.library_bytes_inputs
+                        .retain(|_, input| input.scope.task != task_id);
                     self.retain_debug_terminal(&task, DebugTargetState::Completed, None);
                     self.scheduler.active.remove(&owner);
                     if self.finish_public_vm(task_id, Ok(values.clone())) {
@@ -895,11 +918,15 @@ impl RunSession {
                     }
                 }
                 InvocationState::Cancelled => {
+                    self.library_bytes_inputs
+                        .retain(|_, input| input.scope.task != task_id);
                     self.retain_debug_terminal(&task, DebugTargetState::Cancelled, None);
                     self.scheduler.active.remove(&owner);
                     self.finish_public_vm(task_id, Err("public callee cancelled".into()));
                 }
                 InvocationState::Faulted(message) => {
+                    self.library_bytes_inputs
+                        .retain(|_, input| input.scope.task != task_id);
                     self.retain_debug_terminal(&task, DebugTargetState::Faulted, Some(&message));
                     self.scheduler.active.remove(&owner);
                     self.finish_public_vm(task_id, Err(message.clone()));
@@ -1151,6 +1178,19 @@ impl RunSession {
         ids: &BTreeSet<OwnerId>,
         host: &mut dyn HostDispatcher,
     ) {
+        for owner in self
+            .owners
+            .records
+            .values()
+            .filter(|owner| ids.contains(&owner.handle.owner))
+        {
+            self.bytes.retire_owner(owner.handle);
+        }
+        self.scheduler
+            .completed
+            .retain(|completion| !ids.contains(&completion.scope.owner.owner));
+        self.library_bytes_inputs
+            .retain(|_, input| !ids.contains(&input.scope.owner.owner));
         self.retire_debug_history_owners(ids);
         self.debug
             .policies
@@ -1242,6 +1282,9 @@ impl RunSession {
         for owner in roots {
             let _ = self.close_owner(owner, host);
         }
+        self.bytes.retire();
+        self.scheduler.completed.clear();
+        self.library_bytes_inputs.clear();
         self.events.events.clear();
         self.events.bytes = 0;
         self.clear_debug_selection();

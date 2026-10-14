@@ -266,9 +266,10 @@ impl RunSession {
         }
         let mut result = record.reply.take().expect("flush only accepted replies");
         if let Ok(values) = &result
-            && values
-                .values()
-                .any(|value| self.validate_value_references(value).is_err())
+            && values.values().any(|value| {
+                self.validate_value_for_owner(record.origin.owner, value)
+                    .is_err()
+            })
         {
             result = Err("service result contains a retired or unfrozen reference".into());
         }

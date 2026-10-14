@@ -1,6 +1,6 @@
 # 蓝图函数库实施里程碑
 
-> 状态：2026-10-14 M0/M1/M1A/M2/M2A、M3A 数值扩展已完成分阶段实现与实际验收；M3 的 Bytes、M4/M5 尚未完成。
+> 状态：2026-10-14 M0/M1/M1A/M2/M2A、M3A 数值与 M3B Runtime Bytes 已完成各自门禁；M3C/M3D、M4/M5 尚未完成。
 > 基线：`5730aef29c9054435b6ccadc5e83f4f9f35aa2e6`。
 > 唯一设计入口：[蓝图函数库统一设计](../architecture/blueprint-function-library-design.md)。
 
@@ -31,6 +31,10 @@ M3 按可回退边界细分：M3A 窄整数/f32；M3B Runtime Bytes 所有权、
 M3C 双端 buffer Host 与真实 gzip/gunzip；M3D 作者流程与实际双端保存重开。
 M3A 的[数值验收](../evidence/blueprint-function-library-m3a-2026-10-14/README.md)已经通过，
 不代表 Bytes 或整个 M3 已完成；后续各子阶段仍遵循测试、实际运行、文档与提交门禁。
+
+M3B 的[Runtime Bytes 验收](../evidence/blueprint-function-library-m3b-2026-10-14/README.md)
+完成不透明值、RunSession 唯一 store、分账和原子完成；真实 Chrome 执行相同生产 API 回归。
+SDK buffer/WASM 算法及 Bytes 作者窗口/视觉闭环继续在 M3C/M3D，不能由 Runtime 回归替代。
 
 ## 2 M0 必须固定的设计材料
 

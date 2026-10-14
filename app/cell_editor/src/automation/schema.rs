@@ -436,6 +436,7 @@ fn program_inventory() -> Value {
             T::Object => "object",
             T::Handle => "handle",
             T::Resource => "resource",
+            T::Bytes => "bytes",
             T::None => "none",
             T::Any => "any",
             T::Typed(_) => "nominal",

@@ -6,6 +6,16 @@ use cell_storage::{MemoryStorage, OperationContext, Storage, VirtualPath};
 
 type Session = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
 async fn fixture(count: usize) -> (Session, PrincipalContext, SequenceIdGenerator) {
+    fixture_storage(count, MemoryStorage::default()).await
+}
+async fn fixture_storage<S: AsyncStorage>(
+    count: usize,
+    storage: S,
+) -> (
+    ProjectResourceSession<S, SequenceIdGenerator>,
+    PrincipalContext,
+    SequenceIdGenerator,
+) {
     let mut ids = SequenceIdGenerator::new(9_500_000);
     let principal = PrincipalContext::new(ids.generate());
     let mut catalog = db::ResourceCatalog::new(ids.generate(), "query assets");
@@ -43,8 +53,8 @@ async fn fixture(count: usize) -> (Session, PrincipalContext, SequenceIdGenerato
         );
     }
     let state = ProjectResourceState::new(catalog, Default::default()).unwrap();
-    let session = Session::create(
-        MemoryStorage::default(),
+    let session = ProjectResourceSession::create(
+        storage,
         state,
         ProjectAccessMode::Writable,
         ids.clone(),
@@ -518,5 +528,337 @@ fn asset_metadata_authorizes_before_existence_and_binds_original_project_revisio
                 .asset,
             asset
         );
+    });
+}
+
+#[derive(Clone, Default)]
+struct MetadataBatchProbe {
+    inner: std::sync::Arc<MemoryStorage>,
+    reads: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, usize>>>,
+    writes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    hook: std::sync::Arc<std::sync::Mutex<Option<MetadataBatchReadFault>>>,
+}
+struct MetadataBatchReadFault {
+    trigger: VirtualPath,
+    target: VirtualPath,
+    bytes: Vec<u8>,
+}
+impl Storage for MetadataBatchProbe {
+    fn capabilities(
+        &self,
+        s: StorageScheme,
+    ) -> Result<cell_storage::StorageCapabilities, cell_storage::StorageError> {
+        self.inner.capabilities(s)
+    }
+    fn read(
+        &self,
+        p: &VirtualPath,
+        c: &OperationContext,
+    ) -> Result<Vec<u8>, cell_storage::StorageError> {
+        *self
+            .reads
+            .lock()
+            .unwrap()
+            .entry(p.path().to_string())
+            .or_default() += 1;
+        let bytes = self.inner.read(p, c)?;
+        let mut hook = self.hook.lock().unwrap();
+        if hook.as_ref().is_some_and(|fault| &fault.trigger == p) {
+            let fault = hook.take().unwrap();
+            self.inner.write_atomic(&fault.target, &fault.bytes, c)?;
+        }
+        Ok(bytes)
+    }
+    fn read_range(
+        &self,
+        p: &VirtualPath,
+        r: cell_storage::ByteRange,
+        c: &OperationContext,
+    ) -> Result<Vec<u8>, cell_storage::StorageError> {
+        self.inner.read_range(p, r, c)
+    }
+    fn write_atomic(
+        &self,
+        p: &VirtualPath,
+        b: &[u8],
+        c: &OperationContext,
+    ) -> Result<(), cell_storage::StorageError> {
+        self.writes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.write_atomic(p, b, c)
+    }
+    fn apply_batch_atomic(
+        &self,
+        m: &[cell_storage::StorageMutation],
+        c: &OperationContext,
+    ) -> Result<(), cell_storage::StorageError> {
+        self.writes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.apply_batch_atomic(m, c)
+    }
+    fn metadata(
+        &self,
+        p: &VirtualPath,
+    ) -> Result<cell_storage::StorageMetadata, cell_storage::StorageError> {
+        self.inner.metadata(p)
+    }
+    fn list(
+        &self,
+        p: &VirtualPath,
+    ) -> Result<Vec<cell_storage::StorageMetadata>, cell_storage::StorageError> {
+        self.inner.list(p)
+    }
+    fn copy(
+        &self,
+        a: &VirtualPath,
+        b: &VirtualPath,
+        c: &OperationContext,
+    ) -> Result<(), cell_storage::StorageError> {
+        self.inner.copy(a, b, c)
+    }
+    fn move_path(
+        &self,
+        a: &VirtualPath,
+        b: &VirtualPath,
+        c: &OperationContext,
+    ) -> Result<(), cell_storage::StorageError> {
+        self.inner.move_path(a, b, c)
+    }
+    fn remove(&self, p: &VirtualPath) -> Result<(), cell_storage::StorageError> {
+        self.inner.remove(p)
+    }
+    fn flush(&self, s: StorageScheme) -> Result<(), cell_storage::StorageError> {
+        self.inner.flush(s)
+    }
+}
+
+#[test]
+fn metadata_batch_reads_one_catalog_for_full_4096_closure_without_side_effects() {
+    pollster::block_on(async {
+        let (s, p, _) = fixture_storage(4096, MetadataBatchProbe::default()).await;
+        let before = s.state.clone();
+        let history = s.history_state();
+        let assets = s.state.catalog.assets.keys().copied().collect::<Vec<_>>();
+        s.storage.reads.lock().unwrap().clear();
+        s.storage
+            .writes
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        let entries = s
+            .read_asset_metadata_batch(&p, s.state.catalog.project_id, &assets, s.revision)
+            .await
+            .unwrap();
+        assert_eq!(entries.len(), 4096);
+        for (entry, id) in entries.iter().zip(&assets) {
+            let record = &before.catalog.assets[id];
+            assert_eq!(entry.asset, *id);
+            assert_eq!(entry.kind, record.kind);
+            assert_eq!(entry.relative_path, record.path);
+            assert_eq!(entry.saved_revision, record.current_revision);
+        }
+        let reads = s.storage.reads.lock().unwrap();
+        let object_reads = reads
+            .iter()
+            .filter(|(path, _)| path.starts_with(".cell/publication/objects/"))
+            .map(|(_, count)| *count)
+            .sum::<usize>();
+        assert_eq!(
+            object_reads, 2,
+            "one catalog and one session, not 2N complete publications"
+        );
+        assert_eq!(reads[".cell/HEAD.json"], 2, "initial plus final Head image");
+        assert_eq!(
+            s.storage.writes.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        assert_eq!(s.state, before);
+        assert_eq!(s.history_state(), history);
+    });
+}
+
+#[test]
+fn metadata_batch_rejects_empty_duplicate_over_budget_missing_denied_revision_and_recovery() {
+    pollster::block_on(async {
+        let (mut s, p, mut ids) = fixture_storage(3, MetadataBatchProbe::default()).await;
+        let assets = s.state.catalog.assets.keys().copied().collect::<Vec<_>>();
+        let project = s.state.catalog.project_id;
+        let revision = s.revision;
+        let before = s.state.clone();
+        let history = s.history_state();
+        for (group, code) in [
+            (vec![], ProjectErrorCode::InvalidRequest),
+            (vec![assets[0], assets[0]], ProjectErrorCode::InvalidRequest),
+            (vec![assets[0]; 4097], ProjectErrorCode::BudgetExceeded),
+            (
+                vec![assets[0], ids.generate()],
+                ProjectErrorCode::TargetNotFound,
+            ),
+        ] {
+            assert_eq!(
+                s.read_asset_metadata_batch(&p, project, &group, revision)
+                    .await
+                    .unwrap_err()
+                    .code,
+                code
+            );
+        }
+        assert_eq!(
+            s.read_asset_metadata_batch(&p, ids.generate(), &assets, revision)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::InvalidTarget
+        );
+        assert_eq!(
+            s.read_asset_metadata_batch(&p, project, &assets, ProjectRevision::new(999))
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::RevisionConflict
+        );
+        s.recovery_required = true;
+        assert_eq!(
+            s.read_asset_metadata_batch(&p, project, &assets, revision)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::RecoveryRequired
+        );
+        s.recovery_required = false;
+        s.state.catalog.assets.remove(&assets[1]);
+        assert_eq!(
+            s.read_asset_metadata_batch(&p, project, &assets, revision)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::TargetNotFound
+        );
+        s.state = before.clone();
+        for denied in &assets {
+            let rule = PolicyRule::new(
+                ids.generate(),
+                SubjectSelector::Principal(p.principal()),
+                "asset.view".parse().unwrap(),
+                db::asset_scope(&s.state.catalog, *denied).unwrap(),
+                Effect::Deny,
+            );
+            let id = rule.id;
+            s.state.catalog.policies.insert(rule).unwrap();
+            assert_eq!(
+                s.read_asset_metadata_batch(&p, project, &assets, revision)
+                    .await
+                    .unwrap_err()
+                    .code,
+                ProjectErrorCode::PermissionDenied
+            );
+            s.state.catalog.policies.remove(id);
+        }
+        assert_eq!(s.state, before);
+        assert_eq!(s.history_state(), history);
+    });
+}
+
+#[test]
+fn metadata_batch_rejects_final_head_change_and_unsettled_journal_before_head_moves() {
+    pollster::block_on(async {
+        for journal in [false, true] {
+            let (s, p, mut ids) = fixture_storage(2, MetadataBatchProbe::default()).await;
+            let assets = s.state.catalog.assets.keys().copied().collect::<Vec<_>>();
+            let before = s.state.clone();
+            let history = s.history_state();
+            let hp = VirtualPath::new(StorageScheme::Project, ".cell/HEAD.json").unwrap();
+            let raw = s
+                .storage
+                .inner
+                .read(&hp, &OperationContext::default())
+                .unwrap();
+            let original: crate::publication::ProjectHead = serde_json::from_slice(&raw).unwrap();
+            let mut after = original.clone();
+            after.generation += 1;
+            after.commit_id = ids.generate();
+            let sp = VirtualPath::new(
+                StorageScheme::Project,
+                format!(".cell/publication/objects/{}", original.session_hash.hex()),
+            )
+            .unwrap();
+            let (changed, data) = if journal {
+                (VirtualPath::new(StorageScheme::Project,format!(".cell/publication/journal/{}.json",after.commit_id.as_raw())).unwrap(),serde_json::to_vec(&serde_json::json!({"schema_version":1,"before":original,"after":after,"phase":"applying","targets":[]})).unwrap())
+            } else {
+                (hp.clone(), serde_json::to_vec(&after).unwrap())
+            };
+            *s.storage.hook.lock().unwrap() = Some(MetadataBatchReadFault {
+                trigger: sp,
+                target: changed,
+                bytes: data,
+            });
+            s.storage
+                .writes
+                .store(0, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(
+                s.read_asset_metadata_batch(&p, s.state.catalog.project_id, &assets, s.revision)
+                    .await
+                    .unwrap_err()
+                    .code,
+                ProjectErrorCode::RevisionConflict
+            );
+            assert_eq!(s.state, before);
+            assert_eq!(s.history_state(), history);
+            assert_eq!(
+                s.storage.writes.load(std::sync::atomic::Ordering::SeqCst),
+                0,
+                "only external test fault writes"
+            );
+            if journal {
+                assert_eq!(
+                    s.storage
+                        .inner
+                        .read(&hp, &OperationContext::default())
+                        .unwrap(),
+                    raw
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn metadata_batch_checks_policy_work_budget_before_evaluating_first_denied_asset() {
+    pollster::block_on(async {
+        let (mut s, p, mut ids) = fixture_storage(4096, MetadataBatchProbe::default()).await;
+        let assets = s.state.catalog.assets.keys().copied().collect::<Vec<_>>();
+        for _ in 0..1000 {
+            s.state
+                .catalog
+                .policies
+                .insert(PolicyRule::new(
+                    ids.generate(),
+                    SubjectSelector::Principal(p.principal()),
+                    "asset.view".parse().unwrap(),
+                    db::project_scope(&s.state.catalog).unwrap(),
+                    Effect::Allow,
+                ))
+                .unwrap();
+        }
+        s.state
+            .catalog
+            .policies
+            .insert(PolicyRule::new(
+                ids.generate(),
+                SubjectSelector::Principal(p.principal()),
+                "asset.view".parse().unwrap(),
+                db::asset_scope(&s.state.catalog, assets[0]).unwrap(),
+                Effect::Deny,
+            ))
+            .unwrap();
+        let before = s.state.clone();
+        s.storage.reads.lock().unwrap().clear();
+        assert_eq!(
+            s.read_asset_metadata_batch(&p, s.state.catalog.project_id, &assets, s.revision)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::BudgetExceeded
+        );
+        assert!(s.storage.reads.lock().unwrap().is_empty());
+        assert_eq!(s.state, before);
     });
 }

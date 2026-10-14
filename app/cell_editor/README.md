@@ -52,6 +52,11 @@ Prefab Adapter 提供，与无窗口创建命令共用默认内容、历史和�
   经正式 `ApplicationRun` 执行；逻辑图试跑不依赖项目 main。
 
 Layout／Logic 控制作者表面；“布局预览”仅预览布局与控件交互，不执行蓝图。
+
+Native Bridge 的运行控制与观察在 worker 中按完整冻结资产组调用一次权威 metadata batch；
+逐资产保留权限／存在与当前项目版本检查，拒绝截断、重复或不同的返回集合，不为每个资产
+重复解析整个 Catalog。批量仍核实已发布 Head 和 settled 状态，Host 安全点继续核实项目／
+Run／generation 与权限；作者变化后的冻结运行仍按原 source-stale 契约保留。
 “测试当前界面”使用完整运行管线，底部“输出”保留打印、错误及运行分隔，停止后仍可查看。
 输出最多保留 256 条、1 MiB，超限移除最早记录并显示计数；测试打印不使用遮挡控件的浮层。
 交互边界与验证记录见[界面行为测试实施记录](../../docs/development/ui-behavior-testing-implementation-2026-10-02.md)。

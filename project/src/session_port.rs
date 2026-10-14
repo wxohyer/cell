@@ -282,6 +282,24 @@ pub trait ProjectSessionQueryPort {
         })
     }
 
+    /// Atomically authorize an exact, bounded asset set at the current project
+    /// revision, including authoritative published Head validation. No partial
+    /// results or permission-filtered pagination; providers must opt in.
+    fn read_asset_metadata_batch(
+        &self,
+        _project: db::ProjectId,
+        _assets: Vec<db::AssetId>,
+        _expected_revision: crate::ProjectRevision,
+    ) -> ProjectSessionFuture<'_, Vec<crate::AuthorizedAssetEntry>> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "read asset metadata batch",
+                "provider has no authoritative asset metadata batch read",
+            ))
+        })
+    }
+
     /// Authorized asset metadata, bound to this session's Principal. Never falls back to
     /// the trusted Catalog/Explorer getters; providers must opt in to the filtering contract.
     fn query_assets(

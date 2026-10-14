@@ -125,6 +125,13 @@ Undo/Redo；失败保留旧状态和恢复标记。Native 检查原租约健康�
 核验读取前后的权威 Head，可用于打开缓存视图前的授权预检；Host 在预检返回后的安全调度点仍须
 复核项目／实例身份和原版本。查询为异步，不能以可信缓存 Catalog 或 Unsupported 错误冒充授权成功。
 
+`read_asset_metadata_batch(project, assets, expected_revision)` 为精确资源集合提供同一
+权限和权威发布检查：逐项校验并返回完整 metadata，不分页、不过滤拒绝项、不返回部分结果。
+非空且无重复的组最多 4096 项，保留元数据预算 32 MiB，单项仍遵守原 2 MiB 预算。
+Native/Web 共用一次权威 Catalog/Session 读取与验证，结束时复用 publication settled 门并
+复读原始 Head 镜像；依赖既有 CAS 对象不可变合同，不把缓存授权当成 Head 验证。
+Web 仍检查外部 generation。提供者未实现时明确 Unsupported，不回退到可信 Catalog。
+
 `authorize_asset_views(project, assets, expected_revision)` 是运行前的同步授权检查：Native/Web
 使用会话绑定的 Principal，从当前 ResourceState 校验整个非空资源组（最多 4096 条）与
 确切 Project Revision，再逐资产校验 `asset.view`。未知／已退休资产、权限撤销、版本冲突

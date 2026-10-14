@@ -319,3 +319,97 @@ Unity Bloom、体积投影、整体透明排序、CFD、温度或缸压测量没
 [剖切平面](../../three_d/docs/scene-section-plane.md)、
 [体积格式与预算](../../three_d/docs/procedural-gas-volume.md)；项目写入与临时交互遵循
 [输入 / Command / 作品权威契约](../architecture/editor-interaction-command-contract.md)。
+
+## 2026-10-14 指定录音替换与点火同步修正
+
+用户指定 YouTube `E08JX0jZrtw`，授权系统录音，并确认目标是发动机运转音效、
+播放中的点火与爆破同步。普通Chrome播放录音成功，ScreenCaptureKit按应用过滤，
+关闭麦克风、不保存屏幕帧；其它已检查YouTube/X media均暂停，没有实际暂停其它播放。
+原CC0录音和先前历史资源保持，新素材没有声明CC0。
+
+本轮独立实施与提交：
+
+| 范围 | 已提交 | 作者与验证结果 |
+| --- | --- | --- |
+| 通用音频定位 | Core `4e668957` | AudioSeek与AudioGetPosition；229项去重定向测试、默认App严格Clippy、Native/WASM构建通过 |
+| 项目四冲程同步 | Source `e0d6741` | 正式PR39→48，461条accepted、7检查点与最终Save；只读重开及4808保存图VM探针通过 |
+| 点火瞬态校准 | Source `3b1b91f` | 正式PR48→50，Import49＋单次组件接受seq1＋Save50；仅clip改变，整份Blueprint raw JSON291547字节保持 |
+
+8秒循环、四阶段、定位、暂停和速度规则仍在项目蓝图中。首次Play读取实际Animator秒数，
+按8秒环AudioSeek后恢复声音和机械；Locate保留声音声部并定位，Reset Stop后Seek0。
+合法SetSpeed同时改变机械速度与音频pitch。私有AudioSyncTick默认50ms活动时间间隔，
+仅valid且playing检查环差；阈值60ms乘合法倍速，纠偏后活动时间冷却200ms。
+这些是项目的可编辑参数，没有写入Cell通用音频或渲染模块。
+
+旧分段音轨主5ms RMS能量峰中心为4.2425秒，不能以其做功段元数据起点4秒宣称同步。
+用户指出错位后，明确视觉名义点火为360°／4秒、Effect start_tick480／120Hz，
+与机械使用同一Animator且偏移0。PointLight最后零点3.966667秒→4秒峰值的插值
+最多提前33.333ms亮起，不是另一时钟。新 `EngineIgnitionAligned.wav` 提取同源主爆破，
+30ms前沿、70ms指数尾声，背景增益0.14，实测主5ms RMS峰在第192007帧／4.000146秒。
+格式8秒、48kHz、mono PCM16；SHA256为
+`54cd99a00b8c26b48d88ea71e85465dba900de4fbcf565d381a664b9a24e92e2`。
+0.146ms是PCM素材标定差，不是设备与画面运行同步误差。
+
+正式PR50提交为 `projectcommit:01a138e1-741e-7ff3-b1bb-6c80c71f9bb3`。
+新clip固定版本 `revision:01a138e1-673d-7882-ba34-ac256f983492`；原AudioSource组件
+`scenecomponent:01a134d1-117f-7221-867b-2375cc210d23`保持。
+完整Blueprint SHA保持 `887f4260d3bfa4e9aa98d4665ba5d0a12806f688d83715aeb6bf203ab6a871f1`，
+Scene其它字段、Main.eui、非Scene完整目录及458个原不可变历史对象均保持；保存只读重开通过。
+幂等副本零命令、旧PR请求提前拒绝。正式工程没有用QA文件复制覆盖。
+
+本轮正式Native包使用官方publish_bundle更新，同授权ID与正式工程Startup；源二进制
+SHA `fe8002536d218a4abe24d1853389d56bd8e9f5bc6d7796fdfe059d04de493567`，
+签名SHA `313fa7d82520e81ff48cdf162df9a5622d5b652641695c7be8d80d89b15e4c9c`。
+PR50已真实正常重开，三音频资源Clean，GUI运行后Scene/UI/Prefab/Application均Ready，
+公开语义focus/activate做功读到360°、零诊断；本轮实体鼠标输入没有得到可靠成功响应。
+
+旧PR48 Web独立origin18484完成完整1243文件目录导入、四阶段实际点击及机械/体积画面、
+Play后角度变化。Native副本PID隔离录音12.8秒匹配旧新运转clip；Web旧版Chrome录音12.62秒
+有PCM，但低相关与间隙没有诊断定因，不能当成新瞬态或整体同步通过。该Web页后续关闭，
+原因未经核实；未冒称PR50已在Web实测。
+
+新Native运行接口矩阵保留失败：0.5×第一例Pause后的8秒环差约3.28秒，另一例约0.011秒；
+UI刷新与请求耗时出现停顿，不能挑一次低误差宣称通过。实时验收发现RuntimeBridge逐asset
+读取metadata，每项前后重复authoritative_receipt、解析完整Catalog。采样仅2个计数，
+确认主线程application_run_install_source等待ResourceSession mutex，同时验证worker正在
+Catalog反序列化；不能单凭该采样推定28秒持续锁持有时间。正在按通用权威批量读取修复，
+不以缓存授权替代当前Head、publication settled、权限和身份检查；该阶段尚待提交与重验。
+128个运行操作回执未及时ack造成预算耗尽，原始Completed全部落盘；后续ack时回执已超过
+10分钟TTL，明确expired/unknown，不重放UI动作。正式Run已正常Stop，SaveAll验证NoChanges，
+正常CmdQ退出、无租约，PR50作品保持。
+
+本轮新增证据根为任务 `audio-replacement-20261014/`：`recording/`与`output/`是录音、
+处理配方和前后RMS图；`formal-authoring-evidence/`记录39→48；
+`newwork/formal-ignition-evidence/`记录48→50；`native-final-pr50/`含正常重开、锁采样、
+Stop与无变化保存；`newwork/native-phase-device-acceptance/`保留真实设备失败矩阵。
+后续通用性能修复和当前实际同步结果应追加，不重写上述已发生的边界。
+
+### 通用批量授权候选的实际回验
+
+候选index tree为`f1932d42c6f347d87022faf9912b5aa26163608f`，HEAD基线仍4e668957。
+本补丁9个拥有路径新增有界metadata batch：4096精确资源无截断，权限／项目／PR／恢复保持，
+一次Catalog＋Session权威验证后复用末尾settled与原Head镜像；没有缓存授权代替当前Head。
+17项Project与8项App回归、严格Clippy、WASM、LFS／环境／依赖／文档／fmt通过。
+Native源二进制c62fa841699ac3cdd3405640079f5ae064df93d916f75b417eb940a2fe2042c2，
+签名69f0368e750705eeb1f00c0a9461677130a59743f8b4e810ed5a698ec68ef749。
+重新运行后完整query＋ack约0.170／0.267秒，已确认性能改善；Cua窗口观察仍可能20余秒，
+不把工具等待等同于应用Mutex持锁或帧停顿。新Completed完整落盘后立即ack，没有再耗尽预算。
+
+真实Native接口四阶段0／180／540／360均静态准确、重复稳定；1×Play→Pause媒体环差
+0.0436667秒，0.5×0.0136736秒，2×0.1149375秒。2×按当轮临时0.1秒媒体门限判失败并停止，
+保留原结果；它等于约57.47ms实际时间，处在原项目60ms乘speed策略内，不改写原失败为通过。
+Pause／Resume明确零时长Tween，40ms配置仅首次Play淡入与Stop／替换退场使用；
+未证实57ms偏差组成，不按假想40msPause淡出调整组件，也不为临时门限无限修改课件。
+
+本轮随后实际Cua原始截图像素鼠标1×、做功360°、Reset、Play已被公开UI焦点与数值复核；
+以窗口逻辑点缩小坐标的试验没命中目标，不计成功。实际Mouse Play的PID18003隔离
+ScreenCaptureKit录音41.6秒，三个主爆破位于23.6825／31.6725／39.6725秒，
+间隔7.99／8.00秒，峰值0.248169，与1×8秒循环和当前0.35音量的新校准clip一致。
+录音初段静音来自启动/操作等待；声学周期验证不能冒称逐帧音画零误差。
+
+后续Cua提示应用被用户更改，Root重新观测后尝试Pause；再次查询时实例已退出，
+退出原因未经核实，未盲重放旧Run动作。正式HEAD仍50且无租约，已提交二进制hash保持。
+新Web candidate在独立origin18485构建与HTTP检查通过，PR50完整非lease文件副本
+逐字节核验，浏览器PR50同步与重开继续单独验收，不使用旧PR48画面替代。
+证据位于`newwork/native-batch-acceptance/`、`recording/native-ignition-pr50-analysis.json`
+及`web-batch/build-result.json`。

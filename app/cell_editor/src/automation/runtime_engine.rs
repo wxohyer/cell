@@ -119,21 +119,26 @@ impl Automation {
                         .check(0)
                         .map_err(|error| BridgeError::new("cancelled", error.to_string()))?;
                     if let Some(access) = &access {
-                        for asset in access
+                        let assets = access
                             .assets
                             .iter()
                             .copied()
                             .collect::<std::collections::BTreeSet<_>>()
-                        {
-                            crate::run_input::read_with_backoff(&operation_context, || {
-                                session.read_asset_metadata(project, asset, revision)
-                            })
-                            .await
-                            .map_err(BridgeError::from)?;
-                            operation_context.check(0).map_err(|error| {
-                                BridgeError::new("cancelled", error.to_string())
-                            })?;
+                            .into_iter().collect::<Vec<_>>();
+                        if !assets.is_empty() {
+                        let entries = crate::run_input::read_with_backoff(&operation_context, || {
+                            session.read_asset_metadata_batch(project, assets.clone(), revision)
+                        }).await.map_err(BridgeError::from)?;
+                        let returned = entries.iter().map(|entry| entry.asset)
+                            .collect::<std::collections::BTreeSet<_>>();
+                        if entries.len() != assets.len() || returned.len() != entries.len()
+                            || returned.iter().copied().ne(assets.iter().copied()) {
+                            return Err(BridgeError::new("runtime_rejected", "runtime authorization batch returned an incomplete or different asset set"));
                         }
+                        }
+                        operation_context.check(0).map_err(|error| {
+                            BridgeError::new("cancelled", error.to_string())
+                        })?;
                     } else if let RuntimeIntent::TestUi { asset, .. } = &intent {
                         crate::run_input::read_with_backoff(&operation_context, || {
                             session.read_asset_metadata(project, *asset, revision)
@@ -262,7 +267,7 @@ mod tests {
         assert!(retired.cancellation.is_cancelled());
         assert!(!active.cancellation.is_cancelled());
     }
-    fn fixture() -> (tempfile::TempDir, ProjectSessionHandle, Automation) {
+    pub(super) fn fixture() -> (tempfile::TempDir, ProjectSessionHandle, Automation) {
         let tmp = tempfile::tempdir().unwrap();
         let session = pollster::block_on(
             DesktopProjectStoreProvider::with_user_state_root(tmp.path().join("state"))
@@ -274,7 +279,7 @@ mod tests {
         .unwrap();
         (tmp, session, Automation::start(Arc::new(|| {})).unwrap())
     }
-    fn context(
+    pub(super) fn context(
         session: &ProjectSessionHandle,
         generation: u64,
         access: Option<RuntimeAccess>,
@@ -288,7 +293,7 @@ mod tests {
             authorize: &|_, _| true,
         }
     }
-    fn drain(
+    pub(super) fn drain(
         app: &mut Automation,
         session: &ProjectSessionHandle,
         generation: u64,
@@ -468,5 +473,181 @@ mod tests {
             OperationState::Failed { .. }
         ));
         assert!(app.acknowledge(&id, 1).is_err());
+    }
+}
+
+#[cfg(test)]
+mod batch_authorization_tests {
+    use super::tests::{context, drain, fixture};
+    use super::*;
+    use cell_id::IdGeneratorExt;
+    use cell_project::{
+        ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionExternalPort,
+        ProjectSessionQueryPort,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Probe {
+        inner: ProjectSessionHandle,
+        calls: AtomicUsize,
+        truncate: bool,
+    }
+    impl ProjectSessionQueryPort for Probe {
+        fn manifest(&self) -> &db::ProjectManifest {
+            self.inner.manifest()
+        }
+        fn current_explorer_snapshot(
+            &self,
+        ) -> Result<cell_project::ProjectExplorerSnapshot, cell_project::ProjectSessionPortError>
+        {
+            self.inner.current_explorer_snapshot()
+        }
+        fn history_state(
+            &self,
+        ) -> Result<cell_project::ProjectHistoryState, cell_project::ProjectSessionPortError>
+        {
+            self.inner.history_state()
+        }
+        fn current_catalog(
+            &self,
+        ) -> Result<db::ResourceCatalog, cell_project::ProjectSessionPortError> {
+            self.inner.current_catalog()
+        }
+        fn read_asset_metadata(
+            &self,
+            _p: db::ProjectId,
+            _a: db::AssetId,
+            _r: cell_project::ProjectRevision,
+        ) -> cell_project::ProjectSessionFuture<'_, cell_project::AuthorizedAssetEntry> {
+            panic!("runtime closure must not issue per-asset metadata reads")
+        }
+        fn read_asset_metadata_batch(
+            &self,
+            p: db::ProjectId,
+            a: Vec<db::AssetId>,
+            r: cell_project::ProjectRevision,
+        ) -> cell_project::ProjectSessionFuture<'_, Vec<cell_project::AuthorizedAssetEntry>>
+        {
+            Box::pin(async move {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                let mut entries = self.inner.read_asset_metadata_batch(p, a, r).await?;
+                if self.truncate {
+                    entries.pop();
+                }
+                Ok(entries)
+            })
+        }
+    }
+    impl ProjectSessionAdapterPort for Probe {
+        fn register_domain_adapter(
+            &self,
+            a: Arc<dyn cell_project::ProjectDomainAdapter>,
+        ) -> Result<(), cell_project::ProjectSessionPortError> {
+            self.inner.register_domain_adapter(a)
+        }
+        fn registered_domain_adapter_count(
+            &self,
+        ) -> Result<usize, cell_project::ProjectSessionPortError> {
+            self.inner.registered_domain_adapter_count()
+        }
+        fn registered_domain_names(
+            &self,
+        ) -> Result<Vec<String>, cell_project::ProjectSessionPortError> {
+            self.inner.registered_domain_names()
+        }
+    }
+    impl ProjectSessionCommandPort for Probe {
+        fn execute_command<'a>(
+            &'a self,
+            _c: cell_project::ProjectCommand,
+            _l: String,
+        ) -> cell_project::ProjectSessionFuture<'a, cell_project::ProjectCommandResult> {
+            panic!("runtime preflight must not issue author commands")
+        }
+    }
+    impl ProjectSessionExternalPort for Probe {
+        fn reload_external_changes(&self) -> cell_project::ProjectSessionFuture<'_, ()> {
+            panic!("runtime preflight must not reload author state")
+        }
+    }
+    #[test]
+    fn runtime_full_closure_uses_one_authoritative_batch_and_rejects_partial_provider_result() {
+        for truncate in [false, true] {
+            let (_tmp, inner, mut app) = fixture();
+            for index in 0..3 {
+                pollster::block_on(inner.execute_command(
+                    cell_project::ProjectCommand::CreateAsset {
+                        parent: cell_project::ProjectEntryRef::Project {
+                            id: inner.manifest().project_id,
+                        },
+                        name: format!("Bound-{index}.bin"),
+                        kind: db::AssetKind::Binary,
+                    },
+                    "batch fixture".into(),
+                ))
+                .unwrap();
+            }
+            let assets = pollster::block_on(inner.query_assets(
+                cell_project::ProjectAssetQuery::new(inner.manifest().project_id),
+            ))
+            .unwrap()
+            .assets
+            .into_iter()
+            .map(|a| a.asset)
+            .collect::<Vec<_>>();
+            let history = inner.history_state().unwrap();
+            let catalog = inner.current_catalog().unwrap();
+            let probe = Arc::new(Probe {
+                inner: inner.clone(),
+                calls: AtomicUsize::new(0),
+                truncate,
+            });
+            let session: ProjectSessionHandle = probe.clone();
+            let run = cell_id::SystemIdGenerator.generate();
+            let access = Some(RuntimeAccess { run, assets });
+            let id = uuid::Uuid::new_v4().to_string();
+            app.start_runtime(
+                RuntimeIntent::Observe { run: Some(run) },
+                id.clone(),
+                &context(&session, 0, access.clone()),
+            )
+            .unwrap();
+            let mut reached = 0;
+            drain(&mut app, &session, 0, access, &mut |_| {
+                reached += 1;
+                Ok(json!({"observed":true}))
+            });
+            assert_eq!(probe.calls.load(Ordering::SeqCst), 1);
+            assert_eq!(reached, usize::from(!truncate));
+            assert!(matches!(app.receipts[&id].state, OperationState::Failed { .. }) == truncate);
+            assert_eq!(inner.history_state().unwrap(), history);
+            assert_eq!(inner.current_catalog().unwrap(), catalog);
+        }
+    }
+    #[test]
+    fn empty_live_runtime_closure_keeps_existing_rejection_without_batch_or_effect() {
+        let (_tmp, inner, mut app) = fixture();
+        let probe = Arc::new(Probe {
+            inner,
+            calls: AtomicUsize::new(0),
+            truncate: false,
+        });
+        let session: ProjectSessionHandle = probe.clone();
+        let run = cell_id::SystemIdGenerator.generate();
+        let result = app.start_runtime(
+            RuntimeIntent::Observe { run: Some(run) },
+            uuid::Uuid::new_v4().to_string(),
+            &context(
+                &session,
+                0,
+                Some(RuntimeAccess {
+                    run,
+                    assets: vec![],
+                }),
+            ),
+        );
+        assert_eq!(result.unwrap_err().code, "budget_exceeded");
+        assert_eq!(probe.calls.load(Ordering::SeqCst), 0);
+        assert!(!app.in_flight);
     }
 }

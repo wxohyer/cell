@@ -12,6 +12,8 @@ const MAX_KINDS: usize = 64;
 const MAX_CURSOR_BYTES: usize = 1024;
 const MAX_POLICY_CHECKS: usize = 4_000_000;
 const MAX_POLICY_BYTES: usize = 4 * 1024 * 1024;
+const MAX_METADATA_BATCH_ASSETS: usize = 4096;
+const MAX_METADATA_BATCH_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -114,6 +116,126 @@ pub(super) fn bounded_json<T: Serialize>(
 }
 
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    /// One authoritative catalog validation for the entire exact set. The
+    /// final raw Head image check preserves rejection of concurrent publication;
+    /// referenced CAS objects retain their existing immutable-object contract.
+    pub async fn read_asset_metadata_batch(
+        &self,
+        principal: &PrincipalContext,
+        project: ProjectId,
+        assets: &[AssetId],
+        expected_revision: ProjectRevision,
+    ) -> Result<Vec<AuthorizedAssetEntry>, ProjectCommandError> {
+        if project != self.state.catalog.project_id {
+            return Err(error(
+                ProjectErrorCode::InvalidTarget,
+                "asset metadata project mismatch",
+            ));
+        }
+        if assets.is_empty() {
+            return Err(error(
+                ProjectErrorCode::InvalidRequest,
+                "asset metadata batch must not be empty",
+            ));
+        }
+        if assets.len() > MAX_METADATA_BATCH_ASSETS {
+            return Err(budget());
+        }
+        let unique: std::collections::BTreeSet<_> = assets.iter().copied().collect();
+        if unique.len() != assets.len() {
+            return Err(error(
+                ProjectErrorCode::InvalidRequest,
+                "asset metadata batch contains duplicate identities",
+            ));
+        }
+        if assets
+            .len()
+            .checked_mul(self.state.catalog.policies.rules().count())
+            .is_none_or(|n| n > MAX_POLICY_CHECKS)
+        {
+            return Err(budget());
+        }
+        bounded_json(&self.state.catalog.policies, MAX_POLICY_BYTES)?;
+        for asset in assets {
+            crate::external_plan::authorize(&self.state, principal, "asset.view", Some(*asset))?;
+        }
+        if expected_revision != self.revision {
+            return Err(error(
+                ProjectErrorCode::RevisionConflict,
+                "asset metadata revision changed",
+            ));
+        }
+        if self.recovery_required {
+            return Err(error(
+                ProjectErrorCode::RecoveryRequired,
+                "recover before asset metadata read",
+            ));
+        }
+        let mut result = Vec::with_capacity(assets.len());
+        let mut retained_bytes = 0usize;
+        for asset in assets {
+            let record = self.state.catalog.assets.get(asset).ok_or_else(|| {
+                error(
+                    ProjectErrorCode::TargetNotFound,
+                    "authorized asset not found",
+                )
+            })?;
+            let kind_len = match &record.kind {
+                AssetKind::Custom(name) => name.len(),
+                _ => 32,
+            };
+            let bytes = record
+                .display_name
+                .len()
+                .checked_add(record.path.as_str().len())
+                .and_then(|n| n.checked_add(kind_len))
+                .ok_or_else(budget)?;
+            if bytes > ASSET_QUERY_MAX_BYTES {
+                return Err(budget());
+            }
+            retained_bytes = retained_bytes
+                .checked_add(
+                    bytes
+                        .checked_mul(6)
+                        .and_then(|n| n.checked_add(512))
+                        .ok_or_else(budget)?,
+                )
+                .ok_or_else(budget)?;
+            if retained_bytes > MAX_METADATA_BATCH_BYTES {
+                return Err(budget());
+            }
+            let entry = AuthorizedAssetEntry {
+                asset: *asset,
+                kind: record.kind.clone(),
+                display_name: record.display_name.clone(),
+                relative_path: record.path.clone(),
+                saved_revision: record.current_revision,
+            };
+            bounded_json(&entry, ASSET_QUERY_MAX_BYTES)?;
+            result.push(entry);
+        }
+        let (receipt, _) = self.authoritative_receipt(None).await.map_err(|_| {
+            error(
+                ProjectErrorCode::RevisionConflict,
+                "asset metadata Head changed",
+            )
+        })?;
+        crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(&self.storage))
+            .assert_head_storage_image(receipt.head_storage_image.ok_or_else(|| {
+                error(
+                    ProjectErrorCode::RevisionConflict,
+                    "asset metadata Head image missing",
+                )
+            })?)
+            .await
+            .map_err(|_| {
+                error(
+                    ProjectErrorCode::RevisionConflict,
+                    "asset metadata Head changed",
+                )
+            })?;
+        Ok(result)
+    }
     /// Runtime preflight over current Project authority; deliberately no byte/Head I/O.
     pub fn authorize_asset_views(
         &self,

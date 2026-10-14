@@ -95,6 +95,7 @@ mod material_overlay;
 mod material_overlay_tests;
 #[path = "ui/project_settings.rs"]
 mod project_settings;
+mod recent_projects;
 #[path = "ui/recovery_integration.rs"]
 mod recovery_integration;
 #[path = "ui/recovery_layer.rs"]
@@ -172,7 +173,6 @@ use eui_winit::{
 use input::{InputConfig, InputFrame};
 use math::Vec2;
 
-#[cfg(target_arch = "wasm32")]
 use crate::command::ProjectSelection;
 use crate::command::{
     CellEditorCommand, CellEditorCommandContext, CellEditorCommandExecution,
@@ -329,6 +329,8 @@ pub struct CellEditor {
     scene_demo_request: Option<cell_project::ProjectCreateRequest>,
     inspector_owner: InspectorOwner,
     commands: CellEditorCommandRegistry,
+    pending_recent_project: Option<(u64, ProjectSelection)>,
+    pending_settings_navigation: Option<(CellEditorCommand, u64)>,
     basic_edits: basic_edit::BasicEditState,
     input_state: EditorInputState,
     disconnect_cursor_visible: bool,
@@ -674,6 +676,8 @@ impl CellEditor {
             scene_demo_request: crate::scene_demo::startup_request(),
             inspector_owner: InspectorOwner::Editor,
             commands: CellEditorCommandRegistry::new(),
+            pending_recent_project: None,
+            pending_settings_navigation: None,
             basic_edits: basic_edit::BasicEditState::default(),
             input_state: EditorInputState::default(),
             disconnect_cursor_visible: false,
@@ -2484,6 +2488,24 @@ impl CellEditor {
     }
 
     fn execute_command_id(&mut self, id: &str) -> bool {
+        if id.starts_with("file.recent.") {
+            return self.open_recent_project(id);
+        }
+        if matches!(
+            self.commands.resolve(id),
+            Some(
+                CellEditorCommand::OpenProject
+                    | CellEditorCommand::NewProject
+                    | CellEditorCommand::ImportProject
+            )
+        ) {
+            self.pending_recent_project = None;
+            self.pending_settings_navigation = None;
+        }
+        self.execute_navigation_continuation(id)
+    }
+
+    fn execute_navigation_continuation(&mut self, id: &str) -> bool {
         let Some(command) = self.commands.resolve(id) else {
             return false;
         };
@@ -2542,8 +2564,29 @@ impl CellEditor {
         if basic_edit::is_basic(command) && self.queue_basic_menu(command) {
             return true;
         }
+        if matches!(
+            command,
+            CellEditorCommand::OpenProject | CellEditorCommand::NewProject
+        ) && !self.project_navigation_ready()
+        {
+            self.pending_recent_project = None;
+            return true;
+        }
         #[allow(unused_mut)]
         let mut context = self.command_context();
+        if command == CellEditorCommand::OpenProject {
+            if let Some((generation, selection)) = self.pending_recent_project.take() {
+                if generation != self.project_controller.application_session_generation() {
+                    return false;
+                }
+                context.open_project = Some(selection);
+            }
+        } else if matches!(
+            command,
+            CellEditorCommand::NewProject | CellEditorCommand::ImportProject
+        ) {
+            self.pending_recent_project = None;
+        }
         if !self.command_enabled(command, &context) {
             return false;
         }
@@ -2829,6 +2872,7 @@ impl CellEditor {
     }
 
     fn sync_command_states(&mut self) {
+        self.sync_recent_project_menu();
         let context = self.command_context();
         let states = self
             .commands
@@ -3234,8 +3278,12 @@ impl EuiApplication for CellEditor {
 
     fn can_close_host_window(&mut self) -> bool {
         self.pump_automation();
-        if self.project_controller.has_pending_operation() {
-            self.apply_project_outcome(crate::scene_ui::status("项目操作仍在进行，请完成后再退出"));
+        if self.project_controller.has_pending_operation()
+            || self.project_controller.recent_projects_pending()
+        {
+            self.apply_project_outcome(crate::scene_ui::status(
+                "项目操作或最近项目记录仍在保存，请完成后再退出",
+            ));
             return false;
         }
         if self.project_settings.dirty() {
@@ -3400,6 +3448,7 @@ impl EuiApplication for CellEditor {
             || self.editor_documents.material_feedback_pending()
             || self.editor_documents.model_animation_active()
             || self.project_controller.needs_background_poll()
+            || self.pending_settings_navigation.is_some()
             || self.pending_preview_status.is_some()
             || self.scene_gltf_picker.is_pending()
             || self.effect_picker.is_pending()
@@ -3422,7 +3471,7 @@ impl EuiApplication for CellEditor {
                             .commands
                             .iter()
                             .filter(|command| **command != CellEditorCommand::ImportProject)
-                            .map(|command| {
+                            .flat_map(|command| {
                                 let enabled = self.command_enabled(*command, &context);
                                 let title = if *command == CellEditorCommand::Duplicate && !enabled
                                 {
@@ -3437,7 +3486,17 @@ impl EuiApplication for CellEditor {
                                 if let Some(accelerator) = command.accelerator() {
                                     item = item.with_accelerator(accelerator);
                                 }
-                                item
+                                if *command == CellEditorCommand::OpenProject {
+                                    vec![
+                                        item,
+                                        NativeMenuItem::submenu(
+                                            "Open Recent",
+                                            self.recent_native_items(),
+                                        ),
+                                    ]
+                                } else {
+                                    vec![item]
+                                }
                             }),
                     )
                 })
@@ -4576,6 +4635,7 @@ impl EuiApplication for CellEditor {
             self.apply_project_outcome(outcome);
             changed = true;
         }
+        changed |= self.resume_settings_navigation();
         changed |= self.editor_documents.reflow(&mut self.declarative);
         if self.refresh_visible_images() {
             self.refresh_scene_ui();

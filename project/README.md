@@ -16,6 +16,10 @@ Native 严格原始文件读取在 Vec 分配前准入 FD 长度与已知控制�
 和非普通文件；Manifest 不新增 64 KiB 上限，Head 沿调用方原有限额。默认 None 保持
 原读取入口。JSON／catalog／session 及平台私有堆仍没有由此获得完整预算资格。
 
+ProjectStoreProvider的可选最近项目端口属于用户导航状态。Desktop在已有用户存储中保存
+有界索引并用跨进程文件锁保护读改写；Web复用既有项目索引。作品版本与历史不受影响。
+接入与预算见[最近项目导航](../app/cell_editor/docs/open-recent-projects.md)。
+
 ## 边界
 
 - 依赖 `cell_id`、`cell_permission`、`cell_storage`、`cell_semantics` 和 `db`；

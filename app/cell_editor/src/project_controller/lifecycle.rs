@@ -84,7 +84,7 @@ impl ProjectController {
         self.dispatch_task(
             move || async move {
                 let result = async {
-                    guard_author_state(
+                    super::lifecycle_guard::guard_author_state(
                         old_session.as_ref().map(|session| {
                             session.as_ref() as &dyn cell_project::ProjectSessionPort
                         }),
@@ -154,78 +154,4 @@ impl ProjectController {
             "正在处理项目生命周期请求…".into(),
         )
     }
-}
-/// Read the complete current author set, not just the active editor or open tabs.
-/// This read-only preflight never turns unsaved work into an implicit Save.
-async fn guard_author_state(
-    session: Option<&dyn cell_project::ProjectSessionPort>,
-) -> Result<(), ProjectTaskFailure> {
-    let Some(session) = session else {
-        return Ok(());
-    };
-    let project = session.manifest().project_id;
-    let before = session
-        .current_explorer_snapshot()
-        .map_err(ProjectTaskFailure::Session)?;
-    let cursor = session
-        .author_cursor()
-        .map_err(ProjectTaskFailure::Session)?;
-    let catalog = session
-        .current_catalog()
-        .map_err(ProjectTaskFailure::Session)?;
-    if before.project_id != project || catalog.project_id != project {
-        return Err(ProjectTaskFailure::Internal("项目会话身份已变化".into()));
-    }
-    if catalog.assets.len() > 4096 {
-        return Err(ProjectTaskFailure::Session(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::BudgetExceeded,
-            "project lifecycle",
-            "author-set guard exceeds 4096 assets",
-        )));
-    }
-    let expected = cell_project::ProjectRevision::new(before.generation);
-    for asset in catalog.assets.values() {
-        let read = session
-            .read_author_document(
-                cell_project::ProjectAuthorDocumentRequest {
-                    project,
-                    asset: asset.id,
-                    expected_project_revision: expected,
-                    max_bytes: 32 * 1024 * 1024,
-                },
-                cell_storage::OperationContext::default(),
-            )
-            .await;
-        match read {
-            Ok(doc) if doc.document.dirty || doc.saved_revision.is_none() => {
-                return Err(ProjectTaskFailure::Session(ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::InvalidRequest,
-                    "project lifecycle",
-                    "项目存在未保存作者状态，请明确保存或处理后再切换",
-                )));
-            }
-            Ok(_) => {}
-            Err(error)
-                if error.code() == ProjectSessionErrorCode::Unsupported
-                    && asset.current_revision.is_some() => {}
-            Err(error) => return Err(ProjectTaskFailure::Session(error)),
-        }
-    }
-    let after = session
-        .current_explorer_snapshot()
-        .map_err(ProjectTaskFailure::Session)?;
-    if after.project_id != project
-        || after.generation != before.generation
-        || session
-            .author_cursor()
-            .map_err(ProjectTaskFailure::Session)?
-            != cursor
-    {
-        return Err(ProjectTaskFailure::Session(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::RevisionConflict,
-            "project lifecycle",
-            "切换前作者状态发生变化",
-        )));
-    }
-    Ok(())
 }

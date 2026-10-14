@@ -265,3 +265,5 @@ Native 主窗口、辅助窗口及 macOS 菜单的正常退出均经过该门禁
 `gpu_surface_unavailable` 在窗口遮挡／挂起、零尺寸或 surface 获取失败时通知上层撤回只依赖
 surface 的等待准入。已提交任务仍退休；无窗口依赖的 job 使用 service_host_work 与 HostWaker
 继续编码有限批次。实际光追迁移与验收见[实施记录](../docs/development/path-tracing-implementation-progress-2026-10-05.md)。
+
+`NativeMenuItem::submenu`提供嵌套菜单描述。macOS递归装配子项，叶项仍沿原生菜单语义事件回到应用；enabled、accelerator及动态描述比较保持。项目定位或最近记录由应用／Provider管理，Host不拥有项目状态。

@@ -2,6 +2,8 @@ mod automation_port;
 mod browser_port;
 mod entrypoints;
 mod file_manager;
+mod lifecycle_guard;
+mod recent_projects;
 #[cfg(all(feature = "audio-demo", not(target_arch = "wasm32")))]
 pub(crate) use entrypoints::main_entrypoint_policy;
 #[cfg(not(target_arch = "wasm32"))]
@@ -140,6 +142,7 @@ pub struct ProjectController {
     #[cfg(not(target_arch = "wasm32"))]
     lifecycle: lifecycle::LifecycleControllerState,
     provider: Option<ProjectStoreProviderHandle>,
+    recent_projects: recent_projects::RecentProjects,
     tasks: ProjectTaskHost<ProjectTaskEvent>,
     #[cfg(feature = "memory-authoring-test")]
     session_saves: ProjectTaskHost<ProjectTaskEvent>,
@@ -565,6 +568,7 @@ impl ProjectController {
                 author_interaction_active: false,
                 lifecycle: Default::default(),
                 provider: Some(provider),
+                recent_projects: Default::default(),
                 tasks: ProjectTaskHost::new(),
                 #[cfg(feature = "memory-authoring-test")]
                 session_saves: ProjectTaskHost::new(),
@@ -604,6 +608,7 @@ impl ProjectController {
                 ui_author: UiControllerState::default(),
                 blueprint_author: BlueprintControllerState::default(),
             };
+            controller.refresh_recent_projects(None);
             let _ = controller.apply_startup(DesktopProjectStartup::from_environment());
             controller
         }
@@ -627,6 +632,7 @@ impl ProjectController {
                 recovery_pending: false,
                 author_interaction_active: false,
                 provider: None,
+                recent_projects: Default::default(),
                 tasks: ProjectTaskHost::new(),
                 #[cfg(feature = "memory-authoring-test")]
                 session_saves: ProjectTaskHost::new(),
@@ -969,6 +975,9 @@ impl ProjectController {
     }
 
     pub fn needs_background_poll(&self) -> bool {
+        if self.recent_projects.is_pending() {
+            return true;
+        }
         #[cfg(feature = "pathtrace")]
         if self.recipe_traces.is_pending() {
             return true;
@@ -2849,11 +2858,21 @@ impl ProjectController {
         let Some(provider) = self.provider.clone() else {
             return outcome("项目存储服务未就绪");
         };
+        let old_session = self.session.clone();
         let locator = ProjectLocator::DesktopPath(path.to_owned());
         let label = label.to_owned();
         let pending_status = format!("{label}…");
         self.dispatch_task(
             move || async move {
+                if let Err(error) = lifecycle_guard::guard_author_state(
+                    old_session
+                        .as_ref()
+                        .map(|s| s.as_ref() as &dyn cell_project::ProjectSessionPort),
+                )
+                .await
+                {
+                    return ProjectTaskEvent::Failed(error);
+                }
                 match provider.open_project(locator, access_mode).await {
                     Ok(session) => {
                         let project = session.manifest().project_id;
@@ -3661,6 +3680,8 @@ impl ProjectController {
         self.provider = Some(Arc::new(DesktopProjectStoreProvider::with_user_state_root(
             root,
         )));
+        self.recent_projects.enabled_for_test = true;
+        self.refresh_recent_projects(None);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -3871,6 +3892,7 @@ impl ProjectController {
             }
             ProjectTaskEvent::ProviderReady { provider, projects } => {
                 self.provider = Some(provider);
+                self.refresh_recent_projects(None);
                 #[cfg(target_arch = "wasm32")]
                 {
                     self.web.projects = projects;
@@ -3900,6 +3922,7 @@ impl ProjectController {
                 if let Err(message) = register_session_adapters(session.as_ref()) {
                     return self.apply_task_failure(ProjectTaskFailure::Internal(message));
                 }
+                self.refresh_recent_projects(Some(session.clone()));
                 self.reset_scene_state();
                 if let Some(previous) = self.session.replace(session) {
                     #[cfg(feature = "memory-authoring-test")]
@@ -4553,6 +4576,9 @@ impl ProjectController {
     }
 
     fn poll_async_impl(&mut self, allow_publication: bool) -> Option<ProjectControllerOutcome> {
+        if let Some(outcome) = self.poll_recent_projects() {
+            return Some(outcome);
+        }
         self.collect_browser_state_completions();
         // Personal-state readiness is observed through its status and Host wake,
         // never through the project/author command completion channel.
@@ -4882,6 +4908,7 @@ impl ProjectController {
         let Some(provider) = self.provider.clone() else {
             return outcome("Web 项目服务仍在初始化");
         };
+        let old_session = self.session.clone();
         let flush = self.browser_state_writer.flush(Duration::from_secs(2));
         self.dispatch_task(
             move || async move {
@@ -4889,6 +4916,15 @@ impl ProjectController {
                     return ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(
                         "浏览器状态仍在保存，暂未切换项目，请稍后重试".into(),
                     ));
+                }
+                if let Err(error) = lifecycle_guard::guard_author_state(
+                    old_session
+                        .as_ref()
+                        .map(|s| s.as_ref() as &dyn cell_project::ProjectSessionPort),
+                )
+                .await
+                {
+                    return ProjectTaskEvent::Failed(error);
                 }
                 let event = match provider
                     .open_project(

@@ -638,6 +638,7 @@ fn browser_state_controller(
         lifecycle: Default::default(),
         provider: Some(provider.clone()),
         tasks: ProjectTaskHost::new(),
+        recent_projects: Default::default(),
         #[cfg(feature = "memory-authoring-test")]
         session_recovery: SessionRecoveryHost::default(),
         images: ImageControllerState::default(),
@@ -1246,6 +1247,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         lifecycle: Default::default(),
         provider: Some(provider),
         tasks: ProjectTaskHost::new(),
+        recent_projects: Default::default(),
         #[cfg(feature = "memory-authoring-test")]
         session_recovery: SessionRecoveryHost::default(),
         images: ImageControllerState::default(),
@@ -4489,3 +4491,5 @@ pub(crate) fn install_query_transport_for_ui_test(
     );
     controller.session = Some(transport);
 }
+
+mod recent_projects_tests;

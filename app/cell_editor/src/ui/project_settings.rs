@@ -513,7 +513,10 @@ impl CellEditor {
             AfterWrite::Close => self.close_project_settings(),
             AfterWrite::Command(command) => {
                 self.close_project_settings();
-                self.execute_command_id(command.id());
+                self.pending_settings_navigation = Some((
+                    command,
+                    self.project_controller.application_session_generation(),
+                ));
             }
         }
     }

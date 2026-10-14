@@ -2023,6 +2023,14 @@ impl WebProjectSessionRegistry {
         Ok(session)
     }
 
+    /// Refresh navigation metadata after a successful open, including cached sessions.
+    pub async fn remember_opened_project(&self, project: ProjectId) -> Result<(), WebProjectError> {
+        let session = self
+            .current(project)
+            .ok_or(WebProjectError::ProjectNotIndexed(project))?;
+        self.index.upsert(&session.manifest).await
+    }
+
     pub fn current(&self, project: ProjectId) -> Option<Rc<WebProjectSession>> {
         self.sessions.borrow().get(&project).and_then(Weak::upgrade)
     }

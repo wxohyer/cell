@@ -1082,3 +1082,125 @@ fn settings_gui_unpublished_main_and_stale_full_cursor_reject_keep_draft() {
         before
     );
 }
+
+fn recent_settings_navigation_case(save: bool) {
+    use crate::project_picker::{FixedProjectPicker, ProjectSelectionResult};
+    use cell_project::{
+        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectLocator, ProjectStoreProvider,
+        ProjectStoreRecord,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("recent-state");
+    let provider = DesktopProjectStoreProvider::with_user_state_root(&state);
+    let old_path = temp.path().join("CleanOld.cell");
+    drop(
+        pollster::block_on(provider.create_project(ProjectCreateRequest {
+            name: "CleanOld".into(),
+            locator: Some(ProjectLocator::DesktopPath(old_path.clone())),
+        }))
+        .unwrap(),
+    );
+    let picker = FixedProjectPicker::new([ProjectSelectionResult::Selected(
+        crate::command::ProjectSelection::NativePath(old_path.to_str().unwrap().into()),
+    )]);
+    let mut app = CellEditor::new_with_platform_and_picker(
+        eui_winit::PlatformCapabilities::for_platform(eui_winit::PlatformKind::Windows),
+        Box::new(picker),
+    );
+
+    let path = temp.path().join("RecentTarget.cell");
+    let target = pollster::block_on(provider.create_project(ProjectCreateRequest {
+        name: "RecentTarget".into(),
+        locator: Some(ProjectLocator::DesktopPath(path.clone())),
+    }))
+    .unwrap();
+    let id = target.manifest().project_id;
+    drop(target);
+    pollster::block_on(provider.remember_recent_project(ProjectStoreRecord {
+        project_id: id,
+        name: "RecentTarget".into(),
+        locator: ProjectLocator::DesktopPath(path.canonicalize().unwrap()),
+    }))
+    .unwrap();
+    app.project_controller.set_user_state_root_for_test(state);
+    assert!(app.execute_command_id("file.open-project"));
+    settle(&mut app, None);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.project_controller.needs_background_poll() {
+        if let Some(outcome) = app.project_controller.poll_async() {
+            app.apply_project_outcome(outcome);
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    app.open_project_settings().unwrap();
+    wait_settings(&mut app);
+    let field = app.project_settings.form.unwrap().name;
+    edit_text(&mut app, field, "保留当前设置草稿");
+    let old = app.project_controller.current_project_id();
+    let index = app
+        .project_controller
+        .recent_projects()
+        .iter()
+        .position(|r| r.project_id == id)
+        .unwrap();
+    let recent = format!(
+        "file.recent.{}.{index}",
+        app.project_controller.recent_projects_generation()
+    );
+    assert!(app.execute_command_id(&recent));
+    assert!(app.pending_recent_project.is_some());
+    let cancel = app.project_settings.confirmation.as_ref().unwrap().1.cancel;
+    activate(&mut app, cancel);
+    assert!(app.pending_recent_project.is_none());
+    assert_eq!(app.project_controller.current_project_id(), old);
+    assert_eq!(
+        app.project_settings.draft.as_ref().unwrap().name,
+        "保留当前设置草稿"
+    );
+    assert!(app.execute_command_id(&recent));
+    let ids = app.project_settings.confirmation.as_ref().unwrap().1;
+    activate(&mut app, if save { ids.save } else { ids.discard });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while app.project_settings.needs_frame() || app.pending_settings_navigation.is_some() {
+        pump(&mut app);
+        assert!(
+            std::time::Instant::now() < deadline,
+            "settings navigation must settle: {}",
+            app.project_settings.status
+        );
+        std::thread::yield_now();
+    }
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller.current_project_id(),
+        Some(id),
+        "gate={:?}; status={}; workbench={:?}; pendingRecent={:?}; pendingSettings={:?}; canOpen={}",
+        app.current_live_gate(),
+        app.project_settings.status,
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.workbench, |w| w
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .chrome()
+                .status_left
+                .clone()),
+        app.pending_recent_project,
+        app.pending_settings_navigation,
+        app.project_controller.can_open_project()
+    );
+    assert!(app.pending_recent_project.is_none());
+}
+
+#[test]
+fn recent_project_settings_cancel_and_discard_preserve_frozen_navigation_target() {
+    recent_settings_navigation_case(false);
+}
+#[test]
+fn recent_project_settings_cancel_and_save_preserve_frozen_navigation_target() {
+    recent_settings_navigation_case(true);
+}

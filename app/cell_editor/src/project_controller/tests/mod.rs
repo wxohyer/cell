@@ -5,6 +5,7 @@ use cell_id::IdGeneratorExt;
 mod automation_origin_receipt_tests;
 mod embedded_behavior_tests;
 mod entrypoints_tests;
+mod file_manager_tests;
 mod hdr_import_tests;
 pub(crate) mod material_author_tests;
 pub(crate) mod material_full_author_tests;

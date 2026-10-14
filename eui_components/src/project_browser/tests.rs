@@ -2,6 +2,100 @@ use super::*;
 use crate::ProjectExplorerCapabilities;
 use eui::{PointerState, UiInput, UiModifiers, UiScene};
 
+#[test]
+fn file_manager_reveal_is_host_scoped_readonly_and_keeps_multiselection() {
+    let mut browser = ProjectBrowser::new();
+    let snapshot = model();
+    let generation = snapshot.generation;
+    browser.set_model(snapshot).unwrap();
+    let entry = |key: &str| ProjectBrowserEntryRef {
+        source_id: "project".into(),
+        entry_key: key.into(),
+    };
+    browser.open_context_menu(entry("robot"), Vec2::ZERO);
+    assert!(
+        !browser
+            .context_menu
+            .items()
+            .iter()
+            .any(|item| item.id == browser.context_reveal)
+    );
+    browser.set_file_manager_host("project", Some("Show in Finder"), 7);
+    let mut readonly = model();
+    readonly.state = ProjectExplorerState::ReadOnly;
+    for item in &mut readonly.items {
+        item.capabilities.rename = false;
+        item.capabilities.delete = false;
+    }
+    browser.set_model(readonly).unwrap();
+    browser.state.selected_entry = Some(entry("robot"));
+    browser.state.selected_entries = vec![entry("robot"), entry("materials")];
+    let selection = browser.state.selected_entries.clone();
+    for key in ["root", "assets", "robot"] {
+        browser.open_context_menu(entry(key), Vec2::ZERO);
+        assert!(
+            browser
+                .context_menu
+                .items()
+                .iter()
+                .any(|item| item.id == browser.context_reveal
+                    && item.enabled
+                    && item.label == "Show in Finder")
+        );
+        let input = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+            .with_value(UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::StableId(browser.context_reveal)),
+            });
+        assert_eq!(
+            browser.actions_from_ui(&input),
+            vec![ProjectBrowserAction::RevealInFileManager {
+                target: entry(key),
+                source_root: "root".into(),
+                source_generation: generation,
+                host_generation: 7
+            }]
+        );
+        assert_eq!(browser.state.selected_entries, selection);
+    }
+    browser.open_context_menu(entry("robot"), Vec2::ZERO);
+    let stale = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+        .with_value(UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::StableId(browser.context_reveal)),
+        });
+    browser.set_file_manager_host("project", Some("Show in Finder"), 8);
+    assert!(!browser.context_menu.is_visible());
+    assert!(browser.actions_from_ui(&stale).is_empty());
+    browser.set_file_manager_host("project", None, 9);
+    browser.open_context_menu(entry("robot"), Vec2::ZERO);
+    assert!(browser.actions_from_ui(&stale).is_empty());
+}
+
+#[test]
+fn file_manager_reveal_retires_menu_after_source_generation_changes() {
+    let mut browser = ProjectBrowser::new();
+    let mut current = model();
+    browser.set_model(current.clone()).unwrap();
+    browser.set_file_manager_host("project", Some("Show in Finder"), 1);
+    browser.open_context_menu(
+        ProjectBrowserEntryRef {
+            source_id: "project".into(),
+            entry_key: "root".into(),
+        },
+        Vec2::ZERO,
+    );
+    let input = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+        .with_value(UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::StableId(browser.context_reveal)),
+        });
+    current.generation += 1;
+    browser.set_model(current).unwrap();
+    assert!(!browser.context_menu.is_visible());
+    assert!(browser.actions_from_ui(&input).is_empty());
+}
+
 fn icon_item_kinds() -> [ProjectExplorerItemKind; 19] {
     use ProjectExplorerItemKind::*;
     [

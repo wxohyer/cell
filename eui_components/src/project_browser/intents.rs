@@ -28,6 +28,7 @@ pub(super) enum ContextCommand {
     Import3d,
     ImportPackage,
     ExportPackage,
+    RevealInFileManager,
     Rename,
     Delete,
 }
@@ -122,6 +123,8 @@ impl ProjectBrowser {
                 Some(ContextCommand::ImportPackage)
             } else if selected == Some(self.context_export_package) {
                 Some(ContextCommand::ExportPackage)
+            } else if selected == Some(self.context_reveal) {
+                Some(ContextCommand::RevealInFileManager)
             } else if selected == Some(self.context_rename) {
                 Some(ContextCommand::Rename)
             } else if selected == Some(self.context_delete) {

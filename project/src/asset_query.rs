@@ -116,6 +116,50 @@ pub(super) fn bounded_json<T: Serialize>(
 }
 
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    /// Local-location metadata needs project.view, not permission to read the
+    /// main entrypoint or any unrelated asset. The native provider owns the path.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) async fn authorize_local_location(
+        &self,
+        principal: &PrincipalContext,
+        project: ProjectId,
+        expected_revision: ProjectRevision,
+    ) -> Result<(), ProjectCommandError> {
+        if project != self.state.catalog.project_id {
+            return Err(error(
+                ProjectErrorCode::InvalidTarget,
+                "local location project mismatch",
+            ));
+        }
+        self.authorize(principal, "project.view")?;
+        if expected_revision != self.revision {
+            return Err(error(
+                ProjectErrorCode::RevisionConflict,
+                "local location revision changed",
+            ));
+        }
+        if self.recovery_required {
+            return Err(error(
+                ProjectErrorCode::RecoveryRequired,
+                "recover before local location query",
+            ));
+        }
+        let (receipt, _) = self
+            .authoritative_receipt(None)
+            .await
+            .map_err(|e| error(ProjectErrorCode::RevisionConflict, &e.to_string()))?;
+        crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(&self.storage))
+            .assert_head_storage_image(receipt.head_storage_image.ok_or_else(|| {
+                error(
+                    ProjectErrorCode::RevisionConflict,
+                    "local location Head image missing",
+                )
+            })?)
+            .await
+            .map_err(|e| error(ProjectErrorCode::RevisionConflict, &e.to_string()))?;
+        Ok(())
+    }
+
     /// One authoritative catalog validation for the entire exact set. The
     /// final raw Head image check preserves rejection of concurrent publication;
     /// referenced CAS objects retain their existing immutable-object contract.

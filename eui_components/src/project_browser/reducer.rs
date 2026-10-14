@@ -63,6 +63,9 @@ impl ProjectBrowser {
                         Vec::new()
                     };
                 }
+                if command == Some(ContextCommand::RevealInFileManager) {
+                    return self.file_manager_action(&target).into_iter().collect();
+                }
                 self.state.selected_entry = Some(target.clone());
                 self.state.selected_entries = vec![target.clone()];
                 match command {

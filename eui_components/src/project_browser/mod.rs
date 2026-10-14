@@ -87,6 +87,8 @@ pub struct ProjectBrowser {
     context_import_3d: MenuItemId,
     context_import_package: MenuItemId,
     context_export_package: MenuItemId,
+    context_reveal: MenuItemId,
+    file_manager_hosts: BTreeMap<String, (String, u64)>,
     context_rename: MenuItemId,
     context_delete: MenuItemId,
     context_target: Option<ProjectBrowserEntryRef>,
@@ -126,6 +128,7 @@ impl ProjectBrowser {
         let context_import_3d = context_menu.add_item(ContextMenuItem::new("导入 3D 资源…"));
         let context_import_package = context_menu.add_item(ContextMenuItem::new("导入资源包…"));
         let context_export_package = context_menu.add_item(ContextMenuItem::new("导出资源包…"));
+        let context_reveal = Uuid::new_v4();
         let context_rename = context_menu.add_item(ContextMenuItem::new("重命名"));
         let context_delete = context_menu.add_item(ContextMenuItem::new("删除"));
         Self {
@@ -161,6 +164,8 @@ impl ProjectBrowser {
             context_import_3d,
             context_import_package,
             context_export_package,
+            context_reveal,
+            file_manager_hosts: BTreeMap::new(),
             context_rename,
             context_delete,
             context_target: None,

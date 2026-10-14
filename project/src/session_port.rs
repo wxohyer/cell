@@ -99,6 +99,27 @@ impl ProjectSessionPortError {
 
 /// Read-only project session queries.
 pub trait ProjectSessionQueryPort {
+    /// Presentation capability only; virtual and remote providers have no OS path.
+    fn supports_local_paths(&self) -> bool {
+        false
+    }
+
+    /// Resolve the bound native root after project-view authorization and exact
+    /// revision validation. No author materialization, save or history change.
+    fn query_local_project_root(
+        &self,
+        _project: db::ProjectId,
+        _expected_revision: crate::ProjectRevision,
+    ) -> ProjectSessionFuture<'_, std::path::PathBuf> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query local project root",
+                "provider has no local filesystem location",
+            ))
+        })
+    }
+
     /// Observe bounded evidence for one preparation in its original session.
     /// Unknown is never permission to retry an unknown write.
     fn prepared_command_outcome<'a>(

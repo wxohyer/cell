@@ -1,5 +1,10 @@
 # Cell Editor
 
+Project Browser右键在macOS提供 **Show in Finder**，Windows提供“在文件资源管理器中显示”，
+Linux提供“在文件管理器中显示”。支持资源、目录与项目根，只读项目也可定位。
+Web／Remote无本机路径时隐藏；未保存的新路径或丢失文件提示后停止，不自动保存。
+语义意图、授权定位、平台Host与验收边界见[文件管理器定位](docs/project-browser-file-manager.md)。
+
 `cell_editor` 是 Blueprint、UI、Scene 的统一正式组合根。它拥有独立 XML/CSS 与页面布局；
 系统层只创建一个平台 ProjectSession、一个 ProjectBrowser、一个全局 History 和
 一个 EditorRegistry。现有 `ProjectExplorer` 是 Project Browser 复用的树组件，不能作为

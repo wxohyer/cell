@@ -200,6 +200,12 @@ Asset View 的 Tiles/List 共享虚拟 ListItem 语义与真实 item bounds，Fo
 右键已选资源保留多选，跨来源或已失效成员会拒绝整批导出。两项分别输出 `ImportPackage` / `ExportPackage`，
 资源依赖收集、压缩格式、系统文件选择和项目事务均由宿主负责。
 选择文件及执行 Project Command 由应用负责，Browser 不读取来源文件，也不写工程。
+
+宿主可用`set_file_manager_host(source_id, label, host_generation)`为有本机路径的来源提供
+“Show in Finder”等菜单标签。标签与epoch仅属于瞬时展示，不进入BrowserState或作品。
+节点和空白处菜单输出`RevealInFileManager`，携带右键目标、source root/generation与host epoch；
+只读来源也可使用，未配置能力则隐藏。模型generation或host epoch变化关闭旧菜单；执行不改变
+多选集合。组件不解析路径、不启动进程，应用重新授权并定位实际资源。
 拖动未选中条目时使用实际按下的条目，已有多选完整保留，后续选择变化不会替换拖动 payload。
 预览进入全局 `DragPreview` 层，内部文件夹目标优先，释放后不会触发原条目的双击打开。
 

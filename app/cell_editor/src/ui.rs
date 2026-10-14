@@ -544,6 +544,11 @@ impl CellEditor {
                 browser
                     .set_model(project_controller.model().clone())
                     .expect("project session projection must form a valid browser model");
+                browser.set_file_manager_host(
+                    "project",
+                    project_controller.file_manager_label(),
+                    project_controller.application_session_generation(),
+                );
                 if let Some(state) = &restored_browser_state {
                     browser.restore(state);
                 }
@@ -796,6 +801,20 @@ impl CellEditor {
 
     fn handle_browser_action(&mut self, action: ProjectBrowserAction) {
         match action {
+            ProjectBrowserAction::RevealInFileManager {
+                target,
+                source_root,
+                source_generation,
+                host_generation,
+            } => {
+                let outcome = self.project_controller.reveal_in_file_manager(
+                    target,
+                    source_root,
+                    source_generation,
+                    host_generation,
+                );
+                self.apply_project_outcome(outcome);
+            }
             ProjectBrowserAction::CreateAsset {
                 destination,
                 template,
@@ -1015,6 +1034,8 @@ impl CellEditor {
         }
         if outcome.model_changed || outcome.restore_browser_state || outcome.finish_rename {
             let model = self.project_controller.model().clone();
+            let file_manager_label = self.project_controller.file_manager_label();
+            let file_manager_generation = self.project_controller.application_session_generation();
             let restored_browser_state = outcome
                 .restore_browser_state
                 .then(|| self.project_controller.restored_browser_state())
@@ -1031,6 +1052,11 @@ impl CellEditor {
                             .set_model(model)
                             .expect("project diff must form a valid browser model");
                     }
+                    browser.set_file_manager_host(
+                        "project",
+                        file_manager_label,
+                        file_manager_generation,
+                    );
                     if let Some(state) = &restored_browser_state {
                         browser.restore(state);
                     }

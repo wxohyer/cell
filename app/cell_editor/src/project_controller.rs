@@ -1,6 +1,7 @@
 mod automation_port;
 mod browser_port;
 mod entrypoints;
+mod file_manager;
 #[cfg(all(feature = "audio-demo", not(target_arch = "wasm32")))]
 pub(crate) use entrypoints::main_entrypoint_policy;
 #[cfg(not(target_arch = "wasm32"))]
@@ -349,6 +350,11 @@ struct WebProjectRuntime {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
+    #[cfg(not(target_arch = "wasm32"))]
+    FileManagerRevealed {
+        host_generation: u64,
+        result: Result<String, String>,
+    },
     #[cfg(feature = "memory-authoring-test")]
     SceneSessionStructureNoop {
         key: SceneRequestKey,
@@ -3705,6 +3711,19 @@ impl ProjectController {
 
     fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
         match event {
+            #[cfg(not(target_arch = "wasm32"))]
+            ProjectTaskEvent::FileManagerRevealed {
+                host_generation,
+                result,
+            } => {
+                if self.session_binding_generation != host_generation {
+                    return outcome("资源定位请求已结束，项目已切换");
+                }
+                match result {
+                    Ok(status) => outcome(status),
+                    Err(message) => controller_error(ProjectControllerErrorCode::Internal, message),
+                }
+            }
             #[cfg(feature = "memory-authoring-test")]
             ProjectTaskEvent::SceneSessionStructureNoop { key, label } => {
                 if self.scene_request_is_current(key) {

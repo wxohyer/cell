@@ -4,6 +4,12 @@
 Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /
 Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote Gateway。
 
+`ProjectSessionQueryPort::supports_local_paths` 只表示定位能力；默认false，Web／Remote不提供
+本机目录。Desktop的`query_local_project_root(project, expected_revision)`核实project.view、
+完整项目身份、精确PR、recovery与settled Head，返回绑定Session的真实根。该查询不读取main、
+不物化作者正文、不保存或写历史；目标asset仍须单独授权asset.view。OS启动由应用窄Host负责，
+不会把文件管理器依赖引入Project。接入见[资源定位](../app/cell_editor/docs/project-browser-file-manager.md)。
+
 可选的 [Project 读取布局准入端口](src/read_admission.rs) 只转发调用方已有的
 数值预算；opaque handle 按真实 Arc 所有权比较，既不授 Project 权限，也不自建账本。
 Native 严格原始文件读取在 Vec 分配前准入 FD 长度与已知控制布局，并拒绝增长、截断

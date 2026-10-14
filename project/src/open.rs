@@ -33,6 +33,39 @@ pub struct DesktopProjectSession {
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
+    fn supports_local_paths(&self) -> bool {
+        true
+    }
+
+    fn query_local_project_root(
+        &self,
+        project: db::ProjectId,
+        expected_revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, std::path::PathBuf> {
+        Box::pin(async move {
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "query local project root",
+                    "another operation owns the project session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                    "query local project root",
+                    DesktopProjectCommandError::Poisoned,
+                ),
+            })?;
+            pollster::block_on(resource.authorize_local_location(
+                &self.principal,
+                project,
+                expected_revision,
+            ))
+            .map_err(|e| {
+                ProjectSessionPortError::from_command("query local project root", e.code, e.message)
+            })?;
+            Ok(self.root.clone())
+        })
+    }
+
     fn prepared_command_outcome<'a>(
         &'a self,
         ticket: &'a crate::ProjectPreparedOutcomeTicket,

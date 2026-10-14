@@ -67,6 +67,42 @@ struct Harness {
 }
 
 #[test]
+fn physical_secondary_click_reveal_uses_clicked_entry_in_tiles_and_list() {
+    for mode in [ProjectBrowserViewMode::Tiles, ProjectBrowserViewMode::List] {
+        let mut h = Harness::new(mode);
+        h.edit(|browser| {
+            let mut compact = model();
+            compact.items.retain(|item| !item.key.starts_with("entry-"));
+            browser.set_model(compact).unwrap();
+            browser.set_file_manager_host("project", Some("Show in Finder"), 12);
+            browser.state.selected_entry = Some(entry("folder"));
+            browser.state.selected_entries = vec![entry("folder")];
+            browser.asset_view_mut().set_selected_key(Some("folder"));
+        });
+        h.tick();
+        let bounds = h.browser(|browser| browser.entry_bounds(&entry("asset")).unwrap());
+        let frame = h.runtime.scene_mut().update(
+            h.size,
+            UiInput {
+                secondary_pointer_pressed: true,
+                pointer: Some(PointerState {
+                    position: (bounds.min + bounds.max) * 0.5,
+                    pressed: false,
+                    released: false,
+                }),
+                ..Default::default()
+            },
+        );
+        h.mapped(&frame);
+        h.edit(|browser| {
+            assert!(browser.context_menu.is_visible());
+            let action = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged).with_value(UiActionValue::Selection {index:0,key:Some(UiSelectionKey::StableId(browser.context_reveal))});
+            assert!(matches!(browser.actions_from_ui(&action).as_slice(), [ProjectBrowserAction::RevealInFileManager {target, host_generation:12,..}] if target==&entry("asset")));
+        });
+    }
+}
+
+#[test]
 fn secondary_click_preserves_package_export_multiselection_in_tiles_and_list() {
     for mode in [ProjectBrowserViewMode::Tiles, ProjectBrowserViewMode::List] {
         let mut h = Harness::new(mode);

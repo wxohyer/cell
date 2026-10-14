@@ -1153,7 +1153,7 @@
         "blueprint_function/src/typed/raw.rs",
         "blueprint_function_wasm/src/pack.rs"
       ],
-      "decode_policy": "compiler_only_fixed_typed_section_CELLBTF1_const_keys_closed_acyclic_declarations_static_budget_dynamic_library_validation_no_guest_execution",
+      "decode_policy": "compiler_only_fixed_typed_section_CELLBTF1_single_StaticAuthorValue_const_closed_declarations_defaults_full_tuple_budget_primitive_tags_unchanged_local_and_aggregate_allocation_before_copy_actual_library_numeric_normalization_no_guest_execution",
       "version_constant": "RAW_RECORD_VERSION"
     }
   ],
@@ -1604,7 +1604,7 @@
     {
       "owner": "blueprint_function/src/typed/raw.rs",
       "format": "cell.blueprint.functions.raw.typed.v1",
-      "policy": "compiler_only_fixed_typed_section_CELLBTF1_const_keys_closed_acyclic_declarations_static_budget_dynamic_library_validation_no_guest_execution"
+      "policy": "compiler_only_fixed_typed_section_CELLBTF1_single_StaticAuthorValue_const_closed_declarations_defaults_full_tuple_budget_primitive_tags_unchanged_local_and_aggregate_allocation_before_copy_actual_library_numeric_normalization_no_guest_execution"
     }
   ],
   "serialization_boundary_audit": [

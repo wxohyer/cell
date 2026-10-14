@@ -152,7 +152,7 @@ fn named_library_wire_is_single_strict_type_and_empty_metadata_preserves_old_byt
 }
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn named_defaults_parameters_constraints_and_old_wasm_profiles_are_explicitly_rejected() {
+fn named_scalar_mismatches_and_legacy_profiles_are_rejected_while_typed_parameters_are_supported() {
     let (def, _, record, _, _) = fixture();
     let library = &def.library_imports[0].library;
     for value in [
@@ -174,7 +174,7 @@ fn named_defaults_parameters_constraints_and_old_wasm_profiles_are_explicitly_re
         default: None,
         constraints: ScalarConstraints::None,
     });
-    assert!(bad.validate(Default::default()).is_err());
+    bad.validate(Default::default()).unwrap();
     assert!(
         ScalarConstraints::String { max_bytes: 8 }
             .validate_for(ScalarType::Named(record))

@@ -257,7 +257,8 @@ macro_rules! assert {($($tt:tt)*)=>{()};}
 #[derive(renamed_sdk::BlueprintData)]
 #[blueprint(record,key="sample",name="Sample")]
 struct Sample {#[blueprint(key="gain",min=0.0,max=2.0)] gain:f32}
-#[blueprint_function(id="identity",version="1.0.0",pure,call="function",deterministic,typed=true,inputs(input(id="input")),outputs(result(id="result")))]
+const DEFAULT:renamed_sdk::StaticAuthorValue=renamed_sdk::StaticAuthorValue::Record{ty:"sample",fields:&[("gain",renamed_sdk::StaticAuthorValue::Number(0.1))]};
+#[blueprint_function(id="identity",version="1.0.0",pure,call="function",deterministic,typed=true,inputs(input(id="input",default_value=DEFAULT)),outputs(result(id="result")))]
 fn __cell_inputs(input:Sample)->Sample {input}
 blueprint_library!{id:"test.typed_hygiene",namespace:"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",version:"1.0.0",profile:"cell.typed.v1",types:[Sample],functions:[__cell_inputs]}
 "#;
@@ -305,7 +306,97 @@ renamed_sdk::blueprint_library!{id:"test.typed",namespace:"51419c36-9808-45d2-a7
             String::from_utf8_lossy(&output.stderr)
         );
     }
+    let default_cases = [
+        (
+            "typed_default_wrong_member",
+            r#"renamed_sdk::StaticAuthorValue::Record{ty:"sample",fields:&[("other",renamed_sdk::StaticAuthorValue::Integer(1))]}"#,
+            "default Record field missing or foreign",
+        ),
+        (
+            "typed_default_duplicate_member",
+            r#"renamed_sdk::StaticAuthorValue::Record{ty:"sample",fields:&[("count",renamed_sdk::StaticAuthorValue::Integer(1)),("count",renamed_sdk::StaticAuthorValue::Integer(1))]}"#,
+            "duplicate default field key",
+        ),
+        (
+            "typed_default_numeric_range",
+            r#"renamed_sdk::StaticAuthorValue::Record{ty:"sample",fields:&[("count",renamed_sdk::StaticAuthorValue::Integer(256))]}"#,
+            "above maximum",
+        ),
+        (
+            "typed_default_foreign_root",
+            r#"renamed_sdk::StaticAuthorValue::Record{ty:"other",fields:&[("count",renamed_sdk::StaticAuthorValue::Integer(1))]}"#,
+            "compound default root type differs",
+        ),
+    ];
+    for (name, value, diagnostic) in default_cases {
+        let source = format!(
+            r#"
+#[derive(renamed_sdk::BlueprintData)]#[blueprint(record,key="sample")]struct Sample{{#[blueprint(key="count",min=1)]count:u8}}
+const DEFAULT:renamed_sdk::StaticAuthorValue={value};
+#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,typed=true,inputs(input(id="input",default_value=DEFAULT)),outputs(result(id="result")))]fn x(input:Sample)->Sample{{input}}
+renamed_sdk::blueprint_library!{{id:"test.typed",namespace:"51419c36-9808-45d2-a76d-83bfda45b3d5",version:"1.0.0",profile:"cell.typed.v1",types:[Sample],functions:[x]}}
+"#
+        );
+        let output = compile(&directory, &dependencies, &sdk, name, &source);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{name} unexpectedly compiled");
+        assert!(
+            errors.contains(diagnostic),
+            "{name}: expected {diagnostic}, got {errors}"
+        );
+    }
+    for (name, body, diagnostic) in [
+        (
+            "native_unused_list_zero",
+            r#"renamed_sdk::typed::StaticTypeBody::List{element:renamed_sdk::typed::StaticDataType::Primitive(renamed_sdk::ScalarType::Boolean),max_items:0,constraints:renamed_sdk::guest::StaticConstraints::None,integer_bounds:None}"#,
+            "finite List required",
+        ),
+        (
+            "native_unused_list_large",
+            r#"renamed_sdk::typed::StaticTypeBody::List{element:renamed_sdk::typed::StaticDataType::Primitive(renamed_sdk::ScalarType::Boolean),max_items:4097,constraints:renamed_sdk::guest::StaticConstraints::None,integer_bounds:None}"#,
+            "finite List required",
+        ),
+        (
+            "native_unused_bad_numeric",
+            r#"renamed_sdk::typed::StaticTypeBody::Record(&[renamed_sdk::typed::StaticMember{key:"bad",name:"Bad",data_type:renamed_sdk::typed::StaticDataType::Primitive(renamed_sdk::ScalarType::Boolean),constraints:renamed_sdk::guest::StaticConstraints::Integer{min:Some(0),max:Some(1)},integer_bounds:None}])"#,
+            "numeric annotations require numeric Rust members",
+        ),
+    ] {
+        let source = format!(
+            r#"
+const LIB:renamed_sdk::typed::raw::StaticTypedLibrary=renamed_sdk::typed::raw::StaticTypedLibrary{{id:"test.static",namespace:"51419c36-9808-45d2-a76d-83bfda45b3d5",version:"1.0.0",name:"Static",description:"",category:"Static",types:&[renamed_sdk::typed::StaticTypeDeclaration{{key:"unused",name:"Unused",body:{body}}}],functions:&[renamed_sdk::typed::StaticTypedCallable{{id:"noop",version:"1.0.0",name:"Noop",category:None,description:"",call_kind:renamed_sdk::CallableKind::Function,determinism:renamed_sdk::CallableDeterminism::InputDeterministic,inputs:&[],parameters:&[],outputs:&[],errors:&[]}}]}};
+const _:()={{let _=LIB.checked();}};
+"#
+        );
+        let output = compile(&directory, &dependencies, &sdk, name, &source);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{name} unexpectedly compiled");
+        assert!(
+            errors.contains(diagnostic),
+            "{name}: expected {diagnostic}, got {errors}"
+        );
+    }
     let cases = [
+        (
+            "typed_default_expression",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,typed=true,inputs(x(id="x",default_value=make_value())),outputs(result(id="result")))]fn x(x:f64)->f64{x}"#,
+            "static constant path",
+        ),
+        (
+            "typed_default_conflict",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,typed=true,inputs(x(id="x",default=1.0,default_value=DEFAULT)),outputs(result(id="result")))]fn x(x:f64)->f64{x}"#,
+            "mutually exclusive",
+        ),
+        (
+            "scalar_default_value",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x",default_value=DEFAULT)),outputs(result(id="result")))]fn x(x:f64)->f64{x}"#,
+            "requires the typed adapter",
+        ),
+        (
+            "output_default_value",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,typed=true,outputs(result(id="result",default_value=DEFAULT)))]fn x()->f64{1.0}"#,
+            "cannot declare defaults",
+        ),
         (
             "typed_shadow_assert_cannot_hide_wrong_return_slots",
             r#"macro_rules! assert {($($tt:tt)*)=>{()};} #[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,typed=true,outputs(result(id="result")))]fn x()->(f64,f64) {(1.0,2.0)}"#,

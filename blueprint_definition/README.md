@@ -72,6 +72,16 @@ Task、公开 setter、Signal 订阅及其他等待仍被拒绝，UI/Scene/Prefa
 M4D1只切换权威与旧标量消费边界；复合default/parameter/override的合同接纳、编译、
 正式Command和GUI编辑门继续在M4D后续实现，不能仅凭codec回转宣称可用。
 
+### 复合默认与参数声明（M4D2）
+
+`validate_library_author_field`与`normalize_library_author_field`消费实际不可变Library/
+Definition上下文，预检整个候选后才归一，不制造临时Definition或Runtime来源。库default
+的地址是本库NamedType，参数也可为Named/Color/Vector；Bytes保持禁止。每值复制计划
+1MiB/16384节点/深度32，所有库default累计16MiB/131072节点，文本仍归库1MiB限额。
+`normalize_author_defaults`先验证整个库再改任何默认值。Root和成员的f32、窄整数、正零、
+Color/Vector有限分量使用同一numeric政策。参数专用名义类型同样要求本库声明存在。
+这些是纯合同能力；作品override的owner-aware归一、编译和GUI接入另行完成。
+
 M0 只提供静态合同，不代表节点面板、运行调用或外部包导入已接入。
 细节见[统一设计](../docs/architecture/blueprint-function-library-design.md)。
 可运行的静态检查入口：

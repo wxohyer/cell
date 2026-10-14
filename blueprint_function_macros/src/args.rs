@@ -46,6 +46,7 @@ pub(crate) struct Field {
     pub id: LitStr,
     pub name: Option<LitStr>,
     pub default: Option<ScalarLiteral>,
+    pub default_value: Option<syn::Path>,
     pub min: Option<ScalarLiteral>,
     pub max: Option<ScalarLiteral>,
     pub max_bytes: Option<u32>,
@@ -384,6 +385,18 @@ impl Parse for FunctionArgs {
                 "typed adapter requires host-free compute and cannot mix buffer context",
             ));
         }
+        if !typed
+            && inputs
+                .iter()
+                .chain(&parameters)
+                .chain(&outputs)
+                .any(|f| f.default_value.is_some())
+        {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                "default_value requires the typed adapter",
+            ));
+        }
         let mut keys = BTreeSet::new();
         for field in inputs.iter().chain(&parameters).chain(&outputs) {
             unique(&mut keys, &field.id.value(), field.id.span())?;
@@ -420,6 +433,7 @@ pub(crate) fn fields(meta: &Meta, output: bool) -> Result<Vec<Field>> {
         unique(&mut bindings, &binding.to_string(), binding.span())?;
         let (mut id, mut name, mut default, mut min, mut max, mut max_bytes) =
             (None, None, None, None, None, None);
+        let mut default_value = None;
         let mut seen = BTreeSet::new();
         for item in list(&entry)? {
             let option = option_name(&item)?;
@@ -439,6 +453,33 @@ pub(crate) fn fields(meta: &Meta, output: bool) -> Result<Vec<Field>> {
                 "default" => {
                     return Err(syn::Error::new_spanned(
                         item,
+                        "output ports cannot declare defaults",
+                    ));
+                }
+                "default_value" if !output => {
+                    let Meta::NameValue(pair) = &item else {
+                        return Err(syn::Error::new_spanned(
+                            &item,
+                            "default_value requires a static constant path",
+                        ));
+                    };
+                    let Expr::Path(path) = &pair.value else {
+                        return Err(syn::Error::new_spanned(
+                            &item,
+                            "default_value requires a static constant path",
+                        ));
+                    };
+                    if path.qself.is_some() {
+                        return Err(syn::Error::new_spanned(
+                            &item,
+                            "default_value requires an explicit constant path",
+                        ));
+                    }
+                    default_value = Some(path.path.clone());
+                }
+                "default_value" => {
+                    return Err(syn::Error::new_spanned(
+                        &item,
                         "output ports cannot declare defaults",
                     ));
                 }
@@ -515,11 +556,18 @@ pub(crate) fn fields(meta: &Meta, output: bool) -> Result<Vec<Field>> {
                 }
             }
         }
+        if default.is_some() && default_value.is_some() {
+            return Err(syn::Error::new_spanned(
+                &entry,
+                "default and default_value are mutually exclusive",
+            ));
+        }
         fields.push(Field {
             binding,
             id: required(id, "field id")?,
             name,
             default,
+            default_value,
             min,
             max,
             max_bytes,

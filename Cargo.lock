@@ -687,6 +687,7 @@ dependencies = [
  "serde_json",
  "serde_json_canonicalizer",
  "sha2",
+ "wasm-bindgen-test",
 ]
 
 [[package]]

@@ -9,6 +9,8 @@ mod error;
 pub mod guest;
 mod native;
 mod scalar;
+mod static_author;
+pub use static_author::StaticAuthorValue;
 pub mod typed;
 pub mod wire;
 

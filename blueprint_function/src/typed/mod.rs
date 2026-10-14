@@ -11,7 +11,10 @@ pub mod raw;
 pub mod wire;
 pub use crate::guest::StaticConstraints;
 pub use invocation::{CallArguments, DataLimits, OwnedOutputs, PreparedInputs, TypedInvoker};
-pub(crate) use invocation::{execute, prepare, typed_spec, validate_outputs};
+pub(crate) use invocation::{
+    execute, normalize_registration_defaults, preflight_registration, prepare, typed_spec,
+    validate_outputs,
+};
 /// A candidate DTO. Bindings and foreign author contexts are rejected by typed
 /// admission; a caller constructing this enum does not acquire runtime authority.
 pub type DataValue = AuthorValue;
@@ -319,6 +322,18 @@ impl<'a> DataContext<'a> {
                 })?,
         )
     }
+    pub fn reserve_map_rows<T>(&self, count: usize) -> NodeResult<()> {
+        self.reserve_conversion(
+            count
+                .checked_mul(std::mem::size_of::<T>() + 2048)
+                .ok_or_else(|| {
+                    NodeError::sdk(
+                        NodeErrorKind::BudgetExceeded,
+                        "typed map conversion rows overflow",
+                    )
+                })?,
+        )
+    }
     pub fn namespace(&self) -> CellId {
         self.library.namespace
     }
@@ -524,7 +539,7 @@ impl<'a> DataContext<'a> {
         })
     }
     pub fn record(&self, key: &str, fields: Vec<(&str, DataValue)>) -> NodeResult<DataValue> {
-        self.reserve_rows::<(FieldId, DataValue)>(fields.len())?;
+        self.reserve_map_rows::<(FieldId, DataValue)>(fields.len())?;
         let mut result = BTreeMap::new();
         for (field, value) in fields {
             if result.insert(self.field_id(key, field)?, value).is_some() {
@@ -732,7 +747,7 @@ pub struct StaticTypedField {
     pub integer_bounds: Option<(i64, i64)>,
 }
 impl StaticTypedField {
-    pub const fn checked(mut self, parameter: bool) -> Self {
+    pub const fn checked(mut self, _parameter: bool) -> Self {
         match self.data_type {
             StaticDataType::Primitive(
                 ty @ (ScalarType::Boolean
@@ -754,15 +769,31 @@ impl StaticTypedField {
             StaticDataType::Named(_)
             | StaticDataType::Primitive(ScalarType::Color | ScalarType::Vector) => {
                 assert!(
-                    !parameter,
-                    "compound callable parameters require the author default phase"
-                );
-                assert!(
-                    self.default.is_none()
-                        && matches!(self.constraints, StaticConstraints::None)
+                    matches!(self.constraints, StaticConstraints::None)
                         && self.integer_bounds.is_none(),
-                    "compound fields cannot declare scalar defaults/constraints"
+                    "compound fields cannot carry scalar constraints"
                 );
+                if let Some(default) = self.default {
+                    let _ = default.checked_cost();
+                    let valid = match (self.data_type, default) {
+                        (
+                            StaticDataType::Named(expected),
+                            crate::StaticAuthorValue::List { ty, .. }
+                            | crate::StaticAuthorValue::Record { ty, .. }
+                            | crate::StaticAuthorValue::TagEnum { ty, .. },
+                        ) => crate::static_author::equal(expected, ty),
+                        (
+                            StaticDataType::Primitive(ScalarType::Color),
+                            crate::StaticAuthorValue::Color(_),
+                        )
+                        | (
+                            StaticDataType::Primitive(ScalarType::Vector),
+                            crate::StaticAuthorValue::Vector(_),
+                        ) => true,
+                        _ => false,
+                    };
+                    assert!(valid, "compound default root type differs");
+                }
             }
             _ => panic!("typed callable fields exclude Bytes and direct Text/Name"),
         }
@@ -811,17 +842,12 @@ impl StaticTypedField {
                 max: Some(max),
             };
         }
-        let default = self.default.map(|value| match value {
-            crate::guest::StaticScalar::Boolean(v) => ScalarValue::Boolean(v),
-            crate::guest::StaticScalar::Integer(v) => ScalarValue::Integer(v),
-            crate::guest::StaticScalar::Number(v) => ScalarValue::Number(v),
-            crate::guest::StaticScalar::String(v) => ScalarValue::String(v.into()),
-        });
+        let default = self.default.map(|v| v.resolve(namespace)).transpose()?;
         Ok(CallablePortSpec {
             key: self.key.into(),
             name: self.name.into(),
             value_type,
-            default: default.map(Into::into),
+            default,
             constraints,
         })
     }
@@ -857,6 +883,98 @@ impl StaticTypedCallable {
         library_id: &str,
         category: &str,
     ) -> NodeResult<CallableSpec> {
+        if self.inputs.len() > 256
+            || self.outputs.len() > 256
+            || self.parameters.len() > 256
+            || self.errors.len() > 64
+        {
+            return Err(NodeError::sdk(
+                NodeErrorKind::BudgetExceeded,
+                "static callable inventory exceeded before resolve",
+            ));
+        }
+        let mut text = 0usize;
+        let mut bytes = 0usize;
+        let mut nodes = 0usize;
+        let mut default_text = 0usize;
+        let mut add_text = |s: &str, max: usize| -> NodeResult<()> {
+            if s.len() > max {
+                return Err(NodeError::sdk(
+                    NodeErrorKind::BudgetExceeded,
+                    "static metadata text exceeded before resolve",
+                ));
+            }
+            text = text
+                .checked_add(s.len())
+                .filter(|n| *n <= 1024 * 1024)
+                .ok_or_else(|| {
+                    NodeError::sdk(
+                        NodeErrorKind::BudgetExceeded,
+                        "static metadata aggregate text exceeded before resolve",
+                    )
+                })?;
+            Ok(())
+        };
+        for (s, max) in [
+            (self.id, 64),
+            (self.version, 64),
+            (self.name, 1024),
+            (self.category.unwrap_or(category), 1024),
+            (self.description, 16384),
+            (library_id, 128),
+        ] {
+            add_text(s, max)?;
+        }
+        for f in self
+            .inputs
+            .iter()
+            .chain(self.parameters)
+            .chain(self.outputs)
+        {
+            add_text(f.key, 64)?;
+            add_text(f.name, 1024)?;
+            if let Some(v) = f.default {
+                let (b, n, t) = v.copy_plan()?;
+                default_text = default_text.checked_add(t).ok_or_else(|| {
+                    NodeError::sdk(
+                        NodeErrorKind::BudgetExceeded,
+                        "static default text overflow",
+                    )
+                })?;
+                bytes = bytes
+                    .checked_add(b)
+                    .filter(|n| *n <= 16 * 1024 * 1024)
+                    .ok_or_else(|| {
+                        NodeError::sdk(
+                            NodeErrorKind::BudgetExceeded,
+                            "static callable default tuple bytes exceeded before resolve",
+                        )
+                    })?;
+                nodes = nodes
+                    .checked_add(n)
+                    .filter(|n| *n <= 131072)
+                    .ok_or_else(|| {
+                        NodeError::sdk(
+                            NodeErrorKind::BudgetExceeded,
+                            "static callable default tuple nodes exceeded before resolve",
+                        )
+                    })?;
+            }
+        }
+        for e in self.errors {
+            add_text(e.key, 128)?;
+            add_text(e.name, 1024)?;
+            add_text(e.description, 16384)?;
+        }
+        if text
+            .checked_add(default_text)
+            .is_none_or(|n| n > 1024 * 1024)
+        {
+            return Err(NodeError::sdk(
+                NodeErrorKind::BudgetExceeded,
+                "static callable aggregate text exceeded before resolve",
+            ));
+        }
         Ok(CallableSpec {
             id: self.id.into(),
             version: self.version.into(),

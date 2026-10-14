@@ -3,6 +3,40 @@ use blueprint_definition::TypeDeclarationKind;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+fn normalized_library_default(
+    library: &LibrarySpec,
+    ty: ScalarType,
+    constraints: &ScalarConstraints,
+    value: &blueprint_definition::AuthorValue,
+) -> NodeResult<blueprint_definition::AuthorValue> {
+    use blueprint_definition::function_library::{
+        library_field_pin_type, normalize_library_author_field, validate_library_author_field,
+    };
+    let expected =
+        library_field_pin_type(ty).map_err(|e| NodeError::invalid_contract(e.to_string()))?;
+    let context = blueprint_definition::AuthorTypeContext::Library(&library.types);
+    validate_library_author_field(
+        value,
+        expected,
+        ty,
+        constraints,
+        context,
+        Default::default(),
+    )
+    .map_err(|e| NodeError::invalid_contract(e.to_string()))?;
+    let mut value = value.clone();
+    normalize_library_author_field(
+        &mut value,
+        expected,
+        ty,
+        constraints,
+        context,
+        Default::default(),
+    )
+    .map_err(|e| NodeError::invalid_contract(e.to_string()))?;
+    Ok(value)
+}
+
 /// Canonical bytes are the contract projection only. Hashing adds the fixed
 /// `cell.callable-contract.v1\0` domain prefix.
 pub fn canonical_contract_bytes(library: &LibrarySpec, function_id: &str) -> NodeResult<Vec<u8>> {
@@ -31,9 +65,7 @@ pub fn canonical_contract_bytes(library: &LibrarySpec, function_id: &str) -> Nod
                 if let Some(default) = default {
                     value["default"] = serde_json::to_value(
                         blueprint_definition::function_library::author_value_codec::Borrowed(
-                            &constraints
-                                .validate_author_scalar(value_type, default)
-                                .map_err(|error| NodeError::invalid_contract(error.to_string()))?,
+                            &normalized_library_default(library, value_type, constraints, default)?,
                         ),
                     )
                     .map_err(|error| NodeError::invalid_contract(error.to_string()))?;
@@ -107,7 +139,9 @@ pub fn canonical_contract_bytes(library: &LibrarySpec, function_id: &str) -> Nod
         .inputs
         .iter()
         .chain(&function.outputs)
-        .any(|field| matches!(field.value_type, ScalarType::Named(_)))
+        .map(|field| field.value_type)
+        .chain(function.parameters.iter().map(|field| field.value_type))
+        .any(|ty| matches!(ty, ScalarType::Named(_)))
     {
         projection["function"]["library_type_contract_digest"] =
             json!(library_type_contract_digest_validated(library)?);

@@ -1,10 +1,10 @@
 # cell_blueprint_function
 
-标量 Rust 蓝图函数 SDK。普通 Rust 函数经标签生成静态 CallableSpec 和真实调用包装，显式库表
+Rust 蓝图函数 SDK。普通 Rust 函数经标签生成静态 CallableSpec 和真实调用包装，显式库表
 注册为不可变 NativeLibrary。SDK 使用 `blueprint_definition::function_library` 的唯一合同，
 不拥有编辑器、作品保存、权限权威或第二套 VM。
 
-当前代码提供内置 Function 调用，以及外部标量 Task 的严格 Wire、编译期记录和 guest ABI。
+当前代码提供内置 Function、scalar/buffer/typed Task 的严格 Wire、编译期记录和 guest ABI。
 Native/Web 引擎、项目接入与 GUI 分别验收，不能因 SDK 示例运行就视为完成外部插件产品闭环。架构与阶段见
 [统一设计](../docs/architecture/blueprint-function-library-design.md)、
 [M0 标量契约](../docs/architecture/blueprint-function-library-contract-v1.md)。
@@ -170,6 +170,27 @@ compound defaults/parameters/overrides 和实际编辑器冷重开仍是后续�
 canonical合同采用同一窄library codec，不让i64经过JSON number。typed默认仍先验证完整
 given/default tuple与累计额度再复制。静态描述和复合参数/默认接纳仍在M4D后续门，
 这一权威切换不等于开放复合作者编辑。
+
+## M4D2 复合default与parameter的SDK合同
+
+Definition字段沿用同一AuthorValue，library-local Named TypeId与完整实际声明参与借用
+校验、复制计划和原地数值归一。Named只在parameter出现时也冻结全类型闭包摘要。
+复合default允许Record/List/tag Enum及既有叶子；Bytes、None、Binding、外来作者地址拒绝。
+每值1MiB/16384节点/深度32/String64KiB，库default累计16MiB/131072节点，文本仍受1MiB
+库预算。完整tuple与额度通过前不复制默认；相同默认给多个字段仍按多份收费。
+
+唯一静态描述`StaticAuthorValue`使用稳定type/field/variant key，`guest::StaticScalar`只是
+其源码别名。legacy scalar/buffer明确拒绝新variant，原raw tags/字节保持。typed raw新增
+有限值tag，Native与guest从同一声明派生IDs并按实际完整types归一；只携带候选，不授Source。
+注册在clone callable spec前预检整个metadata/default库存；Sparse BTree行预约独立于逻辑值。
+raw在String/Vec/map分配前同时扣单值与累计预算，预算错误保留BudgetExceeded。
+
+显式typed标签可用`default_value = SOME_CONST_PATH`，与primitive `default`互斥；常量
+类型为StaticAuthorValue，禁止任意表达式、输出默认和scalar/buffer使用此选项。Native
+非guest库也在const阶段检查完整声明/default闭包，宏不是唯一的动态SDK校验入口。
+示例见[typed Functions](../examples/blueprint/typed_functions/README.md)。
+这一层已支持SDK与隔离WASM算法；Core/Runtime作者参数投影、正式Command/Inspector与
+实际编辑器保存冷重开在后续M4D独立完成。
 
 ## Typed Task Wire 与编译记录
 

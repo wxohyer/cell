@@ -438,3 +438,22 @@ scalar/buffer窄adapter与typed整tuple默认预算继续使用原执行入口�
 这一步只切换作者权威与codec，复合default/parameter/override的合同接纳、static/raw、
 编译、来源归一与正式Command/Inspector继续在后续M4D；没有将codec回转或旧包运行
 记作新的typed GUI、保存或冷重开验收。M4/M5仍未完成。
+
+## M4D2 复合默认/参数 SDK 与同源 guest（本阶段门禁完成）
+
+2026-10-15，基线 `c2ef67e5a9722fa60743ef62dbaaab46ccb147b6`。Definition提供完整实际
+上下文的borrowed预检、copy计划与原地数值归一；库允许非Bytes复合默认/参数，parameter-only
+Named也冻结类型摘要。单StaticAuthorValue与显式default_value常量路径贯穿Native/guest
+宏与typed raw，legacy scalar alias仍拒新种类且黄金字节保持。注册全metadata/default
+在Spec clone前预检，所有profile均接入，原tuple/default复制与稀疏map预算补齐。
+
+相关all-targets：Definition99、SDK87、Macro9、Wasm53通过。独立同体Chrome为Definition6、
+SDK复合6、静态4、注册预算10；Native私有counter实证迟Missing/低额0clone、完整值1clone。
+SDK依赖改名/遮蔽和Native unused声明、default字段/范围/路径的真实正反编译通过。
+最终封口guest `de00507f…81f03c`在Native与真实Chrome Worker同体9向量+warm10通过，
+包 `b8cc6eee…58e91b`保留于生成物；详情见
+[M4D2验收](../evidence/blueprint-function-library-m4d2-2026-10-15/README.md)。
+
+Core编译参数、Runtime原始参数投影、owner-aware override Command/Inspector、公开UI
+constructor持久归一与实际GUI保存冷重开继续后续M4D。SDK/guest门不替代这些产品门；
+M4、M5未完成，原完整App历史失败继续保留到M5诊断/复验。

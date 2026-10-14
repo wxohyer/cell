@@ -105,6 +105,8 @@ struct Budget {
     fields: usize,
     text: usize,
     limits: LibraryValidationLimits,
+    default_bytes: usize,
+    default_nodes: usize,
 }
 
 impl Budget {
@@ -254,7 +256,7 @@ impl CallableSpec {
         self.can_suspend() || !self.is_pure()
     }
 
-    fn validate(&self, library: &str, budget: &mut Budget) -> Result {
+    fn validate(&self, library: &str, types: &[TypeDeclaration], budget: &mut Budget) -> Result {
         let path = format!("functions.{}", self.id);
         validate_key(&self.id, &path)?;
         version(&self.version, &format!("{path}.version"))?;
@@ -389,19 +391,17 @@ impl CallableSpec {
                 field.value_type,
                 field.default.as_ref(),
                 &field.constraints,
+                types,
                 budget,
                 &path,
             )?;
         }
         for field in &self.parameters {
-            if matches!(
-                field.value_type,
-                ScalarType::Bytes | ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
-            ) {
+            if matches!(field.value_type, ScalarType::Bytes) {
                 return Err(reject(
                     LibraryErrorCode::InvalidSemantics,
                     &path,
-                    "Bytes and named parameters are not enabled in this author contract",
+                    "Bytes cannot be persistent parameters",
                 ));
             }
             if !keys.insert(&field.key) {
@@ -417,6 +417,7 @@ impl CallableSpec {
                 field.value_type,
                 field.default.as_ref(),
                 &field.constraints,
+                types,
                 budget,
                 &path,
             )?;
@@ -438,6 +439,7 @@ fn validate_field(
     ty: ScalarType,
     default: Option<&AuthorValue>,
     constraints: &ScalarConstraints,
+    types: &[TypeDeclaration],
     budget: &mut Budget,
     parent: &str,
 ) -> Result {
@@ -451,34 +453,63 @@ fn validate_field(
         error.path = path.clone();
         error
     })?;
-    if matches!(
-        ty,
-        ScalarType::Bytes | ScalarType::Named(_) | ScalarType::Color | ScalarType::Vector
-    ) && default.is_some()
-    {
+    if ty == ScalarType::Bytes && default.is_some() {
         return Err(reject(
             LibraryErrorCode::InvalidSemantics,
             &path,
-            "Bytes or named ports cannot declare persistent defaults",
+            "Bytes cannot declare persistent defaults",
         ));
     }
     if let Some(value) = default {
-        constraints
-            .validate_author_scalar(ty, value)
-            .map_err(|mut error| {
-                error.path = path.clone();
-                error
-            })?;
-        if let AuthorValue::String(value) = value {
-            if value.len() > budget.limits.default_string_bytes {
-                return Err(reject(
+        let limits = LibraryAuthorValueLimits {
+            string_bytes: budget.limits.default_string_bytes.min(64 * 1024),
+            ..Default::default()
+        };
+        let cost = validate_library_author_field(
+            value,
+            library_field_pin_type(ty)?,
+            ty,
+            constraints,
+            crate::AuthorTypeContext::Library(types),
+            limits,
+        )
+        .map_err(|mut e| {
+            e.path = path.clone();
+            e
+        })?;
+        budget.default_bytes = budget
+            .default_bytes
+            .checked_add(cost.bytes)
+            .filter(|n| *n <= 16 * 1024 * 1024)
+            .ok_or_else(|| {
+                reject(
                     LibraryErrorCode::BudgetExceeded,
                     &path,
-                    "default UTF-8 string budget exceeded",
-                ));
-            }
-            budget.text(value, &path)?;
-        }
+                    "aggregate default byte budget exceeded",
+                )
+            })?;
+        budget.default_nodes = budget
+            .default_nodes
+            .checked_add(cost.nodes)
+            .filter(|n| *n <= 131072)
+            .ok_or_else(|| {
+                reject(
+                    LibraryErrorCode::BudgetExceeded,
+                    &path,
+                    "aggregate default node budget exceeded",
+                )
+            })?;
+        budget.text = budget
+            .text
+            .checked_add(cost.text_bytes)
+            .filter(|n| *n <= budget.limits.text_bytes)
+            .ok_or_else(|| {
+                reject(
+                    LibraryErrorCode::BudgetExceeded,
+                    &path,
+                    "library text budget exceeded",
+                )
+            })?;
     }
     Ok(())
 }
@@ -516,6 +547,8 @@ impl LibrarySpec {
             fields: 0,
             text: 0,
             limits,
+            default_bytes: 0,
+            default_nodes: 0,
         };
         for text in [
             &self.schema_id,
@@ -563,9 +596,15 @@ impl LibrarySpec {
                     "duplicate function ID",
                 ));
             }
-            function.validate(&self.id, &mut budget)?;
-            for field in function.inputs.iter().chain(&function.outputs) {
-                if let ScalarType::Named(id) = field.value_type
+            function.validate(&self.id, &self.types, &mut budget)?;
+            for ty in function
+                .inputs
+                .iter()
+                .chain(&function.outputs)
+                .map(|f| f.value_type)
+                .chain(function.parameters.iter().map(|f| f.value_type))
+            {
+                if let ScalarType::Named(id) = ty
                     && !self.types.iter().any(|declaration| declaration.id == id)
                 {
                     return Err(reject(

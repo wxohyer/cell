@@ -244,13 +244,36 @@ impl NativeLibrary {
         identity: LibraryIdentity,
         name: String,
         description: String,
-        callables: Vec<NativeCallable>,
+        mut callables: Vec<NativeCallable>,
         implementation_release: String,
         targets: Vec<LibraryTarget>,
         buffer_profile: bool,
         types: Option<Vec<blueprint_definition::TypeDeclaration>>,
     ) -> NodeResult<Self> {
         let typed_profile = types.is_some();
+        let mut header_text = FUNCTION_LIBRARY_SCHEMA_ID.len();
+        for (s, max) in [
+            (&identity.id, 128),
+            (&identity.version, 64),
+            (&name, 1024),
+            (&description, 16384),
+        ] {
+            if s.len() > max {
+                return Err(NodeError::sdk(
+                    NodeErrorKind::BudgetExceeded,
+                    "library header text exceeded before spec clone",
+                ));
+            }
+            header_text += s.len();
+        }
+        crate::typed::preflight_registration(
+            types.as_deref().unwrap_or(&[]),
+            &callables,
+            header_text,
+        )?;
+        if let Some(types) = &types {
+            crate::typed::normalize_registration_defaults(types, &mut callables)?;
+        }
         let spec = LibrarySpec {
             schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
             schema_version: FUNCTION_LIBRARY_SCHEMA_VERSION,
@@ -278,7 +301,7 @@ impl NativeLibrary {
             }
         }
         spec.validate(Default::default())
-            .map_err(|error| NodeError::invalid_contract(error.to_string()))?;
+            .map_err(NodeError::contract_validation)?;
         let implementation = ImplementationRef::Builtin {
             implementation_release,
             targets,
@@ -332,7 +355,7 @@ impl NativeLibrary {
             };
             reference
                 .validate()
-                .map_err(|error| NodeError::invalid_contract(error.to_string()))?;
+                .map_err(NodeError::contract_validation)?;
             references.insert(callable.spec.id.clone(), reference);
             registered.insert(callable.spec.id.clone(), callable);
         }

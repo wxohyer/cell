@@ -105,7 +105,7 @@ SDK Bytes；别名、tuple、NodeResult 仍取真实 Rust trait。Bytes 参数�
 严格窄 buffer imports，没有新的 global/TLS arena。实际编译和算法 fixture 见
 [buffer_functions](../examples/blueprint/buffer_functions/README.md)。
 
-## M4C2A typed Native 标签与 derive（验收中）
+## M4C2A typed Native 标签与 derive（历史基础阶段）
 
 `#[derive(BlueprintData)]`要求显式`#[blueprint(record/list/tag_enum,key="...")]`；每个Record
 字段/Enum变体均有稳定key，List必须有限max_items与一个Vec<T>新类型字段。f32 alias和窄
@@ -117,3 +117,16 @@ Function与descriptor Task分开；actual Task guest/raw尚未接入。静态默
 规范结果；Result/Option/assert展开使用绝对路径，caller遮蔽不能关闭编译门。
 真实consumer harness已覆盖SDK依赖改名、shadow Prelude/assert与函数名__cell_inputs，
 以及错slots、泛型、空整数交集、payload Enum和匿名Vec的编译拒绝。
+
+## M4D2 显式复合默认
+
+typed input/parameter可写`default_value = SOME_CONST_PATH`，常量为SDK唯一StaticAuthorValue
+描述，支持有限Record/List/tag Enum、Color/Vector和已有叶子。primitive `default`语法保留，
+两者互斥，输出默认、任意表达式及legacy profile使用新选项均拒绝。不是运行Rust Default。
+
+Native非guest也在const阶段检查完整库声明和所有默认值，包括unused type的成员numeric、
+List容量、missing/duplicate/foreign field与variant、闭包深度、node/text/copy总额。
+guest raw与Native metadata都用Definition的稳定ID helper，动态SDK仍核实际完整LibrarySpec。
+真实consumer的SDK改名、Prelude/assert遮蔽及默认路径保持卫生性；旧scalar/buffer raw tags
+没有因为StaticScalar成为同一描述的alias而变化。示例见
+[typed函数](../examples/blueprint/typed_functions/README.md)。

@@ -65,20 +65,24 @@ fn field(
         )
     };
     let constraints = constraints(field, sdk);
-    let default = field
-        .default
-        .as_ref()
-        .map(|value| {
-            let expr = &value.expression;
-            let variant = match value.value {
-                LiteralValue::Boolean => quote!(Boolean),
-                LiteralValue::Integer(_) => quote!(Integer),
-                LiteralValue::Number(_) => quote!(Number),
-                LiteralValue::String(_) => quote!(String),
-            };
-            quote!(::std::option::Option::Some(#sdk::guest::StaticScalar::#variant(#expr)))
-        })
-        .unwrap_or_else(|| quote!(::std::option::Option::None));
+    let default = if let Some(path) = &field.default_value {
+        quote!(::std::option::Option::Some(#path))
+    } else {
+        field
+            .default
+            .as_ref()
+            .map(|value| {
+                let expr = &value.expression;
+                let variant = match value.value {
+                    LiteralValue::Boolean => quote!(Boolean),
+                    LiteralValue::Integer(_) => quote!(Integer),
+                    LiteralValue::Number(_) => quote!(Number),
+                    LiteralValue::String(_) => quote!(String),
+                };
+                quote!(::std::option::Option::Some(#sdk::guest::StaticScalar::#variant(#expr)))
+            })
+            .unwrap_or_else(|| quote!(::std::option::Option::None))
+    };
     quote!((#sdk::typed::StaticTypedField {key:#key,name:#name,data_type:#data_type,default:#default,constraints:#constraints,integer_bounds:#bounds}).checked(#parameter))
 }
 pub(crate) fn function(
@@ -241,7 +245,7 @@ pub(crate) fn library(args: LibraryArgs, sdk: TokenStream) -> syn::Result<TokenS
         quote!()
     };
     Ok(quote! {
-        const _:()={let descriptors:&[#sdk::typed::StaticTypedCallable]=&[#(#descriptors),*];::core::assert!(!descriptors.is_empty(),"typed library must explicitly export functions");};
+        const _:()={let _=#sdk::typed::raw::StaticTypedLibrary {id:#id,namespace:#namespace,version:#version,name:#name,description:#description,category:#category,types:&[#(<#types as #sdk::typed::BlueprintData>::DECLARATION.expect("explicit named types required")),*],functions:&[#(#descriptors),*]}.checked();};
         pub fn blueprint_library(implementation_release:&str,targets: ::std::vec::Vec<#sdk::LibraryTarget>)->#sdk::NodeResult<#sdk::NativeLibrary> {
             let namespace=#namespace.parse::<#sdk::CellId>().expect("macro validated UUID");
             let types=::std::vec![#(<#types as #sdk::typed::BlueprintData>::DECLARATION.ok_or_else(||#sdk::NodeError::invalid_contract("types list requires explicit named declarations"))?.resolve(namespace)?),*];

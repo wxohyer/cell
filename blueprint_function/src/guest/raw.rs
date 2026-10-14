@@ -19,13 +19,9 @@ const MAGIC: &[u8; 8] = &[
     b'0' + RAW_RECORD_VERSION as u8,
 ];
 
-#[derive(Clone, Copy)]
-pub enum StaticScalar {
-    Boolean(bool),
-    Integer(i64),
-    Number(f64),
-    String(&'static str),
-}
+/// Source-name alias for the same static author description. Legacy profiles
+/// explicitly accept only its primitive variants and keep their raw tags.
+pub type StaticScalar = crate::StaticAuthorValue;
 #[derive(Clone, Copy)]
 pub enum StaticConstraints {
     None,
@@ -226,6 +222,7 @@ impl StaticField {
                 StaticScalar::Integer(v) => blueprint_definition::AuthorValue::Integer(v),
                 StaticScalar::Number(v) => blueprint_definition::AuthorValue::Number(v),
                 StaticScalar::String(v) => blueprint_definition::AuthorValue::String(v.into()),
+                _ => panic!("compound default requires the typed profile"),
             }),
             constraints: self.constraints.to_constraints(),
         }
@@ -390,6 +387,7 @@ impl<const N: usize> Writer<N> {
                 self.u8(3);
                 self.text(value);
             }
+            _ => panic!("compound default requires the typed raw profile"),
         }
     }
     const fn fields(&mut self, fields: &[StaticField], output: bool, parameter: bool) {

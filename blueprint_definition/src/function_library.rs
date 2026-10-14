@@ -13,6 +13,8 @@ mod integer_serde;
 #[macro_use]
 pub(crate) mod strict_serde;
 pub mod author_value_codec;
+mod author_values;
+pub use author_values::*;
 #[cfg(test)]
 mod author_value_codec_tests;
 mod bounded_author_serde;

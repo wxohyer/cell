@@ -29,6 +29,22 @@ pub struct NodeError {
 }
 
 impl NodeError {
+    pub(crate) fn contract_validation(
+        error: blueprint_definition::function_library::LibraryValidationError,
+    ) -> Self {
+        if error.code == blueprint_definition::function_library::LibraryErrorCode::BudgetExceeded {
+            Self::sdk(NodeErrorKind::BudgetExceeded, error.to_string())
+        } else {
+            Self::invalid_contract(error.to_string())
+        }
+    }
+    pub(crate) fn definition_validation(error: blueprint_definition::DefinitionError) -> Self {
+        if error == blueprint_definition::DefinitionError::Budget {
+            Self::sdk(NodeErrorKind::BudgetExceeded, error.to_string())
+        } else {
+            Self::invalid_contract(error.to_string())
+        }
+    }
     pub fn business(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             kind: NodeErrorKind::Business,

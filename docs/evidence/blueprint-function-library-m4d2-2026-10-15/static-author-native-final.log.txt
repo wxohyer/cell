@@ -1,0 +1,12 @@
+   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.99s
+     Running tests/static_author_defaults.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/static_author_defaults-1679bd3bd99052ed)
+
+running 5 tests
+test legacy_byte_vectors::scalar_and_buffer_raw_v1_headers_field_tags_and_byte_vectors_are_unchanged ... ok
+test static_callable_spec_checks_inventory_and_aggregate_before_default_resolution ... ok
+test static_author_resolve_validates_complete_plan_and_returns_controlled_errors ... ok
+test compiled_macro_raw_metadata_default_ids_and_digests_match_actual_native_spec ... ok
+test real_macro_native_guest_wire_and_rust_body_preserve_defaults_and_overrides ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

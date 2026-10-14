@@ -110,7 +110,7 @@ impl OwnedOutputs {
             })
         })?;
         context.reserve_conversion(key_bytes)?;
-        context.reserve_rows::<(String, DataValue)>(keys.len())?;
+        context.reserve_map_rows::<(String, DataValue)>(keys.len())?;
         let values = value.into_data_values(context)?;
         if values.len() != keys.len()
             || keys
@@ -186,23 +186,30 @@ impl Budget {
         Ok(())
     }
     fn add_default(&mut self, key: &str, value: &DataValue) -> NodeResult<()> {
-        let text = match value {
-            DataValue::String(value) => value.len(),
-            _ => 0,
-        };
-        if text > self.limits.string_bytes
-            || text + std::mem::size_of::<DataValue>() > self.limits.value_bytes
-            || self.nodes >= self.limits.nodes
-        {
-            return Err(NodeError::sdk(
-                NodeErrorKind::BudgetExceeded,
-                "typed default budget exceeded before clone",
-            ));
-        }
-        self.nodes += 1;
+        let cost = blueprint_definition::function_library::library_author_value_copy_cost(
+            value,
+            blueprint_definition::function_library::LibraryAuthorValueLimits {
+                value_bytes: self.limits.value_bytes,
+                nodes: self.limits.nodes,
+                depth: self.limits.depth,
+                string_bytes: self.limits.string_bytes,
+            },
+        )
+        .map_err(|e| NodeError::sdk(NodeErrorKind::BudgetExceeded, e.to_string()))?;
+        self.nodes = self
+            .nodes
+            .checked_add(cost.nodes)
+            .filter(|n| *n <= self.limits.nodes)
+            .ok_or_else(|| {
+                NodeError::sdk(
+                    NodeErrorKind::BudgetExceeded,
+                    "complete default tuple exceeds node budget before clone",
+                )
+            })?;
         self.bytes = self
             .bytes
-            .checked_add(text + std::mem::size_of::<DataValue>() + key.len() + 128)
+            .checked_add(cost.bytes)
+            .and_then(|n| n.checked_add(key.len() + 2048))
             .filter(|n| *n <= self.limits.total_bytes)
             .ok_or_else(|| {
                 NodeError::sdk(
@@ -275,7 +282,7 @@ impl Budget {
                         bytes,
                         fields
                             .len()
-                            .checked_mul(std::mem::size_of::<(FieldId, DataValue)>() + 128)
+                            .checked_mul(std::mem::size_of::<(FieldId, DataValue)>() + 2048)
                             .ok_or_else(|| {
                                 NodeError::sdk(
                                     NodeErrorKind::BudgetExceeded,
@@ -307,7 +314,7 @@ impl Budget {
             Ok(bytes)
         }
         let bytes = visit(value, 0, &mut self.nodes, self.limits)?
-            .checked_add(key_capacity.max(key.len()) + 128)
+            .checked_add(key_capacity.max(key.len()) + 2048)
             .ok_or_else(|| NodeError::sdk(NodeErrorKind::BudgetExceeded, "typed row overflow"))?;
         self.bytes = self
             .bytes
@@ -325,7 +332,7 @@ impl Budget {
 pub(crate) fn typed_spec(library: &LibrarySpec, spec: &CallableSpec) -> NodeResult<()> {
     library
         .validate(Default::default())
-        .map_err(|e| NodeError::invalid_contract(e.to_string()))?;
+        .map_err(NodeError::contract_validation)?;
     if spec.effect != CallableEffect::Compute
         || !spec.capabilities.is_empty()
         || spec.query_epoch != QueryEpoch::None
@@ -339,18 +346,255 @@ pub(crate) fn typed_spec(library: &LibrarySpec, spec: &CallableSpec) -> NodeResu
         .iter()
         .chain(&spec.outputs)
         .any(|f| f.value_type == ScalarType::Bytes)
-        || spec.parameters.iter().any(|f| {
-            matches!(
-                f.value_type,
-                ScalarType::Named(_) | ScalarType::Bytes | ScalarType::Color | ScalarType::Vector
-            )
-        })
+        || spec
+            .parameters
+            .iter()
+            .any(|f| f.value_type == ScalarType::Bytes)
     {
-        return Err(NodeError::invalid_contract(
-            "typed first profile excludes Bytes and compound callable parameters",
-        ));
+        return Err(NodeError::invalid_contract("typed profile excludes Bytes"));
     }
     Ok(())
+}
+/// Borrowed static/dynamic registration defaults must be checked before the
+/// library builder clones any callable metadata.
+pub(crate) fn preflight_registration(
+    types: &[blueprint_definition::TypeDeclaration],
+    callables: &[NativeCallable],
+    header_text: usize,
+) -> NodeResult<()> {
+    blueprint_definition::validate_library_type_table(
+        types,
+        blueprint_definition::DefinitionLimits {
+            declarations: 64,
+            ports: 4096,
+            text_bytes: 1024 * 1024,
+            ..Default::default()
+        },
+    )
+    .map_err(NodeError::definition_validation)?;
+    if callables.len() > 256 {
+        return Err(NodeError::sdk(
+            NodeErrorKind::BudgetExceeded,
+            "typed callable count exceeded",
+        ));
+    }
+    let mut bytes = 0usize;
+    let mut nodes = 0usize;
+    let mut text = header_text;
+    for ty in types {
+        text = text.checked_add(ty.name.len()).ok_or_else(|| {
+            NodeError::sdk(
+                NodeErrorKind::BudgetExceeded,
+                "registration type text overflow",
+            )
+        })?;
+        let extra = match &ty.body {
+            blueprint_definition::TypeDeclarationKind::Array { .. } => 0,
+            blueprint_definition::TypeDeclarationKind::Struct { fields } => {
+                fields.iter().map(|f| f.name.len()).sum::<usize>()
+            }
+            blueprint_definition::TypeDeclarationKind::Enum { variants } => {
+                variants.iter().map(|f| f.name.len()).sum::<usize>()
+            }
+        };
+        text = text.checked_add(extra).ok_or_else(|| {
+            NodeError::sdk(
+                NodeErrorKind::BudgetExceeded,
+                "registration type text overflow",
+            )
+        })?;
+    }
+    if text > 1024 * 1024 {
+        return Err(NodeError::sdk(
+            NodeErrorKind::BudgetExceeded,
+            "registration type/header text exceeded before clone",
+        ));
+    }
+    let mut fields = types
+        .iter()
+        .map(|ty| match &ty.body {
+            blueprint_definition::TypeDeclarationKind::Array { .. } => 0,
+            blueprint_definition::TypeDeclarationKind::Struct { fields } => fields.len(),
+            blueprint_definition::TypeDeclarationKind::Enum { variants } => variants.len(),
+        })
+        .sum::<usize>();
+    for callable in callables {
+        let spec = &callable.spec;
+        let mut add_text = |s: &str, limit: usize| -> NodeResult<()> {
+            if s.len() > limit {
+                return Err(NodeError::sdk(
+                    NodeErrorKind::BudgetExceeded,
+                    "typed registration metadata text exceeded before clone",
+                ));
+            }
+            text = text
+                .checked_add(s.len())
+                .filter(|n| *n <= 1024 * 1024)
+                .ok_or_else(|| {
+                    NodeError::sdk(
+                        NodeErrorKind::BudgetExceeded,
+                        "registration aggregate metadata text exceeded before clone",
+                    )
+                })?;
+            Ok(())
+        };
+        for (s, n) in [
+            (&spec.id, 64),
+            (&spec.version, 64),
+            (&spec.name, 1024),
+            (&spec.category, 1024),
+            (&spec.description, 16384),
+        ] {
+            add_text(s, n)?;
+        }
+        if spec.errors.len() > 64 || spec.capabilities.len() > 64 {
+            return Err(NodeError::sdk(
+                NodeErrorKind::BudgetExceeded,
+                "registration metadata inventory exceeded before clone",
+            ));
+        }
+        for e in &spec.errors {
+            add_text(&e.code, 256)?;
+            add_text(&e.name, 1024)?;
+            add_text(&e.description, 16384)?;
+        }
+        for c in &spec.capabilities {
+            add_text(c, 128)?;
+        }
+        for (k, n) in spec
+            .inputs
+            .iter()
+            .chain(&spec.outputs)
+            .map(|p| (&p.key, &p.name))
+            .chain(spec.parameters.iter().map(|p| (&p.key, &p.name)))
+        {
+            add_text(k, 64)?;
+            add_text(n, 1024)?;
+        }
+        fields = fields
+            .checked_add(spec.inputs.len() + spec.outputs.len() + spec.parameters.len())
+            .filter(|n| *n <= 4096)
+            .ok_or_else(|| {
+                NodeError::sdk(
+                    NodeErrorKind::BudgetExceeded,
+                    "registration total field budget exceeded before clone",
+                )
+            })?;
+        if spec.inputs.len() > 256 || spec.outputs.len() > 256 || spec.parameters.len() > 256 {
+            return Err(NodeError::sdk(
+                NodeErrorKind::BudgetExceeded,
+                "typed field group count exceeded",
+            ));
+        }
+        for (ty, c, v) in spec
+            .inputs
+            .iter()
+            .chain(&spec.outputs)
+            .map(|p| (p.value_type, &p.constraints, p.default.as_ref()))
+            .chain(
+                spec.parameters
+                    .iter()
+                    .map(|p| (p.value_type, &p.constraints, p.default.as_ref())),
+            )
+        {
+            if let Some(v) = v {
+                let expected = blueprint_definition::function_library::library_field_pin_type(ty)
+                    .map_err(NodeError::contract_validation)?;
+                let cost = blueprint_definition::function_library::validate_library_author_field(
+                    v,
+                    expected,
+                    ty,
+                    c,
+                    blueprint_definition::AuthorTypeContext::Library(types),
+                    Default::default(),
+                )
+                .map_err(NodeError::contract_validation)?;
+                text = text
+                    .checked_add(cost.text_bytes)
+                    .filter(|n| *n <= 1024 * 1024)
+                    .ok_or_else(|| {
+                        NodeError::sdk(
+                            NodeErrorKind::BudgetExceeded,
+                            "registration aggregate default text exceeded before clone",
+                        )
+                    })?;
+                bytes = bytes
+                    .checked_add(cost.bytes)
+                    .filter(|n| *n <= 16 * 1024 * 1024)
+                    .ok_or_else(|| {
+                        NodeError::sdk(
+                            NodeErrorKind::BudgetExceeded,
+                            "typed registration default bytes exceeded before clone",
+                        )
+                    })?;
+                nodes = nodes
+                    .checked_add(cost.nodes)
+                    .filter(|n| *n <= 131072)
+                    .ok_or_else(|| {
+                        NodeError::sdk(
+                            NodeErrorKind::BudgetExceeded,
+                            "typed registration default nodes exceeded before clone",
+                        )
+                    })?;
+            }
+        }
+    }
+    Ok(())
+}
+pub(crate) fn normalize_registration_defaults(
+    types: &[blueprint_definition::TypeDeclaration],
+    callables: &mut [NativeCallable],
+) -> NodeResult<()> {
+    preflight_registration(types, callables, 0)?;
+    for callable in callables {
+        for (ty, c, v) in callable
+            .spec
+            .inputs
+            .iter_mut()
+            .chain(&mut callable.spec.outputs)
+            .map(|p| (p.value_type, &p.constraints, p.default.as_mut()))
+            .chain(
+                callable
+                    .spec
+                    .parameters
+                    .iter_mut()
+                    .map(|p| (p.value_type, &p.constraints, p.default.as_mut())),
+            )
+        {
+            if let Some(v) = v {
+                let expected = blueprint_definition::function_library::library_field_pin_type(ty)
+                    .map_err(NodeError::contract_validation)?;
+                blueprint_definition::function_library::normalize_library_author_field(
+                    v,
+                    expected,
+                    ty,
+                    c,
+                    blueprint_definition::AuthorTypeContext::Library(types),
+                    Default::default(),
+                )
+                .map_err(NodeError::contract_validation)?;
+            }
+        }
+    }
+    Ok(())
+}
+fn field_error(e: blueprint_definition::function_library::LibraryValidationError) -> NodeError {
+    if e.code == blueprint_definition::function_library::LibraryErrorCode::BudgetExceeded {
+        NodeError::sdk(NodeErrorKind::BudgetExceeded, e.to_string())
+    } else {
+        NodeError::invalid_input(e.to_string())
+    }
+}
+fn limits(
+    context: &DataContext<'_>,
+) -> blueprint_definition::function_library::LibraryAuthorValueLimits {
+    let l = context.budget.borrow().limits;
+    blueprint_definition::function_library::LibraryAuthorValueLimits {
+        value_bytes: l.value_bytes,
+        nodes: l.nodes,
+        depth: l.depth,
+        string_bytes: l.string_bytes,
+    }
 }
 fn validate_field(
     context: &DataContext<'_>,
@@ -358,71 +602,35 @@ fn validate_field(
     ty: ScalarType,
     constraints: &ScalarConstraints,
 ) -> NodeResult<()> {
-    let pin = match ty {
-        ScalarType::Boolean => PinType::Boolean,
-        ScalarType::Integer => PinType::Integer,
-        ScalarType::Number | ScalarType::Number32 => PinType::Number,
-        ScalarType::String => PinType::String,
-        ScalarType::Color => PinType::Color,
-        ScalarType::Vector => PinType::Vector,
-        ScalarType::Named(id) => PinType::NamedType(id),
-        ScalarType::Bytes => {
-            return Err(NodeError::invalid_input(
-                "Bytes requires its independent profile",
-            ));
-        }
-    };
-    constraints
-        .validate_for(ty)
-        .map_err(|e| NodeError::invalid_input(e.to_string()))?;
-    intrinsic(value, false)?;
-    blueprint_definition::validate_author_value_with_context(
+    blueprint_definition::function_library::validate_library_author_field(
         value,
-        pin,
-        Default::default(),
-        blueprint_definition::AuthorTypeContext::Library(&context.library.types),
-    )
-    .map_err(|e| NodeError::invalid_input(e.to_string()))?;
-    match (ty, &*value) {
-        (ScalarType::Boolean, DataValue::Boolean(v)) => {
-            constraints
-                .validate_value(ty, &ScalarValue::Boolean(*v))
-                .map_err(|e| NodeError::invalid_input(e.to_string()))?;
-        }
-        (ScalarType::Integer, DataValue::Integer(v)) => {
-            constraints
-                .validate_value(ty, &ScalarValue::Integer(*v))
-                .map_err(|e| NodeError::invalid_input(e.to_string()))?;
-        }
-        (ScalarType::Number | ScalarType::Number32, DataValue::Number(v)) => {
-            constraints
-                .validate_value(ty, &ScalarValue::Number(*v))
-                .map_err(|e| NodeError::invalid_input(e.to_string()))?;
-        }
-        (ScalarType::String, DataValue::String(v)) => constraints
-            .validate_string_value(v)
+        blueprint_definition::function_library::library_field_pin_type(ty)
             .map_err(|e| NodeError::invalid_input(e.to_string()))?,
-        _ => {}
-    };
-    Ok(())
+        ty,
+        constraints,
+        blueprint_definition::AuthorTypeContext::Library(&context.library.types),
+        limits(context),
+    )
+    .map(|_| ())
+    .map_err(field_error)
 }
 fn validate_default(
+    context: &DataContext<'_>,
     value: &DataValue,
     ty: ScalarType,
     constraints: &ScalarConstraints,
 ) -> NodeResult<()> {
-    if let DataValue::String(value) = value {
-        if ty != ScalarType::String {
-            return Err(NodeError::invalid_input("default type differs"));
-        }
-        return constraints
-            .validate_string_value(value)
-            .map_err(|e| NodeError::invalid_input(e.to_string()));
-    }
-    constraints
-        .validate_author_scalar(ty, value)
-        .map(|_| ())
-        .map_err(|e| NodeError::invalid_input(e.to_string()))
+    blueprint_definition::function_library::validate_library_author_field(
+        value,
+        blueprint_definition::function_library::library_field_pin_type(ty)
+            .map_err(|e| NodeError::invalid_input(e.to_string()))?,
+        ty,
+        constraints,
+        blueprint_definition::AuthorTypeContext::Library(&context.library.types),
+        limits(context),
+    )
+    .map(|_| ())
+    .map_err(field_error)
 }
 fn normalize_field(
     context: &DataContext<'_>,
@@ -430,75 +638,31 @@ fn normalize_field(
     ty: ScalarType,
     constraints: &ScalarConstraints,
 ) -> NodeResult<()> {
-    let pin = match ty {
-        ScalarType::Boolean => PinType::Boolean,
-        ScalarType::Integer => PinType::Integer,
-        ScalarType::Number | ScalarType::Number32 => PinType::Number,
-        ScalarType::String => PinType::String,
-        ScalarType::Color => PinType::Color,
-        ScalarType::Vector => PinType::Vector,
-        ScalarType::Named(id) => PinType::NamedType(id),
-        ScalarType::Bytes => {
-            return Err(NodeError::invalid_input(
-                "Bytes requires its independent profile",
-            ));
-        }
-    };
-    constraints
-        .validate_for(ty)
-        .map_err(|e| NodeError::invalid_input(e.to_string()))?;
-    intrinsic(value, false)?;
-    blueprint_definition::validate_author_value_with_context(
+    blueprint_definition::function_library::normalize_library_author_field(
         value,
-        pin,
-        Default::default(),
+        blueprint_definition::function_library::library_field_pin_type(ty)
+            .map_err(|e| NodeError::invalid_input(e.to_string()))?,
+        ty,
+        constraints,
         blueprint_definition::AuthorTypeContext::Library(&context.library.types),
+        limits(context),
     )
-    .map_err(|e| NodeError::invalid_input(e.to_string()))?;
-    let scalar = match (ty, &*value) {
-        (ScalarType::Boolean, DataValue::Boolean(v)) => Some(ScalarValue::Boolean(*v)),
-        (ScalarType::Integer, DataValue::Integer(v)) => Some(ScalarValue::Integer(*v)),
-        (ScalarType::Number | ScalarType::Number32, DataValue::Number(v)) => {
-            Some(ScalarValue::Number(*v))
-        }
-        (ScalarType::String, DataValue::String(v)) => {
-            constraints
-                .validate_string_value(v)
-                .map_err(|e| NodeError::invalid_input(e.to_string()))?;
-            None
-        }
-        _ => None,
-    };
-    let scalar = scalar
-        .map(|v| {
-            constraints
-                .validate_value(ty, &v)
-                .map_err(|e| NodeError::invalid_input(e.to_string()))
-        })
-        .transpose()?;
-    blueprint_definition::normalize_author_value_with_context(
-        value,
-        pin,
-        Default::default(),
-        blueprint_definition::AuthorTypeContext::Library(&context.library.types),
-    )
-    .map_err(|e| NodeError::invalid_input(e.to_string()))?;
-    if let Some(value_scalar) = scalar {
-        *value = match value_scalar {
-            ScalarValue::Boolean(v) => DataValue::Boolean(v),
-            ScalarValue::Integer(v) => DataValue::Integer(v),
-            ScalarValue::Number(v) => DataValue::Number(v),
-            ScalarValue::String(_) => unreachable!("String preflight avoids copying"),
-        };
-    }
-    intrinsic(value, true)
+    .map(|_| ())
+    .map_err(field_error)
 }
 #[cfg(test)]
 std::thread_local! {static DEFAULT_COPIES:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};}
 fn default_value(value: &DataValue, _limits: DataLimits) -> NodeResult<DataValue> {
     // Whole default tuple was budgeted and validated before any payload copy.
     #[cfg(test)]
-    if matches!(value, DataValue::String(_)) {
+    if matches!(
+        value,
+        DataValue::String(_)
+            | DataValue::Text(_)
+            | DataValue::Name(_)
+            | DataValue::Struct { .. }
+            | DataValue::Array { .. }
+    ) {
         DEFAULT_COPIES.with(|count| count.set(count.get() + 1));
     }
     Ok(value.clone())
@@ -538,7 +702,7 @@ pub(crate) fn prepare<'a>(
             let default = field.default.as_ref().ok_or_else(|| {
                 NodeError::invalid_input("required typed input missing").with_field(&field.key)
             })?;
-            validate_default(default, field.value_type, &field.constraints)?;
+            validate_default(&context, default, field.value_type, &field.constraints)?;
             budget.borrow_mut().add_default(&field.key, default)?;
         }
     }
@@ -553,7 +717,7 @@ pub(crate) fn prepare<'a>(
             let default = field.default.as_ref().ok_or_else(|| {
                 NodeError::invalid_input("required parameter missing").with_field(&field.key)
             })?;
-            validate_default(default, field.value_type, &field.constraints)?;
+            validate_default(&context, default, field.value_type, &field.constraints)?;
             budget.borrow_mut().add_default(&field.key, default)?;
         }
     }
@@ -626,6 +790,76 @@ pub(crate) fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compound_default_waits_for_complete_tuple_and_copy_credit_before_clone() {
+        let mut library: LibrarySpec = serde_json::from_str(include_str!(
+            "../../../blueprint_definition/fixtures/function_library/scalar-library.json"
+        ))
+        .unwrap();
+        let id = derive_type_id(library.namespace, "defaults").unwrap();
+        library.types = vec![blueprint_definition::TypeDeclaration {
+            id,
+            name: "Defaults".into(),
+            body: blueprint_definition::TypeDeclarationKind::Array {
+                element: PinType::Boolean,
+                element_numeric: None,
+                max_items: 4096,
+            },
+        }];
+        let mut spec = library.functions[0].clone();
+        spec.outputs.clear();
+        spec.parameters.clear();
+        spec.inputs = vec![
+            CallablePortSpec {
+                key: "defaulted".into(),
+                name: "Defaulted".into(),
+                value_type: ScalarType::Named(id),
+                default: Some(DataValue::Array {
+                    ty: PinType::NamedType(id),
+                    items: vec![DataValue::Boolean(true); 64],
+                }),
+                constraints: ScalarConstraints::None,
+            },
+            CallablePortSpec {
+                key: "required".into(),
+                name: "Required".into(),
+                value_type: ScalarType::Boolean,
+                default: None,
+                constraints: ScalarConstraints::None,
+            },
+        ];
+        library.functions = vec![spec.clone()];
+        DEFAULT_COPIES.with(|n| n.set(0));
+        let missing = prepare(&library, &spec, Default::default(), Default::default())
+            .err()
+            .unwrap();
+        assert_eq!(missing.kind(), NodeErrorKind::InvalidInput);
+        assert_eq!(missing.field(), Some("required"));
+        assert_eq!(DEFAULT_COPIES.with(std::cell::Cell::get), 0);
+        let args = || CallArguments {
+            inputs: BTreeMap::from([("required".into(), DataValue::Boolean(true))]),
+            parameters: BTreeMap::new(),
+        };
+        let low = prepare(
+            &library,
+            &spec,
+            args(),
+            DataLimits {
+                total_bytes: 1024,
+                ..Default::default()
+            },
+        )
+        .err()
+        .unwrap();
+        assert_eq!(low.kind(), NodeErrorKind::BudgetExceeded);
+        assert_eq!(DEFAULT_COPIES.with(std::cell::Cell::get), 0);
+        let prepared = prepare(&library, &spec, args(), Default::default()).unwrap();
+        assert_eq!(DEFAULT_COPIES.with(std::cell::Cell::get), 1);
+        assert_eq!(
+            prepared.inputs["defaulted"],
+            spec.inputs[0].default.clone().unwrap()
+        );
+    }
     #[test]
     fn late_missing_required_value_does_not_clone_an_earlier_string_default() {
         let mut library: LibrarySpec = serde_json::from_str(include_str!(

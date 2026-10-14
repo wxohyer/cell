@@ -23,7 +23,7 @@
 受控复合类型最多 64 类、Array 容量 4096、Struct/Enum 成员 256，无递归。
 Handle/Resource 是独立类型；Object 字符串不会取得运行引用权限。
 `ObjectKind::AudioSource` 是 Scene/Prefab 的私有组件类别，`ResourceKind::Audio` 表示精确音频资源引用。
-类型化 `HostOperation` 发布九项声音操作，签名由 blueprint 的 canonical v1 ABI 定义。
+类型化 `HostOperation` 发布十一项声音操作，签名由 blueprint 的 canonical v1 ABI 定义。
 Scene/Prefab Library 可声明 targeted `audio.ended`；抽象绑定必须要求 AudioSource，
 事件参数固定为 `serial: Integer` 和 `reason: Text`。其他宿主家族不取得这项能力。
 

@@ -954,8 +954,12 @@ Inspector 可选择声音及固定版本、编辑完整参数、添加 Listener 
 Run 使用授权冻结依赖，播放与实际 Owner 绑定；停止/替换/实例退役清理声音，
 全局暂停保留游标。主 Listener 无效/禁用时只静音 3D；未指定时使用运行主相机或
 已冻结后备视角。Web 音频需真实浏览器操作激活，锁定时不排队 one-shot，
-自动播放只保留首次启动意图。Blueprint 提供九项 `Audio*` typed Host operations，
+自动播放只保留首次启动意图。Blueprint 提供十一项 `Audio*` typed Host operations，
 `audio.ended` 参数为 serial/reason；serial 不是资源或运行授权句柄。
+`AudioSeek` 输入 `time` 秒，定位持续声音或记住下次起点；`AudioGetPosition` 返回
+`seconds`、`valid`、`playing`，只观察有效持续声音，单次声音不会冒充同步游标。
+定位不恢复暂停，暂停后的观察仍可能保留最后输出位置，恢复后才更新；设备缓冲有实际延迟。
+动画与音频的相位映射、周期及纠偏逻辑由项目蓝图配置，不写入引擎。
 
 可选 `audio-demo` feature 的 `cell_audio_demo` 通过正式 Command 创建简单工程，
 生成两段本地 WAV，展示 2D 背景音乐、3D 音效、Listener、就绪播放及结束事件。

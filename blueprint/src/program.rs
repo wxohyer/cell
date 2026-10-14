@@ -1474,6 +1474,18 @@ pub fn builtin_operation_specs() -> Vec<HostOperationSpec> {
                     vec![param("serial", ValueType::Int, None)],
                 ),
                 AudioPause | AudioResume | AudioStop => (vec![audio_source()], vec![]),
+                AudioSeek => (
+                    vec![audio_source(), param("time", ValueType::Float, None)],
+                    vec![],
+                ),
+                AudioGetPosition => (
+                    vec![audio_source()],
+                    vec![
+                        param("seconds", ValueType::Float, None),
+                        param("valid", ValueType::Bool, None),
+                        param("playing", ValueType::Bool, None),
+                    ],
+                ),
                 AudioSetVolume | AudioSetPitch => (
                     vec![audio_source(), param("value", ValueType::Float, None)],
                     vec![],
@@ -1540,6 +1552,48 @@ pub fn builtin_value_type(ty: blueprint_definition::PinType) -> Result<ValueType
 #[cfg(test)]
 mod stock_catalog_tests {
     use super::*;
+    #[test]
+    fn audio_transport_has_frozen_typed_seconds_and_distinct_observation_outputs() {
+        let specs = builtin_operation_specs();
+        let seek = specs
+            .iter()
+            .find(|s| s.operation == HostOperation::AudioSeek)
+            .unwrap();
+        assert_eq!(seek.kind, HostOperationKind::Command);
+        assert_eq!(
+            seek.inputs
+                .iter()
+                .map(|p| (p.name.as_str(), p.ty))
+                .collect::<Vec<_>>(),
+            vec![("target", ValueType::Handle), ("time", ValueType::Float)]
+        );
+        assert!(seek.outputs.is_empty());
+        let query = specs
+            .iter()
+            .find(|s| s.operation == HostOperation::AudioGetPosition)
+            .unwrap();
+        assert_eq!(query.kind, HostOperationKind::Query);
+        assert_eq!(
+            query
+                .outputs
+                .iter()
+                .map(|p| (p.name.as_str(), p.ty))
+                .collect::<Vec<_>>(),
+            vec![
+                ("seconds", ValueType::Float),
+                ("valid", ValueType::Bool),
+                ("playing", ValueType::Bool)
+            ]
+        );
+        assert_eq!(query.inputs[0].object_kind, Some(ObjectKind::AudioSource));
+        assert_eq!(seek.inputs[0].object_kind, Some(ObjectKind::AudioSource));
+        for operation in [HostOperation::AudioSeek, HostOperation::AudioGetPosition] {
+            assert_eq!(
+                operation.identifier().parse::<HostOperation>().unwrap(),
+                operation
+            );
+        }
+    }
     #[test]
     fn complete_stock_catalog_has_unique_pin_names_across_both_directions() {
         let specs = builtin_operation_specs();

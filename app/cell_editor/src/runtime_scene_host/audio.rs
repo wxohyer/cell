@@ -326,12 +326,39 @@ impl RuntimeSceneHost {
     pub(super) fn audio_query(
         &mut self,
         scope: &InvocationScope,
+        operation: HostOperation,
         args: &HostValues,
     ) -> Result<HostValues> {
         let (_, target) = self.object_target(scope, &args["target"], ObjectKind::AudioSource)?;
         let Target::AudioSource(target) = target else {
             return Err(RuntimeSceneHostError::InvalidHandle);
         };
+        if operation == HostOperation::AudioGetPosition {
+            let position = self
+                .audio
+                .sources
+                .get(&(scope.owner, target))
+                .and_then(|slot| slot.key)
+                .and_then(|key| {
+                    self.audio
+                        .device
+                        .borrow_mut()
+                        .existing()
+                        .and_then(|engine| engine.continuous_position(key))
+                });
+            let active = self.audio_source_pose(scope.owner, target)?.0;
+            return Ok(BTreeMap::from([
+                (
+                    "seconds".into(),
+                    Value::Float(position.map_or(0.0, |p| p.0)),
+                ),
+                ("valid".into(), Value::Bool(position.is_some())),
+                (
+                    "playing".into(),
+                    Value::Bool(active && position.is_some_and(|p| p.1)),
+                ),
+            ]));
+        }
         let playing = self
             .audio
             .sources
@@ -406,6 +433,9 @@ impl RuntimeSceneHost {
             HostOperation::AudioPause => engine.pause(key).map_err(runtime)?,
             HostOperation::AudioResume => engine.resume(key).map_err(runtime)?,
             HostOperation::AudioStop => engine.stop(key).map_err(runtime)?,
+            HostOperation::AudioSeek => {
+                engine.seek(key, number(&args["time"])?).map_err(runtime)?
+            }
             HostOperation::AudioSetVolume => engine
                 .set_volume(key, number(&args["value"])?)
                 .map_err(runtime)?,

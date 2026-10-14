@@ -39,6 +39,8 @@ pub enum HostOperation {
     AudioPause,
     AudioResume,
     AudioStop,
+    AudioSeek,
+    AudioGetPosition,
     AudioSetVolume,
     AudioSetPitch,
     AudioFade,
@@ -62,7 +64,8 @@ impl HostOperation {
             | Self::SceneGetTransform
             | Self::SceneGetPrefabInstance
             | Self::AnimatorGetPhase
-            | Self::AudioIsPlaying => HostOperationKind::Query,
+            | Self::AudioIsPlaying
+            | Self::AudioGetPosition => HostOperationKind::Query,
             Self::BlueprintCreate
             | Self::UiCreate
             | Self::SceneLoad
@@ -74,7 +77,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 43] = [
         Self::BlueprintCreate,
         Self::BlueprintStart,
         Self::BlueprintClose,
@@ -111,6 +114,8 @@ impl HostOperation {
         Self::AudioPause,
         Self::AudioResume,
         Self::AudioStop,
+        Self::AudioSeek,
+        Self::AudioGetPosition,
         Self::AudioSetVolume,
         Self::AudioSetPitch,
         Self::AudioFade,
@@ -155,6 +160,8 @@ impl HostOperation {
             Self::AudioPause => "audio.pause",
             Self::AudioResume => "audio.resume",
             Self::AudioStop => "audio.stop",
+            Self::AudioSeek => "audio.seek",
+            Self::AudioGetPosition => "audio.get_position",
             Self::AudioSetVolume => "audio.set_volume",
             Self::AudioSetPitch => "audio.set_pitch",
             Self::AudioFade => "audio.fade",

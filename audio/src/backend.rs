@@ -10,7 +10,7 @@ const WARNING_MESSAGE_CHARACTERS: usize = 512;
 pub(crate) struct DeviceDiagnostics {
     pending: VecDeque<String>,
     omitted: u64,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
     backend_discarded: u64,
 }
 impl DeviceDiagnostics {
@@ -46,10 +46,32 @@ fn warning_index(kind: ErrorKind) -> Option<usize> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub(crate) type AudioBackend = kira::backend::cpal::CpalBackend;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) struct AudioBackend(pub(crate) kira::backend::mock::MockBackend);
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl kira::backend::Backend for AudioBackend {
+    type Settings = kira::backend::mock::MockBackendSettings;
+    type Error = String;
+    fn setup(settings: Self::Settings, buffer_size: usize) -> Result<(Self, u32), String> {
+        kira::backend::mock::MockBackend::setup(settings, buffer_size)
+            .map(|(backend, rate)| (Self(backend), rate))
+            .map_err(|_| "mock setup failed".into())
+    }
+    fn start(&mut self, renderer: kira::backend::Renderer) -> Result<(), String> {
+        self.0
+            .start(renderer)
+            .map_err(|_| "mock start failed".into())
+    }
+}
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn status(_: &mut AudioBackend, _: &mut DeviceDiagnostics) -> DeviceStatus {
+    DeviceStatus::Running
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub(crate) fn status(
     backend: &mut AudioBackend,
     diagnostics: &mut DeviceDiagnostics,
@@ -308,5 +330,26 @@ mod browser {
                 contexts.borrow_mut().remove(&self.context_key);
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mock_device_preserves_warning_classification_and_queue_bounds() {
+        assert_eq!(warning_index(ErrorKind::Xrun), Some(0));
+        assert_eq!(warning_index(ErrorKind::DeviceChanged), Some(1));
+        assert_eq!(warning_index(ErrorKind::RealtimeDenied), Some(2));
+        assert_eq!(warning_index(ErrorKind::DeviceNotAvailable), None);
+        let mut diagnostics = DeviceDiagnostics::default();
+        for _ in 0..65 {
+            diagnostics.warning("x".repeat(600));
+        }
+        let warnings = diagnostics.take();
+        assert_eq!(warnings.len(), 65);
+        assert_eq!(warnings[0].len(), 512);
+        assert!(warnings[64].contains("1 older"));
+        assert!(diagnostics.take().is_empty());
     }
 }

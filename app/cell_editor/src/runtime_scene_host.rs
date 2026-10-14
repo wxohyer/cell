@@ -1623,6 +1623,8 @@ impl HostDispatcher for RuntimeSceneHost {
                 | HostOperation::AudioPause
                 | HostOperation::AudioResume
                 | HostOperation::AudioStop
+                | HostOperation::AudioSeek
+                | HostOperation::AudioGetPosition
                 | HostOperation::AudioSetVolume
                 | HostOperation::AudioSetPitch
                 | HostOperation::AudioFade
@@ -1734,8 +1736,11 @@ impl HostDispatcher for RuntimeSceneHost {
                 .operation_spec(operation)
                 .ok_or(RuntimeSceneHostError::Unsupported)?;
             check_args(&spec, &args)?;
-            if operation == HostOperation::AudioIsPlaying {
-                return self.audio_query(scope, &args);
+            if matches!(
+                operation,
+                HostOperation::AudioIsPlaying | HostOperation::AudioGetPosition
+            ) {
+                return self.audio_query(scope, operation, &args);
             }
             if operation == HostOperation::AnimatorGetPhase {
                 let (model, target) =
@@ -1870,6 +1875,7 @@ impl HostDispatcher for RuntimeSceneHost {
                     | HostOperation::AudioPause
                     | HostOperation::AudioResume
                     | HostOperation::AudioStop
+                    | HostOperation::AudioSeek
                     | HostOperation::AudioSetVolume
                     | HostOperation::AudioSetPitch
                     | HostOperation::AudioFade

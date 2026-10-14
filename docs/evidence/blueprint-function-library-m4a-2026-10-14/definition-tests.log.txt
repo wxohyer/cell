@@ -1,0 +1,85 @@
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.46s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/blueprint_definition-73de807f4d46a82c)
+
+running 51 tests
+test controlled_types::tests::recursive_imported_missing_and_duplicate_type_fields_reject ... ok
+test attachment::tests::library_local_contracts_use_the_declared_host_family_and_exact_binding_set ... ok
+test behavior_tests::declarations_slots_and_graphs_share_cumulative_text_and_identity_limits ... ok
+test behavior_tests::dangling_interface_handler_and_wrong_binding_categories_never_pass_structure_validation ... ok
+test function_library::tests::constraints_never_discard_unknown_or_duplicate_fields ... ok
+test behavior_tests::all_behavior_identities_and_literal_references_remap_deterministically ... ok
+test function_library::tests::aggregate_and_per_item_budgets_are_enforced ... ok
+test attachment::tests::shared_source_checks_exact_definition_and_host_slot_symbols ... ok
+test attachment::tests::explicit_inline_conversion_preserves_definition_slot_and_allocated_identity ... ok
+test function_library::tests::business_errors_cannot_spoof_host_errors_or_enable_automatic_retry ... ok
+test controlled_types::tests::bounded_nominal_tables_and_literals_validate_without_any_cast_or_nested_binding ... ok
+test function_library::tests::effect_and_call_kind_remain_independent_but_cache_contracts_are_checked ... ok
+test function_library::tests::every_object_dto_rejects_sequence_representation ... ok
+test function_library::tests::fixture_round_trips_with_its_independent_schema_version ... ok
+test function_library::tests::input_defaults_are_optional_but_output_defaults_and_implicit_casts_are_forbidden ... ok
+test function_library::tests::exact_references_validate_identity_digest_and_backend_without_claiming_hash_verification ... ok
+test function_library::tests::integer_defaults_preserve_the_full_i64_range_and_reject_noncanonical_spelling ... ok
+test function_library::tests::library_and_field_identity_derivation_has_stable_golden_vectors ... ok
+test function_library::tests::library_namespace_cannot_change_or_be_reused_by_another_library ... ok
+test function_library::tests::nonfinite_values_and_bounds_are_rejected_and_negative_zero_normalizes ... ok
+test function_library::tests::nested_objects_are_strict_when_parsing_raw_library_json ... ok
+test function_library::tests::number32_declares_rounding_without_a_second_transport_variant ... ok
+test function_library::tests::ranges_apply_to_defaults_and_runtime_values_without_clamping_or_lossy_casts ... ok
+test function_library::tests::raw_duplicate_keys_are_rejected_before_they_can_be_overwritten ... ok
+test function_library::tests::primitive_enum_fields_require_strings_not_external_tag_objects ... ok
+test function_library::tests::removed_generation_field_is_rejected_as_unknown_metadata ... ok
+test function_library::tests::query_functions_require_complete_host_epoch_and_explicit_capabilities ... ok
+test function_library::tests::stable_keys_are_unique_across_roles_and_function_ids_are_unique ... ok
+test function_library::tests::scalar_wasm_profile_only_accepts_compute_tasks_and_real_u32_entry_indexes ... ok
+test function_library::tests::schema_identity_and_required_fields_are_strict ... ok
+test function_library::tests::unknown_contract_fields_types_and_null_defaults_are_rejected ... ok
+test library_call::tests::blueprint_library_current_schema_rejects_schema_two_and_utility_host_calls ... ok
+test library_call::tests::callable_effect_and_waiting_control_flow_pins_independently ... ok
+test library_call::tests::bytes_task_contract_has_precise_pins_reopens_without_values_and_refuses_author_override ... ok
+test library_call::tests::an_unselected_node_is_structural_but_has_no_executable_semantics ... ok
+test library_call::tests::input_and_parameter_overrides_use_correct_external_ids_and_constraints ... ok
+test library_call::tests::imported_author_dtos_reject_array_unknown_fields_and_duplicate_override_keys ... ok
+test library_call::tests::missing_import_wrong_identity_and_stale_pin_snapshots_are_rejected ... ok
+test library_call::tests::exact_import_sources_coexist_without_relaxing_namespace_or_duplicate_guards ... ok
+test library_call::tests::library_imports_participate_in_global_identity_and_aggregate_budgets ... ok
+test library_call::tests::publication_keys_group_modules_but_distinguish_builtin_releases_and_platform_sets ... ok
+test library_call::tests::package_sources_are_complete_and_builtin_cannot_claim_one ... ok
+test library_call::tests::wasm_imports_keep_one_package_and_never_mix_builtin_references ... ok
+test library_call::tests::retained_contract_is_saveable_without_an_installed_implementation ... ok
+test tests::generic_binding_configuration_does_not_require_host_or_db_types ... ok
+test tests::graph_paths_are_typed_canonical_and_reject_unqualified_addresses ... ok
+test tests::main_event_graph_keeps_handlers_together_and_callable_scope_separate ... ok
+test tests::main_event_graph_is_explicit_validated_and_remapped_with_its_definition ... ok
+test library_call::tests::whole_definition_copy_remaps_owned_ids_and_preserves_external_contract_ids ... ok
+test tests::missing_duplicate_and_mistyped_connections_are_rejected_without_executable_validation ... ok
+test tests::pure_definition_enforces_global_persistent_identity_and_cumulative_budgets ... ok
+
+test result: ok. 51 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/function_bytes_contract.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/function_bytes_contract-3df79b4ed27a008b)
+
+running 5 tests
+test bytes_pin_requires_exact_stream_and_never_accepts_persistent_author_values ... ok
+test bytes_stream_descriptor_roundtrip_preserves_exact_type_and_budget ... ok
+test buffer_profile_is_explicit_and_author_snapshot_cannot_upgrade_scalar_bytes ... ok
+test bytes_contract_refuses_defaults_parameters_mismatched_constraints_and_oversized_buffers ... ok
+test exchange_schema_lists_numeric_and_buffer_types_with_stream_only_roles ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/function_library_fixtures.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/function_library_fixtures-0c95acf9cb0818ba)
+
+running 4 tests
+test identity_derivation_matches_independent_uuid_v5_golden_vectors ... ok
+test wire_rejects_duplicate_fields_and_unknown_types_instead_of_guessing ... ok
+test published_scalar_fixture_round_trips_through_the_contract_gate ... ok
+test unsafe_semantic_declarations_in_external_fixtures_are_rejected ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests blueprint_definition
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

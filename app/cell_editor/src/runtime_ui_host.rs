@@ -740,7 +740,7 @@ impl RuntimeUiHost {
                     .ok_or(RuntimeUiHostError::InvalidValue)?;
                 let value = from_ui_value(value.clone());
                 let value = value
-                    .cast_to(parameter.ty)
+                    .cast_to(&parameter.ty)
                     .ok_or(RuntimeUiHostError::InvalidValue)?;
                 values.insert(parameter.id, value);
             }
@@ -1096,7 +1096,7 @@ fn check_args(spec: &HostOperationSpec, args: &HostValues) -> Result<()> {
     if args.len() != spec.inputs.len()
         || spec.inputs.iter().any(|p| {
             args.get(&p.name).is_none_or(|v| {
-                !p.ty.can_cast_from(v.value_type())
+                !p.ty.can_cast_from(&v.value_type())
                     || matches!(p.ty, ValueType::Handle) && !matches!(v, Value::Handle(_))
                     || matches!(p.ty, ValueType::Resource) && !matches!(v, Value::Resource(_))
             })

@@ -1,3 +1,5 @@
+pub mod type_source;
+pub use type_source::*;
 #[cfg(all(test, target_arch = "wasm32"))]
 wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 pub mod bytes;
@@ -31,3 +33,6 @@ mod run_support;
 pub use run_support::MAX_BYTES_PROCESSING;
 mod value_compute;
 pub use prepared_program::{MAX_PREPARED_INDEX_BYTES, PreparedProgram};
+
+#[cfg(test)]
+mod type_source_tests;

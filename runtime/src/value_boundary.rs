@@ -37,13 +37,25 @@ impl RunSession {
                     self.validate_handle(*handle).map_err(|e| e.to_string())?
                 }
                 Value::Array(value) => self
-                    .validate_resource(value.ty().source.resource)
+                    .validate_resource(
+                        crate::type_source_boundary::require_definition_type(value.ty())
+                            .map_err(|error| error.to_string())?
+                            .resource,
+                    )
                     .map_err(|e| e.to_string())?,
                 Value::Struct(value) => self
-                    .validate_resource(value.ty().source.resource)
+                    .validate_resource(
+                        crate::type_source_boundary::require_definition_type(value.ty())
+                            .map_err(|error| error.to_string())?
+                            .resource,
+                    )
                     .map_err(|e| e.to_string())?,
                 Value::Enum(value) => self
-                    .validate_resource(value.ty().source.resource)
+                    .validate_resource(
+                        crate::type_source_boundary::require_definition_type(value.ty())
+                            .map_err(|error| error.to_string())?
+                            .resource,
+                    )
                     .map_err(|e| e.to_string())?,
                 Value::Resource(resource) => self
                     .validate_resource(*resource)
@@ -159,30 +171,30 @@ mod tests {
             definition: SystemIdGenerator.generate(),
         };
         let array = TypeKey {
-            source,
+            source: source.into(),
             id: SystemIdGenerator.generate(),
         };
         let structure = TypeKey {
-            source,
+            source: source.into(),
             id: SystemIdGenerator.generate(),
         };
         let field = SystemIdGenerator.generate();
         let table: TypeTable = [
             (
-                array,
+                array.clone(),
                 CompiledTypeDeclaration::Array {
                     element: ValueType::Handle,
                     max_items: 4,
                 },
             ),
             (
-                structure,
+                structure.clone(),
                 CompiledTypeDeclaration::Struct {
                     fields: [(
                         field,
                         CompiledStructField {
                             name: "hidden".into(),
-                            data_type: ValueType::Typed(array),
+                            data_type: ValueType::Typed(array.clone()),
                         },
                     )]
                     .into(),
@@ -214,11 +226,11 @@ mod tests {
         session.close_owner(owner, &mut host).unwrap();
         assert!(session.validate_value_references(&nested).is_err());
         let resource_array = TypeKey {
-            source,
+            source: source.into(),
             id: SystemIdGenerator.generate(),
         };
         let resource_table: TypeTable = [(
-            resource_array,
+            resource_array.clone(),
             CompiledTypeDeclaration::Array {
                 element: ValueType::Resource,
                 max_items: 4,
@@ -248,12 +260,12 @@ mod tests {
             definition: SystemIdGenerator.generate(),
         };
         let key = TypeKey {
-            source,
+            source: source.into(),
             id: SystemIdGenerator.generate(),
         };
         let field = SystemIdGenerator.generate();
         let sender: TypeTable = [(
-            key,
+            key.clone(),
             CompiledTypeDeclaration::Struct {
                 fields: [(
                     field,
@@ -267,7 +279,7 @@ mod tests {
         )]
         .into();
         let value = Value::Struct(
-            TypedStructValue::new(&sender, key, [(field, Value::Int(1))].into()).unwrap(),
+            TypedStructValue::new(&sender, key.clone(), [(field, Value::Int(1))].into()).unwrap(),
         );
         let mut program = CompiledProgram::new(SourceOwner {
             project: source.resource.project,
@@ -275,7 +287,7 @@ mod tests {
             definition: source.definition,
         });
         program.types = [(
-            key,
+            key.clone(),
             CompiledTypeDeclaration::Struct {
                 fields: [(
                     field,

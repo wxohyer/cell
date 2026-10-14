@@ -1,0 +1,100 @@
+{
+  "baseline": "5f07fdd955b55bfcc2bd3ec9787aad45c6b85751",
+  "scope": "M4A Blueprint Core; synthetic library types only; no commit by child agent",
+  "shared_root_change": "LibraryIdentity::validate in blueprint_definition/function_library/validation.rs owned by root; Core uses it for one identity policy",
+  "verification": {
+    "native_all_targets": {
+      "passed": 178,
+      "units": 165,
+      "integration": 13,
+      "log": "native-tests-final.log"
+    },
+    "chrome_actual_core": {
+      "passed": 25,
+      "m4_cases": 11,
+      "existing_bytes_cases": 14,
+      "ignored": 0,
+      "marker": "Running headless tests in Chrome",
+      "log": "chrome-tests-final.log"
+    },
+    "wasm_all_targets_check": {
+      "passed": true,
+      "log": "wasm-check-final.log"
+    },
+    "opaque_and_iterator_compile_fails": {
+      "passed": 5,
+      "new_iterator_cases": 2,
+      "log": "doc-tests-final.log"
+    },
+    "fmt": true,
+    "diff_check": true
+  },
+  "api": {
+    "TypeSource": "Definition(Copy DefinitionSourceKey) / Library(Arc<private immutable LibraryTypeSource>)",
+    "TypeKey_ValueType": "Clone; no Copy",
+    "ty": "&TypeKey",
+    "casts": "can_cast_from(&self,&ValueType); Value.cast_to(&self,&ValueType)",
+    "validate_typed": "expected:&ValueType",
+    "public_preflight": "stable &[&Value] / &[(FieldId,&Value)] snapshots only",
+    "source_accounting": "type_table_source_bytes(&TypeTable); CompiledProgram::type_source_bytes()"
+  },
+  "limits": {
+    "type_table": 64,
+    "depth": 32,
+    "members": 256,
+    "array": 4096,
+    "source_allocation_bytes": 2048,
+    "frozen_source_total_bytes": 1048576,
+    "source_scan_work": 262144
+  },
+  "core_execution": {
+    "test": "m4_synthetic_library_record_list_enum_execute_through_real_core_vm",
+    "pipeline": [
+      "EnumConst ready",
+      "StructMake amount=2.5,state=ready",
+      "ArrayMake one record",
+      "ArrayGet index0",
+      "StructGet amount",
+      "Return"
+    ],
+    "native_output": 2.5,
+    "chrome_output": 2.5,
+    "host_queries_commands": 0,
+    "note": "Real Core VM; not SDK guest, trusted manifest, Runtime admission, Editor GUI or save/reopen"
+  },
+  "cost_scope": {
+    "physical_frozen": "Program table/pins/NodeKind/entries/event/local/variable/defaults/spec/signature sources; content-equal independent Arc retained separately; Prepared shared reservation includes backing once",
+    "value_visit": "key/slot control structures; no repeated source String backing per array element",
+    "dynamic_value_source_backing": "NOT fully accounted in a Run source ledger in M4A; Runtime rejects every Library source",
+    "required_M4B_gate": "trusted manifest/admission must add dynamic Source delta or canonical frozen Source shared accounting before allowing Runtime Library values"
+  },
+  "not_verified": [
+    "SDK compound export/profile",
+    "trusted library manifest/type-contract digest recomputation",
+    "author controls/API/save/reopen",
+    "Runtime Library value admission",
+    "dynamic Library source backing accounting"
+  ],
+  "files": {
+    "blueprint/README.md": "e876791aed23cb09797cb986e359eb3692365548e7a0a54f0b58abd3db75f936",
+    "blueprint/src/bytes_tests.rs": "af93697bb938298667a2c805af5f5ac16568b09f61b3edd75766384019ff77e1",
+    "blueprint/src/controlled_value.rs": "f217d71e9dd96bba8e3ccc586dad5bd2664ad6c5fb81cadcdf388f004a0b1a0e",
+    "blueprint/src/controlled_value_tests.rs": "f3e9dd858b9849a6c9fad76d85b5ae8dc9425631ec74c5823fab753e762b3a0b",
+    "blueprint/src/debug.rs": "bffda89c203007719e7960c1d37ab876b9d4e6b94ef02214f5afe10942e0b663",
+    "blueprint/src/execution.rs": "4b56387b1791dd52af9f68c76e1f231582cfe33862aec81e430a930e0f7f34d2",
+    "blueprint/src/graph.rs": "f7b9c23ee4a6e6f10c7aabdf991fdf64feaa37e2f3f45ea458599c1133257c9d",
+    "blueprint/src/invocation.rs": "270b3353fe0c97fd93d853782f21af29cb8dc43afceb477333ac4e903ed1aadf",
+    "blueprint/src/invocation/collections.rs": "ca5d8777f0c3b6fca3efe03ecaddda3466907e59d2b50305292003361f09c6e7",
+    "blueprint/src/invocation/inspection.rs": "597ffaf1e3bfbe5ceedd8f04e53a658c1fa334ef0fa9d29e48d78398ac7b6ffd",
+    "blueprint/src/invocation_collection_tests.rs": "40ee75d56bd59192a6a445398fe57875daf0fbecbf56649b67b19be1d630c5ca",
+    "blueprint/src/invocation_tests.rs": "3e68e5ce191f3a9da9e0e05a073441e261419fb486301c61abbe92d5669bf80e",
+    "blueprint/src/lib.rs": "17f71c4c2d5b9bb38eff415abc3fc7e853c27227e5479a21b68a4d2cb284e355",
+    "blueprint/src/prepared_program.rs": "884d44ecac5a5369557f29a72e62cba4c92632246030328de9165cfe4340a960",
+    "blueprint/src/program.rs": "da63c50bf74c04d56f89f8a73db5fed90b5bc819a427039467d7c30cd9c325be",
+    "blueprint/src/type_source.rs": "028d56f798d195d0c5bccd5f6745342b25d05a4eaec38bfbc8a6eb849feceaec",
+    "blueprint/src/type_source_tests.rs": "7285825ce8f2f18e15f62d9a6a8c9d00299a45531892dc285b56f031112859de",
+    "blueprint/src/value.rs": "eff22a9e842af0a6d1e6044b12b5b75ed030034ebf707a338ab743ef46d1ddd6",
+    "blueprint/src/value_compute.rs": "ff98413ed15051504f6ae338002b6f24c68496118923ff25f6c1d93fae87e193",
+    "blueprint/tests/execution_contract.rs": "8733108eae07d4e0b923fb287c433f3b0bdd858793bf6834d3143af3da9914a7"
+  }
+}

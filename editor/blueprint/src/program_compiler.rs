@@ -94,7 +94,7 @@ pub fn runtime_type(ty: PinType) -> Result<ValueType, ProgramCompileError> {
         PinType::Flow => return Err(error("execution pin cannot be a runtime value")),
     })
 }
-pub fn author_type(ty: ValueType) -> Result<PinType, ProgramCompileError> {
+pub fn author_type(ty: &ValueType) -> Result<PinType, ProgramCompileError> {
     Ok(match ty {
         ValueType::Bool => PinType::Boolean,
         ValueType::Int => PinType::Integer,
@@ -146,7 +146,7 @@ pub fn host_signatures(
                 Ok(PinDefinition {
                     id: p.name.clone().into(),
                     label: p.name.clone().into(),
-                    data_type: author_type(p.ty)?,
+                    data_type: author_type(&p.ty)?,
                     direction: d,
                     port: None,
                 })
@@ -352,9 +352,10 @@ fn lower(
         (NodeTemplate::GetVariable, NodeProperty::Variable(Some(variable))) => {
             NodeKind::GetVariable {
                 variable: *variable,
-                ty: *outputs
+                ty: outputs
                     .get("out")
-                    .ok_or_else(|| error("missing variable signature"))?,
+                    .ok_or_else(|| error("missing variable signature"))?
+                    .clone(),
             }
         }
         (NodeTemplate::SetVariable, NodeProperty::Variable(Some(variable))) => {
@@ -363,22 +364,25 @@ fn lower(
             }
             NodeKind::SetVariable {
                 variable: *variable,
-                ty: *inputs
+                ty: inputs
                     .get("value")
-                    .ok_or_else(|| error("missing variable signature"))?,
+                    .ok_or_else(|| error("missing variable signature"))?
+                    .clone(),
             }
         }
         (NodeTemplate::GetBinding, NodeProperty::Binding(Some(binding))) => NodeKind::GetBinding {
             binding: *binding,
-            ty: *outputs
+            ty: outputs
                 .get("out")
-                .ok_or_else(|| error("missing binding signature"))?,
+                .ok_or_else(|| error("missing binding signature"))?
+                .clone(),
         },
         (NodeTemplate::EventParameter, NodeProperty::Parameter(Some(port))) => NodeKind::Input {
             name: port.to_string(),
-            ty: *outputs
+            ty: outputs
                 .get("out")
-                .ok_or_else(|| error("missing parameter signature"))?,
+                .ok_or_else(|| error("missing parameter signature"))?
+                .clone(),
         },
         (NodeTemplate::SelfValue, _) => NodeKind::SelfValue,
         (NodeTemplate::OwnerValue, _) => NodeKind::OwnerValue,
@@ -463,9 +467,10 @@ fn lower(
                     NodeKind::GetPublicProperty {
                         import,
                         port: p.id,
-                        ty: *outputs
+                        ty: outputs
                             .get(&p.id.to_string())
-                            .ok_or_else(|| error("public property output signature missing"))?,
+                            .ok_or_else(|| error("public property output signature missing"))?
+                            .clone(),
                     }
                 }
                 NodeTemplate::SubscribePublicSignal => NodeKind::SubscribePublicSignal {
@@ -624,7 +629,7 @@ pub fn compile_definition_with_types(
     }
 
     {
-        let mut pending: Vec<_> = program.types.keys().copied().collect();
+        let mut pending: Vec<_> = program.types.keys().cloned().collect();
         for signature in program.import_signatures.values() {
             pending.extend(
                 signature
@@ -632,8 +637,8 @@ pub fn compile_definition_with_types(
                     .iter()
                     .chain(&signature.outputs)
                     .filter_map(|p| {
-                        if let ValueType::Typed(key) = p.ty {
-                            Some(key)
+                        if let ValueType::Typed(key) = &p.ty {
+                            Some(key.clone())
                         } else {
                             None
                         }
@@ -642,7 +647,7 @@ pub fn compile_definition_with_types(
         }
         let mut visited = BTreeSet::new();
         while let Some(key) = pending.pop() {
-            if !visited.insert(key) {
+            if !visited.insert(key.clone()) {
                 continue;
             }
             let value = types
@@ -654,11 +659,11 @@ pub fn compile_definition_with_types(
                 blueprint::CompiledTypeDeclaration::Array {
                     element: ValueType::Typed(key),
                     ..
-                } => pending.push(*key),
+                } => pending.push(key.clone()),
                 blueprint::CompiledTypeDeclaration::Struct { fields } => {
                     pending.extend(fields.values().filter_map(|f| {
-                        if let ValueType::Typed(key) = f.data_type {
-                            Some(key)
+                        if let ValueType::Typed(key) = &f.data_type {
+                            Some(key.clone())
                         } else {
                             None
                         }
@@ -745,7 +750,7 @@ pub fn compile_definition_with_types(
                 blueprint::CompiledBindingRequirement::Resource { .. } => ValueType::Resource,
             };
 
-            if !ty.can_cast_from(actual) {
+            if !ty.can_cast_from(&actual) {
                 return Err(error(
                     "initial binding changes the declared variable signature",
                 ));

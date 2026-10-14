@@ -10,7 +10,7 @@ impl RuntimeHost<'_> {
     /// Nullable variables are author/runtime state. Device operations require actual references.
     fn typed_references(values: &HostValues, ports: &[HostParameter]) -> Result<(), String> {
         for port in ports {
-            match (port.ty, values.get(&port.name)) {
+            match (&port.ty, values.get(&port.name)) {
                 (ValueType::Handle, Some(Value::Handle(_)))
                 | (ValueType::Resource, Some(Value::Resource(_))) => {}
                 (ValueType::Handle | ValueType::Resource, _) => {
@@ -69,7 +69,7 @@ impl RuntimeHost<'_> {
                     .ok_or_else(|| "typed Host parameter is missing".to_owned())?;
                 validate_typed_value(
                     &record.program.types,
-                    port.ty,
+                    &port.ty,
                     value,
                     self.session.value_limits(),
                 )?;

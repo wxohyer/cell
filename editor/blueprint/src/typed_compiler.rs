@@ -2,7 +2,7 @@
 use crate::*;
 use blueprint::{
     CompiledPublicSignature, CompiledStructField, CompiledTypeDeclaration, DefinitionSourceKey,
-    TypeKey, TypeTable, Value, ValueType,
+    TypeKey, TypeSource, TypeTable, Value, ValueType,
 };
 use std::collections::BTreeMap;
 fn error(text: impl Into<String>) -> ProgramCompileError {
@@ -18,14 +18,17 @@ pub fn resolve_author_type(
     ty: PinType,
 ) -> Result<ValueType, ProgramCompileError> {
     Ok(match ty {
-        PinType::NamedType(id) => ValueType::Typed(TypeKey { source, id }),
+        PinType::NamedType(id) => ValueType::Typed(TypeKey {
+            source: TypeSource::Definition(source),
+            id,
+        }),
         PinType::ImportedType { import, type_id } => ValueType::Typed(TypeKey {
-            source: resolved_public_type_source(
+            source: TypeSource::Definition(resolved_public_type_source(
                 imports
                     .get(&import)
                     .ok_or_else(|| error("imported type requires trusted resolved source"))?,
                 type_id,
-            )?,
+            )?),
             id: type_id,
         }),
         _ => crate::program_compiler::runtime_type(ty)?,
@@ -68,7 +71,7 @@ pub fn compile_type_table(
         };
         table.insert(
             TypeKey {
-                source,
+                source: TypeSource::Definition(source),
                 id: declaration.id,
             },
             body,
@@ -151,13 +154,13 @@ pub fn compile_public_literal(
     table: &TypeTable,
     signature: &CompiledPublicSignature,
     value: &AuthorValue,
-    expected: ValueType,
+    expected: &ValueType,
 ) -> Result<Value, ProgramCompileError> {
     fn build(
         table: &TypeTable,
         signature: &CompiledPublicSignature,
         value: &AuthorValue,
-        expected: ValueType,
+        expected: &ValueType,
         depth: usize,
         count: &mut usize,
     ) -> Result<Value, ProgramCompileError> {
@@ -168,11 +171,13 @@ pub fn compile_public_literal(
         let resolve = |ty: PinType| -> Result<TypeKey, ProgramCompileError> {
             match ty {
                 PinType::NamedType(id) => Ok(TypeKey {
-                    source: signature.definition_source,
+                    source: TypeSource::Definition(signature.definition_source),
                     id,
                 }),
                 PinType::ImportedType { import: _, type_id } => Ok(TypeKey {
-                    source: resolved_public_type_source(signature, type_id)?,
+                    source: TypeSource::Definition(resolved_public_type_source(
+                        signature, type_id,
+                    )?),
                     id: type_id,
                 }),
                 _ => Err(error("compound literal requires named type")),
@@ -182,7 +187,7 @@ pub fn compile_public_literal(
             AuthorValue::Binding(_) => return Err(error("public literal cannot contain Binding")),
             AuthorValue::Array { ty, items } => {
                 let key = resolve(*ty)?;
-                if expected != ValueType::Typed(key) {
+                if expected != &ValueType::Typed(key.clone()) {
                     return Err(error("literal source/type differs from public port"));
                 }
                 let Some(CompiledTypeDeclaration::Array { element, max_items }) = table.get(&key)
@@ -198,7 +203,7 @@ pub fn compile_public_literal(
                         key,
                         items
                             .iter()
-                            .map(|v| build(table, signature, v, *element, depth + 1, count))
+                            .map(|v| build(table, signature, v, element, depth + 1, count))
                             .collect::<Result<_, _>>()?,
                     )
                     .map_err(error)?,
@@ -206,7 +211,7 @@ pub fn compile_public_literal(
             }
             AuthorValue::Struct { ty, fields } => {
                 let key = resolve(*ty)?;
-                if expected != ValueType::Typed(key) {
+                if expected != &ValueType::Typed(key.clone()) {
                     return Err(error("literal source/type differs from public port"));
                 }
                 let Some(CompiledTypeDeclaration::Struct { fields: decl }) = table.get(&key) else {
@@ -225,7 +230,7 @@ pub fn compile_public_literal(
                             fields
                                 .get(id)
                                 .ok_or_else(|| error("literal field missing"))?,
-                            field.data_type,
+                            &field.data_type,
                             depth + 1,
                             count,
                         )?,
@@ -235,7 +240,7 @@ pub fn compile_public_literal(
             }
             AuthorValue::Enum { ty, variant } => {
                 let key = resolve(*ty)?;
-                if expected != ValueType::Typed(key) {
+                if expected != &ValueType::Typed(key.clone()) {
                     return Err(error("literal source/type differs from public port"));
                 }
                 Value::Enum(blueprint::TypedEnumValue::new(table, key, *variant).map_err(error)?)
@@ -250,20 +255,20 @@ pub fn compile_public_literal(
             AuthorValue::Vector(v) => Value::Vector(*v),
             AuthorValue::None => Value::None,
         };
-        if result.value_type() != expected
+        if &result.value_type() != expected
             && !(matches!(result, Value::None)
                 && matches!(
                     expected,
                     ValueType::Handle | ValueType::Resource | ValueType::Object | ValueType::Any
                 ))
-            && !(expected == ValueType::Any && !matches!(result.value_type(), ValueType::Typed(_)))
+            && !(expected == &ValueType::Any && !matches!(result.value_type(), ValueType::Typed(_)))
         {
             return Err(error("literal type differs from public port"));
         }
         Ok(result)
     }
     let result = build(table, signature, value, expected, 0, &mut 0)?;
-    blueprint::validate_typed_value(table, result.value_type(), &result, Default::default())
+    blueprint::validate_typed_value(table, &result.value_type(), &result, Default::default())
         .map_err(error)?;
     Ok(result)
 }

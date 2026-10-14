@@ -533,6 +533,15 @@ pub fn validate_catalog_identities(libraries: &[LibraryIdentity]) -> Result {
     Ok(())
 }
 
+impl LibraryIdentity {
+    /// Validates identity shape only. Admission still verifies the frozen
+    /// library contract and immutable publication through the owning resolver.
+    pub fn validate(&self) -> Result {
+        library_id(&self.id, "id")?;
+        version(&self.version, "version")
+    }
+}
+
 impl ExactCallableRef {
     /// Checks reference shape, not the content hash or authenticity of the source.
     pub fn validate(&self) -> Result {

@@ -214,12 +214,12 @@ impl Fixture {
         let inputs = spec
             .inputs
             .iter()
-            .map(|port| (port.name.clone(), port.ty))
+            .map(|port| (port.name.clone(), port.ty.clone()))
             .collect();
         let outputs = spec
             .outputs
             .iter()
-            .map(|port| (port.name.clone(), port.ty))
+            .map(|port| (port.name.clone(), port.ty.clone()))
             .collect();
         let kind = match spec.kind {
             HostOperationKind::Query => NodeKind::HostQuery {
@@ -602,7 +602,7 @@ fn public_function_destroy_prefab_is_rejected_before_dispatcher_command() {
             inputs: spec
                 .inputs
                 .iter()
-                .map(|port| (port.name.clone(), port.ty))
+                .map(|port| (port.name.clone(), port.ty.clone()))
                 .collect(),
             outputs: Default::default(),
         },

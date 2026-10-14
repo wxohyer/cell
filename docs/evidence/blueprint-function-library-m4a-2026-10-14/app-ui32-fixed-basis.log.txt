@@ -1,0 +1,14 @@
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/asset_preview)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 32.27s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-735fcc6f9ccedcba)
+
+running 1 test
+test ui::application_run_query_tests::no_live_run_ui32_frames_do_not_query_recipe_worker_session_and_release_fresh_input ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1171 filtered out; finished in 13.20s

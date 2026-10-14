@@ -913,7 +913,7 @@ impl RunSession {
             }
             values.push(DebugVariableRow {
                 id: *id,
-                ty: record.program.variables[id].0,
+                ty: record.program.variables[id].0.clone(),
                 value: available.then(|| value.clone()),
                 truncated: !available,
             });

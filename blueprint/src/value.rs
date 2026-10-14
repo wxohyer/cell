@@ -1,7 +1,7 @@
 use crate::{TypeKey, TypedArrayValue, TypedEnumValue, TypedStructValue};
 use std::sync::Arc;
 /// 运行时值类型枚举。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ValueType {
     Int,
     Float,
@@ -21,7 +21,7 @@ pub enum ValueType {
 }
 
 impl ValueType {
-    pub fn can_cast_from(self, from: ValueType) -> bool {
+    pub fn can_cast_from(&self, from: &ValueType) -> bool {
         if self == from {
             return true;
         }
@@ -140,16 +140,16 @@ impl Value {
             Value::Handle(_) => ValueType::Handle,
             Value::Resource(_) => ValueType::Resource,
             Value::None => ValueType::None,
-            Value::Array(value) => ValueType::Typed(value.ty()),
-            Value::Struct(value) => ValueType::Typed(value.ty()),
-            Value::Enum(value) => ValueType::Typed(value.ty()),
+            Value::Array(value) => ValueType::Typed(value.ty().clone()),
+            Value::Struct(value) => ValueType::Typed(value.ty().clone()),
+            Value::Enum(value) => ValueType::Typed(value.ty().clone()),
             Value::Bytes(_) => ValueType::Bytes,
         }
     }
 
-    pub fn cast_to(&self, target: ValueType) -> Option<Value> {
+    pub fn cast_to(&self, target: &ValueType) -> Option<Value> {
         if matches!(self.value_type(), ValueType::Typed(_) | ValueType::Bytes) {
-            return (target == self.value_type()).then(|| self.clone());
+            return (*target == self.value_type()).then(|| self.clone());
         }
         match target {
             ValueType::Typed(_) | ValueType::Bytes => None,
@@ -223,7 +223,7 @@ mod tests {
             "(1.000, 2.000, 3.000)"
         );
         assert_eq!(
-            Value::Object("/Game/Player".into()).cast_to(ValueType::Str),
+            Value::Object("/Game/Player".into()).cast_to(&ValueType::Str),
             Some(Value::Str("/Game/Player".into()))
         );
     }
@@ -231,11 +231,11 @@ mod tests {
     #[test]
     fn string_and_text_convert_for_display_nodes() {
         assert_eq!(
-            Value::Text("Localized".into()).cast_to(ValueType::Str),
+            Value::Text("Localized".into()).cast_to(&ValueType::Str),
             Some(Value::Str("Localized".into()))
         );
         assert_eq!(
-            Value::Str("Localized".into()).cast_to(ValueType::Text),
+            Value::Str("Localized".into()).cast_to(&ValueType::Text),
             Some(Value::Text("Localized".into()))
         );
     }

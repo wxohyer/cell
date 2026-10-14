@@ -152,6 +152,8 @@ impl PreparedProgram {
         #[cfg(test)]
         record_validation_pass();
         program.validate()?;
+        // The prepared payload and indexes share each immutable source backing.
+        budget.charge(program.type_source_bytes()?)?;
         let limits = blueprint_definition::DefinitionLimits::default();
         let mut host_specs: HashMap<HostOperation, Vec<usize>> = HashMap::new();
         budget.rows::<(HostOperation, Vec<usize>)>(program.required_specs.len(), 0)?;
@@ -292,7 +294,7 @@ impl PreparedProgram {
             )?;
             budget.rows::<(GraphId, PortId, ValueType)>(entry.inputs.len(), 0)?;
             for port in &entry.inputs {
-                parameter_bindings.insert((entry.graph, port.id, port.ty));
+                parameter_bindings.insert((entry.graph, port.id, port.ty.clone()));
             }
             entries.insert(*key, Arc::new(EntryDirectory::new(entry.clone())));
         }
@@ -443,7 +445,7 @@ impl PreparedProgram {
                 if key.2 != "out"
                     || node_source != source
                     || *name != port.to_string()
-                    || !parameters.contains(&(key.0, port, *ty))
+                    || !parameters.contains(&(key.0, port, ty.clone()))
                 {
                     return None;
                 }
@@ -452,8 +454,8 @@ impl PreparedProgram {
         }
         node.input_types
             .get(&key.2)
-            .map(|ty| (true, *ty))
-            .or_else(|| node.output_types.get(&key.2).map(|ty| (false, *ty)))
+            .map(|ty| (true, ty.clone()))
+            .or_else(|| node.output_types.get(&key.2).map(|ty| (false, ty.clone())))
     }
     pub fn program(&self) -> &Arc<CompiledProgram> {
         &self.program
@@ -536,7 +538,7 @@ impl PreparedProgram {
     pub(crate) fn pin_site(&self, source: &SourceLocation) -> Option<(&PinKey, bool, ValueType)> {
         let index = *self.pins_by_source.get(source)?;
         let site = &self.debug_pins[index];
-        Some((&self.pin_keys[index], site.input, site.ty))
+        Some((&self.pin_keys[index], site.input, site.ty.clone()))
     }
     pub(crate) fn pins_for_node(
         &self,
@@ -548,7 +550,12 @@ impl PreparedProgram {
             .flatten()
             .map(|index| {
                 let site = &self.debug_pins[*index];
-                (&self.pin_keys[*index], &site.source, site.input, site.ty)
+                (
+                    &self.pin_keys[*index],
+                    &site.source,
+                    site.input,
+                    site.ty.clone(),
+                )
             })
     }
     pub(crate) fn legacy_entry(

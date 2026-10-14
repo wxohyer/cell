@@ -312,3 +312,39 @@ CompiledEntry、端口、参数目录、字符串、HashSet／Vec／Arc 都在�
 审计回归保留两项修前失败，并用线程内确定性探针证明零准备／scratch 预算不会进入
 验证器，控制 minimum 不足不会创建预算 Arc，legacy 目录预算不足不会进入目录构造。
 另覆盖 128 图的验证前拒绝、规范输入／返回、子帧及动态目录累计费用不退回。
+
+## 精确库类型来源（M4A Core）
+
+运行名义类型使用同一 `TypeKey` / `TypeTable`。`TypeSource::Definition` 保留真实
+`DefinitionSourceKey`；该定义身份仍为 Copy，不能拿库身份伪造定义资源。
+`TypeSource::Library` 保存共享不可变的完整库 id、namespace、version、当前类型合同版本
+`1` 与摘要、Builtin release／规范化 targets 或 WASM package digest，以及 WASM 的真实
+project／asset／revision provenance。来源按完整内容比较，不按 Arc 地址、裸 TypeId 或仅摘要判等。
+创建 `LibraryTypeSource` 只检查有限元数据形状，不授予目录或项目授权。
+
+`TypeKey` 与 `ValueType` 使用 Clone；`Typed*Value::ty()` 返回借用，类型兼容与转换也借用
+`ValueType`。库闭包限定同一完整来源，List 的 Array 上限至少为 1，禁止递归、跨来源子类型、
+Bytes、Handle、Resource、Object、Any 与 None 成员。原 Definition 类型能力仍保留。
+
+Array／Struct 构造与替换先借用校验完整类型、形状、有限数值和结果成本，再复制内容。
+公开 preflight 只接受稳定引用 slice；VM 先预留有界的引用快照、复制工作和结果控制预算，
+然后 clone 实际输入。不能以任意 iterator 的 Clone 或声称的长度作为复制前校验保证。
+
+来源的 String／Vec 实际容量有硬上限，每个来源 allocation 的保守费用不超过 2 KiB；
+`type_table_source_bytes` 与 `CompiledProgram::type_source_bytes` 用有界的局部 allocation 去重
+计算物理共享费用。相同内容的独立 Arc 类型身份相等，但实际保留两份 backing；普通值的
+`ValueVisitCost.bytes` 只计 key／slot 控制结构，不按列表每元素重复收来源字符串实体。
+Program 的元数据门与 Prepared 的共享 reservation 包含完整来源费用；Prepared 会核对 table
+以外的 pins、NodeKind、entries、默认值与其它运行声明，不把未知 TypeKey 放行。
+
+本阶段的 1 MiB 来源物理费用上限只覆盖 frozen Program metadata/source；单个来源
+allocation 的 2 KiB 上限仍独立生效。动态 Core 入参／返回值若另持内容相同的独立 source
+Arc，其 backing 尚未纳入统一 Run 的实际共享费用账；不能把 `ValueVisitCost.bytes` 的
+key／slot 成本当作完整动态来源费用。M4B 必须在可信 manifest／admission 接入时一并完成
+动态 source delta 或规范冻结 source 的共享计费，再打开 Runtime Library 入口；仅通过来源
+内容校验不足以开放。该接纳由正式 Program／Run 权威负责，不添加全局 UUID registry。
+
+M4A 的 Native／浏览器 Core 回归用 synthetic Library 来源验证 Record、List、tag Enum
+经过真实 VM 构造和读取，示例输出为 `2.5`。这不代表 SDK 类型导出、可信 manifest 解析、
+作者控件或库运行授权已接入；这些属于后续阶段。Runtime 在 M4A 明确拒绝尚未可信冻结的
+Library 来源；公开接口仍保持已有真实 Definition 路径。

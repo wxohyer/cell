@@ -76,17 +76,17 @@ impl BehaviorInstance {
                     "binding initializer variable is undeclared",
                 )
             })?;
-            variables.insert(*variable, checked_value(*expected, value)?);
+            variables.insert(*variable, checked_value(expected, value)?);
         }
         for (id, value) in overrides {
             let (expected, _) = program.variables.get(&id).ok_or_else(|| {
                 RuntimeError::new(RuntimeErrorKind::TypeMismatch, "unknown variable override")
             })?;
-            let value = checked_value(*expected, value)?;
+            let value = checked_value(expected, value)?;
             variables.insert(id, value);
         }
         for (id, value) in &variables {
-            let expected = program.variables[id].0;
+            let expected = &program.variables[id].0;
             if matches!(expected, ValueType::Typed(_)) {
                 blueprint::validate_typed_value(
                     &program.types,
@@ -156,11 +156,11 @@ impl BehaviorInstance {
                 "variable does not belong to this instance",
             )
         })?;
-        let value = checked_value(*expected, value)?;
+        let value = checked_value(expected, value)?;
         if matches!(expected, ValueType::Typed(_)) {
             blueprint::validate_typed_value(
                 &self.program.types,
-                *expected,
+                expected,
                 &value,
                 Default::default(),
             )
@@ -206,6 +206,7 @@ impl RunSession {
         &self,
         program: Arc<CompiledProgram>,
     ) -> RuntimeResult<Arc<PreparedProgram>> {
+        crate::type_source_boundary::validate_program_type_sources(&program)?;
         let key = Arc::as_ptr(&program) as usize;
         if let Some(record) = self.prepared_programs.get(&key) {
             if !Arc::ptr_eq(record.prepared.program(), &program) {
@@ -331,7 +332,7 @@ pub(crate) fn invocation_constructor_error(message: String) -> RuntimeError {
     RuntimeError::new(kind, message)
 }
 
-pub(crate) fn checked_value(expected: ValueType, value: Value) -> RuntimeResult<Value> {
+pub(crate) fn checked_value(expected: &ValueType, value: Value) -> RuntimeResult<Value> {
     if value == Value::None
         && matches!(
             expected,
@@ -350,7 +351,7 @@ pub(crate) fn checked_value(expected: ValueType, value: Value) -> RuntimeResult<
         Value::Color(v) => v.iter().all(|v| v.is_finite()),
         _ => true,
     };
-    if !finite || !expected.can_cast_from(value.value_type()) {
+    if !finite || !expected.can_cast_from(&value.value_type()) {
         return Err(RuntimeError::new(
             RuntimeErrorKind::TypeMismatch,
             "invalid runtime variable value",

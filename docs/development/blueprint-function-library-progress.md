@@ -296,3 +296,29 @@ Web JSON 权威比对。详细来源与截图见
 [M3D 验收](../evidence/blueprint-function-library-m3d-2026-10-14/README.md)。
 
 M3 作者闭环已完成，M4 复合类型与 M5 发布/产品验收继续实施，整体功能库尚未收尾。
+
+
+## M4A 完整类型来源基础（验证收尾中）
+
+2026-10-14，生产基线 `5f07fdd9`。同一 TypeKey/TypeTable 使用显式 Definition/Library
+TypeSource，完整不可变库身份与发布/provenance 按内容判等；TypeKey/ValueType 改为 Clone
+和借用调用，DefinitionSourceKey、持久 ID 与代码/调试来源保持原身份。
+有限 Record/List/tag Enum 在 Core 实际 Native/Chrome VM 中构造、读取并返回 `2.5`。
+来源 backing 纳入 frozen Program/Prepared 预算，稳定引用 slice 预检与复制预约在 payload clone 前完成。
+
+Runtime 明确在缓存查找和入值前拒绝 Library 来源。本阶段没有开放可信库类型 manifest、
+动态 source backing Run 记账、SDK 复合导出、作者复合控件或公开 library ABI；
+这些必须在 M4B/M4C/M4D 完成后才可称 M4 交付。
+
+Core Native 178、Core Chrome 25、Runtime Native 169、Runtime Chrome 5、Definition 60、
+Editor 222、Frontend 263、App scalar/buffer Host 18 项通过；Frontend 保留 2 项既有跳过。
+workspace all-targets 与 App/Core/Runtime wasm32 编译通过。Native 新 M4A 包正常重开
+用户修改后的 8 节点、10 连线图，project 27/document 51/clean 保持，真实 gzip/gunzip
+输出“这是一个压缩,解压缩的测试”，运行后作者完整查询 exact 相等。
+
+完整 App 最终受控回归为 1134 通过、3 失败、35 跳过，尚未记为通过。
+三项测试前提修补已独立提交 `a1fd7a20`，每项精确通过：cache-only 只读调度、
+保存重开前真实 Session 最后 owner 释放、gizmo 显示等待作者 handoff 的确定性 writer gate。
+完整修后套件仍在复验，不能将精确通过写为全量通过。原始失败与冻结 M3D 基线证据均保留；
+仅实际完成对应修复/复验后更新门禁，不能以单个精确通过改写全量结果。
+详情见 [M4A 验收](../evidence/blueprint-function-library-m4a-2026-10-14/README.md)。

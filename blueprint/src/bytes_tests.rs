@@ -205,10 +205,10 @@ fn bytes_values_never_cast_to_dynamic_or_scalar_and_debug_is_content_free() {
         crate::ValueType::Object,
         crate::ValueType::Int,
     ] {
-        assert!(!ty.can_cast_from(crate::ValueType::Bytes));
-        assert_eq!(value.cast_to(ty), None);
+        assert!(!ty.can_cast_from(&crate::ValueType::Bytes));
+        assert_eq!(value.cast_to(&ty), None);
     }
-    assert!(value.cast_to(crate::ValueType::Bytes).is_some());
+    assert!(value.cast_to(&crate::ValueType::Bytes).is_some());
     assert!(!format!("{value:?}").contains("secret"));
     assert_eq!(value.to_string_lossy(), "<bytes: 11 bytes>");
     let cost = crate::visit_value(&value, Default::default(), |_| Ok(())).unwrap();
@@ -292,11 +292,11 @@ fn compound_aliases_charge_each_processing_visit_but_one_resident_payload() {
         definition: cell_id::SystemIdGenerator.generate(),
     };
     let ty = TypeKey {
-        source,
+        source: source.into(),
         id: cell_id::SystemIdGenerator.generate(),
     };
     let table = TypeTable::from([(
-        ty,
+        ty.clone(),
         CompiledTypeDeclaration::Array {
             element: ValueType::Bytes,
             max_items: 4,
@@ -307,7 +307,7 @@ fn compound_aliases_charge_each_processing_visit_but_one_resident_payload() {
     let value = Value::Array(
         TypedArrayValue::new(
             &table,
-            ty,
+            ty.clone(),
             vec![Value::Bytes(lease.clone()), Value::Bytes(lease.clone())],
         )
         .unwrap(),

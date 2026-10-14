@@ -11,9 +11,9 @@ pub struct DefinitionSourceKey {
     pub resource: FrozenResourceRef,
     pub definition: DefinitionId,
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct TypeKey {
-    pub source: DefinitionSourceKey,
+    pub source: crate::TypeSource,
     pub id: TypeId,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -102,9 +102,23 @@ impl std::fmt::Debug for TypedEnumValue {
             .finish()
     }
 }
+#[cfg(test)]
+std::thread_local! { static COMPOSITE_COPY_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+#[cfg(test)]
+pub(crate) fn reset_composite_copy_attempts() {
+    COMPOSITE_COPY_ATTEMPTS.with(|n| n.set(0));
+}
+#[cfg(test)]
+pub(crate) fn composite_copy_attempts() -> usize {
+    COMPOSITE_COPY_ATTEMPTS.with(std::cell::Cell::get)
+}
+#[cfg(test)]
+pub(crate) fn record_composite_copy_attempt() {
+    COMPOSITE_COPY_ATTEMPTS.with(|n| n.set(n.get() + 1));
+}
 impl TypedArrayValue {
-    pub fn ty(&self) -> TypeKey {
-        self.ty
+    pub fn ty(&self) -> &TypeKey {
+        &self.ty
     }
     pub fn items(&self) -> &[Value] {
         &self.items
@@ -112,26 +126,48 @@ impl TypedArrayValue {
     pub fn cost(&self) -> ValueVisitCost {
         self.cost
     }
-    pub fn new(table: &TypeTable, ty: TypeKey, items: Vec<Value>) -> Result<Arc<Self>, String> {
-        match table.get(&ty) {
-            Some(CompiledTypeDeclaration::Array { max_items, .. })
-                if items.len() <= *max_items as usize && items.len() <= 4096 => {}
-            _ => return Err("array type/bound is invalid".into()),
+    /// Borrowed validation and copy-cost preflight before any item clone/allocation.
+    /// ```compile_fail
+    /// use blueprint::{TypedArrayValue, TypeTable, TypeKey, Value};
+    /// fn unstable(table: &TypeTable, key: &TypeKey, value: &Value) {
+    ///     TypedArrayValue::preflight(table, key, std::iter::once(value));
+    /// }
+    /// ```
+    pub fn preflight(
+        table: &TypeTable,
+        ty: &TypeKey,
+        items: &[&Value],
+    ) -> Result<ValueVisitCost, String> {
+        Self::preflight_iter(table, ty, items.iter().copied())
+    }
+    fn preflight_iter<'a>(
+        table: &TypeTable,
+        ty: &TypeKey,
+        items: impl ExactSizeIterator<Item = &'a Value> + Clone,
+    ) -> Result<ValueVisitCost, String> {
+        validate_type_table(table)?;
+        let Some(CompiledTypeDeclaration::Array { element, max_items }) = table.get(ty) else {
+            return Err("array type/bound is invalid".into());
+        };
+        if items.len() > *max_items as usize || items.len() > 4096 {
+            return Err("array type/bound is invalid".into());
         }
-        preflight_children(items.iter())?;
-        let value = Self {
+        let cost = preflight_children(
+            items.clone(),
+            std::mem::size_of::<Value>() + std::mem::size_of::<TypeKey>(),
+        )?;
+        for item in items {
+            validate_typed_value_checked(table, element, item, Default::default())?;
+        }
+        Ok(cost)
+    }
+    pub fn new(table: &TypeTable, ty: TypeKey, items: Vec<Value>) -> Result<Arc<Self>, String> {
+        let cost = Self::preflight_iter(table, &ty, items.iter())?;
+        Ok(Arc::new(Self {
             ty,
             items: items.into(),
-            cost: Default::default(),
-        };
-        let mut value = Arc::new(value);
-        let root = Value::Array(value.clone());
-        let cost = validate_typed_value(table, ValueType::Typed(ty), &root, Default::default())?;
-        drop(root);
-        Arc::get_mut(&mut value)
-            .expect("temporary root dropped before cost assignment")
-            .cost = cost;
-        Ok(value)
+            cost,
+        }))
     }
     pub fn with_item(
         &self,
@@ -142,14 +178,36 @@ impl TypedArrayValue {
         if index >= self.items.len() {
             return Err("array index out of bounds".into());
         }
-        let mut items = self.items.to_vec();
-        items[index] = value;
-        Self::new(table, self.ty, items)
+        let projected = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, existing)| if i == index { &value } else { existing });
+        let cost = Self::preflight_iter(table, &self.ty, projected)?;
+        #[cfg(test)]
+        record_composite_copy_attempt();
+        let mut items = Vec::new();
+        items
+            .try_reserve_exact(self.items.len())
+            .map_err(|_| "array copy allocation failed")?;
+        let mut replacement = Some(value);
+        for (i, existing) in self.items.iter().enumerate() {
+            items.push(if i == index {
+                replacement.take().expect("checked replacement index")
+            } else {
+                existing.clone()
+            });
+        }
+        Ok(Arc::new(Self {
+            ty: self.ty.clone(),
+            items: items.into(),
+            cost,
+        }))
     }
 }
 impl TypedStructValue {
-    pub fn ty(&self) -> TypeKey {
-        self.ty
+    pub fn ty(&self) -> &TypeKey {
+        &self.ty
     }
     pub fn fields(&self) -> &BTreeMap<FieldId, Value> {
         &self.fields
@@ -157,29 +215,54 @@ impl TypedStructValue {
     pub fn cost(&self) -> ValueVisitCost {
         self.cost
     }
+    /// Stable field/reference snapshot; no user iterator can change between passes.
+    /// ```compile_fail
+    /// use blueprint::{TypedStructValue, TypeTable, TypeKey, Value};
+    /// use blueprint_definition::FieldId;
+    /// fn unstable(table: &TypeTable, key: &TypeKey, field: FieldId, value: &Value) {
+    ///     TypedStructValue::preflight(table, key, std::iter::once((field, value)));
+    /// }
+    /// ```
+    pub fn preflight(
+        table: &TypeTable,
+        ty: &TypeKey,
+        fields: &[(FieldId, &Value)],
+    ) -> Result<ValueVisitCost, String> {
+        Self::preflight_iter(table, ty, fields.iter().copied())
+    }
+    fn preflight_iter<'a>(
+        table: &TypeTable,
+        ty: &TypeKey,
+        fields: impl ExactSizeIterator<Item = (FieldId, &'a Value)> + Clone,
+    ) -> Result<ValueVisitCost, String> {
+        validate_type_table(table)?;
+        let Some(CompiledTypeDeclaration::Struct { fields: declared }) = table.get(ty) else {
+            return Err("struct fields must match declaration exactly".into());
+        };
+        if fields.len() != declared.len() || fields.len() > 256 {
+            return Err("struct fields must match declaration exactly".into());
+        }
+        let cost = preflight_children(
+            fields.clone().map(|(_, value)| value),
+            std::mem::size_of::<Value>()
+                + std::mem::size_of::<TypeKey>()
+                + fields.len() * (std::mem::size_of::<FieldId>() + 32),
+        )?;
+        for ((id, value), (expected_id, field)) in fields.zip(declared) {
+            if id != *expected_id {
+                return Err("struct fields must match declaration exactly".into());
+            }
+            validate_typed_value_checked(table, &field.data_type, value, Default::default())?;
+        }
+        Ok(cost)
+    }
     pub fn new(
         table: &TypeTable,
         ty: TypeKey,
         fields: BTreeMap<FieldId, Value>,
     ) -> Result<Arc<Self>, String> {
-        match table.get(&ty) {
-            Some(CompiledTypeDeclaration::Struct { fields: declared })
-                if fields.len() == declared.len()
-                    && fields.keys().eq(declared.keys())
-                    && fields.len() <= 256 => {}
-            _ => return Err("struct fields must match declaration exactly".into()),
-        }
-        preflight_children(fields.values())?;
-        let mut value = Arc::new(Self {
-            ty,
-            fields,
-            cost: Default::default(),
-        });
-        let root = Value::Struct(value.clone());
-        let cost = validate_typed_value(table, ValueType::Typed(ty), &root, Default::default())?;
-        drop(root);
-        Arc::get_mut(&mut value).unwrap().cost = cost;
-        Ok(value)
+        let cost = Self::preflight_iter(table, &ty, fields.iter().map(|(id, value)| (*id, value)))?;
+        Ok(Arc::new(Self { ty, fields, cost }))
     }
     pub fn with_field(
         &self,
@@ -190,14 +273,38 @@ impl TypedStructValue {
         if !self.fields.contains_key(&field) {
             return Err("struct field is undeclared".into());
         }
-        let mut fields = self.fields.clone();
-        fields.insert(field, value);
-        Self::new(table, self.ty, fields)
+        let projected = self
+            .fields
+            .iter()
+            .map(|(id, existing)| (*id, if *id == field { &value } else { existing }));
+        let cost = Self::preflight_iter(table, &self.ty, projected)?;
+        #[cfg(test)]
+        record_composite_copy_attempt();
+        let mut replacement = Some(value);
+        let fields = self
+            .fields
+            .iter()
+            .map(|(id, existing)| {
+                (
+                    *id,
+                    if *id == field {
+                        replacement.take().expect("checked replacement field")
+                    } else {
+                        existing.clone()
+                    },
+                )
+            })
+            .collect();
+        Ok(Arc::new(Self {
+            ty: self.ty.clone(),
+            fields,
+            cost,
+        }))
     }
 }
 impl TypedEnumValue {
-    pub fn ty(&self) -> TypeKey {
-        self.ty
+    pub fn ty(&self) -> &TypeKey {
+        &self.ty
     }
     pub fn variant(&self) -> VariantId {
         self.variant
@@ -206,24 +313,29 @@ impl TypedEnumValue {
         self.cost
     }
     pub fn new(table: &TypeTable, ty: TypeKey, variant: VariantId) -> Result<Arc<Self>, String> {
-        let mut value = Arc::new(Self {
-            ty,
-            variant,
-            cost: Default::default(),
-        });
-        let root = Value::Enum(value.clone());
-        let cost = validate_typed_value(table, ValueType::Typed(ty), &root, Default::default())?;
-        drop(root);
-        Arc::get_mut(&mut value).unwrap().cost = cost;
-        Ok(value)
+        validate_type_table(table)?;
+        if !matches!(table.get(&ty), Some(CompiledTypeDeclaration::Enum { variants }) if variants.contains_key(&variant))
+        {
+            return Err("typed value shape/variant differs from declaration".into());
+        }
+        let cost = ValueVisitCost {
+            bytes: std::mem::size_of::<Value>()
+                + std::mem::size_of::<TypeKey>()
+                + std::mem::size_of::<VariantId>(),
+            nodes: 1,
+            depth: 1,
+            logical_bytes: 0,
+        };
+        Ok(Arc::new(Self { ty, variant, cost }))
     }
 }
 fn children(decl: &CompiledTypeDeclaration) -> Vec<ValueType> {
     match decl {
-        CompiledTypeDeclaration::Array { element, .. } => vec![*element],
-        CompiledTypeDeclaration::Struct { fields } => {
-            fields.values().map(|field| field.data_type).collect()
-        }
+        CompiledTypeDeclaration::Array { element, .. } => vec![element.clone()],
+        CompiledTypeDeclaration::Struct { fields } => fields
+            .values()
+            .map(|field| field.data_type.clone())
+            .collect(),
         _ => vec![],
     }
 }
@@ -231,7 +343,29 @@ pub fn validate_type_table(table: &TypeTable) -> Result<(), String> {
     if table.len() > 64 {
         return Err("type table declaration budget exceeded".into());
     }
-    for decl in table.values() {
+    crate::type_table_source_bytes(table)?;
+    for (key, decl) in table {
+        if matches!(key.source, crate::TypeSource::Library(_)) {
+            if matches!(decl, CompiledTypeDeclaration::Array { max_items: 0, .. }) {
+                return Err("library array bound must be positive".into());
+            }
+            for child in children(decl) {
+                match child {
+                    ValueType::Typed(child) if child.source == key.source => {}
+                    ValueType::Typed(_)
+                    | ValueType::Bytes
+                    | ValueType::Handle
+                    | ValueType::Resource
+                    | ValueType::Object
+                    | ValueType::Any
+                    | ValueType::None => return Err(
+                        "library type closure contains a foreign source or runtime/dynamic leaf"
+                            .into(),
+                    ),
+                    _ => {}
+                }
+            }
+        }
         match decl {
             CompiledTypeDeclaration::Array { max_items, .. } if *max_items > 4096 => {
                 return Err("array declared bound exceeds 4096".into());
@@ -259,7 +393,7 @@ pub fn validate_type_table(table: &TypeTable) -> Result<(), String> {
     let mut depths = BTreeMap::<TypeKey, usize>::new();
     let mut active = BTreeSet::new();
     for key in table.keys() {
-        let mut stack = vec![(*key, false)];
+        let mut stack = vec![(key.clone(), false)];
         while let Some((key, exit)) = stack.pop() {
             if depths.contains_key(&key) {
                 continue;
@@ -281,10 +415,10 @@ pub fn validate_type_table(table: &TypeTable) -> Result<(), String> {
                 depths.insert(key, depth);
                 continue;
             }
-            if !active.insert(key) {
+            if !active.insert(key.clone()) {
                 return Err("recursive type declaration".into());
             }
-            stack.push((key, true));
+            stack.push((key.clone(), true));
             for child in children(decl) {
                 match child {
                     ValueType::Typed(child) => stack.push((child, false)),
@@ -299,12 +433,18 @@ pub fn validate_type_table(table: &TypeTable) -> Result<(), String> {
     Ok(())
 }
 
-fn preflight_children<'a>(children: impl Iterator<Item = &'a Value>) -> Result<(), String> {
-    let mut bytes = std::mem::size_of::<Value>() + std::mem::size_of::<TypeKey>();
-    let mut nodes = 1usize;
-    let mut logical_bytes = 0usize;
+fn preflight_children<'a>(
+    children: impl Iterator<Item = &'a Value>,
+    root_bytes: usize,
+) -> Result<ValueVisitCost, String> {
+    let mut cost = ValueVisitCost {
+        bytes: root_bytes,
+        nodes: 1,
+        depth: 1,
+        logical_bytes: 0,
+    };
     for value in children {
-        let cost = match value {
+        let child = match value {
             Value::Array(value) => value.cost(),
             Value::Struct(value) => value.cost(),
             Value::Enum(value) => value.cost(),
@@ -315,24 +455,31 @@ fn preflight_children<'a>(children: impl Iterator<Item = &'a Value>) -> Result<(
                 depth: 1,
             },
         };
-        logical_bytes = logical_bytes
-            .checked_add(cost.logical_bytes)
+        cost.logical_bytes = cost
+            .logical_bytes
+            .checked_add(child.logical_bytes)
             .filter(|n| *n <= 16 * 1024 * 1024)
             .ok_or("composite Bytes logical budget exceeded")?;
-        bytes = bytes
-            .checked_add(cost.bytes)
+        cost.bytes = cost
+            .bytes
+            .checked_add(child.bytes)
             .ok_or("composite bytes overflow")?;
-        nodes = nodes
-            .checked_add(cost.nodes)
+        cost.nodes = cost
+            .nodes
+            .checked_add(child.nodes)
             .ok_or("composite nodes overflow")?;
-        if bytes > ValueVisitLimits::default().bytes
-            || nodes > ValueVisitLimits::default().nodes
-            || cost.depth >= ValueVisitLimits::default().depth
-        {
+        cost.depth = cost.depth.max(
+            child
+                .depth
+                .checked_add(1)
+                .ok_or("composite depth overflow")?,
+        );
+        let limits = ValueVisitLimits::default();
+        if cost.bytes > limits.bytes || cost.nodes > limits.nodes || cost.depth > limits.depth {
             return Err("composite construction budget exceeded".into());
         }
     }
-    Ok(())
+    Ok(cost)
 }
 fn bytes_logical_length(value: &Value) -> usize {
     match value {
@@ -399,11 +546,19 @@ pub fn visit_value(
 }
 pub fn validate_typed_value(
     table: &TypeTable,
-    expected: ValueType,
+    expected: &ValueType,
     value: &Value,
     limits: ValueVisitLimits,
 ) -> Result<ValueVisitCost, String> {
     validate_type_table(table)?;
+    validate_typed_value_checked(table, expected, value, limits)
+}
+fn validate_typed_value_checked(
+    table: &TypeTable,
+    expected: &ValueType,
+    value: &Value,
+    limits: ValueVisitLimits,
+) -> Result<ValueVisitCost, String> {
     let cost = visit_value(value, limits, |value| match value {
         Value::Float(value) if !value.is_finite() => Err("non-finite typed number".into()),
         Value::Vector(value) if value.iter().any(|v| !v.is_finite()) => {
@@ -419,13 +574,13 @@ pub fn validate_typed_value(
         if value == &Value::None && matches!(expected, ValueType::Handle | ValueType::Resource) {
             continue;
         }
-        if value.value_type() != expected {
+        if &value.value_type() != expected {
             return Err("typed value has different exact source/type".into());
         }
         if let ValueType::Typed(key) = expected {
             match (
                 table
-                    .get(&key)
+                    .get(key)
                     .ok_or("typed value source declaration missing")?,
                 value,
             ) {
@@ -433,14 +588,14 @@ pub fn validate_typed_value(
                     if array.items.len() > *max_items as usize {
                         return Err("array element bound exceeded".into());
                     }
-                    stack.extend(array.items.iter().map(|value| (*element, value)));
+                    stack.extend(array.items.iter().map(|value| (element, value)));
                 }
                 (CompiledTypeDeclaration::Struct { fields }, Value::Struct(value)) => {
                     if fields.len() != value.fields.len() || fields.keys().ne(value.fields.keys()) {
                         return Err("struct fields must match declaration exactly".into());
                     }
                     for (id, field) in fields {
-                        stack.push((field.data_type, &value.fields[id]));
+                        stack.push((&field.data_type, &value.fields[id]));
                     }
                 }
                 (CompiledTypeDeclaration::Enum { variants }, Value::Enum(value))
@@ -467,12 +622,10 @@ pub fn validate_collection_node(
         | N::StructSet { ty, .. }
         | N::EnumConst { ty, .. }
         | N::EnumIs { ty, .. }
-        | N::ForEach { ty, .. } => *ty,
+        | N::ForEach { ty, .. } => ty,
         _ => return Ok(()),
     };
-    let decl = table
-        .get(&key)
-        .ok_or("collection node type is undeclared")?;
+    let decl = table.get(key).ok_or("collection node type is undeclared")?;
     let valid = match (&node.kind, decl) {
         (
             N::ArrayMake { element, count, .. },
@@ -489,7 +642,7 @@ pub fn validate_collection_node(
             fields.len() == decl.len()
                 && fields
                     .iter()
-                    .all(|(id, ty)| decl.get(id).is_some_and(|field| field.data_type == *ty))
+                    .all(|(id, ty)| decl.get(id).is_some_and(|field| &field.data_type == ty))
         }
         (
             N::StructGet {
@@ -513,7 +666,7 @@ pub fn validate_collection_node(
                     && entry
                         .inputs
                         .iter()
-                        .any(|port| port.name == "item" && port.ty == *element)
+                        .any(|port| port.name == "item" && &port.ty == element)
                     && entry
                         .inputs
                         .iter()

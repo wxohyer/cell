@@ -1,0 +1,19 @@
+{
+  "complete_result_equal": false,
+  "project_revision": 27,
+  "document_revision": 51,
+  "dirty": false,
+  "old_pid": 29971,
+  "new_pid": 53120,
+  "new_instance": "18056764-5cf6-46f1-ba85-2d345cccf55c",
+  "differences": [
+    "read_only",
+    "snapshot"
+  ],
+  "author_and_revisions_equal_ignoring_session_readonly": false,
+  "complete_author_equal_excluding_session_readonly": true,
+  "excluded_operational_fields": [
+    "result.read_only",
+    "snapshot.nodes[*].state.read_only"
+  ]
+}

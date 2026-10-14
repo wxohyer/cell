@@ -19,7 +19,7 @@ fn source() -> DefinitionSourceKey {
 }
 fn key(source: DefinitionSourceKey) -> TypeKey {
     TypeKey {
-        source,
+        source: source.into(),
         id: cell_id::SystemIdGenerator.generate(),
     }
 }
@@ -27,13 +27,14 @@ fn key(source: DefinitionSourceKey) -> TypeKey {
 fn exact_source_types_cannot_escape_through_any_object_string_or_null() {
     let ty = key(source());
     let table = BTreeMap::from([(
-        ty,
+        ty.clone(),
         CompiledTypeDeclaration::Array {
             element: ValueType::Int,
             max_items: 8,
         },
     )]);
-    let value = Value::Array(TypedArrayValue::new(&table, ty, vec![Value::Int(1)]).unwrap());
+    let value =
+        Value::Array(TypedArrayValue::new(&table, ty.clone(), vec![Value::Int(1)]).unwrap());
     for target in [
         ValueType::Any,
         ValueType::Object,
@@ -41,19 +42,22 @@ fn exact_source_types_cannot_escape_through_any_object_string_or_null() {
         ValueType::Text,
         ValueType::None,
     ] {
-        assert!(!target.can_cast_from(value.value_type()));
-        assert!(value.cast_to(target).is_none());
+        assert!(!target.can_cast_from(&value.value_type()));
+        assert!(value.cast_to(&target).is_none());
     }
-    assert!(Value::None.cast_to(ValueType::Typed(ty)).is_none());
-    let mut other = ty;
-    other.source.resource.version = ResourceVersion::Author {
+    assert!(Value::None.cast_to(&ValueType::Typed(ty.clone())).is_none());
+    let mut other = ty.clone();
+    let TypeSource::Definition(ref mut definition) = other.source else {
+        panic!("definition source")
+    };
+    definition.resource.version = ResourceVersion::Author {
         project_revision: 1,
         document_revision: 1,
         fingerprint: [2; 32],
     };
-    assert!(!ValueType::Typed(other).can_cast_from(value.value_type()));
-    assert!(value.cast_to(ValueType::Typed(other)).is_none());
-    assert_eq!(value.cast_to(ValueType::Typed(ty)), Some(value));
+    assert!(!ValueType::Typed(other.clone()).can_cast_from(&value.value_type()));
+    assert!(value.cast_to(&ValueType::Typed(other)).is_none());
+    assert_eq!(value.cast_to(&ValueType::Typed(ty)), Some(value));
 }
 #[test]
 fn checked_struct_enum_shapes_and_immutable_array_updates() {
@@ -65,14 +69,14 @@ fn checked_struct_enum_shapes_and_immutable_array_updates() {
     let variant = cell_id::SystemIdGenerator.generate();
     let table = BTreeMap::from([
         (
-            array,
+            array.clone(),
             CompiledTypeDeclaration::Array {
                 element: ValueType::Int,
                 max_items: 2,
             },
         ),
         (
-            structure,
+            structure.clone(),
             CompiledTypeDeclaration::Struct {
                 fields: BTreeMap::from([(
                     field,
@@ -84,20 +88,21 @@ fn checked_struct_enum_shapes_and_immutable_array_updates() {
             },
         ),
         (
-            enumeration,
+            enumeration.clone(),
             CompiledTypeDeclaration::Enum {
                 variants: BTreeMap::from([(variant, "running".into())]),
             },
         ),
     ]);
-    let original = TypedArrayValue::new(&table, array, vec![Value::Int(1), Value::Int(2)]).unwrap();
+    let original =
+        TypedArrayValue::new(&table, array.clone(), vec![Value::Int(1), Value::Int(2)]).unwrap();
     let updated = original.with_item(&table, 1, Value::Int(9)).unwrap();
     assert_eq!(original.items(), &[Value::Int(1), Value::Int(2)]);
     assert_eq!(updated.items(), &[Value::Int(1), Value::Int(9)]);
     assert!(original.with_item(&table, 2, Value::Int(3)).is_err());
     assert!(original.with_item(&table, 0, Value::Bool(true)).is_err());
     assert!(TypedArrayValue::new(&table, array, vec![Value::Int(0); 3]).is_err());
-    assert!(TypedStructValue::new(&table, structure, BTreeMap::new()).is_err());
+    assert!(TypedStructValue::new(&table, structure.clone(), BTreeMap::new()).is_err());
     let record =
         TypedStructValue::new(&table, structure, BTreeMap::from([(field, Value::Int(1))])).unwrap();
     assert_eq!(
@@ -109,7 +114,12 @@ fn checked_struct_enum_shapes_and_immutable_array_updates() {
     );
     assert_eq!(record.fields()[&field], Value::Int(1));
     assert!(
-        TypedEnumValue::new(&table, enumeration, cell_id::SystemIdGenerator.generate()).is_err()
+        TypedEnumValue::new(
+            &table,
+            enumeration.clone(),
+            cell_id::SystemIdGenerator.generate()
+        )
+        .is_err()
     );
     assert_eq!(
         TypedEnumValue::new(&table, enumeration, variant)
@@ -122,15 +132,15 @@ fn checked_struct_enum_shapes_and_immutable_array_updates() {
 fn table_cycles_missing_keys_dynamic_types_and_forged_shapes_are_rejected() {
     let ty = key(source());
     let mut table = BTreeMap::from([(
-        ty,
+        ty.clone(),
         CompiledTypeDeclaration::Array {
-            element: ValueType::Typed(ty),
+            element: ValueType::Typed(ty.clone()),
             max_items: 4,
         },
     )]);
     assert!(validate_type_table(&table).is_err());
     table.insert(
-        ty,
+        ty.clone(),
         CompiledTypeDeclaration::Array {
             element: ValueType::Any,
             max_items: 4,
@@ -138,22 +148,23 @@ fn table_cycles_missing_keys_dynamic_types_and_forged_shapes_are_rejected() {
     );
     assert!(validate_type_table(&table).is_err());
     table.insert(
-        ty,
+        ty.clone(),
         CompiledTypeDeclaration::Array {
             element: ValueType::Int,
             max_items: 4,
         },
     );
-    let value = Value::Array(TypedArrayValue::new(&table, ty, vec![Value::Int(1)]).unwrap());
+    let value =
+        Value::Array(TypedArrayValue::new(&table, ty.clone(), vec![Value::Int(1)]).unwrap());
     table.insert(
-        ty,
+        ty.clone(),
         CompiledTypeDeclaration::Array {
             element: ValueType::Bool,
             max_items: 4,
         },
     );
     assert!(
-        validate_typed_value(&table, ValueType::Typed(ty), &value, Default::default()).is_err()
+        validate_typed_value(&table, &ValueType::Typed(ty), &value, Default::default()).is_err()
     );
 }
 #[test]
@@ -164,14 +175,14 @@ fn nested_reference_visitor_and_logical_cost_are_bounded_and_debug_redacts_conte
     let field = cell_id::SystemIdGenerator.generate();
     let table = BTreeMap::from([
         (
-            array,
+            array.clone(),
             CompiledTypeDeclaration::Array {
-                element: ValueType::Typed(record),
+                element: ValueType::Typed(record.clone()),
                 max_items: 4,
             },
         ),
         (
-            record,
+            record.clone(),
             CompiledTypeDeclaration::Struct {
                 fields: BTreeMap::from([(
                     field,
@@ -238,7 +249,7 @@ fn construction_bytes_and_shared_dag_type_validation_do_not_expand_unboundedly()
     let source = source();
     let array = key(source);
     let table = BTreeMap::from([(
-        array,
+        array.clone(),
         CompiledTypeDeclaration::Array {
             element: ValueType::Str,
             max_items: 4,
@@ -250,7 +261,7 @@ fn construction_bytes_and_shared_dag_type_validation_do_not_expand_unboundedly()
     let mut dag = TypeTable::new();
     let mut previous = key(source);
     dag.insert(
-        previous,
+        previous.clone(),
         CompiledTypeDeclaration::Array {
             element: ValueType::Int,
             max_items: 0,
@@ -264,12 +275,12 @@ fn construction_bytes_and_shared_dag_type_validation_do_not_expand_unboundedly()
                     cell_id::SystemIdGenerator.generate(),
                     CompiledStructField {
                         name: "field".into(),
-                        data_type: ValueType::Typed(previous),
+                        data_type: ValueType::Typed(previous.clone()),
                     },
                 )
             })
             .collect();
-        dag.insert(ty, CompiledTypeDeclaration::Struct { fields });
+        dag.insert(ty.clone(), CompiledTypeDeclaration::Struct { fields });
         previous = ty;
     }
     validate_type_table(&dag).unwrap();

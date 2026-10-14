@@ -128,7 +128,7 @@ impl Frame {
                 data.checked_add(rows)
                     .ok_or("execution retained data budget exhausted")?,
             )?;
-            let value = cast(value.clone(), port.ty)?;
+            let value = cast(value.clone(), port.ty.clone())?;
             context.inputs.insert(key.clone(), value.clone());
             context
                 .named_inputs
@@ -184,9 +184,9 @@ impl Frame {
     }
 }
 fn cast(value: Value, ty: ValueType) -> Result<Value, String> {
-    if ty.can_cast_from(value.value_type()) {
+    if ty.can_cast_from(&value.value_type()) {
         value
-            .cast_to(ty)
+            .cast_to(&ty)
             .ok_or_else(|| "runtime value conversion is incompatible".into())
     } else {
         Err(format!(
@@ -300,7 +300,7 @@ impl ProgramInvocation {
             if matches!(value.value_type(), ValueType::Typed(_)) {
                 crate::validate_typed_value(
                     &program.types,
-                    value.value_type(),
+                    &value.value_type(),
                     value,
                     crate::ValueVisitLimits {
                         bytes: limits.value_bytes,
@@ -975,8 +975,8 @@ impl ProgramInvocation {
                     let value = values
                         .get(&port.id)
                         .ok_or("event resume is missing a declared port")?;
-                    output.insert(port.id.to_string(), cast(value.clone(), port.ty)?);
-                    output.insert(port.name.clone(), cast(value.clone(), port.ty)?);
+                    output.insert(port.id.to_string(), cast(value.clone(), port.ty.clone())?);
+                    output.insert(port.name.clone(), cast(value.clone(), port.ty.clone())?);
                 }
                 output
             }
@@ -1042,7 +1042,7 @@ impl ProgramInvocation {
             if matches!(value.value_type(), ValueType::Typed(_)) {
                 crate::validate_typed_value(
                     &self.program.types,
-                    value.value_type(),
+                    &value.value_type(),
                     value,
                     crate::ValueVisitLimits {
                         bytes: self.limits.value_bytes,
@@ -1063,7 +1063,7 @@ impl ProgramInvocation {
                             .get(pin)
                             .ok_or("resume result is missing a declared output")?
                             .clone(),
-                        *ty,
+                        ty.clone(),
                     )?,
                 );
             }
@@ -1462,10 +1462,8 @@ impl ProgramInvocation {
             | NodeKind::EnumConst { .. }
             | NodeKind::EnumIs { .. } => {
                 let result = self.compute_collection(node, &evaluation.inputs)?;
-                let cost = crate::visit_value(&result, Default::default(), |_| Ok(()))?;
-                for _ in 0..cost.nodes {
-                    self.budget.step()?;
-                }
+                // Collection validation, copy work and output retention are precharged before cloning inputs.
+                output_precharged = true;
                 values.insert("out".into(), result);
             }
             NodeKind::ForEach { ty, body } => {
@@ -1476,7 +1474,7 @@ impl ProgramInvocation {
                 else {
                     return Err("ForEach expects typed array".into());
                 };
-                if array.ty() != *ty {
+                if array.ty() != ty {
                     return Err("ForEach array exact type differs".into());
                 }
                 if self.frames[index].function && matches!(body, EntryKey::Task(_)) {
@@ -1528,17 +1526,17 @@ impl ProgramInvocation {
                     .get(variable)
                     .ok_or("local is outside current frame graph")?
                     .clone();
-                values.insert("out".into(), cast(value, *ty)?);
+                values.insert("out".into(), cast(value, ty.clone())?);
             }
             NodeKind::SetLocal { variable, ty } => {
-                let value = cast(evaluation.inputs["value"].clone(), *ty)?;
+                let value = cast(evaluation.inputs["value"].clone(), ty.clone())?;
                 if !self.frames[index].locals.contains_key(variable) {
                     return Err("local is outside current frame graph".into());
                 }
                 if matches!(ty, ValueType::Typed(_)) {
                     crate::validate_typed_value(
                         &self.program.types,
-                        *ty,
+                        ty,
                         &value,
                         Default::default(),
                     )?;
@@ -1557,11 +1555,11 @@ impl ProgramInvocation {
             NodeKind::GetVariable { variable, ty } => {
                 values.insert(
                     "out".into(),
-                    cast(host.variable_get(&self.scope, *variable)?, *ty)?,
+                    cast(host.variable_get(&self.scope, *variable)?, ty.clone())?,
                 );
             }
             NodeKind::SetVariable { variable, ty } => {
-                let value = cast(evaluation.inputs["value"].clone(), *ty)?;
+                let value = cast(evaluation.inputs["value"].clone(), ty.clone())?;
                 host.variable_set(&self.scope, *variable, value.clone())?;
                 values.insert("out".into(), value);
                 changed = true;
@@ -1575,14 +1573,14 @@ impl ProgramInvocation {
             NodeKind::GetBinding { binding, ty } => {
                 values.insert(
                     "out".into(),
-                    cast(host.binding_get(&self.scope, *binding)?, *ty)?,
+                    cast(host.binding_get(&self.scope, *binding)?, ty.clone())?,
                 );
             }
             NodeKind::GetPublicProperty { import, port, ty } => {
                 let target = public_target(&evaluation.inputs)?;
                 let value = host.get_public_property(&self.scope, &call, *import, target)?;
                 validate_public_value(&value)?;
-                values.insert(port.to_string(), cast(value, *ty)?);
+                values.insert(port.to_string(), cast(value, ty.clone())?);
             }
             NodeKind::SubscribePublicSignal { import, event } => {
                 if self.frames[index].function {
@@ -1638,7 +1636,7 @@ impl ProgramInvocation {
                         .iter()
                         .map(|(name, ty)| HostParameter {
                             name: name.clone(),
-                            ty: *ty,
+                            ty: ty.clone(),
                             object_kind: None,
                         })
                         .collect(),
@@ -1850,7 +1848,7 @@ impl ProgramInvocation {
                         .get(&port.id.to_string())
                         .or_else(|| evaluation.inputs.get(&port.name))
                         .ok_or("emitted event argument is missing")?;
-                    args.insert(port.id, cast(value.clone(), port.ty)?);
+                    args.insert(port.id, cast(value.clone(), port.ty.clone())?);
                 }
                 let target = event_target(&evaluation.inputs, self.scope.instance)?;
                 if target != self.scope.instance && !self.program.public_events.contains(event) {
@@ -1899,7 +1897,7 @@ impl ProgramInvocation {
                             .checked_add(512)
                             .ok_or("execution retained data budget exhausted")?,
                     )?;
-                    args.insert(port.id, cast(value.clone(), port.ty)?);
+                    args.insert(port.id, cast(value.clone(), port.ty.clone())?);
                 }
                 let graph = self
                     .program
@@ -1993,7 +1991,7 @@ impl ProgramInvocation {
                     outputs: vec![EntryPort {
                         id: cell_id::SystemIdGenerator.generate(),
                         name: output_pin.clone(),
-                        ty: *output_ty,
+                        ty: output_ty.clone(),
                     }],
                 };
                 let mut child = Frame::new(
@@ -2031,7 +2029,7 @@ impl ProgramInvocation {
                                 .get(pin)
                                 .ok_or("return output is missing")?
                                 .clone(),
-                            *ty,
+                            ty.clone(),
                         )?,
                     );
                 }
@@ -2122,7 +2120,7 @@ impl ProgramInvocation {
             if matches!(value.value_type(), ValueType::Typed(_)) {
                 crate::validate_typed_value(
                     &self.program.types,
-                    value.value_type(),
+                    &value.value_type(),
                     value,
                     crate::ValueVisitLimits {
                         bytes: self.limits.value_bytes,
@@ -2238,7 +2236,7 @@ impl ProgramInvocation {
                 .cloned()
                 .or_else(|| (frame.entry.outputs.len() == 1).then(|| frame.last_value.clone()))
                 .ok_or("entry did not produce a declared output")?;
-            let value = cast(value, port.ty)?;
+            let value = cast(value, port.ty.clone())?;
             validate_value(&value, self.limits.value_bytes)?;
             // Returning a frame delivers its declared outputs, not intermediate cache slots.
             self.budget.process_value(&value)?;
@@ -2442,7 +2440,7 @@ fn validate_parameters(
     for port in schema {
         let value = values.get(&port.name).ok_or("host parameter is missing")?;
         validate_value(value, limit)?;
-        cast(value.clone(), port.ty)?;
+        cast(value.clone(), port.ty.clone())?;
         if matches!(port.ty, ValueType::Handle) && !matches!(value, Value::Handle(_))
             || matches!(port.ty, ValueType::Resource) && !matches!(value, Value::Resource(_))
         {

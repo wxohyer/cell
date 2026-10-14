@@ -286,7 +286,7 @@ fn two_layer_imported_type_retains_real_source_and_nominal_literal_wire() {
             id: decoded.outputs[0].id,
             name: "point".into(),
             ty: blueprint::ValueType::Typed(blueprint::TypeKey {
-                source: c_source,
+                source: blueprint::TypeSource::Definition(c_source),
                 id: ty,
             }),
         }],
@@ -304,7 +304,7 @@ fn two_layer_imported_type_retains_real_source_and_nominal_literal_wire() {
     assert_eq!(
         ty_resolved,
         blueprint::ValueType::Typed(blueprint::TypeKey {
-            source: c_source,
+            source: blueprint::TypeSource::Definition(c_source),
             id: ty
         })
     );

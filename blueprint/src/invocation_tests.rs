@@ -770,10 +770,10 @@ fn infinite_flow_consumes_shared_total_budget_instead_of_node_count_heuristic() 
 #[test]
 fn old_object_strings_never_become_runtime_handles_or_resources() {
     let legacy = Value::Object("bpowner:not-a-live-object".into());
-    assert!(legacy.cast_to(ValueType::Handle).is_none());
-    assert!(legacy.cast_to(ValueType::Resource).is_none());
+    assert!(legacy.cast_to(&ValueType::Handle).is_none());
+    assert!(legacy.cast_to(&ValueType::Resource).is_none());
     let handle = Value::Handle(RuntimeHandle::Instance(scope().instance));
-    assert_eq!(handle.cast_to(ValueType::Object), Some(handle));
+    assert_eq!(handle.cast_to(&ValueType::Object), Some(handle));
 }
 #[test]
 fn typed_catalog_is_complete_versioned_and_transform_units_are_explicit() {
@@ -895,23 +895,29 @@ fn nullable_reference_variable_defaults_preserve_none_and_accept_typed_overrides
         ),
         (ValueType::Resource, resource),
     ] {
-        assert!(ty.can_cast_from(ValueType::None));
-        assert_eq!(Value::None.cast_to(ty), Some(Value::None));
+        assert!(ty.can_cast_from(&ValueType::None));
+        assert_eq!(Value::None.cast_to(&ty), Some(Value::None));
         for value in [Value::Str("uuid".into()), Value::Object("uuid".into())] {
-            assert!(value.cast_to(ty).is_none());
-            assert!(!ty.can_cast_from(value.value_type()));
+            assert!(value.cast_to(&ty).is_none());
+            assert!(!ty.can_cast_from(&value.value_type()));
         }
         let variable = ids.generate();
         let port = ids.generate();
         let mut g = Graph::new();
-        g.add_node(Node::new("read", NodeKind::GetVariable { variable, ty }));
+        g.add_node(Node::new(
+            "read",
+            NodeKind::GetVariable {
+                variable,
+                ty: ty.clone(),
+            },
+        ));
         let (mut p, key) = program(
             g,
             "read",
             vec![EntryPort {
                 id: port,
                 name: "out".into(),
-                ty,
+                ty: ty.clone(),
             }],
         );
         p.variables.insert(variable, (ty, Value::None));
@@ -962,11 +968,15 @@ fn null_host_references_are_rejected_before_dispatch_even_without_object_categor
             .find(|s| s.operation == operation)
             .unwrap()
             .clone();
-        let inputs = spec.inputs.iter().map(|p| (p.name.clone(), p.ty)).collect();
+        let inputs = spec
+            .inputs
+            .iter()
+            .map(|p| (p.name.clone(), p.ty.clone()))
+            .collect();
         let outputs = spec
             .outputs
             .iter()
-            .map(|p| (p.name.clone(), p.ty))
+            .map(|p| (p.name.clone(), p.ty.clone()))
             .collect();
         let kind = if spec.kind == HostOperationKind::Task {
             NodeKind::HostTask {
@@ -1127,7 +1137,7 @@ fn host_object_category_diagnostic_locates_host_call_without_argument_text() {
             inputs: spec
                 .inputs
                 .iter()
-                .map(|port| (port.name.clone(), port.ty))
+                .map(|port| (port.name.clone(), port.ty.clone()))
                 .collect(),
             outputs: Default::default(),
         },
@@ -1281,11 +1291,15 @@ fn host_task_frozen_reference_result_rejects_null_and_can_resume_with_valid_resu
         "create",
         NodeKind::HostTask {
             operation: spec.operation,
-            inputs: spec.inputs.iter().map(|p| (p.name.clone(), p.ty)).collect(),
+            inputs: spec
+                .inputs
+                .iter()
+                .map(|p| (p.name.clone(), p.ty.clone()))
+                .collect(),
             outputs: spec
                 .outputs
                 .iter()
-                .map(|p| (p.name.clone(), p.ty))
+                .map(|p| (p.name.clone(), p.ty.clone()))
                 .collect(),
         },
     ));

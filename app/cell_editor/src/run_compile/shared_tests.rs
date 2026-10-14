@@ -877,7 +877,7 @@ fn public_import_nominal_property_preserves_actual_provider_brand_through_proxy(
     assert_eq!(
         resolved.outputs[0].ty,
         blueprint::ValueType::Typed(blueprint::TypeKey {
-            source: provider_source,
+            source: blueprint::TypeSource::Definition(provider_source),
             id: ty
         })
     );
@@ -910,7 +910,7 @@ fn public_import_nominal_property_preserves_actual_provider_brand_through_proxy(
     let blueprint::Value::Array(value) = session.get_public_property(&lease).unwrap() else {
         panic!("nominal array required")
     };
-    assert_eq!(value.ty().source, provider_source);
+    assert_eq!(value.ty().source.definition(), Some(provider_source));
     assert_eq!(
         value.items(),
         &[blueprint::Value::Int(2), blueprint::Value::Int(3)]

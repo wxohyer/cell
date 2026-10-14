@@ -21,6 +21,7 @@ mod bytes;
 mod error;
 mod events;
 mod registry;
+mod type_source_boundary;
 mod value_boundary;
 pub use bytes::{LibraryTaskBytesCompletion, LibraryTaskBytesPermit};
 pub use error::{RuntimeError, RuntimeErrorKind, RuntimeResult};
@@ -61,3 +62,6 @@ mod debug_host_p5;
 
 #[cfg(test)]
 mod bytes_tests;
+
+#[cfg(test)]
+mod type_source_tests;

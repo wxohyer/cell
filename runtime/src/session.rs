@@ -504,7 +504,7 @@ impl RunSession {
                 "variable does not belong to this instance",
             )
         })?;
-        let expected = record.program.variables.get(&id).unwrap().0;
+        let expected = &record.program.variables.get(&id).unwrap().0;
         let value = checked_value(expected, value)?;
         let new_bytes = self
             .live_bytes()
@@ -819,7 +819,7 @@ pub(crate) fn validate_arguments(schema: &[EntryPort], values: &NamedValues) -> 
         let value = values.get(&port.id).ok_or_else(|| {
             RuntimeError::new(RuntimeErrorKind::TypeMismatch, "entry parameter missing")
         })?;
-        checked_value(port.ty, value.clone())?;
+        checked_value(&port.ty, value.clone())?;
     }
     Ok(())
 }
@@ -834,7 +834,7 @@ pub(crate) fn validate_program_arguments(
     validate_arguments(schema, values)?;
     for port in schema {
         if matches!(port.ty, ValueType::Typed(_)) {
-            validate_typed_value(&program.types, port.ty, &values[&port.id], limits)
+            validate_typed_value(&program.types, &port.ty, &values[&port.id], limits)
                 .map_err(|message| RuntimeError::new(RuntimeErrorKind::TypeMismatch, message))?;
         }
     }

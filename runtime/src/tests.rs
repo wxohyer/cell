@@ -3616,7 +3616,11 @@ fn debug_install_fixture() -> (
         "effect",
         NodeKind::HostCommand {
             operation: HostOperation::RuntimeLog,
-            inputs: spec.inputs.iter().map(|p| (p.name.clone(), p.ty)).collect(),
+            inputs: spec
+                .inputs
+                .iter()
+                .map(|p| (p.name.clone(), p.ty.clone()))
+                .collect(),
             outputs: Default::default(),
         },
     ));

@@ -1,0 +1,32 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Checking serde_json v1.0.151
+    Checking blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+    Checking serde_json_canonicalizer v0.3.2
+    Checking wasm-bindgen-test v0.3.78
+    Checking blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+    Checking cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+    Checking cell_runtime v0.1.0 (/Volumes/App/worktrees/09ff/Cell/runtime)
+warning: method `target_for_test` is never used
+  --> runtime/src/public.rs:31:19
+   |
+26 | impl PublicEndpointLease {
+   | ------------------------ method in this implementation
+...
+31 |     pub(crate) fn target_for_test(&self) -> InstanceHandle {
+   |                   ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `begin_public_request` is never used
+   --> runtime/src/public.rs:544:19
+    |
+129 | impl RunSession {
+    | --------------- method in this implementation
+...
+544 |     pub(crate) fn begin_public_request(
+    |                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_runtime` (lib test) generated 2 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 52.82s

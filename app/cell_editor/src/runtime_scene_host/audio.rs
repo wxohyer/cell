@@ -557,7 +557,7 @@ impl RuntimeSceneHost {
                     values.insert(
                         parameter.id,
                         value
-                            .cast_to(parameter.ty)
+                            .cast_to(&parameter.ty)
                             .ok_or(RuntimeSceneHostError::InvalidValue)?,
                     );
                 }

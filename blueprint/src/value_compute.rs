@@ -252,7 +252,7 @@ fn compute_other(node: &Node, machine: &mut dyn ValueMachine) -> Result<Value, S
         | NodeKind::Less => Err("numeric dispatch requires narrow helper".into()),
         NodeKind::Not => {
             let value = machine.read_input(node, "in")?;
-            let Some(Value::Bool(value)) = value.cast_to(ValueType::Bool) else {
+            let Some(Value::Bool(value)) = value.cast_to(&ValueType::Bool) else {
                 return Err("Not expects boolean".into());
             };
             Ok(Value::Bool(!value))
@@ -260,7 +260,7 @@ fn compute_other(node: &Node, machine: &mut dyn ValueMachine) -> Result<Value, S
         NodeKind::Cast { ty } => {
             let value = machine.read_input(node, "in")?;
             value
-                .cast_to(*ty)
+                .cast_to(ty)
                 .ok_or_else(|| "conversion is incompatible".into())
         }
         NodeKind::GetVariable { .. }
@@ -287,7 +287,7 @@ fn compute_other(node: &Node, machine: &mut dyn ValueMachine) -> Result<Value, S
         NodeKind::Conditional => {
             let cond = machine.read_input(node, "condition")?;
             let cond_bool = cond
-                .cast_to(ValueType::Bool)
+                .cast_to(&ValueType::Bool)
                 .ok_or_else(|| format!("Conditional expects bool, got {:?}", cond.value_type()))?;
             let branch_pin = match cond_bool {
                 Value::Bool(true) => "true",
@@ -333,10 +333,10 @@ fn compute_other(node: &Node, machine: &mut dyn ValueMachine) -> Result<Value, S
             let message = value.to_string_lossy();
             let print_to_screen = machine
                 .read_input(node, "print_to_screen")?
-                .cast_to(ValueType::Bool);
+                .cast_to(&ValueType::Bool);
             let print_to_log = machine
                 .read_input(node, "print_to_log")?
-                .cast_to(ValueType::Bool);
+                .cast_to(&ValueType::Bool);
             let text_color = machine.read_input(node, "text_color")?;
             let duration = machine
                 .read_input(node, "duration")?

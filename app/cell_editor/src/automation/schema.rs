@@ -424,7 +424,7 @@ fn program_inventory() -> Value {
     }).collect();
     let parameter = |p: &blueprint::HostParameter| {
         use blueprint::{ObjectKind as K, ValueType as T};
-        let ty = match p.ty {
+        let ty = match &p.ty {
             T::Int => "integer",
             T::Float => "number",
             T::Bool => "boolean",
@@ -451,10 +451,15 @@ fn program_inventory() -> Value {
             K::Animator => "animator",
             K::AudioSource => "audio_source",
         });
-        let nominal = match p.ty {
-            T::Typed(key) => Some(
-                json!({"project":key.source.resource.project,"resource":key.source.resource.resource,"definition":key.source.definition,"type":key.id,"version":format!("{:?}",key.source.resource.version)}),
-            ),
+        let nominal = match &p.ty {
+            T::Typed(key) => Some(match key.source.definition() {
+                Some(source) => {
+                    json!({"project":source.resource.project,"resource":source.resource.resource,"definition":source.definition,"type":key.id,"version":format!("{:?}",source.resource.version)})
+                }
+                None => {
+                    json!({"source":super::debug_output::type_source(&key.source),"type":key.id})
+                }
+            }),
             _ => None,
         };
         json!({"name":p.name,"type":ty,"object_kind":kind,"nominal_type":nominal})

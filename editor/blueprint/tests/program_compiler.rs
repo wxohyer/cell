@@ -1756,7 +1756,10 @@ fn nullable_handle_resource_defaults_roundtrip_and_require_abstract_binding_cont
             .unwrap()
         };
         let program = compile_defaults(&def);
-        assert_eq!(program.variables[&variable], (runtime_ty, Value::None));
+        assert_eq!(
+            program.variables[&variable],
+            (runtime_ty.clone(), Value::None)
+        );
         assert!(program.variable_bindings.is_empty());
         assert!(program.bindings.is_empty());
         assert_eq!(program.required_bindings, required);
@@ -1764,7 +1767,7 @@ fn nullable_handle_resource_defaults_roundtrip_and_require_abstract_binding_cont
         let bound_default = compile_defaults(&def);
         assert_eq!(
             bound_default.variables[&variable],
-            (runtime_ty, Value::None)
+            (runtime_ty.clone(), Value::None)
         );
         assert_eq!(bound_default.variable_bindings[&variable], binding);
         assert!(
@@ -1773,7 +1776,7 @@ fn nullable_handle_resource_defaults_roundtrip_and_require_abstract_binding_cont
         );
         assert!(
             Value::Object("fake-id".into())
-                .cast_to(runtime_ty)
+                .cast_to(&runtime_ty)
                 .is_none()
         );
     }

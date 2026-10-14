@@ -478,7 +478,7 @@ impl RunSession {
                 .iter()
                 .chain(&resolved.outputs)
                 .find(|compiled| compiled.id == port.id && compiled.name == port.name)
-                .map(|compiled| compiled.ty)
+                .map(|compiled| compiled.ty.clone())
                 .ok_or_else(|| invalid("public stable port differs from compiled typed contract"));
         }
         port_type(port.data_type)
@@ -508,11 +508,11 @@ impl RunSession {
                 self.public_value(value)?;
                 Ok((port.id, {
                     let expected = self.public_port_type(target, signature, port)?;
-                    let value = checked_value(expected, value.clone())?;
+                    let value = checked_value(&expected, value.clone())?;
                     if matches!(expected, ValueType::Typed(_)) {
                         validate_typed_value(
                             &self.instance(target)?.program.types,
-                            expected,
+                            &expected,
                             &value,
                             self.value_limits(),
                         )
@@ -536,7 +536,7 @@ impl RunSession {
         let value = self.variable(lease.target, variable)?;
         self.public_value(&value)?;
         checked_value(
-            self.public_port_type(lease.target, &lease.signature, &lease.signature.outputs[0])?,
+            &self.public_port_type(lease.target, &lease.signature, &lease.signature.outputs[0])?,
             value,
         )
     }

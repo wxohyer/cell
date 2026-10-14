@@ -53,7 +53,7 @@ fn diagnostic_caption(message: &str) -> &'static str {
         "运行故障（原始诊断文本已隐藏）"
     }
 }
-fn type_name(ty: ValueType) -> &'static str {
+fn type_name(ty: &ValueType) -> &'static str {
     match ty {
         ValueType::Int => "Integer",
         ValueType::Float => "Number",
@@ -348,7 +348,7 @@ fn value_rows(
     rows: &mut Vec<DebugValueRow>,
     group: &str,
     name: &str,
-    (ty, value): (ValueType, Option<&Value>),
+    (ty, value): (&ValueType, Option<&Value>),
     omitted: bool,
     table: &::blueprint::TypeTable,
     depth: usize,
@@ -359,7 +359,7 @@ fn value_rows(
     let display = match value {
         Some(Value::Array(array)) => format!("[数组 · {} 项]", array.items().len()),
         Some(Value::Struct(object)) => format!("[结构体 · {} 字段]", object.fields().len()),
-        Some(Value::Enum(value)) => match table.get(&value.ty()) {
+        Some(Value::Enum(value)) => match table.get(value.ty()) {
             Some(::blueprint::CompiledTypeDeclaration::Enum { variants }) => variants
                 .get(&value.variant())
                 .map(|name| caption(name))
@@ -396,7 +396,7 @@ fn value_rows(
                     rows,
                     group,
                     &format!("{name}[{index}]"),
-                    (item.value_type(), Some(item)),
+                    (&item.value_type(), Some(item)),
                     false,
                     table,
                     depth + 1,
@@ -405,7 +405,7 @@ fn value_rows(
         }
         Some(Value::Struct(object)) => {
             for (id, item) in object.fields().iter().take(16) {
-                let field = match table.get(&object.ty()) {
+                let field = match table.get(object.ty()) {
                     Some(::blueprint::CompiledTypeDeclaration::Struct { fields }) => {
                         fields.get(id).map(|field| caption(&field.name))
                     }
@@ -416,7 +416,7 @@ fn value_rows(
                     rows,
                     group,
                     &format!("{name}.{field}"),
-                    (item.value_type(), Some(item)),
+                    (&item.value_type(), Some(item)),
                     false,
                     table,
                     depth + 1,
@@ -437,7 +437,7 @@ fn pin_state(snapshot: &DebugPinSnapshot) -> &'static str {
 fn pin_description(snapshot: &DebugPinSnapshot) -> String {
     format!(
         "{} · {} · {}",
-        type_name(snapshot.ty),
+        type_name(&snapshot.ty),
         pin_state(snapshot),
         redacted_value(snapshot.value.as_ref())
     )
@@ -802,7 +802,7 @@ impl CellEditor {
                         &mut model.frame_values,
                         group,
                         &name,
-                        (value.ty, value.value.as_ref()),
+                        (&value.ty, value.value.as_ref()),
                         value.truncated,
                         &state.types,
                         0,
@@ -814,7 +814,7 @@ impl CellEditor {
                     &mut model.frame_values,
                     "locals",
                     &value.name,
-                    (value.ty, value.value.as_ref()),
+                    (&value.ty, value.value.as_ref()),
                     value.truncated,
                     &state.types,
                     0,
@@ -854,7 +854,7 @@ impl CellEditor {
                     state.names.node(&pin.source),
                     if pin.input { "输入" } else { "输出" },
                     name,
-                    type_name(pin.ty)
+                    type_name(&pin.ty)
                 )
             })
             .collect();
@@ -873,7 +873,7 @@ impl CellEditor {
                 &mut model.instance_values,
                 "instance",
                 &name,
-                (variable.ty, variable.value.as_ref()),
+                (&variable.ty, variable.value.as_ref()),
                 variable.truncated,
                 &state.types,
                 0,

@@ -370,3 +370,33 @@ Run live-bytes 加入唯一居民、staging、copy/control reservation 与元数
 完整权限身份、整批坏输出、队列重试、暂停/关闭/Stop、物理 pin 生命周期、嵌套接收边界，
 以及 8 MiB 成功与 scalar 1 MiB 保留。此 Runtime 阶段不构成 SDK buffer profile、Native/Web
 压缩 guest、Editor 导入、接线或保存重开验收；这些属于后续 M3C/M3D。
+
+## M4A 类型来源边界（2026-10-14）
+
+Core 的 `TypeKey` 现在持有显式 `TypeSource`：既有 Definition 完整冻结来源仍为 Copy，
+Library 来源持有完整、不可变且有界的共享身份描述。`TypeKey` 与 `ValueType` 使用 Clone；
+Runtime 在验证与转换时借用类型，只在实例/调试返回值真正取得所有权时克隆，
+不克隆持久 ID 或把 Library 伪装成 Definition/FrozenResource。
+
+本阶段 Runtime **没有可信冻结库类型 manifest**。Core synthetic Library 类型证明布局与
+完整身份，不授予 Run 使用权限：两种正式实例安装入口在共享 prepared 缓存查找前拒绝
+Library 来源，包括类型表成员、变量/locals、入口/事件、Host spec、公开签名、节点 kind/
+Pin 类型、常量值和嵌套 SubGraph。扫描只借用正文，按既有有限 scratch/graph 上限工作，
+用图 allocation 身份避免别名 DAG 放大；该身份只用于去重，不用于类型身份或授权。
+未通过安装不发布实例或新缓存，也不会保留不可信 Library source backing。
+
+入值的有界递归仍逐层核验 Definition 的真实 FrozenResource；遇到 Library 立即拒绝，
+不走 `Library => Ok` 或生成假资源身份。Owner/public/local/resume 边界共用同一检查。
+既有 Definition 复合值中的 Handle、Resource 与 Runtime Bytes 保留原真实作用域、
+冻结清单和退休校验，安装时不额外改变 Definition 资源政策。
+
+Core 的 source backing 由 `CompiledProgram::type_source_bytes` / prepared shared index
+按实际 Arc allocation 有界去重、计费一次。Value visitor 只收引用槽/TypeKey 结构费用，
+不按每个别名重复收同一 source 字符串。M4A Runtime 拒绝 Library，所以没有新增
+Run source ledger、库类型注册 API、作者格式或公开接口协议。
+
+同源 Native/wasm 回归在 `src/type_source_tests.rs`：synthetic Builtin/Wasm 类型经两个安装
+入口均拒绝，手工种入 generic Core prepared 缓存仍不获得权限，kind/签名中的来源不能
+藏在 scalar Pin 投影中；值、公开、local 与恢复拒绝 Library，Definition 的混合
+Handle/Resource/Bytes 及 Owner 退休保持。Runtime 的实际 Library 类型执行与 author/SDK
+注册、Native/Web guest、GUI 和保存重开仍属于后续 manifest 接入阶段。

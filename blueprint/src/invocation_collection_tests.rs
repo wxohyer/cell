@@ -74,11 +74,11 @@ fn imported_nominal_type_preserves_transitive_declaration_source() {
         },
     );
     let expected = TypeKey {
-        source: leaf,
+        source: leaf.into(),
         id: ty,
     };
     program.types.insert(
-        expected,
+        expected.clone(),
         CompiledTypeDeclaration::Array {
             element: ValueType::Int,
             max_items: 4,
@@ -133,11 +133,11 @@ fn foreach_fixture() -> (CompiledProgram, EntryKey, VariableId) {
     };
     p.definition_source = Some(source);
     let ty = TypeKey {
-        source,
+        source: source.into(),
         id: ids.generate(),
     };
     p.types.insert(
-        ty,
+        ty.clone(),
         CompiledTypeDeclaration::Array {
             element: ValueType::Int,
             max_items: 4,
@@ -146,7 +146,7 @@ fn foreach_fixture() -> (CompiledProgram, EntryKey, VariableId) {
     let array = Value::Array(
         TypedArrayValue::new(
             &p.types,
-            ty,
+            ty.clone(),
             vec![Value::Int(1), Value::Int(2), Value::Int(3)],
         )
         .unwrap(),
@@ -304,7 +304,7 @@ fn foreach_malformed_body_and_typed_node_contracts_reject_before_execution() {
     body.inputs[1].ty = ValueType::Float;
     assert!(p.validate().is_err());
     let (mut p, _, _) = foreach_fixture();
-    let ty = *p.types.keys().next().unwrap();
+    let ty = p.types.keys().next().unwrap().clone();
     let g = *p.graphs.keys().next().unwrap();
     let graph = Arc::make_mut(p.graphs.get_mut(&g).unwrap());
     graph.add_node(Node::new(
@@ -342,15 +342,15 @@ fn typed_collection_nodes_construct_read_update_and_match_declared_shapes() {
     };
     p.definition_source = Some(source);
     let array = TypeKey {
-        source,
+        source: source.into(),
         id: ids.generate(),
     };
     let structure = TypeKey {
-        source,
+        source: source.into(),
         id: ids.generate(),
     };
     let enumeration = TypeKey {
-        source,
+        source: source.into(),
         id: ids.generate(),
     };
     let integer = ids.generate();
@@ -373,20 +373,20 @@ fn typed_collection_nodes_construct_read_update_and_match_declared_shapes() {
         ),
     ]);
     p.types.insert(
-        array,
+        array.clone(),
         CompiledTypeDeclaration::Array {
             element: ValueType::Int,
             max_items: 8,
         },
     );
     p.types.insert(
-        structure,
+        structure.clone(),
         CompiledTypeDeclaration::Struct {
             fields: fields.clone(),
         },
     );
     p.types.insert(
-        enumeration,
+        enumeration.clone(),
         CompiledTypeDeclaration::Enum {
             variants: BTreeMap::from([(variant, "enabled".into())]),
         },
@@ -396,7 +396,7 @@ fn typed_collection_nodes_construct_read_update_and_match_declared_shapes() {
     graph.add_node(Node::new(
         "array",
         NodeKind::ArrayMake {
-            ty: array,
+            ty: array.clone(),
             element: ValueType::Int,
             count: 2,
         },
@@ -406,7 +406,7 @@ fn typed_collection_nodes_construct_read_update_and_match_declared_shapes() {
     graph.add_node(Node::new(
         "updated",
         NodeKind::ArraySet {
-            ty: array,
+            ty: array.clone(),
             element: ValueType::Int,
         },
     ));
@@ -425,7 +425,7 @@ fn typed_collection_nodes_construct_read_update_and_match_declared_shapes() {
     graph.add_node(Node::new(
         "enum",
         NodeKind::EnumConst {
-            ty: enumeration,
+            ty: enumeration.clone(),
             variant,
         },
     ));
@@ -440,10 +440,10 @@ fn typed_collection_nodes_construct_read_update_and_match_declared_shapes() {
     graph.add_node(Node::new(
         "record",
         NodeKind::StructMake {
-            ty: structure,
+            ty: structure.clone(),
             fields: fields
                 .iter()
-                .map(|(id, field)| (*id, field.data_type))
+                .map(|(id, field)| (*id, field.data_type.clone()))
                 .collect(),
         },
     ));
@@ -488,4 +488,257 @@ fn typed_collection_nodes_construct_read_update_and_match_declared_shapes() {
     assert!(
         matches!(complete(&mut vm,&mut FakeHost::default(),1),InvocationState::Completed(values) if values[&output]==Value::Int(11))
     );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn m4_synthetic_library_record_list_enum_execute_through_real_core_vm() {
+    use blueprint_definition::function_library::{LibraryIdentity, LibraryTarget};
+    let source = LibraryTypeSource::new(
+        LibraryIdentity {
+            id: "test.core_types".into(),
+            namespace: cell_id::SystemIdGenerator.next_raw(),
+            version: "1.0.0".into(),
+        },
+        "1".into(),
+        format!("sha256:{}", "a".repeat(64)),
+        LibraryTypePublication::Builtin {
+            release: "core-example-1".into(),
+            targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+        },
+        None,
+    )
+    .unwrap();
+    let source = TypeSource::Library(source);
+    let state = TypeKey {
+        source: source.clone(),
+        id: cell_id::SystemIdGenerator.generate(),
+    };
+    let record = TypeKey {
+        source: source.clone(),
+        id: cell_id::SystemIdGenerator.generate(),
+    };
+    let list = TypeKey {
+        source,
+        id: cell_id::SystemIdGenerator.generate(),
+    };
+    let ready = cell_id::SystemIdGenerator.generate();
+    let amount = cell_id::SystemIdGenerator.generate();
+    let status = cell_id::SystemIdGenerator.generate();
+    let output: PortId = cell_id::SystemIdGenerator.generate();
+    let fields = BTreeMap::from([
+        (
+            amount,
+            CompiledStructField {
+                name: "amount".into(),
+                data_type: ValueType::Float,
+            },
+        ),
+        (
+            status,
+            CompiledStructField {
+                name: "state".into(),
+                data_type: ValueType::Typed(state.clone()),
+            },
+        ),
+    ]);
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("start", NodeKind::BeginPlay));
+    constant(&mut graph, "amount", Value::Float(2.5));
+    constant(&mut graph, "index", Value::Int(0));
+    graph.add_node(Node::new(
+        "ready",
+        NodeKind::EnumConst {
+            ty: state.clone(),
+            variant: ready,
+        },
+    ));
+    graph.add_node(Node::new(
+        "record",
+        NodeKind::StructMake {
+            ty: record.clone(),
+            fields: fields
+                .iter()
+                .map(|(id, f)| (*id, f.data_type.clone()))
+                .collect(),
+        },
+    ));
+    graph
+        .connect("amount", "out", "record", &amount.to_string())
+        .unwrap();
+    graph
+        .connect("ready", "out", "record", &status.to_string())
+        .unwrap();
+    graph.add_node(Node::new(
+        "list",
+        NodeKind::ArrayMake {
+            ty: list.clone(),
+            element: ValueType::Typed(record.clone()),
+            count: 1,
+        },
+    ));
+    graph.connect("record", "out", "list", "item0").unwrap();
+    graph.add_node(Node::new(
+        "get",
+        NodeKind::ArrayGet {
+            ty: list.clone(),
+            element: ValueType::Typed(record.clone()),
+        },
+    ));
+    graph.connect("list", "out", "get", "array").unwrap();
+    graph.connect("index", "out", "get", "index").unwrap();
+    graph.add_node(Node::new(
+        "amount_out",
+        NodeKind::StructGet {
+            ty: record.clone(),
+            field: amount,
+            field_type: ValueType::Float,
+        },
+    ));
+    graph.connect("get", "out", "amount_out", "struct").unwrap();
+    graph.add_node(Node::new(
+        "return",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(output.to_string(), ValueType::Float)]),
+        },
+    ));
+    graph
+        .connect("amount_out", "out", "return", &output.to_string())
+        .unwrap();
+    graph.connect_execution("start", "then", "return").unwrap();
+    let (mut program, entry) = program(
+        graph,
+        "start",
+        vec![EntryPort {
+            id: output,
+            name: "result".into(),
+            ty: ValueType::Float,
+        }],
+    );
+    program.definition_source = Some(DefinitionSourceKey {
+        resource: FrozenResourceRef {
+            project: program.owner.project,
+            resource: program.owner.resource,
+            kind: ResourceKind::Blueprint,
+            version: ResourceVersion::Author {
+                project_revision: 1,
+                document_revision: 1,
+                fingerprint: [8; 32],
+            },
+        },
+        definition: program.owner.definition,
+    });
+    let list_element = record.clone();
+    program.types = TypeTable::from([
+        (
+            state,
+            CompiledTypeDeclaration::Enum {
+                variants: BTreeMap::from([(ready, "ready".into())]),
+            },
+        ),
+        (record, CompiledTypeDeclaration::Struct { fields }),
+        (
+            list,
+            CompiledTypeDeclaration::Array {
+                element: ValueType::Typed(list_element),
+                max_items: 1,
+            },
+        ),
+    ]);
+    let mut vm = ProgramInvocation::new(
+        Arc::new(program),
+        entry,
+        scope(),
+        NamedValues::new(),
+        Default::default(),
+    )
+    .unwrap();
+    let mut host = FakeHost::default();
+    assert_eq!(
+        complete(&mut vm, &mut host, 7),
+        InvocationState::Completed(BTreeMap::from([(output, Value::Float(2.5))]))
+    );
+    assert_eq!(host.commands, 0);
+    assert_eq!(host.queries, 0);
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn m4_vm_collection_rejects_copy_budget_before_input_cloning() {
+    use blueprint_definition::function_library::{LibraryIdentity, LibraryTarget};
+    let source = LibraryTypeSource::new(
+        LibraryIdentity {
+            id: "test.copy_types".into(),
+            namespace: cell_id::SystemIdGenerator.next_raw(),
+            version: "1.0.0".into(),
+        },
+        "1".into(),
+        format!("sha256:{}", "a".repeat(64)),
+        LibraryTypePublication::Builtin {
+            release: "copy-1".into(),
+            targets: vec![LibraryTarget::Native],
+        },
+        None,
+    )
+    .unwrap();
+    let key = TypeKey {
+        source: TypeSource::Library(source),
+        id: cell_id::SystemIdGenerator.generate(),
+    };
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("start", NodeKind::BeginPlay));
+    let (mut program, entry) = program(graph, "start", vec![]);
+    program.definition_source = Some(DefinitionSourceKey {
+        resource: FrozenResourceRef {
+            project: program.owner.project,
+            resource: program.owner.resource,
+            kind: ResourceKind::Blueprint,
+            version: ResourceVersion::Author {
+                project_revision: 1,
+                document_revision: 1,
+                fingerprint: [8; 32],
+            },
+        },
+        definition: program.owner.definition,
+    });
+    program.types.insert(
+        key.clone(),
+        CompiledTypeDeclaration::Array {
+            element: ValueType::Str,
+            max_items: 1,
+        },
+    );
+    let node = Node::new(
+        "make",
+        NodeKind::ArrayMake {
+            ty: key,
+            element: ValueType::Str,
+            count: 1,
+        },
+    );
+    let inputs = HashMap::from([("item0".into(), Value::Str("x".repeat(4096)))]);
+    let mut vm = ProgramInvocation::new(
+        Arc::new(program),
+        entry,
+        scope(),
+        NamedValues::new(),
+        Default::default(),
+    )
+    .unwrap();
+    crate::controlled_value::reset_composite_copy_attempts();
+    let saved = vm.budget.clone();
+    vm.budget = crate::run_support::RunBudget::with_limits(ExecutionLimits {
+        retained_bytes: 0,
+        ..Default::default()
+    });
+    assert!(vm.compute_collection(&node, &inputs).is_err());
+    assert_eq!(crate::controlled_value::composite_copy_attempts(), 0);
+    assert_eq!(inputs["item0"], Value::Str("x".repeat(4096)));
+    vm.budget = saved;
+    let value = vm.compute_collection(&node, &inputs).unwrap();
+    assert!(crate::controlled_value::composite_copy_attempts() > 0);
+    let Value::Array(value) = value else {
+        panic!("array")
+    };
+    assert_eq!(value.items()[0], inputs["item0"]);
 }

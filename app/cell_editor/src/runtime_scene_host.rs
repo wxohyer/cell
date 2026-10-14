@@ -2211,7 +2211,7 @@ fn check_args(spec: &HostOperationSpec, args: &HostValues) -> Result<()> {
         let value = args
             .get(&parameter.name)
             .ok_or(RuntimeSceneHostError::InvalidValue)?;
-        if !parameter.ty.can_cast_from(value.value_type())
+        if !parameter.ty.can_cast_from(&value.value_type())
             || matches!(parameter.ty, ValueType::Handle) && !matches!(value, Value::Handle(_))
             || matches!(parameter.ty, ValueType::Resource) && !matches!(value, Value::Resource(_))
         {

@@ -3528,7 +3528,7 @@ pub fn host_operation_inventory(
                                         name("behavior.type"),
                                         SemanticValue::Text(
                                             data_type_name(
-                                                crate::program_compiler::author_type(p.ty)
+                                                crate::program_compiler::author_type(&p.ty)
                                                     .map_err(|e| failure(e.to_string()))?,
                                             )
                                             .into(),

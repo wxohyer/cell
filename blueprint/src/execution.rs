@@ -278,7 +278,7 @@ impl<'a> Executor<'a> {
                 NodeKind::Branch => {
                     let mut inputs = HashMap::new();
                     let condition = self.read_input(node, "condition", ctx, &mut inputs)?;
-                    match condition.cast_to(ValueType::Bool) {
+                    match condition.cast_to(&ValueType::Bool) {
                         Some(Value::Bool(true)) => "true",
                         Some(Value::Bool(false)) => "false",
                         _ => return Err(format!("Branch expects bool on {}.condition", node.id)),
@@ -449,7 +449,7 @@ impl<'a> Executor<'a> {
             NodeKind::Loop => {
                 let count_value = self.read_input(node, "count", ctx, inspected_inputs)?;
                 let iterations = count_value
-                    .cast_to(ValueType::Int)
+                    .cast_to(&ValueType::Int)
                     .and_then(|v| v.as_i64())
                     .ok_or_else(|| "Loop count must be int".to_string())?;
                 let mut last = Value::None;
@@ -537,7 +537,7 @@ impl<'a> Executor<'a> {
                 return Err(format!("unsupported value output {from_node}.{from_pin}"));
             }
             let upstream = self.eval_node(from_node, ctx)?;
-            self.cast_value(upstream, expected).ok_or_else(|| {
+            self.cast_value(upstream, expected.clone()).ok_or_else(|| {
                 format!(
                     "failed to cast value into {:?} for {}.{}",
                     expected, node.id, pin
@@ -556,8 +556,8 @@ impl<'a> Executor<'a> {
     fn cast_value(&self, value: Value, target: ValueType) -> Option<Value> {
         if target == ValueType::Any {
             Some(value)
-        } else if target.can_cast_from(value.value_type()) {
-            value.cast_to(target)
+        } else if target.can_cast_from(&value.value_type()) {
+            value.cast_to(&target)
         } else {
             None
         }

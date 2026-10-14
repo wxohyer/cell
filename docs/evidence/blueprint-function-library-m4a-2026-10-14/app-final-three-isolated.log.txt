@@ -1,0 +1,32 @@
+
+project_controller::asset_thumbnails::tests::visible_disk_hit_is_installed_without_waiting_for_generation_idle
+
+running 1 test
+test project_controller::asset_thumbnails::tests::visible_disk_hit_is_installed_without_waiting_for_generation_idle ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1171 filtered out; finished in 0.90s
+
+
+project_controller::blueprint_author::edit_tests::author_connect_save_and_reopen_keeps_persistent_pin_identity
+
+running 1 test
+test project_controller::blueprint_author::edit_tests::author_connect_save_and_reopen_keeps_persistent_pin_identity ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1171 filtered out; finished in 0.47s
+
+
+ui::scene_tests::released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff
+
+running 1 test
+test ui::scene_tests::released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff ...
+thread 'ui::scene_tests::released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff' (2746535) panicked at app/cell_editor/src/ui/scene_tests.rs:2445:10:
+released pose remains visible
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    ui::scene_tests::released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1171 filtered out; finished in 9.54s

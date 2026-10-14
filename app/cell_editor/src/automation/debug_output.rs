@@ -23,10 +23,26 @@ pub fn resource(value: FrozenResourceRef) -> Json {
 pub fn definition(value: DefinitionSourceKey) -> Json {
     json!({"resource":resource(value.resource),"definition":value.definition})
 }
+pub fn type_source(value: &TypeSource) -> Json {
+    match value {
+        TypeSource::Definition(value) => definition(*value),
+        TypeSource::Library(value) => {
+            let publication = match value.publication() {
+                LibraryTypePublication::Builtin { release, targets } => {
+                    json!({"kind":"builtin","release":release,"targets":targets})
+                }
+                LibraryTypePublication::Wasm { package_digest } => {
+                    json!({"kind":"wasm","package_digest":package_digest})
+                }
+            };
+            json!({"kind":"library","identity":value.identity(),"contract_version":value.contract_version(),"contract_digest":value.contract_digest(),"publication":publication,"package_source":value.package_source()})
+        }
+    }
+}
 pub fn value_type(value: ValueType) -> Json {
     match value {
         ValueType::Typed(key) => {
-            json!({"kind":"nominal","source":definition(key.source),"type":key.id})
+            json!({"kind":"nominal","source":type_source(&key.source),"type":key.id})
         }
         _ => {
             json!({"kind":match value{ValueType::None=>"null",ValueType::Float=>"number",ValueType::Int=>"integer",ValueType::Bool=>"boolean",ValueType::Str=>"string",ValueType::Text=>"text",ValueType::Name=>"name",ValueType::Color=>"color",ValueType::Vector=>"vector",ValueType::Object=>"object",ValueType::Handle=>"handle",ValueType::Resource=>"resource",ValueType::Bytes=>"bytes",ValueType::Any=>"any",ValueType::Typed(_)=>unreachable!()}})
@@ -129,7 +145,7 @@ mod compound_redaction_tests {
     fn nested_text_in_typed_collections_is_opaque_without_size_or_handle_echo() {
         let raw = || SystemIdGenerator.generate::<OwnerId>().into_raw();
         let key = TypeKey {
-            source: DefinitionSourceKey {
+            source: TypeSource::Definition(DefinitionSourceKey {
                 resource: FrozenResourceRef {
                     project: raw(),
                     resource: raw(),
@@ -137,11 +153,11 @@ mod compound_redaction_tests {
                     version: ResourceVersion::Published { revision: raw() },
                 },
                 definition: SystemIdGenerator.generate(),
-            },
+            }),
             id: SystemIdGenerator.generate(),
         };
         let table: TypeTable = [(
-            key,
+            key.clone(),
             CompiledTypeDeclaration::Array {
                 element: ValueType::Str,
                 max_items: 4,
@@ -149,7 +165,16 @@ mod compound_redaction_tests {
         )]
         .into();
         let value = Value::Array(
-            TypedArrayValue::new(&table, key, vec![Value::Str("nested-test-only".into())]).unwrap(),
+            TypedArrayValue::new(
+                &table,
+                key.clone(),
+                vec![Value::Str("nested-test-only".into())],
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            value_type(value.value_type()),
+            json!({"kind":"nominal","source":definition(key.source.definition().unwrap()),"type":key.id})
         );
         assert_eq!(redacted(Some(&value)), json!({"redacted":true}));
         assert!(
@@ -157,5 +182,61 @@ mod compound_redaction_tests {
                 .to_string()
                 .contains("nested-test-only")
         );
+    }
+
+    #[test]
+    fn library_nominal_projection_preserves_full_source_and_redacts_body() {
+        use blueprint_editor::function_library::{LibraryIdentity, LibraryTarget};
+        let source = LibraryTypeSource::new(
+            LibraryIdentity {
+                id: "org.cell.projection".into(),
+                namespace: SystemIdGenerator.generate::<OwnerId>().into_raw(),
+                version: "1.0.0".into(),
+            },
+            "1".into(),
+            format!("sha256:{}", "a".repeat(64)),
+            LibraryTypePublication::Builtin {
+                release: "projection-1".into(),
+                targets: vec![LibraryTarget::Web, LibraryTarget::Native],
+            },
+            None,
+        )
+        .unwrap();
+        let key = TypeKey {
+            source: TypeSource::Library(source.clone()),
+            id: SystemIdGenerator.generate(),
+        };
+        let table: TypeTable = [(
+            key.clone(),
+            CompiledTypeDeclaration::Array {
+                element: ValueType::Str,
+                max_items: 1,
+            },
+        )]
+        .into();
+        let value = Value::Array(
+            TypedArrayValue::new(
+                &table,
+                key.clone(),
+                vec![Value::Str("hidden-library-body".into())],
+            )
+            .unwrap(),
+        );
+        assert_eq!(redacted(Some(&value)), json!({"redacted":true}));
+        let projected = value_type(value.value_type());
+        assert_eq!(projected["type"], json!(key.id));
+        assert_eq!(projected["source"]["identity"], json!(source.identity()));
+        assert_eq!(projected["source"]["contract_version"], "1");
+        assert_eq!(
+            projected["source"]["contract_digest"],
+            source.contract_digest()
+        );
+        assert_eq!(
+            projected["source"]["publication"],
+            json!({"kind":"builtin","release":"projection-1","targets":["native","web"]})
+        );
+        assert!(projected["source"]["package_source"].is_null());
+        assert!(projected["source"].get("resource").is_none());
+        assert!(!projected.to_string().contains("hidden-library-body"));
     }
 }

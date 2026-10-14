@@ -483,7 +483,7 @@ fn constructor_overrides(
         {
             return Err("构造属性的冻结公开签名或可写能力不匹配".into());
         }
-        let expected = program
+        let expected = &program
             .variables
             .get(&variable)
             .ok_or("构造属性变量不存在")?

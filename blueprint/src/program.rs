@@ -321,7 +321,10 @@ impl CompiledProgram {
                 let source = self
                     .definition_source
                     .ok_or("named type lacks code source")?;
-                let key = crate::TypeKey { source, id };
+                let key = crate::TypeKey {
+                    source: source.into(),
+                    id,
+                };
                 if !self.types.contains_key(&key) {
                     return Err("named type is undeclared".into());
                 }
@@ -334,7 +337,7 @@ impl CompiledProgram {
                     .ok_or("imported type lacks resolved import signature")?;
                 let source = Self::contract_source(signature, type_id)?;
                 let key = crate::TypeKey {
-                    source,
+                    source: source.into(),
                     id: type_id,
                 };
                 if !self.types.contains_key(&key) {
@@ -394,11 +397,11 @@ impl CompiledProgram {
                 .ok_or("resolved public port identity missing")?;
             let expected = match port.data_type {
                 P::NamedType(id) => ValueType::Typed(crate::TypeKey {
-                    source: Self::contract_source(resolved, id)?,
+                    source: Self::contract_source(resolved, id)?.into(),
                     id,
                 }),
                 P::ImportedType { type_id, .. } => ValueType::Typed(crate::TypeKey {
-                    source: Self::contract_source(resolved, type_id)?,
+                    source: Self::contract_source(resolved, type_id)?.into(),
                     id: type_id,
                 }),
                 ty => builtin_value_type(ty)?,
@@ -406,7 +409,7 @@ impl CompiledProgram {
             if compiled.ty != expected {
                 return Err("resolved public port type differs from declaration".into());
             }
-            if let ValueType::Typed(key) = expected
+            if let ValueType::Typed(ref key) = expected
                 && !self.types.contains_key(&key)
             {
                 return Err("public type table closure missing".into());
@@ -597,6 +600,9 @@ impl CompiledProgram {
                     .fold(0usize, usize::saturating_add),
             })
             .fold(0usize, usize::saturating_add);
+        bytes = bytes
+            .checked_add(self.type_source_bytes()?)
+            .ok_or("compiled type source budget overflow")?;
         for graph in self.graphs.values() {
             for node in graph.nodes.values() {
                 crate::validate_collection_node(&self.types, &self.entries, node)?;
@@ -612,7 +618,7 @@ impl CompiledProgram {
                 {
                     crate::validate_typed_value(
                         &self.types,
-                        value.value_type(),
+                        &value.value_type(),
                         value,
                         Default::default(),
                     )?;
@@ -653,7 +659,7 @@ impl CompiledProgram {
                     || local.name.trim().is_empty()
                     || local.name.len() > 1024
                     || !names.insert(&local.name)
-                    || !local.data_type.can_cast_from(local.default.value_type())
+                    || !local.data_type.can_cast_from(&local.default.value_type())
                 {
                     return Err("local declaration identity/type/name invalid".into());
                 }
@@ -669,7 +675,7 @@ impl CompiledProgram {
                 if matches!(local.data_type, ValueType::Typed(_)) {
                     crate::validate_typed_value(
                         &self.types,
-                        local.data_type,
+                        &local.data_type,
                         &local.default,
                         Default::default(),
                     )?;
@@ -698,7 +704,7 @@ impl CompiledProgram {
         }
         for (id, (ty, value)) in &self.variables {
             if matches!(ty, ValueType::Typed(_)) {
-                crate::validate_typed_value(&self.types, *ty, value, Default::default())?;
+                crate::validate_typed_value(&self.types, ty, value, Default::default())?;
             }
             let pending_binding = value == &Value::None
                 && self
@@ -724,7 +730,7 @@ impl CompiledProgram {
                                     })
                             })
                     })
-                    .is_some_and(|binding| ty.can_cast_from(binding));
+                    .is_some_and(|binding| ty.can_cast_from(&binding));
             crate::visit_value(value, Default::default(), |value| {
                 if matches!(value, Value::Bytes(_)) {
                     return Err("compiled variable defaults cannot contain runtime Bytes".into());
@@ -734,7 +740,7 @@ impl CompiledProgram {
             if crate::run_support::value_bytes(value) > 1024 * 1024
                 || !pending_binding
                     && !(*ty == ValueType::Bytes && *value == Value::None)
-                    && !ty.can_cast_from(value.value_type())
+                    && !ty.can_cast_from(&value.value_type())
             {
                 return Err("compiled variable default has invalid type or size".into());
             }
@@ -854,7 +860,7 @@ impl CompiledProgram {
             match &public.implementation {
                 CompiledPublicImplementation::Property { variable } => {
                     if public.signature.kind != blueprint_definition::InterfaceKind::Property
-                        || self.variables.get(variable).map(|v| v.0)
+                        || self.variables.get(variable).map(|v| v.0.clone())
                             != Some(
                                 self.signature_type(
                                     &public.signature,
@@ -906,7 +912,7 @@ impl CompiledProgram {
                                 .and_then(|id| ports.iter().find(|v| v.id == *id))
                                 .is_none_or(|v| {
                                     v.name != p.name
-                                        || Some(v.ty)
+                                        || Some(v.ty.clone())
                                             != self.signature_type(&public.signature, p).ok()
                                 })
                         })
@@ -1022,7 +1028,7 @@ impl CompiledProgram {
                             || signature.inputs.len() != e.len()
                             || signature.inputs.iter().zip(e).any(|(p, e)| {
                                 p.name != e.name
-                                    || Some(e.ty) != self.signature_type(signature, p).ok()
+                                    || Some(e.ty.clone()) != self.signature_type(signature, p).ok()
                             })
                         {
                             return Err("signal receiver signature mismatch".into());

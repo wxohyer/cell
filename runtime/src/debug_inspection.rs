@@ -56,7 +56,7 @@ fn history_calls_size(calls: &[DebugHistoryCall]) -> usize {
             )
     })
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct DebugVariableSite {
     pub id: blueprint_definition::VariableId,
     pub ty: ValueType,
@@ -326,7 +326,10 @@ impl RunSession {
             .program
             .variables
             .iter()
-            .map(|(id, (ty, _))| DebugVariableSite { id: *id, ty: *ty })
+            .map(|(id, (ty, _))| DebugVariableSite {
+                id: *id,
+                ty: ty.clone(),
+            })
             .collect())
     }
     pub fn debug_watch(
@@ -497,7 +500,7 @@ impl RunSession {
             truncated |= !keep || row.truncated;
             values.push(DebugVariableRow {
                 id: row.id,
-                ty: row.ty,
+                ty: row.ty.clone(),
                 value: if keep { row.value.clone() } else { None },
                 truncated: row.truncated || !keep,
             });
@@ -681,7 +684,7 @@ impl RunSession {
                 variables_truncated |= !keep;
                 variables.push(DebugVariableRow {
                     id: *id,
-                    ty: instance.program.variables[id].0,
+                    ty: instance.program.variables[id].0.clone(),
                     value: keep.then(|| value.clone()),
                     truncated: !keep,
                 });
@@ -869,7 +872,7 @@ impl ReadBudget {
                 Some(DebugValueSnapshot {
                     name: row.name.clone(),
                     port: row.port,
-                    ty: row.ty,
+                    ty: row.ty.clone(),
                     value,
                     truncated: row.truncated || truncated,
                 })
@@ -911,7 +914,7 @@ fn bounded_fault(
                 Some(DebugLocalSnapshot {
                     id: row.id,
                     name: row.name.clone(),
-                    ty: row.ty,
+                    ty: row.ty.clone(),
                     value,
                     truncated: row.truncated || truncated,
                 })
@@ -957,7 +960,7 @@ fn bounded_fault(
         pins.push(DebugPinSnapshot {
             source: pin.source.clone(),
             frame: pin.frame,
-            ty: pin.ty,
+            ty: pin.ty.clone(),
             value,
             state: if truncated {
                 DebugPinState::Truncated

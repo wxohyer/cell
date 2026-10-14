@@ -117,3 +117,17 @@ Runtime 的每块 8 MiB、实体/staging 各 32 MiB、peak 64 MiB 仍生效；SD
 预算会在 guest 启动前拒绝。完整所有权契约见
 [Runtime Bytes](../../../docs/architecture/runtime-bytes.md)，双端作者运行与重开见
 [M3D 验收](../../../docs/evidence/blueprint-function-library-m3d-2026-10-14/README.md)。
+
+
+## M4A 类型来源迁移状态
+
+运行 TypeKey/ValueType 已改为完整 TypeSource 与 Clone/borrow，既有 Definition
+代码来源与资源身份保持；自动化只读类型投影可展示 Library 的完整发布/provenance，
+不把库值导航到伪 Blueprint 资源。原 scalar/buffer 节点和参数作者格式仍使用原权威。
+Native 新构建已重开并运行同一 buffer QA 图，保留用户新增节点和连线。
+
+当前 Runtime 尚无可信 library type manifest，安装、公开/本地/恢复入值边界都拒绝
+Library 类型。Core synthetic Record/List/tag Enum 执行只证明基础能力；
+SDK 类型导出、复合作者参数、真实 guest 双宿主与保存重开属于后续阶段。
+当前完整 App 门禁失败仍在复核，结果和实际画面见
+[M4A 验收](../../../docs/evidence/blueprint-function-library-m4a-2026-10-14/README.md)。

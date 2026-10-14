@@ -547,7 +547,7 @@ fn bytes_variable_event_local_nested_and_resume_boundaries_validate_receiver() {
         definition: ids.generate(),
     };
     let array = TypeKey {
-        source,
+        source: source.into(),
         id: ids.generate(),
     };
     let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
@@ -567,7 +567,7 @@ fn bytes_variable_event_local_nested_and_resume_boundaries_validate_receiver() {
         .variables
         .insert(variable, (ValueType::Bytes, Value::None));
     program.types.insert(
-        array,
+        array.clone(),
         CompiledTypeDeclaration::Array {
             element: ValueType::Bytes,
             max_items: 4,
@@ -627,7 +627,9 @@ fn bytes_variable_event_local_nested_and_resume_boundaries_validate_receiver() {
     };
     let table = session.instances[&instance.instance].program.types.clone();
     let nested = |lease: BytesLease| {
-        Value::Array(TypedArrayValue::new(&table, array, vec![Value::Bytes(lease)]).unwrap())
+        Value::Array(
+            TypedArrayValue::new(&table, array.clone(), vec![Value::Bytes(lease)]).unwrap(),
+        )
     };
     let own_nested = nested(owned.clone());
     let bad_nested = nested(foreign.clone());

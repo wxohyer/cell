@@ -503,3 +503,21 @@ App wasm all-targets与基础门通过。默认发布拒绝制造孤儿；memory
 
 新Session重开使用MemoryStorage，不替代实际GUI或磁盘冷重开；函数Inspector复合编辑与
 Native/Web作者运行闭环继续M4D4B，M5及历史完整App门仍未完成。
+
+## M5A 已保存版本的精确资源包导出（独立基础门完成）
+
+`export_saved_resource_package` 复用现有 CELLPKB1/schema 1 与导入身份映射；原作者资源包
+导出策略保持。新分支只读确切 current saved／历史 pin 的正文、引用和完整 content／aux
+角色，资源可见性授权先于保存状态查询，逐项核返回身份、长度和 SHA。结束时复核调用方
+原 ProjectRevision 与 author cursor，防止目录、选区或未发布作者变更混入另一份快照。
+版本清单来自同一个实际编码包；路径、名称和标签是稳定捕获的当前 Catalog 元数据，
+不宣称旧版本保留历史路径，也不自动保存草稿。
+
+Native 新增 6 项实际资源包回归与 1 项 Desktop 权限拒绝通过，原包／历史／Session
+回归 6 项通过；`memory-first-authoring` wasm32 检查通过。首次权限 fixture 的注册
+位置及缺少保存前置均保留原日志，修正测试准备后复验，没有把准备问题冒充生产缺陷。
+具体命令、6 个源文件与限制见
+[M5A 证据](../evidence/blueprint-function-library-m5a-2026-10-15/README.md)。
+
+这只是 App 发布器可复用的 Project 基础。M4D4B Inspector 与实际双端作者闭环仍继续，
+M5 的 App 静态核验、离线分发、故障／性能及完整 App 门没有由本阶段代替。

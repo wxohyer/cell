@@ -1,0 +1,25 @@
+   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/09ff/Cell/project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.98s
+     Running tests/package_history.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/package_history-d40ca78f1040f70f)
+
+running 1 test
+test old_pin_and_current_author_have_distinct_exact_images_after_one_import_undo_and_reopen ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.00s
+
+     Running tests/resource_package.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/resource_package-3678556118a79053)
+
+running 3 tests
+test package_remaps_runtime_self_reference_without_treating_it_as_containment ... ok
+test package_preserves_transitive_pins_blocks_and_single_undo_across_reopen ... ok
+test package_roundtrips_large_raw_gaussian_without_domain_adapter_and_rejects_corruption ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.76s
+
+     Running tests/resource_package_session.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/resource_package_session-501c362b1f250f54)
+
+running 2 tests
+test prepared_package_rejects_stale_author_cursor_without_losing_newer_dirty_edits ... ok
+test prepared_package_acceptance_keeps_dirty_root_and_original_ids_until_explicit_save_reopen ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s

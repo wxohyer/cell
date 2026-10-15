@@ -68,7 +68,8 @@ mod resource_read;
 pub mod session_autosave;
 pub mod session_recovery;
 pub use resource_package::{
-    RESOURCE_PACKAGE_MAX_BYTES, ResourcePackageExport, export_resource_package,
+    RESOURCE_PACKAGE_MAX_BYTES, ResourcePackageExport, SavedResourcePackageExport,
+    SavedResourcePackageVersion, export_resource_package, export_saved_resource_package,
     import_resource_package, prepare_resource_package_import, validate_resource_package,
 };
 mod read_retry;

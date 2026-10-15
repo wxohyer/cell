@@ -44,6 +44,19 @@ Undo/recovery 与尚未覆盖入口见[AcceptedRoot 命令与恢复 API](docs/ac
 资源包可先取得原密封计划，再选择显式发布或按冻结作者游标接受；准备不隐式保存其它
 dirty 正文。身份、清理和未知结果合同见[可移植资源包](docs/resource-package.md)。
 
+`export_saved_resource_package(session, selection, expected_revision, context)` 为发行准备提供
+只读的已保存内容导出，复用同一个 `.cellpack` codec 与既有资源包预算。它从确切保存版本读取
+current 与历史 pin 的正文、引用和所有 Blob，缺保存内容或完整性/权限不符时拒绝，不保存或
+导出 dirty 草稿。原 `export_resource_package` 继续导出当前已确认作者正文，行为不变。
+
+Saved 导出首尾复核原 ProjectRevision 与作者游标；目录选择、名称、路径和标签来自同一次
+捕获的当前 Catalog 元数据，不能称作历史路径快照。返回 `SavedResourcePackageExport` 保留
+原 bytes/asset_count，并提供实际项目、修订、游标及每个确切版本的正文 SHA/长度、完整引用和
+含 content/auxiliary 的 BlobReference 清单，供 App 对照其冻结运行闭包。该清单从同一编码包
+派生，不是第二份项目或依赖权威。此 API 不生成执行授权、不实例化 guest、不包含 Session
+权限、个人状态、缓存或运行输出，也不单独证明 Native/Web 离线发行验收通过。
+
+
 ## 多 Blob 导入
 
 [有界资源导入暂存](docs/import-staging.md)记录显式暂存、封存、取消、预算与保留根。

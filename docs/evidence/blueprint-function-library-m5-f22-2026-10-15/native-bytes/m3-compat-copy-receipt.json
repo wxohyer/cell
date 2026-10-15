@@ -1,0 +1,191 @@
+{
+  "files": [
+    {
+      "path": "buffer-five.wasm",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/buffer-five.wasm",
+      "sha256": "6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2"
+    },
+    {
+      "path": "outputs/gzip-empty-output.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/outputs/gzip-empty-output.bin",
+      "sha256": "ac73670af3abed54ac6fb4695131f4099be9fbe39d6076c5d0264a6bbdae9d83"
+    },
+    {
+      "path": "inputs/gzip-empty.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gzip-empty.bin",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "outputs/gunzip-empty-output.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/outputs/gunzip-empty-output.bin",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "inputs/gunzip-empty.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gunzip-empty.bin",
+      "sha256": "ac73670af3abed54ac6fb4695131f4099be9fbe39d6076c5d0264a6bbdae9d83"
+    },
+    {
+      "path": "outputs/gzip-binary-output.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/outputs/gzip-binary-output.bin",
+      "sha256": "7cdf3099c7c28fd1912440ccf6a251ca02ff97c9fce3ab53dec36977d6210923"
+    },
+    {
+      "path": "inputs/gzip-binary.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gzip-binary.bin",
+      "sha256": "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880"
+    },
+    {
+      "path": "outputs/gunzip-binary-output.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/outputs/gunzip-binary-output.bin",
+      "sha256": "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880"
+    },
+    {
+      "path": "inputs/gunzip-binary.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gunzip-binary.bin",
+      "sha256": "7cdf3099c7c28fd1912440ccf6a251ca02ff97c9fce3ab53dec36977d6210923"
+    },
+    {
+      "path": "outputs/gzip-repetitive-output.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/outputs/gzip-repetitive-output.bin",
+      "sha256": "6a6bba853879301d5e3ce6a666f9dc7cfb705543dffbf81ecd28879628da9a89"
+    },
+    {
+      "path": "inputs/gzip-repetitive.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gzip-repetitive.bin",
+      "sha256": "e1319fe98edde6e1fb2bed9422ee3b250239b1d8ae1fa88d0f8c10b7cdb81236"
+    },
+    {
+      "path": "outputs/gunzip-repetitive-output.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/outputs/gunzip-repetitive-output.bin",
+      "sha256": "e1319fe98edde6e1fb2bed9422ee3b250239b1d8ae1fa88d0f8c10b7cdb81236"
+    },
+    {
+      "path": "inputs/gunzip-repetitive.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gunzip-repetitive.bin",
+      "sha256": "6a6bba853879301d5e3ce6a666f9dc7cfb705543dffbf81ecd28879628da9a89"
+    },
+    {
+      "path": "outputs/gzip-random-output.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/outputs/gzip-random-output.bin",
+      "sha256": "d1d77e3e6488855abb429874c56d4fad155b0a97bb1457cf15d305af1bb45374"
+    },
+    {
+      "path": "inputs/gzip-random.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gzip-random.bin",
+      "sha256": "4e96ef13d8454ffa9c30dd5117e0afd1c49ee539e185c7a8b3c8de2667b26586"
+    },
+    {
+      "path": "outputs/gunzip-random-output.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/outputs/gunzip-random-output.bin",
+      "sha256": "4e96ef13d8454ffa9c30dd5117e0afd1c49ee539e185c7a8b3c8de2667b26586"
+    },
+    {
+      "path": "inputs/gunzip-random.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gunzip-random.bin",
+      "sha256": "d1d77e3e6488855abb429874c56d4fad155b0a97bb1457cf15d305af1bb45374"
+    },
+    {
+      "path": "outputs/gzip-large-output.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/outputs/gzip-large-output.bin",
+      "sha256": "6d8c78e19ba4f74a29311e7d058a6fee6a845270a68d51b042eaf58e1b2e893c"
+    },
+    {
+      "path": "inputs/gzip-large.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gzip-large.bin",
+      "sha256": "bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+    },
+    {
+      "path": "outputs/gunzip-large-output.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/outputs/gunzip-large-output.bin",
+      "sha256": "bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+    },
+    {
+      "path": "inputs/gunzip-large.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gunzip-large.bin",
+      "sha256": "6d8c78e19ba4f74a29311e7d058a6fee6a845270a68d51b042eaf58e1b2e893c"
+    },
+    {
+      "path": "inputs/gunzip-bad-header.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gunzip-bad-header.bin",
+      "sha256": "2ff5d2173c5e2a24e168209353299527b353a2d76743dc5a4b93b5568dea89af"
+    },
+    {
+      "path": "inputs/gunzip-bad-crc.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gunzip-bad-crc.bin",
+      "sha256": "6de0c2ffe3e80dc0c9a9505a4d0ca1b56892c2e267ffc69f6c964962d88463f5"
+    },
+    {
+      "path": "inputs/gunzip-truncated.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gunzip-truncated.bin",
+      "sha256": "d7c841bbc10c62b8c02d3c90f2edc5514a079aa1bd868bf3b7286c5e8d5b41c5"
+    },
+    {
+      "path": "inputs/gunzip-trailing.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gunzip-trailing.bin",
+      "sha256": "9b7a2d0e4b00b6e4d3858881de2d34ea372348bfc3a7560388bd723c565dde9b"
+    },
+    {
+      "path": "inputs/bomb.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/bomb.bin",
+      "sha256": "6a6bba853879301d5e3ce6a666f9dc7cfb705543dffbf81ecd28879628da9a89"
+    },
+    {
+      "path": "outputs/empty-limit-zero-output.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/outputs/empty-limit-zero-output.bin",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "inputs/empty-limit-zero.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/empty-limit-zero.bin",
+      "sha256": "ac73670af3abed54ac6fb4695131f4099be9fbe39d6076c5d0264a6bbdae9d83"
+    },
+    {
+      "path": "inputs/gzip-limit-zero.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gzip-limit-zero.bin",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "inputs/gzip-limit-small.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/gzip-limit-small.bin",
+      "sha256": "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880"
+    },
+    {
+      "path": "outputs/byte-info-binary-output.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/outputs/byte-info-binary-output.bin",
+      "sha256": "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880"
+    },
+    {
+      "path": "inputs/byte-info-binary.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/byte-info-binary.bin",
+      "sha256": "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880"
+    },
+    {
+      "path": "outputs/from-utf8-unicode-output.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/outputs/from-utf8-unicode-output.bin",
+      "sha256": "c2c46ef41a083d9c67c349d97721c8a6229541c5ba1518f85570129fbe4873fd"
+    },
+    {
+      "path": "outputs/from-utf8-empty-output.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/outputs/from-utf8-empty-output.bin",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "inputs/to-utf8-unicode-1.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/to-utf8-unicode-1.bin",
+      "sha256": "c2c46ef41a083d9c67c349d97721c8a6229541c5ba1518f85570129fbe4873fd"
+    },
+    {
+      "path": "inputs/to-utf8-empty-1.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/to-utf8-empty-1.bin",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "inputs/to-utf8-invalid-1.bin",
+      "from": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/inputs/to-utf8-invalid-1.bin",
+      "sha256": "b3d510ef04275ca8e698e5b3cbb0ece3949ef9252f0cdc839e9ee347409a2209"
+    }
+  ],
+  "missing_original_web_outputs": 14,
+  "source_module_digest": "sha256:6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2"
+}

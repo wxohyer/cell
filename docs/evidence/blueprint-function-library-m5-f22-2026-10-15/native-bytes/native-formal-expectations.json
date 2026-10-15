@@ -1,0 +1,162 @@
+{
+  "expected": [
+    {
+      "name": "gzip-repeated-65536",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:427d99dca8ea35213ccb3afca9ce42212f25a11bf02a6067f9ad4aaf4af4d8db"
+      }
+    },
+    {
+      "name": "gunzip-repeated-65536",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:944044fe482bc4e91085c15c5a923a1b9e02eac98d3bce04997d6dbecd2a5b8d"
+      }
+    },
+    {
+      "name": "gzip-random-65536",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:d1d77e3e6488855abb429874c56d4fad155b0a97bb1457cf15d305af1bb45374"
+      }
+    },
+    {
+      "name": "gunzip-random-65536",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:4e96ef13d8454ffa9c30dd5117e0afd1c49ee539e185c7a8b3c8de2667b26586"
+      }
+    },
+    {
+      "name": "gzip-repeated-262144",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:dadfb0571390f16c9530463d3bd7f228b349e7cc1287c1c2d626bebb085ee8a2"
+      }
+    },
+    {
+      "name": "gunzip-repeated-262144",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:81d0141af58569f91edf2d036b67a6b82c062d1829fd93aec50ed96b4773d225"
+      }
+    },
+    {
+      "name": "gzip-random-262144",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:81f22bdd3252302d306cebe9c4a23cf5ae26cdd0cb8907253ca904a2176b6027"
+      }
+    },
+    {
+      "name": "gunzip-random-262144",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:71a9f2ee0416cad31c5fae9a7c55f429d645ceff1ab5b3064b6aa60bbe63531f"
+      }
+    },
+    {
+      "name": "gzip-repeated-1048576",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:6d8c78e19ba4f74a29311e7d058a6fee6a845270a68d51b042eaf58e1b2e893c"
+      }
+    },
+    {
+      "name": "gunzip-repeated-1048576",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
+      }
+    },
+    {
+      "name": "gzip-random-1048576",
+      "outcome": "error",
+      "kind": "Fuel"
+    },
+    {
+      "name": "gunzip-random-1048576",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:b7a8109e4a128d13b06cb1836bad3bf6af41f3913496109e7998626609564841"
+      }
+    },
+    {
+      "name": "gzip-repeated-2097152",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:d9de2f26770f82b3c58042c37aec0f24a0da7ce215ab6b76a8293b2df8a76862"
+      }
+    },
+    {
+      "name": "gunzip-repeated-2097152",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:e609118bb7a5a46616cf9c9e5c32728012b142d413d49bed22363bc4a9dc14dc"
+      }
+    },
+    {
+      "name": "gzip-random-2097152",
+      "outcome": "error",
+      "kind": "Fuel"
+    },
+    {
+      "name": "gunzip-random-2097152",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:eca999be4472a0c722b6ebe14e96b9225d3c1ba6a8592e8be266a2306ed0bfac"
+      }
+    },
+    {
+      "name": "gzip-repeated-4194304",
+      "outcome": "error",
+      "kind": "Fuel"
+    },
+    {
+      "name": "gunzip-repeated-4194304",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:4656153f1921ea9f09001428d189084d3db94509dd71990a8a971cfa02998087"
+      }
+    },
+    {
+      "name": "gzip-random-4194304",
+      "outcome": "error",
+      "kind": "Fuel"
+    },
+    {
+      "name": "gunzip-random-4194304",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:b5189a74ba532fc606d6e716a3933ee57e8f13c8b6f21a629b080f13d2de7bd5"
+      }
+    },
+    {
+      "name": "gzip-repeated-8388608",
+      "outcome": "error",
+      "kind": "Fuel"
+    },
+    {
+      "name": "gunzip-repeated-8388608",
+      "outcome": "success",
+      "oracle_sha256": {
+        "output": "sha256:7014ae0f2fc0fee42a440b97859207efb72ffee09d4864f7433f1bf756a17aca"
+      }
+    },
+    {
+      "name": "gzip-random-8388608",
+      "outcome": "error",
+      "kind": "Fuel"
+    },
+    {
+      "name": "gunzip-random-8388608",
+      "outcome": "rejected_before_queue",
+      "sdk_kind": "InvalidInput",
+      "code": "cell.sdk.invalid_input"
+    }
+  ],
+  "strict_successes": 17,
+  "expected_fuel_refusals": 6,
+  "expected_request_refusals": 1
+}

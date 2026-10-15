@@ -1,0 +1,671 @@
+{
+  "schema_version": 1,
+  "phase": "M5/F22 partial evidence draft",
+  "phase_commit": null,
+  "sourceHead": "6a176cdc10e558e04b018aacc23a8a84ebd76c47",
+  "recorded_at_utc": "2026-10-15T02:16:33.896362+00:00",
+  "dirtySelected": [
+    " M blueprint_function_wasm/examples/native_buffer_vector_probe.rs",
+    "?? blueprint_function/examples/native_function_performance.rs"
+  ],
+  "selected_source_sha256": {
+    "blueprint_function/examples/native_function_performance.rs": "89131c5e6ceb6a2beaa84c5615cea358ea1e0919656e3c4f495605ef1cfee1e1",
+    "blueprint_function_wasm/examples/native_buffer_vector_probe.rs": "ddd2c8e2f31e52d78158e2fe269190f7b32ac77db031a411b4e4ed373f311132"
+  },
+  "source_provenance": "Snapshot while collecting evidence; existing debug binary identity is in original receipts, not inferred from current source hashes. Native and browser observations precede this manifest.",
+  "raw_artifacts": [
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/artifact-manifest.json",
+      "copy": "native-bytes/artifact-manifest.json",
+      "original_sha256": "fd4f92f0970988d11aaa07fd76b15e94d6bea8b4c418d1a51e4fd866d317e2fd",
+      "copy_sha256": "fd4f92f0970988d11aaa07fd76b15e94d6bea8b4c418d1a51e4fd866d317e2fd",
+      "bytes": 25172
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/cold-commands.json",
+      "copy": "native-bytes/cold-commands.json",
+      "original_sha256": "7145ac4ff5910e1d69b4ea7ebad1c96b4068e90fe844ec59cd5143b8f5e4fef8",
+      "copy_sha256": "7145ac4ff5910e1d69b4ea7ebad1c96b4068e90fe844ec59cd5143b8f5e4fef8",
+      "bytes": 8463
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/cold-gunzip-observe.json",
+      "copy": "native-bytes/cold-gunzip-observe.json",
+      "original_sha256": "ec0f9c350b5d1605f46657dc172040e71f611c5c11bdd7130d646ca897cdce47",
+      "copy_sha256": "ec0f9c350b5d1605f46657dc172040e71f611c5c11bdd7130d646ca897cdce47",
+      "bytes": 1942
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/cold-gzip-observe.json",
+      "copy": "native-bytes/cold-gzip-observe.json",
+      "original_sha256": "a3593936cc155cc9436018bb46615e34409a018d74d8eb779a1d0b75cf9d2b2b",
+      "copy_sha256": "a3593936cc155cc9436018bb46615e34409a018d74d8eb779a1d0b75cf9d2b2b",
+      "bytes": 2027
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/formal-classification-validation.json",
+      "copy": "native-bytes/formal-classification-validation.json",
+      "original_sha256": "238e3d183e5f1e176b75942cf0ea14841b7320637687f5f97f73247fb5d0bf3a",
+      "copy_sha256": "238e3d183e5f1e176b75942cf0ea14841b7320637687f5f97f73247fb5d0bf3a",
+      "bytes": 3054
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/ladder-observe.json",
+      "copy": "native-bytes/ladder-observe.json",
+      "original_sha256": "ff99a89f356d0bd7cbafd201455a0677d6bd4939d0815b8023c020d5e207edfe",
+      "copy_sha256": "ff99a89f356d0bd7cbafd201455a0677d6bd4939d0815b8023c020d5e207edfe",
+      "bytes": 25360
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/m3-compat-copy-receipt.json",
+      "copy": "native-bytes/m3-compat-copy-receipt.json",
+      "original_sha256": "b6ba042f844b4043bc6cae160d63615286254a1758f2c8bb40878930abcfd17b",
+      "copy_sha256": "b6ba042f844b4043bc6cae160d63615286254a1758f2c8bb40878930abcfd17b",
+      "bytes": 9476
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-00.json",
+      "copy": "native-bytes/native-cold-gunzip-00.json",
+      "original_sha256": "8b4e86a56f17c37a6742a99c3399d1ebb4798baffe2f16e2f39aef99ae0fedfc",
+      "copy_sha256": "8b4e86a56f17c37a6742a99c3399d1ebb4798baffe2f16e2f39aef99ae0fedfc",
+      "bytes": 4407
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-00.stderr",
+      "copy": "native-bytes/native-cold-gunzip-00.stderr",
+      "original_sha256": "e4390116fa01cff2a8b34340b2b4bab787f3aefd558c7f45690e7f45319318ee",
+      "copy_sha256": "e4390116fa01cff2a8b34340b2b4bab787f3aefd558c7f45690e7f45319318ee",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-00.stdout",
+      "copy": "native-bytes/native-cold-gunzip-00.stdout",
+      "original_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "copy_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "bytes": 59
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-01.json",
+      "copy": "native-bytes/native-cold-gunzip-01.json",
+      "original_sha256": "62b3545d636e278fd38043052c1a16832f98c73b09157e0557480e47bf235f3e",
+      "copy_sha256": "62b3545d636e278fd38043052c1a16832f98c73b09157e0557480e47bf235f3e",
+      "bytes": 4421
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-01.stderr",
+      "copy": "native-bytes/native-cold-gunzip-01.stderr",
+      "original_sha256": "77d84d71cc0bd5c61a46df69316d8a0718383f660282decc165b5b5c20959bb6",
+      "copy_sha256": "77d84d71cc0bd5c61a46df69316d8a0718383f660282decc165b5b5c20959bb6",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-01.stdout",
+      "copy": "native-bytes/native-cold-gunzip-01.stdout",
+      "original_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "copy_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "bytes": 59
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-02.json",
+      "copy": "native-bytes/native-cold-gunzip-02.json",
+      "original_sha256": "84818d8e0f8f5640f80779373a182f8985957ef9fa4189d3998cd52150d81931",
+      "copy_sha256": "84818d8e0f8f5640f80779373a182f8985957ef9fa4189d3998cd52150d81931",
+      "bytes": 4416
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-02.stderr",
+      "copy": "native-bytes/native-cold-gunzip-02.stderr",
+      "original_sha256": "be76ec8ccdc29bbd3a0ba43f20bf3795a3b1c17e17bf0cd20267f2943be5228e",
+      "copy_sha256": "be76ec8ccdc29bbd3a0ba43f20bf3795a3b1c17e17bf0cd20267f2943be5228e",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-02.stdout",
+      "copy": "native-bytes/native-cold-gunzip-02.stdout",
+      "original_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "copy_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "bytes": 59
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-03.json",
+      "copy": "native-bytes/native-cold-gunzip-03.json",
+      "original_sha256": "7babd5c7f661f79117aa1685fce79fcb17a7422d80aac49961ab68010bc1fdd2",
+      "copy_sha256": "7babd5c7f661f79117aa1685fce79fcb17a7422d80aac49961ab68010bc1fdd2",
+      "bytes": 4424
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-03.stderr",
+      "copy": "native-bytes/native-cold-gunzip-03.stderr",
+      "original_sha256": "a2f0219c23f36225e4048f9f508a62ead9443ca7c5da97f2ec869dd1c5284ec0",
+      "copy_sha256": "a2f0219c23f36225e4048f9f508a62ead9443ca7c5da97f2ec869dd1c5284ec0",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-03.stdout",
+      "copy": "native-bytes/native-cold-gunzip-03.stdout",
+      "original_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "copy_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "bytes": 59
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-04.json",
+      "copy": "native-bytes/native-cold-gunzip-04.json",
+      "original_sha256": "9a53d1bb5a2905badd446b7dd9807ad7e70126f1b2a427a433d5e26be6e32cf3",
+      "copy_sha256": "9a53d1bb5a2905badd446b7dd9807ad7e70126f1b2a427a433d5e26be6e32cf3",
+      "bytes": 4454
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-04.stderr",
+      "copy": "native-bytes/native-cold-gunzip-04.stderr",
+      "original_sha256": "84373b74fe0d868e4627e6305913389ac7b6dd8ea6b6e82acab0e970ced08e15",
+      "copy_sha256": "84373b74fe0d868e4627e6305913389ac7b6dd8ea6b6e82acab0e970ced08e15",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gunzip-04.stdout",
+      "copy": "native-bytes/native-cold-gunzip-04.stdout",
+      "original_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "copy_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "bytes": 59
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-00.json",
+      "copy": "native-bytes/native-cold-gzip-00.json",
+      "original_sha256": "56aa040132a93db0a1588d650fd90377b302f7b5162a60d577c76a9da0120c0e",
+      "copy_sha256": "56aa040132a93db0a1588d650fd90377b302f7b5162a60d577c76a9da0120c0e",
+      "bytes": 4378
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-00.stderr",
+      "copy": "native-bytes/native-cold-gzip-00.stderr",
+      "original_sha256": "fa01365bd1826bb3bb7136adbcfad384fbfd465dfcff4c9e04b260d0c2158a97",
+      "copy_sha256": "fa01365bd1826bb3bb7136adbcfad384fbfd465dfcff4c9e04b260d0c2158a97",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-00.stdout",
+      "copy": "native-bytes/native-cold-gzip-00.stdout",
+      "original_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "copy_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "bytes": 59
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-01.json",
+      "copy": "native-bytes/native-cold-gzip-01.json",
+      "original_sha256": "1592c6adcba923b1fba67d602c9527dd823486147d2d0248fe96320bded2254a",
+      "copy_sha256": "1592c6adcba923b1fba67d602c9527dd823486147d2d0248fe96320bded2254a",
+      "bytes": 4396
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-01.stderr",
+      "copy": "native-bytes/native-cold-gzip-01.stderr",
+      "original_sha256": "006e33d4f5e484947af05ed8703d165f991cf6a64aad90e7f6a5bb4df977de84",
+      "copy_sha256": "006e33d4f5e484947af05ed8703d165f991cf6a64aad90e7f6a5bb4df977de84",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-01.stdout",
+      "copy": "native-bytes/native-cold-gzip-01.stdout",
+      "original_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "copy_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "bytes": 59
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-02.json",
+      "copy": "native-bytes/native-cold-gzip-02.json",
+      "original_sha256": "76a39252b663ad7c23b01bc1ec1d4c7e641ed3b548173574650db1c303cdf633",
+      "copy_sha256": "76a39252b663ad7c23b01bc1ec1d4c7e641ed3b548173574650db1c303cdf633",
+      "bytes": 4409
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-02.stderr",
+      "copy": "native-bytes/native-cold-gzip-02.stderr",
+      "original_sha256": "26d8aa679a1dd5afb80659fd7d74e7e2dae14b9a1b5d11946333715af92c0c39",
+      "copy_sha256": "26d8aa679a1dd5afb80659fd7d74e7e2dae14b9a1b5d11946333715af92c0c39",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-02.stdout",
+      "copy": "native-bytes/native-cold-gzip-02.stdout",
+      "original_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "copy_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "bytes": 59
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-03.json",
+      "copy": "native-bytes/native-cold-gzip-03.json",
+      "original_sha256": "4d8779cdb3c2dfe26b7ed24b8049f168f70c484bad06116e777f9e9e521e31ab",
+      "copy_sha256": "4d8779cdb3c2dfe26b7ed24b8049f168f70c484bad06116e777f9e9e521e31ab",
+      "bytes": 4375
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-03.stderr",
+      "copy": "native-bytes/native-cold-gzip-03.stderr",
+      "original_sha256": "2e42619888ef3168839bf729b92af37e0f87703f8b75afb0170ad1f270a5783d",
+      "copy_sha256": "2e42619888ef3168839bf729b92af37e0f87703f8b75afb0170ad1f270a5783d",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-03.stdout",
+      "copy": "native-bytes/native-cold-gzip-03.stdout",
+      "original_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "copy_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "bytes": 59
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-04.json",
+      "copy": "native-bytes/native-cold-gzip-04.json",
+      "original_sha256": "2ac46f0353e35cf1506558a95f046710b24e36ef75b51c0348b61796980d295d",
+      "copy_sha256": "2ac46f0353e35cf1506558a95f046710b24e36ef75b51c0348b61796980d295d",
+      "bytes": 4415
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-04.stderr",
+      "copy": "native-bytes/native-cold-gzip-04.stderr",
+      "original_sha256": "b5f7f01b76d7acec9bef0599a8883db3cc61f7e1140effc8b366ba4d8aca69c2",
+      "copy_sha256": "b5f7f01b76d7acec9bef0599a8883db3cc61f7e1140effc8b366ba4d8aca69c2",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-cold-gzip-04.stdout",
+      "copy": "native-bytes/native-cold-gzip-04.stdout",
+      "original_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "copy_sha256": "05bb4b3e800e4d6712d59a822d9c842e7eff1fe7faeed9442a89822fcdbc41fa",
+      "bytes": 59
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-formal-expectations.json",
+      "copy": "native-bytes/native-formal-expectations.json",
+      "original_sha256": "3123764bc0da2262756316df1ea93d90cce3445b385338e9753f63534707a820",
+      "copy_sha256": "3123764bc0da2262756316df1ea93d90cce3445b385338e9753f63534707a820",
+      "bytes": 4348
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-ladder-formal-report.json",
+      "copy": "native-bytes/native-ladder-formal-report.json",
+      "original_sha256": "679bcbe8a71497477437382af8505115d81929c4c06744c9fec938e8f7f63cfa",
+      "copy_sha256": "679bcbe8a71497477437382af8505115d81929c4c06744c9fec938e8f7f63cfa",
+      "bytes": 48818
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-ladder-formal.json",
+      "copy": "native-bytes/native-ladder-formal.json",
+      "original_sha256": "dcda8eb01c5865613622703f9483eb1603e02da21ad9125ee8d5fd0a93f103b3",
+      "copy_sha256": "dcda8eb01c5865613622703f9483eb1603e02da21ad9125ee8d5fd0a93f103b3",
+      "bytes": 25563
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-ladder-formal.stderr",
+      "copy": "native-bytes/native-ladder-formal.stderr",
+      "original_sha256": "7af1cd2c35e1f3b5916e3759382ee091fd0586562e662c800a0d69e6ddec285d",
+      "copy_sha256": "7af1cd2c35e1f3b5916e3759382ee091fd0586562e662c800a0d69e6ddec285d",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-ladder-formal.stdout",
+      "copy": "native-bytes/native-ladder-formal.stdout",
+      "original_sha256": "5dfd325c94e530a6a64a1dd4bfdd9398b76e902fc44b7d30451f405d8599ed03",
+      "copy_sha256": "5dfd325c94e530a6a64a1dd4bfdd9398b76e902fc44b7d30451f405d8599ed03",
+      "bytes": 60
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-ladder-observed.json",
+      "copy": "native-bytes/native-ladder-observed.json",
+      "original_sha256": "3cb707d4662bd34926d12f078936e1d1018055cbc5d63438bc42a302011a47c5",
+      "copy_sha256": "3cb707d4662bd34926d12f078936e1d1018055cbc5d63438bc42a302011a47c5",
+      "bytes": 49563
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-ladder-observed.stderr",
+      "copy": "native-bytes/native-ladder-observed.stderr",
+      "original_sha256": "218aa8fcd210d0f4fe804f655c8d1905ecead4a7b55b0142d1aca196a03ff834",
+      "copy_sha256": "218aa8fcd210d0f4fe804f655c8d1905ecead4a7b55b0142d1aca196a03ff834",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-ladder-observed.stdout",
+      "copy": "native-bytes/native-ladder-observed.stdout",
+      "original_sha256": "c960dea7085b7b3bf6c2444883413bd3dfb4f5129926584babcb208ad3907a05",
+      "copy_sha256": "c960dea7085b7b3bf6c2444883413bd3dfb4f5129926584babcb208ad3907a05",
+      "bytes": 60
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-old-m3-compatibility.stderr",
+      "copy": "native-bytes/native-old-m3-compatibility.stderr",
+      "original_sha256": "4fb45eb71b087e3474ffe6fe89d28ffe5ccc24ff7a2a4c06497e651f37241b65",
+      "copy_sha256": "4fb45eb71b087e3474ffe6fe89d28ffe5ccc24ff7a2a4c06497e651f37241b65",
+      "bytes": 853
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-old-m3-compatibility.stdout",
+      "copy": "native-bytes/native-old-m3-compatibility.stdout",
+      "original_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "copy_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-old-m3-complete-fixture.json",
+      "copy": "native-bytes/native-old-m3-complete-fixture.json",
+      "original_sha256": "ab73b37bebec9290fdca5a15d6b6d723fad700e9af3ba5d5bba9fa54b62286aa",
+      "copy_sha256": "ab73b37bebec9290fdca5a15d6b6d723fad700e9af3ba5d5bba9fa54b62286aa",
+      "bytes": 49517
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-old-m3-complete-fixture.stderr",
+      "copy": "native-bytes/native-old-m3-complete-fixture.stderr",
+      "original_sha256": "fd01cf08422d01339289184c68b52858643aecf4c461d5097d33c3dac606e645",
+      "copy_sha256": "fd01cf08422d01339289184c68b52858643aecf4c461d5097d33c3dac606e645",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-old-m3-complete-fixture.stdout",
+      "copy": "native-bytes/native-old-m3-complete-fixture.stdout",
+      "original_sha256": "e305565361291b354cfe1fc89da08a48c8d2aa869d656c55211fe76940b02809",
+      "copy_sha256": "e305565361291b354cfe1fc89da08a48c8d2aa869d656c55211fe76940b02809",
+      "bytes": 60
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-summary.json",
+      "copy": "native-bytes/native-summary.json",
+      "original_sha256": "b8ed8a5e598d56f845c52fa79f5a2dfa7f58ce2b472d5d899735c4fa7e5ed848",
+      "copy_sha256": "b8ed8a5e598d56f845c52fa79f5a2dfa7f58ce2b472d5d899735c4fa7e5ed848",
+      "bytes": 16266
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-warm50-gunzip-observed.json",
+      "copy": "native-bytes/native-warm50-gunzip-observed.json",
+      "original_sha256": "0a40702e19ae3aa377beac25cc9c2843848e288ad20d27389e2349e2dc781cbe",
+      "copy_sha256": "0a40702e19ae3aa377beac25cc9c2843848e288ad20d27389e2349e2dc781cbe",
+      "bytes": 121339
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-warm50-gunzip-observed.stderr",
+      "copy": "native-bytes/native-warm50-gunzip-observed.stderr",
+      "original_sha256": "fbb456bc74c28086a334e313abc4f19c304eaf1d5368a9da32d6d9d2a9c24224",
+      "copy_sha256": "fbb456bc74c28086a334e313abc4f19c304eaf1d5368a9da32d6d9d2a9c24224",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-warm50-gunzip-observed.stdout",
+      "copy": "native-bytes/native-warm50-gunzip-observed.stdout",
+      "original_sha256": "b0023319fbb6506aa6d0f470d736058008b11ca49871aab6cfd968c0d549f768",
+      "copy_sha256": "b0023319fbb6506aa6d0f470d736058008b11ca49871aab6cfd968c0d549f768",
+      "bytes": 60
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-warm50-gzip-observed.json",
+      "copy": "native-bytes/native-warm50-gzip-observed.json",
+      "original_sha256": "5b9701efaf2ad627e52f4d73f1f3592d41b845bb4efd37fd2412fb5424dcab16",
+      "copy_sha256": "5b9701efaf2ad627e52f4d73f1f3592d41b845bb4efd37fd2412fb5424dcab16",
+      "bytes": 121042
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-warm50-gzip-observed.stderr",
+      "copy": "native-bytes/native-warm50-gzip-observed.stderr",
+      "original_sha256": "e2e4b7931b50d0d8dcd3d52d025802c773153226c04f1a24464a2157cd4c3c04",
+      "copy_sha256": "e2e4b7931b50d0d8dcd3d52d025802c773153226c04f1a24464a2157cd4c3c04",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-warm50-gzip-observed.stdout",
+      "copy": "native-bytes/native-warm50-gzip-observed.stdout",
+      "original_sha256": "b0023319fbb6506aa6d0f470d736058008b11ca49871aab6cfd968c0d549f768",
+      "copy_sha256": "b0023319fbb6506aa6d0f470d736058008b11ca49871aab6cfd968c0d549f768",
+      "bytes": 60
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/reference-generation.json",
+      "copy": "native-bytes/reference-generation.json",
+      "original_sha256": "dcae2259152f20b0f30471e4804c9912de23da2510b9c01533a72bf80a8df226",
+      "copy_sha256": "dcae2259152f20b0f30471e4804c9912de23da2510b9c01533a72bf80a8df226",
+      "bytes": 5229
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/warm50-gunzip-observe.json",
+      "copy": "native-bytes/warm50-gunzip-observe.json",
+      "original_sha256": "99925f8fecf6cc9de46e80a4925e7613841692e91fcc5651c618122e7b178632",
+      "copy_sha256": "99925f8fecf6cc9de46e80a4925e7613841692e91fcc5651c618122e7b178632",
+      "bytes": 54515
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/warm50-gzip-observe.json",
+      "copy": "native-bytes/warm50-gzip-observe.json",
+      "original_sha256": "22b5fe48426b632c474eab7a03bb5725ec2f08a97bd0dee0f3bf0a89ffec5e28",
+      "copy_sha256": "22b5fe48426b632c474eab7a03bb5725ec2f08a97bd0dee0f3bf0a89ffec5e28",
+      "bytes": 58850
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/web-ladder-candidate.json",
+      "copy": "native-bytes/web-ladder-candidate.json",
+      "original_sha256": "e47e4771ca1ad69c0656e0f99d588470a0876f5d72a4c0f03790b0973b0076fd",
+      "copy_sha256": "e47e4771ca1ad69c0656e0f99d588470a0876f5d72a4c0f03790b0973b0076fd",
+      "bytes": 24771
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/web-warm50-gunzip.json",
+      "copy": "native-bytes/web-warm50-gunzip.json",
+      "original_sha256": "c64f762e67eb9121488432e8d3d77a595a3c1b8787faa5df5bd9587d2319a8fd",
+      "copy_sha256": "c64f762e67eb9121488432e8d3d77a595a3c1b8787faa5df5bd9587d2319a8fd",
+      "bytes": 51093
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/web-warm50-gzip.json",
+      "copy": "native-bytes/web-warm50-gzip.json",
+      "original_sha256": "d1af14045575620c2f3a8ef2a225dca4eb2c2b98887dcbd72211f9af6f6d9126",
+      "copy_sha256": "d1af14045575620c2f3a8ef2a225dca4eb2c2b98887dcbd72211f9af6f6d9126",
+      "bytes": 55474
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/f22/native-function-performance-recipe.md",
+      "copy": "short-functions/native-function-performance-recipe.md.txt",
+      "original_sha256": "80f536fe37da53432f7f324be65c0188dd281e1730bd8191fca687fc6f7469df",
+      "copy_sha256": "80f536fe37da53432f7f324be65c0188dd281e1730bd8191fca687fc6f7469df",
+      "bytes": 6325
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/f22/native-function-release-01.json",
+      "copy": "short-functions/native-function-release-01.json",
+      "original_sha256": "c23ae81ac2ca83ff1645884584da8ce321154c79d048dc9c498f6ad23ade96d1",
+      "copy_sha256": "c23ae81ac2ca83ff1645884584da8ce321154c79d048dc9c498f6ad23ade96d1",
+      "bytes": 15496
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/f22/native-function-release-01.stdout.txt",
+      "copy": "short-functions/native-function-release-01.stdout.txt",
+      "original_sha256": "fa41ef0489de210e9cdd6b4a30ebb4a5065b18cc7572915c8d7318a751e18286",
+      "copy_sha256": "fa41ef0489de210e9cdd6b4a30ebb4a5065b18cc7572915c8d7318a751e18286",
+      "bytes": 90
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/f22/native-function-release-01.time.txt",
+      "copy": "short-functions/native-function-release-01.time.txt",
+      "original_sha256": "9040f2ede6419459605f0f2b6f679b1888e2b16f32f5afeccbcf99c97a5ef8a7",
+      "copy_sha256": "9040f2ede6419459605f0f2b6f679b1888e2b16f32f5afeccbcf99c97a5ef8a7",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/f22/native-function-release-build-first.log",
+      "copy": "short-functions/native-function-release-build-first.log",
+      "original_sha256": "821f585ae3940ebf21764102116fd6aea3d500f830c8920af90a5cfba001ded8",
+      "copy_sha256": "821f585ae3940ebf21764102116fd6aea3d500f830c8920af90a5cfba001ded8",
+      "bytes": 632
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/f22/native-scalar-hot50-debug.json",
+      "copy": "short-functions/native-scalar-hot50-debug.json",
+      "original_sha256": "98c008c96021334ed86c99d430f356a0f024a5cfc884d448f1e0f9cfbf7fb8f8",
+      "copy_sha256": "98c008c96021334ed86c99d430f356a0f024a5cfc884d448f1e0f9cfbf7fb8f8",
+      "bytes": 95514
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/f22/native-scalar-hot50-debug.time.txt",
+      "copy": "short-functions/native-scalar-hot50-debug.time.txt",
+      "original_sha256": "fa51b494bc27d90391cc23f9165256774dde9473ccc0bfcaacafbc81151080f3",
+      "copy_sha256": "fa51b494bc27d90391cc23f9165256774dde9473ccc0bfcaacafbc81151080f3",
+      "bytes": 777
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/f22/native-short-functions-actual-validation.md",
+      "copy": "short-functions/native-short-functions-actual-validation.md.txt",
+      "original_sha256": "043ed4f51f4843ff2374bd9c29702f7e74fdb57b65026cf266cf0b3b6bf1fe86",
+      "copy_sha256": "043ed4f51f4843ff2374bd9c29702f7e74fdb57b65026cf266cf0b3b6bf1fe86",
+      "bytes": 7571
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/f22/native-short-functions-sha256.txt",
+      "copy": "short-functions/native-short-functions-sha256.txt",
+      "original_sha256": "1b23edddcb292ff658fad8e1dc36732472236f7397188c4b4c003ee597f467cc",
+      "copy_sha256": "1b23edddcb292ff658fad8e1dc36732472236f7397188c4b4c003ee597f467cc",
+      "bytes": 1417
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01/native-results.md",
+      "copy": "native-bytes/native-results.md.txt",
+      "original_sha256": "e1c9f89e018a14018f6e1dadeb16500c4b5c4b615d5ce9a202ec99b8e6d0eb2a",
+      "copy_sha256": "e1c9f89e018a14018f6e1dadeb16500c4b5c4b615d5ce9a202ec99b8e6d0eb2a",
+      "bytes": 8403
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/native-debug-01-source.json",
+      "copy": "native-bytes/source-receipt.json",
+      "original_sha256": "c03411e420539a73fbd6641ffbb69f7c990ed0428c0f2c75604c3fba87ca1f2b",
+      "copy_sha256": "c03411e420539a73fbd6641ffbb69f7c990ed0428c0f2c75604c3fba87ca1f2b",
+      "bytes": 4052
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web-ladder-first-report.json",
+      "copy": "chrome/web-ladder-first-report.json",
+      "original_sha256": "7a72293127d94cf3cc6c6ecbc3b10baddbe31faad2c94408aa1718d42ba6b3cc",
+      "copy_sha256": "7a72293127d94cf3cc6c6ecbc3b10baddbe31faad2c94408aa1718d42ba6b3cc",
+      "bytes": 29885
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web-ladder-first.jpg",
+      "copy": "chrome/web-ladder-first.jpg",
+      "original_sha256": "f13158f289619b961d6fdad71dde77ea34ab860fda436babe1b23c91e41ef755",
+      "copy_sha256": "f13158f289619b961d6fdad71dde77ea34ab860fda436babe1b23c91e41ef755",
+      "bytes": 93946
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web-warm50-gunzip-report.json",
+      "copy": "chrome/web-warm50-gunzip-report.json",
+      "original_sha256": "19f8bacff32d51b0ff80a940f29b3404564a144dce2dd58f35a4378842d8e952",
+      "copy_sha256": "19f8bacff32d51b0ff80a940f29b3404564a144dce2dd58f35a4378842d8e952",
+      "bytes": 65269
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web-warm50-gunzip.jpg",
+      "copy": "chrome/web-warm50-gunzip.jpg",
+      "original_sha256": "e6b4b8f73c53b50d327da6cac69b60b8364016aab1e74f69b1ad44216a7ddd9b",
+      "copy_sha256": "e6b4b8f73c53b50d327da6cac69b60b8364016aab1e74f69b1ad44216a7ddd9b",
+      "bytes": 122221
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web-warm50-gzip-report.json",
+      "copy": "chrome/web-warm50-gzip-report.json",
+      "original_sha256": "1920f495b98352f4eea82f9b0613ae0076deb51e16f92b9412460fba7bb3b557",
+      "copy_sha256": "1920f495b98352f4eea82f9b0613ae0076deb51e16f92b9412460fba7bb3b557",
+      "bytes": 65127
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web/runner.js",
+      "copy": "chrome/harness/runner.js",
+      "original_sha256": "70a4a4a2c448bdfe56d377cf941a669df40249b190a11fb03ac9fa536b191014",
+      "copy_sha256": "70a4a4a2c448bdfe56d377cf941a669df40249b190a11fb03ac9fa536b191014",
+      "bytes": 57373
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web/worker.js",
+      "copy": "chrome/harness/worker.js",
+      "original_sha256": "f69f7c9dbfc45af7ea18db1fcd3673fc661ce1878e81bd8bb125c7ab8017cd09",
+      "copy_sha256": "f69f7c9dbfc45af7ea18db1fcd3673fc661ce1878e81bd8bb125c7ab8017cd09",
+      "bytes": 16035
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web/page.js",
+      "copy": "chrome/harness/page.js",
+      "original_sha256": "20a76ee30d3a3845b05bc48f180b2d19fca2ca73f09451655673f32e534a6617",
+      "copy_sha256": "20a76ee30d3a3845b05bc48f180b2d19fca2ca73f09451655673f32e534a6617",
+      "bytes": 1946
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web/index.html",
+      "copy": "chrome/harness/index.html",
+      "original_sha256": "863b0c0df69bcf27a1c83800b470400f33e3007538e118e5de298aaebd1c4303",
+      "copy_sha256": "863b0c0df69bcf27a1c83800b470400f33e3007538e118e5de298aaebd1c4303",
+      "bytes": 701
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web/web-ladder-candidate.json",
+      "copy": "chrome/harness/web-ladder-candidate.json",
+      "original_sha256": "e47e4771ca1ad69c0656e0f99d588470a0876f5d72a4c0f03790b0973b0076fd",
+      "copy_sha256": "e47e4771ca1ad69c0656e0f99d588470a0876f5d72a4c0f03790b0973b0076fd",
+      "bytes": 24771
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web/web-warm50-gzip.json",
+      "copy": "chrome/harness/web-warm50-gzip.json",
+      "original_sha256": "d1af14045575620c2f3a8ef2a225dca4eb2c2b98887dcbd72211f9af6f6d9126",
+      "copy_sha256": "d1af14045575620c2f3a8ef2a225dca4eb2c2b98887dcbd72211f9af6f6d9126",
+      "bytes": 55474
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web/web-warm50-gunzip.json",
+      "copy": "chrome/harness/web-warm50-gunzip.json",
+      "original_sha256": "c64f762e67eb9121488432e8d3d77a595a3c1b8787faa5df5bd9587d2319a8fd",
+      "copy_sha256": "c64f762e67eb9121488432e8d3d77a595a3c1b8787faa5df5bd9587d2319a8fd",
+      "bytes": 51093
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/serve-web.py",
+      "copy": "chrome/harness/serve-web.py",
+      "original_sha256": "1051631d06712c77f3c071ee25dee88f7763d9c493063dd84ced366e002598a6",
+      "copy_sha256": "1051631d06712c77f3c071ee25dee88f7763d9c493063dd84ced366e002598a6",
+      "bytes": 585
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/f22/evidence-check-docs.log",
+      "copy": "check-docs.log",
+      "original_sha256": "127b7724940b1e7cab2cb4babb74e696cb4f9884ade60d5c807338cf69f764f3",
+      "copy_sha256": "127b7724940b1e7cab2cb4babb74e696cb4f9884ade60d5c807338cf69f764f3",
+      "bytes": 50
+    }
+  ],
+  "generated_summaries": [
+    "chrome/hot50-summary.json"
+  ],
+  "excluded": "Large binary modules, payload inputs and oracle outputs remain at original /Volumes/App/codex locations recorded in manifests and fixture plans.",
+  "browser_validator_originals": [
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web/pkg/cell_blueprint_function_wasm.d.ts",
+      "sha256": "4a22cca4a7f21f4393f126ad4ffa56c466cf6773ffff56a05dc6606ac06f87fa",
+      "bytes": 4951
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web/pkg/cell_blueprint_function_wasm.js",
+      "sha256": "81c826a462f2906880a0a4911bf31ceb7fa59edd752c4343a5db34c8bffec6c0",
+      "bytes": 18303
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web/pkg/cell_blueprint_function_wasm_bg.wasm",
+      "sha256": "46609152295b49cbfe6d58074a84f4d3b86027c14104edb57db3a77baadd69ca",
+      "bytes": 2464954
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web/pkg/cell_blueprint_function_wasm_bg.wasm.d.ts",
+      "sha256": "3ba0363bc63f941ec526fa18895c6ef30c46b755c1ba7c4d6dab74b985782459",
+      "bytes": 1860
+    },
+    {
+      "original": "/Volumes/App/codex/cell/blueprint-function-library/m5/performance/web/pkg/snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "sha256": "e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59",
+      "bytes": 557
+    }
+  ],
+  "evidence_validation": {
+    "copied_artifacts_sha_verified": 88,
+    "check_docs": "pass, 688 Markdown files",
+    "diff_check": "pass for evidence path; untracked files also checked for trailing whitespace below",
+    "trailing_whitespace": "none in README.md"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "producer_base_head": "054a5c511a0a64316e246d6e7a363bc82100b33a",
+  "module_digest": "sha256:5ba35a945ace5290d7451b7ca5b52f42c50d26cab6257c4f33f357b5baacbc22",
+  "package_digest": "sha256:9155be816ce1fd976525e75bbc17c2d7ea9e2f203e0a8fc2ada2e2b0533d529f",
+  "guest_bytes": 704190,
+  "vector_sha256": "65771d9e93bb8bd0afa16d20b49b62aac5a3375baa192cdb784c1ca6fd09afa9",
+  "cases": 9,
+  "vector_payload_origin": "D2 current vectors source unchanged, only exact module_digest updated; freshly regenerate before release gate"
+}

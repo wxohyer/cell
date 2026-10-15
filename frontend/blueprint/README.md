@@ -70,8 +70,16 @@ The same SlotRequest / author member Command path handles confirmation; cancella
 discards the Draft. No library declarations are rewritten as local types or JSON text.
 Wire hover, release and pending paint use Definition's source-aware compatibility rule;
 library types without authorized metadata cannot acquire a compatible preview.
-Typed SDK execution/profile and compound function defaults/parameters remain later
-milestones; these declaration and frontend tests do not establish browser or GUI acceptance.
+Typed Task execution/profile and compound defaults/parameters share the actual library
+contract. Library Record/List/tag Enum, Color and Vector fields open the existing bounded
+Slot form as a local Inspector Draft. Paths retain declared FieldId/VariantId and complete
+library import addresses; finite HDR Color values are not clamped. Number32 leaves show
+short f32 text while the candidate retains its canonical bits; ordinary f64 and Vector keep
+full precision. Confirm validates/normalizes the whole candidate before the original
+revision-bound SetProperty queue; Reset removes only the override. Busy, a rejected write
+or a new revision preserves the original Draft lease, and cancellation never undoes a
+submitted Project command. The form does not emit behavior.slot_* operations for these
+function fields. Frontend tests and actual Native/Web GUI acceptance remain separate gates.
 Disconnect mode paints only the registered icon on a transparent background.
 Compatible Pin wire fusion has a narrow bright rim and bounded colored glow;
 its SDF geometry and GPU paint share the same radii, while hit testing and

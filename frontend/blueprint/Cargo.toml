@@ -27,3 +27,6 @@ cell_id = { workspace = true, features = ["system-generator"] }
 input = { path = "../../input" }
 pollster = { workspace = true }
 winit = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }

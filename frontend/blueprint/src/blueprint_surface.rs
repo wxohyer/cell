@@ -1081,6 +1081,121 @@ impl BlueprintViews {
         Ok(true)
     }
 
+    /// Read-only bounded candidate and actual declaration authority for a local
+    /// structured Draft. This never changes the author graph or grants a Source.
+    pub fn inspector_library_value_editor(
+        &self,
+        context: BlueprintEditContext,
+        node: NodeId,
+        field: Field,
+    ) -> Result<
+        (
+            blueprint_editor::PinType,
+            Option<blueprint_editor::AuthorValue>,
+            Arc<blueprint_editor::BlueprintDefinition>,
+        ),
+        String,
+    > {
+        let state = self.state.borrow();
+        if state.context != Some(context)
+            || state.author_context != Some(context)
+            || state.selected != Some(node)
+        {
+            return Err("字段来源已变化，原草稿仍可取消".into());
+        }
+        let author = state
+            .document
+            .as_ref()
+            .and_then(|d| d.node(node))
+            .ok_or("节点已失效")?;
+        let metadata = state
+            .inspector_metadata
+            .as_ref()
+            .filter(|m| m.context == context)
+            .ok_or("完整库声明尚未载入")?;
+        let candidate = blueprint_editor::inspector_schema::library_author_field_with_context(
+            author,
+            field,
+            &metadata.declaration_context(),
+        )?;
+        Ok((candidate.ty, candidate.value, metadata.definition.clone()))
+    }
+    /// The one existing revision-bound field queue also carries structured values.
+    /// Some returns the normalized expected value; None means no write was admitted.
+    pub fn submit_inspector_author_value(
+        &self,
+        context: BlueprintEditContext,
+        node: NodeId,
+        field: Field,
+        value: blueprint_editor::AuthorValue,
+    ) -> Result<Option<blueprint_editor::AuthorValue>, String> {
+        let mut state = self.state.borrow_mut();
+        if state.context != Some(context)
+            || state.author_context != Some(context)
+            || state.selected != Some(node)
+            || state.read_only
+            || state.busy
+            || state.pending_field.is_some()
+            || state.pending_wire.is_some()
+            || state.pending_move.is_some()
+        {
+            return Ok(None);
+        }
+        let author = state
+            .document
+            .as_ref()
+            .and_then(|d| d.node(node))
+            .ok_or("节点已失效")?;
+        if !state
+            .inspector_fields(author)
+            .iter()
+            .any(|spec| spec.field == field && spec.editor == FieldEditorKind::AuthorValue)
+        {
+            return Ok(None);
+        }
+        let metadata = state
+            .inspector_metadata
+            .as_ref()
+            .filter(|m| m.context == context)
+            .ok_or("完整库声明尚未载入")?;
+        let declarations = metadata.declaration_context();
+        let (kind, value) = blueprint_editor::inspector_schema::author_field_edit_with_context(
+            author,
+            field,
+            &value,
+            &declarations,
+        )?;
+        let current = blueprint_editor::inspector_schema::library_author_field_with_context(
+            author,
+            field,
+            &declarations,
+        )?;
+        if current.value.as_ref() != Some(&value) {
+            let summary = match &value {
+                blueprint_editor::AuthorValue::Array { items, .. } => {
+                    format!("列表 · {} 项", items.len())
+                }
+                blueprint_editor::AuthorValue::Struct { fields, .. } => {
+                    format!("记录 · {} 个字段", fields.len())
+                }
+                blueprint_editor::AuthorValue::Enum { .. } => "枚举值".into(),
+                blueprint_editor::AuthorValue::Color(_) => "颜色 · RGBA".into(),
+                blueprint_editor::AuthorValue::Vector(_) => "向量 · XYZ".into(),
+                _ => return Err("此字段请使用原文本或选项编辑器".into()),
+            };
+            state.queue_field(
+                FieldLease {
+                    context,
+                    node,
+                    field,
+                },
+                summary,
+                kind,
+            );
+        }
+        Ok(Some(value))
+    }
+
     /// Read-only author projection used to enable a library field's reset control.
     pub fn inspector_field_has_override(
         &self,
@@ -2287,12 +2402,15 @@ fn field_editor_label(kind: FieldEditorKind) -> &'static str {
         FieldEditorKind::Boolean => "布尔值",
         FieldEditorKind::Reference => "声明引用",
         FieldEditorKind::ReadOnly => "只读",
+        FieldEditorKind::AuthorValue => "结构化值",
     }
 }
 
 fn sanitize_field_text(kind: FieldEditorKind, source: &str) -> String {
     match kind {
-        FieldEditorKind::ReadOnly | FieldEditorKind::Reference => String::new(),
+        FieldEditorKind::ReadOnly | FieldEditorKind::Reference | FieldEditorKind::AuthorValue => {
+            String::new()
+        }
         FieldEditorKind::Text | FieldEditorKind::Choice | FieldEditorKind::Boolean => {
             source.to_owned()
         }
@@ -2932,7 +3050,8 @@ impl View {
                 | FieldEditorKind::Choice
                 | FieldEditorKind::Boolean
                 | FieldEditorKind::Reference
-                | FieldEditorKind::ReadOnly => 184_f32,
+                | FieldEditorKind::ReadOnly
+                | FieldEditorKind::AuthorValue => 184_f32,
             }
             .min((self.bounds.width() - 32.).max(80.));
             let height = 32.;

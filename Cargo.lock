@@ -535,6 +535,7 @@ dependencies = [
  "math",
  "pollster",
  "render",
+ "wasm-bindgen-test",
  "web-time",
  "wgpu",
  "winit",

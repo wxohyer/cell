@@ -551,7 +551,15 @@ impl SlotInspector {
     }
     fn refresh_input(&mut self) {
         self.choice = None;
-        self.input = self.current().and_then(scalar_text).unwrap_or_default();
+        self.input = match (self.current(), self.current_numeric()) {
+            (Some(AuthorValue::Number(value)), Some(numeric))
+                if numeric.value_type
+                    == blueprint_editor::function_library_contract::ScalarType::Number32 =>
+            {
+                (*value as f32).to_string()
+            }
+            (value, _) => value.and_then(scalar_text).unwrap_or_default(),
+        };
         self.error = None;
     }
     fn current_type(&self) -> Option<PinType> {
@@ -573,6 +581,39 @@ impl SlotInspector {
             };
         }
         Some(ty)
+    }
+    // Presentation follows the actual declaration width. The candidate keeps
+    // its complete bits; ordinary binary64 and Vector never get shortened as f32.
+    fn current_numeric(&self) -> Option<&blueprint_editor::NumericContract> {
+        let SlotEditorKind::Value { ty, types, .. } = &self.entries.get(self.selected)?.editor
+        else {
+            return None;
+        };
+        let mut ty = *ty;
+        let mut numeric = None;
+        for part in &self.paths.get(self.path)?.parts {
+            let (declaration, context) = declaration(types, ty)?;
+            match (part, &declaration.body) {
+                (
+                    PathPart::Index(_),
+                    TypeDeclarationKind::Array {
+                        element,
+                        element_numeric,
+                        ..
+                    },
+                ) => {
+                    ty = qualify(*element, context);
+                    numeric = element_numeric.as_ref();
+                }
+                (PathPart::Field(id), TypeDeclarationKind::Struct { fields }) => {
+                    let field = fields.iter().find(|field| field.id == *id)?;
+                    ty = qualify(field.data_type, context);
+                    numeric = field.numeric.as_ref();
+                }
+                _ => return None,
+            }
+        }
+        numeric
     }
     fn choices(&self) -> Vec<(String, SemanticValue)> {
         if let Some(ty @ (PinType::Handle | PinType::Resource)) = self.current_type() {
@@ -1114,3 +1155,7 @@ mod tests {
         assert_eq!(form.draft, Some(AuthorValue::Number(2.)));
     }
 }
+
+#[cfg(test)]
+#[path = "slot_numeric_presentation_tests.rs"]
+mod numeric_presentation_tests;

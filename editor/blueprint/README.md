@@ -185,3 +185,13 @@ Command 校验。Delta 校验也拒绝与该 owner 合同归一结果不同的�
 保留实际 LibraryImportId，完整验证后才转换为库内候选。Const 默认通过实际 Core binding
 与 Program table 投影；连接仍优先于 override 和合同默认。作者复制仅映射本地 import
 身份，外部库 TypeId、FieldId、VariantId 保持。Inspector 复合表单与产品窗口验收另行记录。
+
+## 复合函数字段 Inspector
+
+`inspector_schema` 以实际 Definition 与 LibrarySpec 校验 Record、List、Enum、Color 和
+Vector 的默认值／override，只读摘要不在每帧复制复合正文。结构化编辑从完整当前合同
+取得有界候选；库内默认值仅在校验和归一后限定到本地 LibraryImport，override 则使用
+所属 Definition 的完整地址。确认前先借用校验整体预算，再生成同一 `SetProperty`；
+临时验证只携带当前 import／function ID 与待改字段，不复制节点的其它复合 override。
+Bytes 仍只接受运行时连线。前端表单、Command、编译及真实应用验收分别记录于
+[阶段进展](../../docs/development/blueprint-function-library-progress.md)。

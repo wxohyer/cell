@@ -1,0 +1,258 @@
+{
+  "schema_version": 1,
+  "status": "precommit_final_gates_integrated",
+  "baseline": "054a5c511a0a64316e246d6e7a363bc82100b33a",
+  "artifact_root": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b",
+  "entries": [
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/check-first.log",
+      "evidence": "check-first.log.txt",
+      "source_sha256": "c9458c7192d64a69ab3469a5f260b75b64f2ad4a0fa9bbc7c8912edb75ba1105",
+      "evidence_sha256": "c9458c7192d64a69ab3469a5f260b75b64f2ad4a0fa9bbc7c8912edb75ba1105",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frontend-compile-first.log",
+      "evidence": "frontend-compile-first.log.txt",
+      "source_sha256": "901ad24d86136c5602533c7256f8a8744b7969cef176d3d029a19642e035d00c",
+      "evidence_sha256": "901ad24d86136c5602533c7256f8a8744b7969cef176d3d029a19642e035d00c",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frontend-environment.log",
+      "evidence": "frontend-environment.log.txt",
+      "source_sha256": "3f61942274e4da772e6a87e9fed783ad8960f4e8eb89abf3f088297917eb651c",
+      "evidence_sha256": "3f61942274e4da772e6a87e9fed783ad8960f4e8eb89abf3f088297917eb651c",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frontend-inspector-native-first.log",
+      "evidence": "frontend-inspector-native-first.log.txt",
+      "source_sha256": "823e70f01695e8cbd3af2f1b332e106b43a1ff78840908274b3716e6fb0898d9",
+      "evidence_sha256": "823e70f01695e8cbd3af2f1b332e106b43a1ff78840908274b3716e6fb0898d9",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frontend-inspector-native-second.log",
+      "evidence": "frontend-inspector-native-second.log.txt",
+      "source_sha256": "a82e6435a01d1da03d2446f45215e06dc1fe8de5c6ab882d57dab04e94801d39",
+      "evidence_sha256": "c5d461813d3d3cdc997c4d7bc0bc51349a1425635d6d06c26f5c787fdf6e547e",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frontend-numeric-native-first.log",
+      "evidence": "frontend-numeric-native-first.log.txt",
+      "source_sha256": "d2576c167a66ce02f9a2194398d7280d980d6f48a4270387c1b6a6de4f7341c0",
+      "evidence_sha256": "d08b9470b894daf8cda2cdf010d5bc24775798367aec06ecded5e74ca66fdc78",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frontend-test-list.log",
+      "evidence": "frontend-test-list.log.txt",
+      "source_sha256": "dbdd421cf4f1b3ac8cd560d5036ecdc68b82fef12e08e42e2eb0da8f4b4a7645",
+      "evidence_sha256": "dbdd421cf4f1b3ac8cd560d5036ecdc68b82fef12e08e42e2eb0da8f4b4a7645",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frontend-chrome-first.log",
+      "evidence": "frontend-chrome-first.log.txt",
+      "source_sha256": "ff0cf1e2bff2ce6780a802b36023aec70aab1e5a1b19a62dc4481da2e1da3761",
+      "evidence_sha256": "2913cb72a8cc95d7fed01ad8469416658b0dd2ee350121f63bf7e9318a44661e",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/schema-review.md",
+      "evidence": "schema-review.md",
+      "source_sha256": "edd171bbd210af655fbb007c06806d4f67f5767c47a75c0e237b760766ed97ac",
+      "evidence_sha256": "edd171bbd210af655fbb007c06806d4f67f5767c47a75c0e237b760766ed97ac",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/final-gates.stdout",
+      "evidence": "final-gates.stdout.txt",
+      "source_sha256": "5b77bc0e619f4764c6394536c851d29aa8a11e942b9b2fa5dcf4344380a72722",
+      "evidence_sha256": "5b77bc0e619f4764c6394536c851d29aa8a11e942b9b2fa5dcf4344380a72722",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/final-gate-commands.json",
+      "evidence": "final-gate-commands.json",
+      "source_sha256": "324af06997e7c000e535b1e66f8ef239a8b845604fb6e85028317f98e479deb6",
+      "evidence_sha256": "324af06997e7c000e535b1e66f8ef239a8b845604fb6e85028317f98e479deb6",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/run-final-gates.py",
+      "evidence": "run-final-gates.py.txt",
+      "source_sha256": "fe8e44c039f0f7a3d0ea6a5aa81acbce768f161657dbc8df422417781f4acd94",
+      "evidence_sha256": "fe8e44c039f0f7a3d0ea6a5aa81acbce768f161657dbc8df422417781f4acd94",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/editor-bytes-native-final.log",
+      "evidence": "editor-bytes-native-final.log.txt",
+      "source_sha256": "595340921f2bff824aea9534d0853e43d9a1d9b442dfeace2d0fa6ac2e5a953d",
+      "evidence_sha256": "14c1dc2c57bb77037297d7060e2b26ed6774167662d4abd51a943fb0dc42b7d0",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/editor-bytes-native-generic-fixture-first.log",
+      "evidence": "editor-bytes-native-generic-fixture-first.log.txt",
+      "source_sha256": "9f3918c1f6b50c643c08b85d064609f6f83de7108de04c6d16c6efa78d3af6c5",
+      "evidence_sha256": "9f3918c1f6b50c643c08b85d064609f6f83de7108de04c6d16c6efa78d3af6c5",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/editor-library-author-native-final.log",
+      "evidence": "editor-library-author-native-final.log.txt",
+      "source_sha256": "d6fb428b7f89cbfd34e3f45c93405b57f7ed8c02f6797372dfe18a66b4a58d70",
+      "evidence_sha256": "0d73b35432768f5057a0544f5f34ad633f45e5ab3f8d58ce0db24e62c5219d98",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frontend-compound-native-final.log",
+      "evidence": "frontend-compound-native-final.log.txt",
+      "source_sha256": "538b64765a6f7bf12b257c9cb24a363f748216c263410ad179267170ac34b773",
+      "evidence_sha256": "d329399a12e7253faedf4f6a315136be65c25e4a4bdf76958a4018fff1248e53",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frontend-chrome-final.log",
+      "evidence": "frontend-chrome-final.log.txt",
+      "source_sha256": "9dcffd00a83c0ad40971d27c6ea8b56a823af59062d9abe5ce391083779478c4",
+      "evidence_sha256": "45fcc0b932cf770a59f8f09b774c5783d243557a309ffc89048d13b3cc4702b1",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/vectors-fresh-final.log",
+      "evidence": "vectors-fresh-final.log.txt",
+      "source_sha256": "f005bf993dea47558667814e5dd8a3bb99caa9db96b4c3f31765d405007eec6f",
+      "evidence_sha256": "f005bf993dea47558667814e5dd8a3bb99caa9db96b4c3f31765d405007eec6f",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/vectors-fresh.json",
+      "evidence": "vectors-fresh.json",
+      "source_sha256": "605cd6af6209c6b1277e4a8fda73a16fcce6773ec2689174100c7702e0afd67a",
+      "evidence_sha256": "605cd6af6209c6b1277e4a8fda73a16fcce6773ec2689174100c7702e0afd67a",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/native-typed-release-final.log",
+      "evidence": "native-typed-release-final.log.txt",
+      "source_sha256": "c598d358af84091603ba7f068f1cb203173174f2fa018767aee39d9536d77221",
+      "evidence_sha256": "c598d358af84091603ba7f068f1cb203173174f2fa018767aee39d9536d77221",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/native-typed-release-final.json",
+      "evidence": "native-typed-release-final.json",
+      "source_sha256": "3fd58f81410bc0a0cdd07efdc8eda9612a99fd65941b92cb3e5f3e83f9483baf",
+      "evidence_sha256": "3fd58f81410bc0a0cdd07efdc8eda9612a99fd65941b92cb3e5f3e83f9483baf",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/web-validator-release-build.log",
+      "evidence": "web-validator-release-build.log.txt",
+      "source_sha256": "0a73f0fcc94bdbd45f514629d4e91a40e1417b59ef41ca500c5135d9db31e270",
+      "evidence_sha256": "0a73f0fcc94bdbd45f514629d4e91a40e1417b59ef41ca500c5135d9db31e270",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/buffer-performance-build.log",
+      "evidence": "buffer-performance-build.log.txt",
+      "source_sha256": "d6dd11fd87cde8563d443f0dbb79f250e7cc868a7a8fef32a30314c4e7ebd2eb",
+      "evidence_sha256": "d6dd11fd87cde8563d443f0dbb79f250e7cc868a7a8fef32a30314c4e7ebd2eb",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/guest-build.log",
+      "evidence": "guest-build.log.txt",
+      "source_sha256": "ed2fcc9c96c7e04bb2a7c66cd37f7f210029af2316b066e5d4f5227bc36a8c3f",
+      "evidence_sha256": "ed2fcc9c96c7e04bb2a7c66cd37f7f210029af2316b066e5d4f5227bc36a8c3f",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/guest-pack.log",
+      "evidence": "guest-pack.log.txt",
+      "source_sha256": "b9fe1d6eda326177594aae0919c00ed3c77dc021ffa52d3b080b25256ae57040",
+      "evidence_sha256": "b9fe1d6eda326177594aae0919c00ed3c77dc021ffa52d3b080b25256ae57040",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/guest-seal.log",
+      "evidence": "guest-seal.log.txt",
+      "source_sha256": "fefb12c0e2ed30bfb09769fc5566b84d0a4da82ffd2e3c072f4a8aba3116a02c",
+      "evidence_sha256": "fefb12c0e2ed30bfb09769fc5566b84d0a4da82ffd2e3c072f4a8aba3116a02c",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/web-bindgen.log",
+      "evidence": "web-bindgen.log.txt",
+      "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "evidence_sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "normalization": "terminal blank lines removed; original retained"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/web-typed-release-final.json",
+      "evidence": "web-typed-release-final.json",
+      "source_sha256": "09ebccebc72baf51b37de9b6dc22dda7807ff4f2975cf62b270c3895e87bf4c6",
+      "evidence_sha256": "09ebccebc72baf51b37de9b6dc22dda7807ff4f2975cf62b270c3895e87bf4c6",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frozen-release/seal.json",
+      "evidence": "release-seal.json",
+      "source_sha256": "58ef01108a8bc85b549c53583ae714d8eadd8ec51294d51c276edd4b05b8ce50",
+      "evidence_sha256": "58ef01108a8bc85b549c53583ae714d8eadd8ec51294d51c276edd4b05b8ce50",
+      "normalization": "none; exact byte copy"
+    },
+    {
+      "source": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frozen-release/probe-vectors.json",
+      "evidence": "release-probe-vectors.json",
+      "source_sha256": "65771d9e93bb8bd0afa16d20b49b62aac5a3375baa192cdb784c1ca6fd09afa9",
+      "evidence_sha256": "65771d9e93bb8bd0afa16d20b49b62aac5a3375baa192cdb784c1ca6fd09afa9",
+      "normalization": "none; exact byte copy"
+    }
+  ],
+  "source_snapshot": "source-sha256.json",
+  "receipt": "receipt.json",
+  "normalization_note": "Copied logs have .txt suffix and only terminal blank lines trimmed. Diagnostic contents and absolute paths inside raw tool output are retained as evidence. Markdown navigation uses relative repository/evidence links.",
+  "authored_evidence": [
+    {
+      "evidence": "README.md",
+      "sha256": "b52e6e3884c962988cbde33327ec4b8b93b10623f68bf62d0ec34fc90890a94b"
+    },
+    {
+      "evidence": "receipt.json",
+      "sha256": "1b6bd7669e0f6f02c30634f3370c5aa3a25f3e6a1bb86b8cca79d56fd00db74a"
+    },
+    {
+      "evidence": "source-sha256.json",
+      "sha256": "07b9f94d8ec1e6cf78d0dbd7f7b95a4258658b523c9d91c4c33dc5e78e3a2160"
+    },
+    {
+      "evidence": "evidence-verification.json",
+      "sha256": "c46f5b70d4977edf1717e2091c416df3022bfd8d5992a102806b28cffff601a5"
+    }
+  ],
+  "observed_head": "6a176cdc10e558e04b018aacc23a8a84ebd76c47",
+  "refreshed_at_utc": "2026-10-15T02:27:20.676389+00:00",
+  "external_artifacts": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frozen-release/cell_function_typed_fixture.wasm",
+      "sha256": "5ba35a945ace5290d7451b7ca5b52f42c50d26cab6257c4f33f357b5baacbc22",
+      "bytes": 704190
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frozen-release/typed-author.cellfn",
+      "sha256": "220576c36b8e721eb477934bf2dad1832b1a757306f7d254f21c0f950639fff7",
+      "bytes": 206036
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/web/fixture/cell_function_typed_fixture.wasm",
+      "sha256": "5ba35a945ace5290d7451b7ca5b52f42c50d26cab6257c4f33f357b5baacbc22",
+      "bytes": 704190
+    }
+  ]
+}

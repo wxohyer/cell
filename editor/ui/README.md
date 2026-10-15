@@ -114,6 +114,12 @@ code owner 和只读库合同，再按实际 Definition 归一候选。库类型
 有限 Color/Vector 复用函数库合同；有限 HDR 和负分量不钳制。查询同样使用带实际来源的
 signature 生成器，`required_library_types.reference_owner` 不由 UI 端点猜测。
 
+公开查询的 `ui.constructor_exports` 和 `ui.resource_contract` 是构造表单需要的完整操作合同，
+不使用 16 KiB 展示摘要。单项合同复用 Project 正式查询的 2 MiB 上限，超限明确返回
+`BudgetExceeded`；完整响应仍计入同一查询的 schema、节点与响应总预算。附件和实例正文的
+只读展示投影保留原 16 KiB 摘要策略。应用收到截断、缺字段或畸形合同会显示错误并禁止
+确认，不能把未知接口解释成“无公开属性”。
+
 保存、重开、粘贴与整份正文替换对库构造 literal 使用同一个借用 canonical 校验；未舍入
 Number32 或负零不能通过别的写入入口持久化。普通 Definition 的既有数值政策保持。
 清除 override 核对完整原 member 引用；只有 ExportId 相同而 Definition 不同仍拒绝。

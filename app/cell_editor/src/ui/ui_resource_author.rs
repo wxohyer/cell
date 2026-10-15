@@ -31,6 +31,46 @@ struct SlotRecord {
     reference: SemanticRef,
     declaration: UiPublicSlot,
 }
+fn resource_contract(
+    value: Option<&SemanticValue>,
+) -> Result<(Vec<ExportRecord>, Vec<SlotRecord>), String> {
+    let Some(value) = value else {
+        // A selected local builtin container has no referenced UI contract.
+        return Ok((Vec::new(), Vec::new()));
+    };
+    if serde_json::to_vec(value)
+        .map_err(|error| error.to_string())?
+        .len()
+        > cell_project::DOMAIN_QUERY_MAX_BYTES
+    {
+        return Err("UI 资源接口超过正式查询预算，请缩小公开合同".into());
+    }
+    let SemanticValue::Object(contract) = value else {
+        return Err("UI 资源接口格式无效，请刷新".into());
+    };
+    if contract.contains_key(&key("ui.omitted")) {
+        return Err("UI 资源接口被截断，无法编辑构造属性，请刷新或更新编辑器".into());
+    }
+    if contract.len() != 3
+        || contract.get(&key("ui.schema_version")) != Some(&SemanticValue::Integer(1))
+    {
+        return Err("UI 资源接口版本或字段无效，请刷新".into());
+    }
+    let exports = contract
+        .get(&key("ui.constructor_exports"))
+        .ok_or("UI 资源接口缺少公开构造属性合同")?;
+    let slots = contract
+        .get(&key("ui.public_slots"))
+        .ok_or("UI 资源接口缺少公开槽合同")?;
+    let exports: Vec<ExportRecord> = serde_json::from_value(query_json(exports, 0, &mut 0)?)
+        .map_err(|error| format!("UI 公开构造属性合同无效：{error}"))?;
+    let slots: Vec<SlotRecord> = serde_json::from_value(query_json(slots, 0, &mut 0)?)
+        .map_err(|error| format!("UI 公开槽合同无效：{error}"))?;
+    if exports.len() > 1024 || slots.len() > 1024 {
+        return Err("公开构造属性或槽超过预算".into());
+    }
+    Ok((exports, slots))
+}
 #[derive(Clone)]
 enum Phase {
     Assets(ProjectAssetQuery),
@@ -639,6 +679,9 @@ impl CellEditor {
                 self.ui_resource_author.exports.clear();
                 self.ui_resource_author.child_slots.clear();
                 self.ui_resource_author.properties = None;
+                if let Some(id) = self.ui_resource_author.id("resource-properties") {
+                    let _ = self.replace_resource_panel(id, Box::new(Label::new(error.clone())));
+                }
                 self.ui_resource_author.status = error;
             }
         }
@@ -739,9 +782,7 @@ impl CellEditor {
                 {
                     return Err("UI 资源接口的完整作者来源已变化".into());
                 }
-                let mut exports: Vec<ExportRecord> = Vec::new();
-                let mut child_slots: Vec<SlotRecord> = Vec::new();
-                let contract = view
+                let node = view
                     .snapshot
                     .nodes
                     .iter()
@@ -752,21 +793,16 @@ impl CellEditor {
                                 read.context.node,
                             )
                     })
-                    .and_then(|n| n.properties.get(&key("ui.resource_contract")))
+                    .ok_or("UI 资源接口缺少原完整节点，请刷新")?;
+                let contract = node
+                    .properties
+                    .get(&key("ui.resource_contract"))
                     .map(|p| &p.value);
-                if let Some(SemanticValue::Object(contract)) = contract {
-                    if let Some(value) = contract.get(&key("ui.constructor_exports")) {
-                        exports = serde_json::from_value(query_json(value, 0, &mut 0)?)
-                            .map_err(|e| e.to_string())?;
-                    }
-                    if let Some(value) = contract.get(&key("ui.public_slots")) {
-                        child_slots = serde_json::from_value(query_json(value, 0, &mut 0)?)
-                            .map_err(|e| e.to_string())?;
-                    }
+                if node.properties.contains_key(&key("ui.resource_instance")) && contract.is_none()
+                {
+                    return Err("UI 资源实例缺少实际公开接口，请刷新".into());
                 }
-                if exports.len() > 1024 || child_slots.len() > 1024 {
-                    return Err("公开构造属性或槽超过预算".into());
-                }
+                let (exports, child_slots) = resource_contract(contract)?;
                 self.ui_resource_author.resources = read.resources;
                 self.ui_resource_author.exports = exports;
                 self.ui_resource_author.child_slots = child_slots;
@@ -2159,3 +2195,7 @@ mod actual_command_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "ui_constructor_contract_tests.rs"]
+mod constructor_contract_tests;

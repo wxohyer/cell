@@ -221,11 +221,11 @@
   "authored_evidence": [
     {
       "evidence": "README.md",
-      "sha256": "b52e6e3884c962988cbde33327ec4b8b93b10623f68bf62d0ec34fc90890a94b"
+      "sha256": "b8fcd9236d2c352b5eeb9f4e098028e632754a96ca4b34ebb1f3956c38a584db"
     },
     {
       "evidence": "receipt.json",
-      "sha256": "1b6bd7669e0f6f02c30634f3370c5aa3a25f3e6a1bb86b8cca79d56fd00db74a"
+      "sha256": "73a93f61a034ffa2da03092714fadf2e36038a0816424e6c61cf494af3a9f746"
     },
     {
       "evidence": "source-sha256.json",

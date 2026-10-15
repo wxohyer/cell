@@ -1,0 +1,35 @@
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+   Compiling scene_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/scene)
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/blueprint)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/ui)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene_view)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/asset_preview)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 41.47s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56)
+
+running 5 tests
+test ui::ui_resource_author::tests::metadata_decoder_rejects_duplicate_keys_and_nonfinite_values ... ok
+test ui::ui_resource_author::tests::slot_form_uses_actual_layout_and_rejects_invalid_geometry ... ok
+test ui::ui_resource_author::constructor_contract_tests::omitted_missing_and_malformed_contracts_are_errors_not_empty_exports ... ok
+test ui::ui_resource_author::constructor_contract_tests::compound_contract_over_display_budget_reaches_form_draft_cancel_and_one_request ... ok
+resource GUI action 62de00b1-b5d2-40a8-afbf-cf95ee9cc541: 正在读取授权 UI 资源与公开接口…
+resource GUI action 74aed595-38b7-4112-b399-46cadde8f51e: 正在校验 UI 资源组合…
+resource GUI action 2c3e13f3-49fe-4a4e-afaa-87326ddbdbd5: 正在校验 UI 资源组合…
+resource GUI action 1b04b907-525c-4cc9-b36a-ed849af1da32: 请先确认或取消其它资源组合草稿，再确认构造属性
+resource GUI action 3f075669-dfed-4d4c-9bfa-29654e691947: 正在读取授权 UI 资源与公开接口…
+resource GUI action cbccf752-d54c-4c47-90bf-054dd28a95e3: 正在校验 UI 资源组合…
+resource GUI action 29f5a1f8-cb5c-4e5a-b7e1-59909a495eb7: 正在校验 UI 资源组合…
+resource GUI action 93a864a7-336a-43c8-9b1a-b4ec39787d4e: 正在校验 UI 资源组合…
+resource GUI action be850353-fae7-430f-bfaf-5c5ad7448523: 正在校验 UI 资源组合…
+test ui::ui_resource_author::actual_command_tests::real_resource_form_stages_slot_name_and_inserts_one_instance_through_project_command ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 1204 filtered out; finished in 12.88s

@@ -119,7 +119,7 @@ Root 提交后还需核对这 13 文件的提交内容；当前 `phase_commit` �
 本次已并入 Root 最终门禁和下述封口发行身份。当前 App 修复后的 Native 包和 Web 构建
 证据，以及真实 Native Query、Draft/确认/UndoRedo 证据见
 [D4C Query 修复](../blueprint-function-library-m4d4c-query-2026-10-15/README.md)。
-完整 Native/Web GUI 作者操作、运行、保存、关闭应用后冷重开与视觉/焦点验收仍由 Root 继续；
+Native/Web已完成的GUI作者/运行/重开门见后续D4D；视觉/焦点及其它未列覆盖仍按各自范围验收；
 M5 全量 App、发行、离线、故障与性能门单独关闭，不以本目录自动化或包构建通过替代。
 
 [早期草稿自检](draft-validation.log.txt) 是历史记录；本次刷新另见
@@ -181,5 +181,5 @@ transport均归零；lifecycle数组为空，不据此宣称取消/超时生命�
 [实际GUI补充证据](../blueprint-function-library-m4d4d-gui-2026-10-15/README.md)
 已补Native作者确认/运行/冷重开完整snapshot相等及新会话重新授权复跑；Web完成
 正式包导入、GUI编辑、未授权拒绝及批准后实际caption输出。此前“仍待GUI”的表述
-是当时范围，以上已完成项目由D4D更新。当前Web冷reload及同项目重开后的保持/
-新会话授权复跑仍待Root最终证据；本阶段测试/Query本身不扩称完整里程碑验收。
+是当时范围，以上已完成项目由D4D更新。Web后续冷reload、同项目重开后的caption保持、
+新会话重新授权复跑均已有D4D可见证据（无Web全snapshot比较）；本阶段测试/Query本身不扩称完整里程碑验收。

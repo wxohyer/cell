@@ -1,0 +1,136 @@
+   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/09ff/Cell/project)
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+warning: associated items `rebase_publication_metadata`, `from_domain_delta`, and `is_domain_delta` are never used
+   --> project/src/change_set.rs:40:19
+    |
+ 37 | impl ProjectChangeSet {
+    | --------------------- associated items in this implementation
+...
+ 40 |     pub(crate) fn rebase_publication_metadata(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+273 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+338 |     pub(crate) fn is_domain_delta(&self) -> bool {
+    |                   ^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: associated function `with_baseline` is never used
+  --> project/src/working_document.rs:37:19
+   |
+29 | impl ProjectDocumentBytes {
+   | ------------------------- associated function in this implementation
+...
+37 |     pub(crate) fn with_baseline(state: Arc<dyn ProjectDomainWorkingState>, bytes: Vec<u8>) -> Self {
+   |                   ^^^^^^^^^^^^^
+
+warning: method `store_resource_object_bounded` is never used
+    --> project/src/publication.rs:1046:25
+     |
+  83 | impl<S: AsyncStorage> ProjectPublisher<S> {
+     | ----------------------------------------- method in this implementation
+...
+1046 |     pub(crate) async fn store_resource_object_bounded(
+     |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: type alias `RecoveryStorageFrame` is never used
+   --> project/src/session_recovery.rs:370:6
+    |
+370 | type RecoveryStorageFrame = (RecoveryFrame, Option<(BlobId, Vec<u8>)>);
+    |      ^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `with_checkpoint`, `with_history_execute`, `with_history_move`, `with_history_seed`, `from_domain_delta`, and `to_storage_frame` are never used
+   --> project/src/session_recovery.rs:373:19
+    |
+372 | impl PendingRecoveryFrame {
+    | ------------------------- associated items in this implementation
+373 |     pub(crate) fn with_checkpoint(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^
+...
+379 |     pub(crate) fn with_history_execute(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^^^^
+...
+385 |     pub(crate) fn with_history_move(mut self, id: db::ChangeSetId, undo: bool) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^
+...
+393 |     pub(crate) fn with_history_seed(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+400 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+523 |     pub(crate) fn to_storage_frame(&self) -> Result<RecoveryStorageFrame, RecoveryLogError> {
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: methods `object_roots` and `materialize` are never used
+   --> project/src/session_recovery.rs:556:8
+    |
+555 | impl RecoveryFrame {
+    | ------------------ methods in this implementation
+556 |     fn object_roots(&self) -> Result<std::collections::BTreeMap<BlobId, u64>, RecoveryLogError> {
+    |        ^^^^^^^^^^^^
+...
+592 |     pub(crate) async fn materialize<S: AsyncStorage>(
+    |                         ^^^^^^^^^^^
+
+warning: function `recovery_object_error` is never used
+   --> project/src/session_recovery.rs:666:4
+    |
+666 | fn recovery_object_error(error: crate::ProjectCommitError) -> RecoveryLogError {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+warning: `cell_project` (lib) generated 7 warnings
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 22.18s
+     Running tests/constructor_compound_authoring.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/constructor_compound_authoring-0bb0f56bf6df747c.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:62837/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+using deprecated parameters for the initialization function; pass a single object instead
+
+running 5 tests
+Invoking test: unnormalized_constructor_fragment_and_content_replacement_cannot_bypass_the_setter
+test unnormalized_constructor_fragment_and_content_replacement_cannot_bypass_the_setter ... ok
+Invoking test: source_less_write_fails_but_reset_removes_a_now_invalid_cached_literal
+test source_less_write_fails_but_reset_removes_a_now_invalid_cached_literal ... ok
+Invoking test: session_reset_preserves_publication_invariants_and_repairs_accepted_orphans
+test session_reset_preserves_publication_invariants_and_repairs_accepted_orphans ... ok
+Invoking test: bad_cached_scope_and_late_members_never_replace_an_already_confirmed_constructor
+test bad_cached_scope_and_late_members_never_replace_an_already_confirmed_constructor ... ok
+Invoking test: actual_inline_and_shared_constructor_values_persist_normalized_with_diff_history_and_cold_reopen
+test actual_inline_and_shared_constructor_values_persist_normalized_with_diff_history_and_cold_reopen ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 filtered out; finished in 6.05s
+
+     Running tests/constructor_contract_query.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/constructor_contract_query-77cd3dd742cee9a9.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:62887/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+using deprecated parameters for the initialization function; pass a single object instead
+
+running 1 test
+Invoking test: complete_compound_constructor_query_reaches_the_form_and_one_command
+test complete_compound_constructor_query_reaches_the_form_and_one_command ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.65s
+
+     Running tests/constructor_forwarded_authoring.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/constructor_forwarded_authoring-d0a45bc93ef90624.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:62916/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+using deprecated parameters for the initialization function; pass a single object instead
+
+running 1 test
+Invoking test: forwarded_library_constructor_uses_origin_owner_and_persists_actual_outer_address
+test forwarded_library_constructor_uses_origin_owner_and_persists_actual_outer_address ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.89s

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "stage": "M4D4B compound library Inspector Draft and field queue",
-  "status": "precommit_final_gates_passed_gui_pending",
+  "status": "precommit_final_gates_passed_gui_followup_documented",
   "baseline": "054a5c511a0a64316e246d6e7a363bc82100b33a",
   "phase_commit": null,
   "source_snapshot": "source-sha256.json",
@@ -129,8 +129,7 @@
   },
   "pending": [
     "Root phase commit and post-commit source verification.",
-    "Web cold reload/reopen retained caption, fresh-session authorization and rerun evidence pending in D4D.",
-    "Remaining full milestone and M5 release/offline/fault/performance gates remain separate."
+    "Any remaining milestone and M5 release/offline/fault/performance gates remain separate; scoped Native/Web GUI completion is recorded in D4D."
   ],
   "observed_head": "6a176cdc10e558e04b018aacc23a8a84ebd76c47",
   "final_gate_commands": "final-gate-commands.json",

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "observed_at_utc": "2026-10-15T02:42:39.834136+00:00",
+  "copied_original_pairs_verified": 19,
+  "json_parse": "passed",
+  "markdown_relative_links": "passed",
+  "authored_whitespace": "passed",
+  "screenshot_visual_review": [
+    "native-samples-draft.png",
+    "native-typed-output.png",
+    "native-cold-reopen-output.png",
+    "web-typed-settings-draft.jpg",
+    "web-typed-output.jpg",
+    "web-import-needs-grant.jpg",
+    "web-cold-reopen-needs-grant.jpg",
+    "web-cold-reopen-output.jpg",
+    "native-settings-open.png",
+    "native-settings-before-confirm.png",
+    "native-cancel-draft.png"
+  ],
+  "errors": [],
+  "scope": "Read-only documentation and byte/JSON comparison; no Cargo or GUI execution."
+}

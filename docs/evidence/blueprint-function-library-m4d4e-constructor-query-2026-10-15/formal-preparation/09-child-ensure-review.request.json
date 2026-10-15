@@ -1,0 +1,23 @@
+{
+  "command": {
+    "command": "apply_semantic_action",
+    "asset": "asset:01a13d80-335c-7851-b5bb-d7a1cbc4b381",
+    "request": {
+      "request_id": "semreq:486ed992-c8b5-4b05-8bd5-165d327ce485",
+      "target": {
+        "identity": {
+          "document": "01a13d80-335c-7851-b5bb-d7a1cbc4b381",
+          "identity": "document_path",
+          "path": "behavior"
+        },
+        "kind": "behavior.owner"
+      },
+      "operation": "behavior.ensure",
+      "arguments": {},
+      "expected_revision": 0,
+      "dry_run": false
+    }
+  },
+  "label": "09-child-ensure-review",
+  "expected_revision": 4
+}

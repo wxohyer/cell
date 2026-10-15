@@ -431,11 +431,25 @@ fn bound_ui_query_projections(snapshot: &mut SemanticSnapshot) -> Result<(), Pro
         for (key, property) in &mut node.properties {
             if matches!(
                 key.as_str(),
-                "behavior.attachment_record"
-                    | "ui.attachment"
-                    | "ui.resource_instance"
-                    | "ui.resource_contract"
-                    | "ui.constructor_exports"
+                "ui.resource_contract" | "ui.constructor_exports"
+            ) {
+                // These are operational contracts consumed by the constructor
+                // form, not presentation caches. Never turn a valid ABI into
+                // an apparently empty interface. Project still bounds each
+                // complete response (including schema/node overhead).
+                if serde_json::to_vec(&property.value)
+                    .map_err(adapter_error)?
+                    .len()
+                    > cell_project::DOMAIN_QUERY_MAX_BYTES
+                {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::BudgetExceeded,
+                        "UI constructor contract exceeds the domain query byte budget",
+                    ));
+                }
+            } else if matches!(
+                key.as_str(),
+                "behavior.attachment_record" | "ui.attachment" | "ui.resource_instance"
             ) {
                 let size = serde_json::to_vec(&property.value)
                     .map_err(adapter_error)?
@@ -553,4 +567,66 @@ fn adapter_failure(message: impl Into<String>) -> ProjectCommandError {
 
 fn adapter_error(error: impl std::fmt::Display) -> ProjectCommandError {
     adapter_failure(error.to_string())
+}
+
+#[cfg(test)]
+mod constructor_query_budget_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test;
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+    fn complete_contract_budget_errors_and_display_summary_policy_are_distinct() {
+        let mut ids = SequenceIdGenerator::new(9_810_000);
+        let asset = ids.generate();
+        let adapter = UiProjectAdapter::new();
+        let bytes = adapter.create_layout_document(asset).unwrap();
+        for key in ["ui.resource_contract", "ui.constructor_exports"] {
+            let mut snapshot = adapter.current_snapshot_base(asset, &bytes, 0).unwrap();
+            snapshot.nodes[0].properties.insert(
+                name(key),
+                property(
+                    key,
+                    SemanticValue::Text("x".repeat(cell_project::DOMAIN_QUERY_MAX_BYTES)),
+                )
+                .1,
+            );
+            assert_eq!(
+                bound_ui_query_projections(&mut snapshot).unwrap_err().code,
+                ProjectErrorCode::BudgetExceeded
+            );
+        }
+        let mut snapshot = adapter.current_snapshot_base(asset, &bytes, 0).unwrap();
+        let complete = SemanticValue::Text("x".repeat(64 * 1024));
+        for key in [
+            "ui.resource_contract",
+            "ui.constructor_exports",
+            "ui.resource_instance",
+            "ui.attachment",
+            "behavior.attachment_record",
+        ] {
+            snapshot.nodes[0]
+                .properties
+                .insert(name(key), property(key, complete.clone()).1);
+        }
+        bound_ui_query_projections(&mut snapshot).unwrap();
+        for key in ["ui.resource_contract", "ui.constructor_exports"] {
+            assert_eq!(snapshot.nodes[0].properties[&name(key)].value, complete);
+        }
+        for key in [
+            "ui.resource_instance",
+            "ui.attachment",
+            "behavior.attachment_record",
+        ] {
+            let SemanticValue::Object(summary) = &snapshot.nodes[0].properties[&name(key)].value
+            else {
+                panic!()
+            };
+            assert_eq!(summary[&name("ui.omitted")], SemanticValue::Bool(true));
+        }
+    }
 }

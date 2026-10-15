@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "scope": "Read-only evidence verification; no Cargo or GUI execution",
+  "source_files_checked": 2,
+  "original_and_copy_hash_pairs_checked": 34,
+  "all_json_parsed": true,
+  "markdown_links_checked": true,
+  "errors": [],
+  "independent_native_json_comparison": {
+    "baseline_draft_cancel_full_snapshot_equal": true,
+    "undo_full_attachment_equal_initial": true,
+    "redo_full_attachment_equal_confirmed": true,
+    "query_next_cursor": null,
+    "query_nodes": 17,
+    "revision_pairs": {
+      "native-author-query-fixed-baseline.json": {
+        "document": 1,
+        "project": 4
+      },
+      "native-author-during-cancel-draft.json": {
+        "document": 1,
+        "project": 4
+      },
+      "native-author-after-cancel.json": {
+        "document": 1,
+        "project": 4
+      },
+      "native-author-after-settings-confirm.json": {
+        "document": 2,
+        "project": 5
+      },
+      "native-author-settings-undone.json": {
+        "document": 1,
+        "project": 6
+      },
+      "native-author-settings-redone.json": {
+        "document": 2,
+        "project": 7
+      }
+    },
+    "confirmed_attachment_changed_paths": [
+      "/source/definition/graphs/0/data/nodes/1/property/value/parameter_overrides/bpfield:06bd83ff-306f-5dd0-8eac-69278ee9d348"
+    ]
+  }
+}

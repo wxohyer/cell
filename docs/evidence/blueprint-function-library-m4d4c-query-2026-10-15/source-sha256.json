@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "status": "precommit_working_tree_read_snapshot",
+  "baseline": "6a176cdc10e558e04b018aacc23a8a84ebd76c47",
+  "observed_head": "6a176cdc10e558e04b018aacc23a8a84ebd76c47",
+  "captured_at_utc": "2026-10-15T02:27:20.676389+00:00",
+  "phase_commit": null,
+  "aggregate_algorithm": "SHA256 of sorted lines: sha256 + two spaces + repo-relative path + newline",
+  "files": {
+    "editor/blueprint/src/public_interface.rs": "035de774af32a89ef624db87fe254c4fb30128aac8be71af956a87f25ebba37e",
+    "editor/blueprint/tests/compound_query_projection.rs": "1840b267925ecfd963a332adeab1ca4b840c5fb80ea8e9f4aa449173f512cb2c"
+  },
+  "limitations": [
+    "Read snapshot taken after the recorded runs; does not cryptographically establish historic compilation inputs.",
+    "Authorized shared working tree and target; not an isolated clean build or complete dependency-source receipt."
+  ],
+  "aggregate_sha256": "172bf634bb1c61f8057eb839b969e38adc445f652eba4376fdc494f31647d6dd"
+}

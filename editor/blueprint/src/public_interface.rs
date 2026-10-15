@@ -1131,6 +1131,59 @@ pub fn pin_type_semantic(ty: PinType) -> SemanticValue {
 pub fn parse_pin_type_semantic(value: &SemanticValue) -> Result<PinType, ProjectCommandError> {
     serde_json::from_value(semantic_to_json(value)?).map_err(|e| invalid(e.to_string()))
 }
+// JSON map keys include typed IDs (':'/'-'), Unicode and empty strings. Keep
+// ordinary metadata names readable, reserving one injective escape namespace.
+// This is a query/argument projection; persistent author JSON is unchanged.
+const JSON_KEY_ESCAPE: &str = "json_";
+fn semantic_json_key(key: &str) -> SemanticName {
+    let ordinary = format!("behavior.{key}");
+    if !key.starts_with(JSON_KEY_ESCAPE)
+        && let Ok(name) = ordinary.parse()
+    {
+        return name;
+    }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::from("behavior.json_");
+    for byte in key.as_bytes() {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 15)]));
+    }
+    encoded
+        .parse()
+        .expect("ASCII JSON key escape is a SemanticName")
+}
+fn semantic_json_key_decode(name: &SemanticName) -> Result<String, ProjectCommandError> {
+    let key = name
+        .as_str()
+        .strip_prefix("behavior.")
+        .ok_or_else(|| invalid("typed contract object namespace required"))?;
+    let decoded = if let Some(hex) = key.strip_prefix(JSON_KEY_ESCAPE) {
+        if hex.len() % 2 != 0 {
+            return Err(invalid("typed contract key escape requires whole bytes"));
+        }
+        let nibble = |byte| match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            _ => None,
+        };
+        let mut bytes = Vec::with_capacity(hex.len() / 2);
+        for pair in hex.as_bytes().chunks_exact(2) {
+            let high =
+                nibble(pair[0]).ok_or_else(|| invalid("invalid typed contract key escape"))?;
+            let low =
+                nibble(pair[1]).ok_or_else(|| invalid("invalid typed contract key escape"))?;
+            bytes.push(high * 16 + low);
+        }
+        String::from_utf8(bytes).map_err(|_| invalid("typed contract key escape must be UTF-8"))?
+    } else {
+        key.to_owned()
+    };
+    if semantic_json_key(&decoded) != *name {
+        return Err(invalid("typed contract key escape is not canonical"));
+    }
+    Ok(decoded)
+}
+
 pub(crate) fn semantic_json(value: &serde_json::Value) -> SemanticValue {
     match value {
         serde_json::Value::Null => SemanticValue::Null,
@@ -1143,7 +1196,7 @@ pub(crate) fn semantic_json(value: &serde_json::Value) -> SemanticValue {
         serde_json::Value::Array(v) => SemanticValue::List(v.iter().map(semantic_json).collect()),
         serde_json::Value::Object(v) => SemanticValue::Object(
             v.iter()
-                .map(|(key, value)| (name(&format!("behavior.{key}")), semantic_json(value)))
+                .map(|(key, value)| (semantic_json_key(key), semantic_json(value)))
                 .collect(),
         ),
     }
@@ -1162,17 +1215,16 @@ pub(crate) fn semantic_to_json(
         SemanticValue::List(v) => {
             serde_json::Value::Array(v.iter().map(semantic_to_json).collect::<Result<_, _>>()?)
         }
-        SemanticValue::Object(v) => serde_json::Value::Object(
-            v.iter()
-                .map(|(key, value)| {
-                    let key = key
-                        .as_str()
-                        .strip_prefix("behavior.")
-                        .ok_or_else(|| invalid("typed contract object namespace required"))?;
-                    Ok((key.into(), semantic_to_json(value)?))
-                })
-                .collect::<Result<_, ProjectCommandError>>()?,
-        ),
+        SemanticValue::Object(v) => {
+            let mut object = serde_json::Map::new();
+            for (key, value) in v {
+                let key = semantic_json_key_decode(key)?;
+                if object.insert(key, semantic_to_json(value)?).is_some() {
+                    return Err(invalid("typed contract object has duplicate decoded keys"));
+                }
+            }
+            serde_json::Value::Object(object)
+        }
         _ => return Err(invalid("typed contract value kind unsupported")),
     })
 }
@@ -1576,4 +1628,52 @@ pub(crate) fn readonly_import_type_metadata(definition: &BlueprintDefinition) ->
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod query_json_key_tests {
+    use super::*;
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    fn json_projection_preserves_typed_id_unicode_empty_and_reserved_keys_without_collision() {
+        let value = serde_json::json!({"kind":"struct", "fields":{
+            "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95":{"kind":"integer","value": "9223372036854775807"},
+            "json_62706669656c64": 1, "json_": 2, "": 3, "颜色.值": 4,
+            "field.name": 5, "f0": 6, "json_6b696e64":7
+        }});
+        let projected = semantic_json(&value);
+        assert_eq!(semantic_to_json(&projected).unwrap(), value);
+        let SemanticValue::Object(fields) = projected else {
+            panic!()
+        };
+        assert!(fields.contains_key(&name("behavior.kind")));
+        assert!(fields.contains_key(&name("behavior.fields")));
+    }
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    fn json_projection_rejects_noncanonical_aliases_malformed_hex_and_invalid_utf8() {
+        for key in [
+            "behavior.json_6b696e64",
+            "behavior.json_f",
+            "behavior.json_gg",
+            "behavior.json_ff",
+            "foreign.kind",
+        ] {
+            let projected = SemanticValue::Object([(name(key), SemanticValue::Null)].into());
+            assert!(semantic_to_json(&projected).is_err(), "{key}");
+        }
+        let alias = SemanticValue::Object(
+            [
+                (name("behavior.kind"), SemanticValue::Text("number".into())),
+                (
+                    name("behavior.json_6b696e64"),
+                    SemanticValue::Text("string".into()),
+                ),
+            ]
+            .into(),
+        );
+        assert!(semantic_to_json(&alias).is_err());
+    }
 }

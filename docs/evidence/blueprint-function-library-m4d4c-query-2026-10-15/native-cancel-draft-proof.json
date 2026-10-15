@@ -1,0 +1,10 @@
+{
+  "full_author_projection_equal": true,
+  "project_revision": 4,
+  "document_revision": 1,
+  "dirty": false,
+  "baseline": "native-author-query-fixed-baseline.json",
+  "during": "native-author-during-cancel-draft.json",
+  "after_cancel_full_author_projection_equal": true,
+  "after_cancel": "native-author-after-cancel.json"
+}

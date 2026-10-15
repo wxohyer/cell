@@ -52,6 +52,10 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     fn working_state_schema(&self) -> Option<&str> {
         Some(crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA)
     }
+    fn supports_incremental_action(&self, request: &SemanticActionRequest) -> bool {
+        request.operation.as_str().starts_with("behavior.")
+            || request.target.kind.as_str().starts_with("blueprint.")
+    }
     fn open_working_state(
         &self,
         asset: AssetId,
@@ -71,7 +75,13 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         request: &SemanticActionRequest,
         descriptors: &cell_project::ProjectDomainDescriptors,
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
-        let current = self.query_source_requirements(asset, bytes, descriptors)?;
+        let current = resource_relations::action_source_requirements(
+            self,
+            asset,
+            bytes,
+            request,
+            descriptors,
+        )?;
         if current != cell_project::ProjectDomainRelationCheck::Complete {
             return Ok(current);
         }
@@ -244,12 +254,17 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                         pinned_revision: None,
                     },
                 );
-                let exports:Vec<_>=definition.interfaces.iter().filter_map(|e|{
-                    let q=blueprint_definition::QualifiedInterface {project:project.into_raw(),owner_asset:asset.into_raw(),definition:definition.id,export:e.id};
-                    let mut signature=blueprint_definition::public_interface_signature(definition,q).ok()?;
-                    signature.declaration_source=Some(blueprint_definition::DeclarationSource {project:project.into_raw(),asset:asset.into_raw(),definition:definition.id,pinned_revision:None});
-                    Some(serde_json::json!({"name":e.name,"reference":blueprint_editor::behavior::member_ref(asset.into_raw(),definition.id,"interfaces",e.id),"signature":signature}))
-                }).collect();
+                let exports = resource_relations::exports_value(
+                    project,
+                    asset,
+                    definition,
+                    Some(blueprint_definition::DeclarationSource {
+                        project: project.into_raw(),
+                        asset: asset.into_raw(),
+                        definition: definition.id,
+                        pinned_revision: None,
+                    }),
+                )?;
                 if let Some(root) = snapshot
                     .nodes
                     .iter_mut()
@@ -258,9 +273,7 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                     root.properties.insert(
                         name("ui.constructor_exports"),
                         SemanticProperty {
-                            value: layout_adapter::json_semantic(
-                                serde_json::to_value(exports).map_err(adapter_error)?,
-                            )?,
+                            value: exports,
                             mutable: false,
                             sensitive: false,
                         },
@@ -314,7 +327,11 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         {
             return self.apply_ui_attachment(asset, bytes, revision, request, descriptors);
         }
-        self.apply_action(asset, bytes, revision, request)
+        cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
+        if let Some(result) = self.try_font_edit(asset, bytes, revision, request)? {
+            return Ok(result);
+        }
+        layout_adapter::apply_with_sources(self, asset, bytes, revision, request, Some(descriptors))
     }
     fn prepare_extraction(
         &self,

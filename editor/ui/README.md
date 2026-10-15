@@ -105,3 +105,23 @@ cargo check --locked -p ui_editor --target wasm32-unknown-unknown
 
 运行预览接入见 [UI Frontend](../../frontend/ui/README.md)，统一编辑入口见
 [Cell Editor](../../app/cell_editor/README.md)。
+
+## 库类型公开构造参数
+
+构造 Property 写入必须使用 `apply_action_with_sources` 的真实授权 descriptors。
+Adapter 从实际 UI 端点与 Inline/Shared 代码来源重建完整 signature，核对 endpoint、Project、
+code owner 和只读库合同，再按实际 Definition 归一候选。库类型的 f32、数值范围、正零与
+有限 Color/Vector 复用函数库合同；有限 HDR 和负分量不钳制。查询同样使用带实际来源的
+signature 生成器，`required_library_types.reference_owner` 不由 UI 端点猜测。
+
+保存、重开、粘贴与整份正文替换对库构造 literal 使用同一个借用 canonical 校验；未舍入
+Number32 或负零不能通过别的写入入口持久化。普通 Definition 的既有数值政策保持。
+清除 override 核对完整原 member 引用；只有 ExportId 相同而 Definition 不同仍拒绝。
+memory-first 未保存作者状态中已退休的覆盖可按原确切身份修复后再保存；正式发布仍拒绝
+制造悬空构造覆盖。清除不用制造默认值或授予执行来源。
+
+constructor set/reset 与资源 rebind 的来源发现使用临时关系投影：仅去掉本次 export 的
+旧覆盖，或临时替换 rebind 的资源并保留 instance 身份；不会产生 Diff、作者 ID 或历史。
+正式 reducer 仍从原 bytes 和 expected revision 执行并验证完整候选。UI 组合操作明确走
+完整 Adapter，避免先检查旧增量缓存而挡住修复。GUI 复合 Inspector、窗口运行和磁盘冷重开
+验收另行记录，这些规则不声明窗口验收完成。

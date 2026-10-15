@@ -481,3 +481,25 @@ App 不再另行复制参数；旧 scalar/buffer 后端显式窄转换。
 Inspector 复合表单、public UI constructor 持久归一、实际 Native/Web GUI 作者操作及
 保存冷重开继续 M4D4；M5发行/离线/故障/性能及历史完整 App 门仍未关闭。无窗口编码回转
 不当作 ProjectSession 磁盘冷重开或窗口验收。
+
+
+## M4D4A 公开构造参数的实际来源与持久归一（本阶段门禁完成）
+
+2026-10-15，基线 `bbc3e3c4`。UI constructor 写入保留授权 descriptors，从真实端点及
+Inline/Shared Definition 重建 actual code owner ABI，再归一同一 AuthorValue。公开查询
+保留实际库 reference_owner；独立 Origin→Forwarder→Parent ImportedLibraryType 根已通过
+正式 Session/Native/Chrome 同源验证。保存/重开/paste/整正文替换对库构造值使用同一
+borrowed canonical walker，普通 Definition 原政策不变。
+
+Null清除校验完整成员身份，来源发现只投影本次修复的旧关系、不分配作者ID或写作品。
+Project 增量适用性 hook 在权限之后、旧缓存验证之前决定 byte fallback，最终候选/来源/
+revision门保持。UI只读JSON投影保留i64，MAX与MAX−1完整Diff及冷开精确。
+
+最终真实Session默认Native5、memory-first Native5、实际Chrome5通过；转发根另Native1/
+Chrome1通过。Definition107、UI原lib91、Project历史2、原constructor同源/Kind1通过，
+App wasm all-targets与基础门通过。默认发布拒绝制造孤儿；memory-first两端断言真实退役
+后接受修复并SaveAll。详情与早期fixture失败见
+[M4D4A证据](../evidence/blueprint-function-library-m4d4a-2026-10-15/README.md)。
+
+新Session重开使用MemoryStorage，不替代实际GUI或磁盘冷重开；函数Inspector复合编辑与
+Native/Web作者运行闭环继续M4D4B，M5及历史完整App门仍未完成。

@@ -738,6 +738,26 @@ pub fn validate_author_value_with_context<'a>(
     limits: DefinitionLimits,
     context: AuthorTypeContext<'a>,
 ) -> Result<(), DefinitionError> {
+    validate_author_value_with_context_policy(value, ty, limits, context, false)
+}
+/// Borrowed canonical check for persisted library constructor literals. Reuses
+/// the same declaration walker; it never clones, normalizes or grants a Source.
+/// Ordinary author validation retains its existing normalization policy.
+pub fn validate_normalized_author_value_with_context<'a>(
+    value: &AuthorValue,
+    ty: PinType,
+    limits: DefinitionLimits,
+    context: AuthorTypeContext<'a>,
+) -> Result<(), DefinitionError> {
+    validate_author_value_with_context_policy(value, ty, limits, context, true)
+}
+fn validate_author_value_with_context_policy<'a>(
+    value: &AuthorValue,
+    ty: PinType,
+    limits: DefinitionLimits,
+    context: AuthorTypeContext<'a>,
+    canonical: bool,
+) -> Result<(), DefinitionError> {
     fn walk(
         value: &AuthorValue,
         expected: PinType,
@@ -748,6 +768,7 @@ pub fn validate_author_value_with_context<'a>(
         context: AuthorTypeContext<'_>,
         count: &mut usize,
         bytes: &mut usize,
+        canonical: bool,
     ) -> Result<(), DefinitionError> {
         *count = count.saturating_add(1);
         if depth > MAX_TYPE_DEPTH || *count > limits.ports {
@@ -762,7 +783,18 @@ pub fn validate_author_value_with_context<'a>(
                 AuthorValue::Number(v) => crate::function_library::ScalarValue::Number(*v),
                 _ => return Err(DefinitionError::InvalidValue),
             };
-            numeric.normalize(&scalar)?;
+            let normalized = numeric.normalize(&scalar)?;
+            if canonical
+                && match (&scalar, &normalized) {
+                    (
+                        crate::function_library::ScalarValue::Number(a),
+                        crate::function_library::ScalarValue::Number(b),
+                    ) => a.to_bits() != b.to_bits(),
+                    _ => scalar != normalized,
+                }
+            {
+                return Err(invalid("author numeric literal is not normalized"));
+            }
         }
         match value {
             AuthorValue::Array { ty, items } => {
@@ -791,6 +823,7 @@ pub fn validate_author_value_with_context<'a>(
                         context,
                         count,
                         bytes,
+                        canonical,
                     )?;
                 }
             }
@@ -818,6 +851,7 @@ pub fn validate_author_value_with_context<'a>(
                         context,
                         count,
                         bytes,
+                        canonical,
                     )?;
                 }
             }
@@ -834,6 +868,20 @@ pub fn validate_author_value_with_context<'a>(
             }
             _ => {
                 value.validate_type(expected)?;
+                if canonical
+                    && match value {
+                        AuthorValue::Number(v) => *v == 0.0 && v.is_sign_negative(),
+                        AuthorValue::Color(v) => {
+                            v.iter().any(|n| *n == 0.0 && n.is_sign_negative())
+                        }
+                        AuthorValue::Vector(v) => {
+                            v.iter().any(|n| *n == 0.0 && n.is_sign_negative())
+                        }
+                        _ => false,
+                    }
+                {
+                    return Err(invalid("author library literal contains negative zero"));
+                }
                 *bytes = bytes.saturating_add(value.text_bytes());
                 if *bytes > limits.text_bytes {
                     return Err(DefinitionError::Budget);
@@ -842,7 +890,9 @@ pub fn validate_author_value_with_context<'a>(
         }
         Ok(())
     }
-    walk(value, ty, 0, false, None, limits, context, &mut 0, &mut 0)
+    walk(
+        value, ty, 0, false, None, limits, context, &mut 0, &mut 0, canonical,
+    )
 }
 
 /// Validate the whole candidate before changing any numeric member.

@@ -1035,6 +1035,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             ),
         )?;
         let adapter = self.adapter_for(*asset)?;
+        if !adapter.supports_incremental_action(request) {
+            return Ok(None);
+        }
         let Some(schema) = adapter.working_state_schema() else {
             return Ok(None);
         };

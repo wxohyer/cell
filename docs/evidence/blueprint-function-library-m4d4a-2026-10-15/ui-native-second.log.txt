@@ -1,0 +1,113 @@
+warning: associated items `rebase_publication_metadata`, `from_domain_delta`, and `is_domain_delta` are never used
+   --> project/src/change_set.rs:40:19
+    |
+ 37 | impl ProjectChangeSet {
+    | --------------------- associated items in this implementation
+...
+ 40 |     pub(crate) fn rebase_publication_metadata(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+273 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+338 |     pub(crate) fn is_domain_delta(&self) -> bool {
+    |                   ^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: associated function `with_baseline` is never used
+  --> project/src/working_document.rs:37:19
+   |
+29 | impl ProjectDocumentBytes {
+   | ------------------------- associated function in this implementation
+...
+37 |     pub(crate) fn with_baseline(state: Arc<dyn ProjectDomainWorkingState>, bytes: Vec<u8>) -> Self {
+   |                   ^^^^^^^^^^^^^
+
+warning: method `store_resource_object_bounded` is never used
+    --> project/src/publication.rs:1046:25
+     |
+  83 | impl<S: AsyncStorage> ProjectPublisher<S> {
+     | ----------------------------------------- method in this implementation
+...
+1046 |     pub(crate) async fn store_resource_object_bounded(
+     |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: type alias `RecoveryStorageFrame` is never used
+   --> project/src/session_recovery.rs:370:6
+    |
+370 | type RecoveryStorageFrame = (RecoveryFrame, Option<(BlobId, Vec<u8>)>);
+    |      ^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `with_checkpoint`, `with_history_execute`, `with_history_move`, `with_history_seed`, `from_domain_delta`, and `to_storage_frame` are never used
+   --> project/src/session_recovery.rs:373:19
+    |
+372 | impl PendingRecoveryFrame {
+    | ------------------------- associated items in this implementation
+373 |     pub(crate) fn with_checkpoint(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^
+...
+379 |     pub(crate) fn with_history_execute(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^^^^
+...
+385 |     pub(crate) fn with_history_move(mut self, id: db::ChangeSetId, undo: bool) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^
+...
+393 |     pub(crate) fn with_history_seed(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+400 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+523 |     pub(crate) fn to_storage_frame(&self) -> Result<RecoveryStorageFrame, RecoveryLogError> {
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: methods `object_roots` and `materialize` are never used
+   --> project/src/session_recovery.rs:556:8
+    |
+555 | impl RecoveryFrame {
+    | ------------------ methods in this implementation
+556 |     fn object_roots(&self) -> Result<std::collections::BTreeMap<BlobId, u64>, RecoveryLogError> {
+    |        ^^^^^^^^^^^^
+...
+592 |     pub(crate) async fn materialize<S: AsyncStorage>(
+    |                         ^^^^^^^^^^^
+
+warning: function `recovery_object_error` is never used
+   --> project/src/session_recovery.rs:666:4
+    |
+666 | fn recovery_object_error(error: crate::ProjectCommitError) -> RecoveryLogError {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_project` (lib) generated 7 warnings
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.14s
+     Running tests/constructor_compound_authoring.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/constructor_compound_authoring-56ae80e5963e4f2b)
+
+running 5 tests
+
+thread 'actual_inline_and_shared_constructor_values_persist_normalized_with_diff_history_and_cold_reopen' (841798) panicked at editor/ui/tests/constructor_compound_authoring.rs:700:25:
+assertion `left == right` failed
+  left: Some(List([List([Text("instance"), Text("uiinst:01a13cdf-ce5f-7a00-8bc8-14d05f3db88f")]), List([Text("properties"), List([List([Text("bpexport:00000000-0000-0000-0000-000000004e24"), List([List([Text("signature"), List([List([Text("declaration_source"), List([List([Text("asset"), Text("00000000-0000-0000-0000-000000002710")]), List([Text("definition"), Text("bpdefinition:00000000-0000-0000-0000-000000004e22")]), List([Text("pinned_revision"), Null]), List([Text("project"), Text("00000000-0000-0000-0000-0000000003e8")])])]), List([Text("inputs"), List([List([List([Text("data_type"), List([List([Text("library_type"), List([List([Text("import"), Text("bplibraryimport:00000000-0000-0000-0000-000000004e21")]), List([Text("type_id"), Text("bptype:d7958c4a-5fa3-59c2-90e0-700043c28bf5")])])])])]), List([Text("id"), Text("bpport:00000000-0000-0000-0000-000000004e25")]), List([Text("name"), Text("value")])])])]), List([Text("kind"), Text("property")]), List([Text("outputs"), List([List([List([Text("data_type"), List([List([Text("library_type"), List([List([Text("import"), Text("bplibraryimport:00000000-0000-0000-0000-000000004e21")]), List([Text("type_id"), Text("bptype:d7958c4a-5fa3-59c2-90e0-700043c28bf5")])])])])]), List([Text("id"), Text("bpport:00000000-0000-0000-0000-000000004e26")]), List([Text("name"), Text("value")])])])]), List([Text("qualified"), List([List([Text("definition"), Text("bpdefinition:00000000-0000-0000-0000-000000004e22")]), List([Text("export"), Text("bpexport:00000000-0000-0000-0000-000000004e24")]), List([Text("owner_asset"), Text("00000000-0000-0000-0000-000000002710")]), List([Text("project"), Text("00000000-0000-0000-0000-0000000003e8")])])]), List([Text("required_library_types"), List([List([List([Text("callables"), List([List([List([Text("identity"), List([List([Text("contract_digest"), Text("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]), List([Text("contract_version"), Text("1.0.0")]), List([Text("function_id"), Text("lerp")]), List([Text("library"), List([List([Text("id"), Text("org.example.math")]), List([Text("namespace"), Text("8e5b814c-0e90-47a2-ae2a-d0f4c40564c2")]), List([Text("version"), Text("1.0.0")])])])])]), List([Text("implementation"), List([List([Text("implementation_release"), Text("ui-constructor-type-descriptor")]), List([Text("kind"), Text("builtin")]), List([Text("targets"), List([Text("native"), Text("web")])])])])])])]), List([Text("id"), Text("bplibraryimport:00000000-0000-0000-0000-000000004e21")]), List([Text("library"), List([List([Text("description"), Text("")]), List([Text("functions"), List([List([List([Text("call_kind"), Text("function")]), List([Text("capabilities"), List([])]), List([Text("category"), Text("Types")]), List([Text("description"), Text("")]), List([Text("determinism"), Text("input_deterministic")]), List([Text("effect"), Text("compute")]), List([Text("errors"), List([])]), List([Text("id"), Text("lerp")]), List([Text("inputs"), List([])]), List([Text("name"), Text("Types")]), List([Text("outputs"), List([])]), List([Text("parameters"), List([])]), List([Text("query_epoch"), Text("none")]), List([Text("state_model"), Text("invocation")]), List([Text("version"), Text("1.0.0")])])])]), List([Text("id"), Text("org.example.math")]), List([Text("name"), Text("Ctor")]), List([Text("namespace"), Text("8e5b814c-0e90-47a2-ae2a-d0f4c40564c2")]), List([Text("schema_id"), Text("cell.blueprint_function_library")]), List([Text("schema_version"), Number(1.0)]), List([Text("types"), List([List([List([Text("body"), List([List([Text("fields"), List([List([List([Text("data_type"), Text("number")]), List([Text("id"), Text("bpfield:aa7026d5-77c2-5257-bd70-57339d7909ee")]), List([Text("name"), Text("gain")]), List([Text("numeric"), List([List([Text("constraints"), List([List([Text("kind"), Text("number")]), List([Text("max"), Number(2.0)]), List([Text("min"), Number(0.0)])])]), List([Text("value_type"), Text("number32")])])])]), List([List([Text("data_type"), Text("integer")]), List([Text("id"), Text("bpfield:28cfdacc-d11a-5098-8532-de67692241e0")]), List([Text("name"), Text("count")]), List([Text("numeric"), List([List([Text("constraints"), List([List([Text("kind"), Text("integer")]), List([Text("max"), Text("255")]), List([Text("min"), Text("1")])])]), List([Text("value_type"), Text("integer")])])])]), List([List([Text("data_type"), Text("color")]), List([Text("id"), Text("bpfield:15fe361c-f1d1-5f8e-9503-e1e24404dda1")]), List([Text("name"), Text("color")])]), List([List([Text("data_type"), Text("vector")]), List([Text("id"), Text("bpfield:16f7ea68-b8b4-53d0-8287-8f77a728c70a")]), List([Text("name"), Text("vector")])]), List([List([Text("data_type"), List([List([Text("named_type"), Text("bptype:5edb89b8-2f9e-5128-b762-edda0ae61377")])])]), List([Text("id"), Text("bpfield:190d70fd-5aa5-5ce5-a7a3-8660f1efd6a2")]), List([Text("name"), Text("state")])])])]), List([Text("kind"), Text("struct")])])]), List([Text("id"), Text("bptype:d7958c4a-5fa3-59c2-90e0-700043c28bf5")]), List([Text("name"), Text("Point")])]), List([List([Text("body"), List([List([Text("element"), List([List([Text("named_type"), Text("bptype:d7958c4a-5fa3-59c2-90e0-700043c28bf5")])])]), List([Text("kind"), Text("array")]), List([Text("max_items"), Number(4.0)])])]), List([Text("id"), Text("bptype:9e8fecc8-bc51-52be-b64d-8c0154b226fc")]), List([Text("name"), Text("Points")])]), List([List([Text("body"), List([List([Text("kind"), Text("enum")]), List([Text("variants"), List([List([List([Text("id"), Text("bpvariant:2d671675-2cd1-5160-87d4-e683b6acf302")]), List([Text("name"), Text("Ready")])]), List([List([Text("id"), Text("bpvariant:a714fc6c-c5a9-5863-9608-b5bc1f54c934")]), List([Text("name"), Text("Done")])])])])])]), List([Text("id"), Text("bptype:5edb89b8-2f9e-5128-b762-edda0ae61377")]), List([Text("name"), Text("State")])])])]), List([Text("version"), Text("1.0.0")])])]), List([Text("package_source"), Null]), List([Text("reference_owner"), List([List([Text("asset"), Text("00000000-0000-0000-0000-000000002710")]), List([Text("definition"), Text("bpdefinition:00000000-0000-0000-0000-000000004e22")]), List([Text("pinned_revision"), Null]), List([Text("project"), Text("00000000-0000-0000-0000-0000000003e8")])])])])])])])]), List([Text("value"), List([List([Text("kind"), Text("struct")]), List([Text("value"), List([List([Text("fields"), List([List([Text("bpfield:15fe361c-f1d1-5f8e-9503-e1e24404dda1"), List([List([Text("kind"), Text("color")]), List([Text("value"), List([Number(0.0), Number(2.5), Number(-3.25), Number(1.0)])])])]), List([Text("bpfield:16f7ea68-b8b4-53d0-8287-8f77a728c70a"), List([List([Text("kind"), Text("vector")]), List([Text("value"), List([Number(0.0), Number(4.25), Number(-6.5)])])])]), List([Text("bpfield:190d70fd-5aa5-5ce5-a7a3-8660f1efd6a2"), List([List([Text("kind"), Text("enum")]), List([Text("value"), List([List([Text("ty"), List([List([Text("library_type"), List([List([Text("import"), Text("bplibraryimport:00000000-0000-0000-0000-000000004e21")]), List([Text("type_id"), Text("bptype:5edb89b8-2f9e-5128-b762-edda0ae61377")])])])])]), List([Text("variant"), Text("bpvariant:a714fc6c-c5a9-5863-9608-b5bc1f54c934")])])])])]), List([Text("bpfield:28cfdacc-d11a-5098-8532-de67692241e0"), List([List([Text("kind"), Text("integer")]), List([Text("value"), Number(255.0)])])]), List([Text("bpfield:aa7026d5-77c2-5257-bd70-57339d7909ee"), List([List([Text("kind"), Text("number")]), List([Text("value"), Number(0.10000000149011612)])])])])]), List([Text("ty"), List([List([Text("library_type"), List([List([Text("import"), Text("bplibraryimport:00000000-0000-0000-0000-000000004e21")]), List([Text("type_id"), Text("bptype:d7958c4a-5fa3-59c2-90e0-700043c28bf5")])])])])])])])])])])])])]), List([Text("resource"), List([List([Text("asset"), Text("asset:00000000-0000-0000-0000-000000002710")]), List([Text("expected_kind"), List([List([Text("custom"), Text("ui")])])]), List([Text("pinned_revision"), Null])])])]))
+ right: Some(Object({SemanticName("ui.bytes"): Integer(16621), SemanticName("ui.omitted"): Bool(true)}))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test actual_inline_and_shared_constructor_values_persist_normalized_with_diff_history_and_cold_reopen ... FAILED
+
+thread 'session_original_cached_member_can_reset_after_actual_export_retirement' (841800) panicked at editor/ui/tests/constructor_compound_authoring.rs:119:9:
+assertion `left == right` failed: [ProjectDiagnostic { code: InvalidRequest, message: "constructor Property export no longer exists", related_assets: [] }]
+  left: Rejected
+ right: Applied
+test session_original_cached_member_can_reset_after_actual_export_retirement ... FAILED
+test source_less_write_fails_but_reset_removes_a_now_invalid_cached_literal ... ok
+test unnormalized_constructor_fragment_and_content_replacement_cannot_bypass_the_setter ... ok
+test bad_cached_scope_and_late_members_never_replace_an_already_confirmed_constructor ... ok
+
+failures:
+
+failures:
+    actual_inline_and_shared_constructor_values_persist_normalized_with_diff_history_and_cold_reopen
+    session_original_cached_member_can_reset_after_actual_export_retirement
+
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.26s
+
+error: test failed, to rerun pass `-p ui_editor --test constructor_compound_authoring`

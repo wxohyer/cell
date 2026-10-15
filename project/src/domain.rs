@@ -179,6 +179,12 @@ pub trait ProjectDomainAdapter: Send + Sync {
     fn working_state_schema(&self) -> Option<&str> {
         None
     }
+    /// Pure applicability check before opening or validating an incremental body.
+    /// False uses the existing full byte path, including its candidate source
+    /// validation. This does not accept an action or waive any authorization.
+    fn supports_incremental_action(&self, _request: &SemanticActionRequest) -> bool {
+        true
+    }
     fn open_working_state(
         &self,
         _asset: AssetId,

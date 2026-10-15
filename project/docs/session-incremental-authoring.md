@@ -102,3 +102,11 @@ cargo check --locked -p cell_project -p blueprint_editor \
 
 测试覆盖实际会话上的 2048 节点 warm 修改、移动、Undo/Redo、recovery flush、保存失败、
 保存重开、精确身份和旧值保护。App 的真实运行与 GUI/Web 验收由组合根集成另行完成。
+
+### 增量适用性与完整回退
+
+`ProjectDomainAdapter::supports_incremental_action` 是不分配身份、不改状态的适用性检查，
+默认保持原有适配器行为。Project 在验证编辑权限之后、cold opener 或 warm 旧引用检查
+之前询问它；false 直接走既有完整 byte Adapter。它不接受 Command、不授予来源或权限，
+完整候选仍走原始 revision、来源读取和关系校验。这样不适用增量的组合修复动作不会先被
+它要替换的旧缓存关系阻断。领域决定其增量范围，Project 不识别具体 UI 操作名。

@@ -3171,7 +3171,7 @@
     },
     {
       "owner": "editor/ui/src/layout_adapter.rs",
-      "function": "apply",
+      "function": "apply_with_sources",
       "serde_call": "serde_json::from_value",
       "count": 1,
       "review": "nested_dto_or_third_party; decodes namespaced ui.edits Slot DTOs with complete widget references for the existing bounded batch layout command; the document operation validates Slot/layout policy",
@@ -3261,14 +3261,6 @@
       "owner": "editor/ui/src/project_adapter.rs",
       "function": "bound_ui_query_projections",
       "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
-      "owner": "editor/ui/src/project_adapter.rs",
-      "function": "query_snapshot_with_project",
-      "serde_call": "serde_json::to_value",
       "count": 1,
       "review": "nested_dto_or_third_party",
       "families": []

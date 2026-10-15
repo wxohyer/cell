@@ -1,0 +1,91 @@
+{
+  "build_started_utc": "2026-10-15T06:44:29.273439+00:00",
+  "build_exit": 0,
+  "build_source_equal": true,
+  "project_final_created_utc": "2026-10-15T06:42:18.336177+00:00",
+  "rows": [
+    {
+      "path": "project/src/domain.rs",
+      "final": "1a15c7452ad364c6221352b7834f95a59221a3dd6709b969efe9e6e9c2fe5f2f",
+      "build_before": "1a15c7452ad364c6221352b7834f95a59221a3dd6709b969efe9e6e9c2fe5f2f",
+      "build_after": "1a15c7452ad364c6221352b7834f95a59221a3dd6709b969efe9e6e9c2fe5f2f",
+      "current": "1a15c7452ad364c6221352b7834f95a59221a3dd6709b969efe9e6e9c2fe5f2f",
+      "build_matches_final": true,
+      "current_matches_final": true
+    },
+    {
+      "path": "project/src/change_set.rs",
+      "final": "fb1bcfcd808118d67ddb971f05dd89bcd828bae5ef53336ae3bacce875287d82",
+      "build_before": "fb1bcfcd808118d67ddb971f05dd89bcd828bae5ef53336ae3bacce875287d82",
+      "build_after": "fb1bcfcd808118d67ddb971f05dd89bcd828bae5ef53336ae3bacce875287d82",
+      "current": "fb1bcfcd808118d67ddb971f05dd89bcd828bae5ef53336ae3bacce875287d82",
+      "build_matches_final": true,
+      "current_matches_final": true
+    },
+    {
+      "path": "project/src/session_edit.rs",
+      "final": "73843a7aab7180311be721485b39f972159e4f3acb3651a770d29c09a94e0995",
+      "build_before": "73843a7aab7180311be721485b39f972159e4f3acb3651a770d29c09a94e0995",
+      "build_after": "73843a7aab7180311be721485b39f972159e4f3acb3651a770d29c09a94e0995",
+      "current": "73843a7aab7180311be721485b39f972159e4f3acb3651a770d29c09a94e0995",
+      "build_matches_final": true,
+      "current_matches_final": true
+    },
+    {
+      "path": "project/src/session_review.rs",
+      "final": "d510c6421e05e648467036299ff4c82198dcc749fedd4f88f778ddb70075cb32",
+      "build_before": "d510c6421e05e648467036299ff4c82198dcc749fedd4f88f778ddb70075cb32",
+      "build_after": "d510c6421e05e648467036299ff4c82198dcc749fedd4f88f778ddb70075cb32",
+      "current": "d510c6421e05e648467036299ff4c82198dcc749fedd4f88f778ddb70075cb32",
+      "build_matches_final": true,
+      "current_matches_final": true
+    },
+    {
+      "path": "project/src/transaction.rs",
+      "final": "4c611a853af530ea90c8b9acc5682fba6525481d62fe4a25bcc71857d945c22d",
+      "build_before": "4c611a853af530ea90c8b9acc5682fba6525481d62fe4a25bcc71857d945c22d",
+      "build_after": "4c611a853af530ea90c8b9acc5682fba6525481d62fe4a25bcc71857d945c22d",
+      "current": "4c611a853af530ea90c8b9acc5682fba6525481d62fe4a25bcc71857d945c22d",
+      "build_matches_final": true,
+      "current_matches_final": true
+    },
+    {
+      "path": "project/src/history.rs",
+      "final": "fd34656d27ecedceee4c3be206832e0b461e64f78cabc821b95d772e8a11ef0f",
+      "build_before": "fd34656d27ecedceee4c3be206832e0b461e64f78cabc821b95d772e8a11ef0f",
+      "build_after": "fd34656d27ecedceee4c3be206832e0b461e64f78cabc821b95d772e8a11ef0f",
+      "current": "fd34656d27ecedceee4c3be206832e0b461e64f78cabc821b95d772e8a11ef0f",
+      "build_matches_final": true,
+      "current_matches_final": true
+    },
+    {
+      "path": "project/src/prepared_outcome.rs",
+      "final": "fe9567662bf41367e91f407db7959bc18c60a0b63f6e6a4d2de50c85459afa24",
+      "build_before": "fe9567662bf41367e91f407db7959bc18c60a0b63f6e6a4d2de50c85459afa24",
+      "build_after": "fe9567662bf41367e91f407db7959bc18c60a0b63f6e6a4d2de50c85459afa24",
+      "current": "fe9567662bf41367e91f407db7959bc18c60a0b63f6e6a4d2de50c85459afa24",
+      "build_matches_final": true,
+      "current_matches_final": true
+    },
+    {
+      "path": "project/src/session_history_body_tests.rs",
+      "final": "6fd34c1b40d0f028460482890e8155eade3ed20b20023eba8bd18085535b8981",
+      "build_before": "6fd34c1b40d0f028460482890e8155eade3ed20b20023eba8bd18085535b8981",
+      "build_after": "6fd34c1b40d0f028460482890e8155eade3ed20b20023eba8bd18085535b8981",
+      "current": "6fd34c1b40d0f028460482890e8155eade3ed20b20023eba8bd18085535b8981",
+      "build_matches_final": true,
+      "current_matches_final": true
+    },
+    {
+      "path": "project/src/session_noop_tests.rs",
+      "final": "5906c447b0695a6edb46249651c93159db373050c878cc88614e0a3d10edce4d",
+      "build_before": "5906c447b0695a6edb46249651c93159db373050c878cc88614e0a3d10edce4d",
+      "build_after": "5906c447b0695a6edb46249651c93159db373050c878cc88614e0a3d10edce4d",
+      "current": "5906c447b0695a6edb46249651c93159db373050c878cc88614e0a3d10edce4d",
+      "build_matches_final": true,
+      "current_matches_final": true
+    }
+  ],
+  "all_build_project_nine_match": true,
+  "all_current_match": true
+}

@@ -1,0 +1,12 @@
+The following is a diff from the previous accessibility tree for Window: "Cell Editor" with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+Removed element IDs: 51-70
+~		48 tab group (settable) 输出
+~			49 tab (settable, boolean) PROJECT, Value: off
+~			50 tab (settable, boolean) 输出, Value: on
++			103 text (settable) 项目运行已终止
++			104 button (disabled) 跟随最新
++			105 button (disabled) 复制原文
++			106 button 清空记录
++			107 text (settable) 4 条 · 待入库 0 · 淘汰 0 · 丢弃 0 · 截断 0
++			108 list Log output, 4 visible rows
+The focused UI element is 50 tab (settable, boolean) 输出, Value: on

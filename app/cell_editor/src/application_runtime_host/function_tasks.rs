@@ -44,6 +44,7 @@ pub(super) fn supports_release_profile(
 
 type Completion = Result<HostValues, LibraryCallError>;
 struct Pending {
+    wake: Option<eui_winit::HostWaker>,
     scope: InvocationScope,
     call: EffectCallId,
     binding: CompiledLibraryCall,
@@ -56,6 +57,7 @@ struct Pending {
     output: Option<platform::Output>,
 }
 pub(super) struct FunctionTaskHost {
+    wake: Option<eui_winit::HostWaker>,
     libraries: Arc<PreparedFunctionLibraries>,
     backend: Option<platform::Backend>,
     pending: BTreeMap<HostTaskHandle, Pending>,
@@ -66,6 +68,7 @@ pub(super) struct FunctionTaskHost {
 impl FunctionTaskHost {
     pub(super) fn new(libraries: Arc<PreparedFunctionLibraries>) -> Self {
         Self {
+            wake: None,
             libraries,
             backend: None,
             pending: BTreeMap::new(),
@@ -73,6 +76,35 @@ impl FunctionTaskHost {
             state: RunState::Preparing,
             debug_scope: None,
         }
+    }
+    pub(super) fn set_completion_waker(&mut self, wake: Option<eui_winit::HostWaker>) {
+        self.wake = wake.clone();
+        for pending in self.pending.values_mut() {
+            pending.wake = wake.clone();
+            if let Some(task) = &mut pending.task {
+                task.set_completion_waker(wake.clone());
+            }
+            if let Some(work) = &mut pending.buffer {
+                work.set_completion_waker(wake.clone());
+            }
+            if let Some(work) = &mut pending.typed {
+                work.set_completion_waker(wake.clone());
+            }
+        }
+        if !self.pending.is_empty() {
+            self.notify_progress();
+        }
+    }
+    fn notify_progress(&self) {
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn scalar_receipt_ready_for_test(&self) -> bool {
+        self.pending
+            .values()
+            .any(|pending| pending.task.as_ref().is_some_and(|task| task.is_finished()))
     }
     pub(super) fn len(&self) -> usize {
         self.pending.len()
@@ -216,6 +248,7 @@ impl FunctionTaskHost {
             self.pending.insert(
                 ticket,
                 Pending {
+                    wake: self.wake.clone(),
                     scope: *scope,
                     call: call.clone(),
                     binding: binding.clone(),
@@ -231,6 +264,7 @@ impl FunctionTaskHost {
                     output: None,
                 },
             );
+            self.notify_progress();
             return Ok(ticket);
         }
         if profile == cell_blueprint_function::buffer::PROFILE {
@@ -262,6 +296,7 @@ impl FunctionTaskHost {
             self.pending.insert(
                 ticket,
                 Pending {
+                    wake: self.wake.clone(),
                     scope: *scope,
                     call: call.clone(),
                     binding: binding.clone(),
@@ -277,6 +312,7 @@ impl FunctionTaskHost {
                     output: None,
                 },
             );
+            self.notify_progress();
             return Ok(ticket);
         }
         let request = request(binding, arguments)?;
@@ -284,7 +320,7 @@ impl FunctionTaskHost {
             self.backend = Some(platform::Backend::new()?);
         }
         self.retained += RESULT_RESERVATION;
-        let task = match self.backend.as_mut().unwrap().submit(
+        let mut task = match self.backend.as_mut().unwrap().submit(
             module,
             *entry_key,
             &binding.spec().id,
@@ -296,6 +332,7 @@ impl FunctionTaskHost {
                 return Err(error);
             }
         };
+        task.set_completion_waker(self.wake.clone());
         let ticket = HostTaskHandle {
             instance: scope.instance,
             task: SystemIdGenerator.generate(),
@@ -304,6 +341,7 @@ impl FunctionTaskHost {
         self.pending.insert(
             ticket,
             Pending {
+                wake: self.wake.clone(),
                 scope: *scope,
                 call: call.clone(),
                 binding: binding.clone(),
@@ -315,6 +353,7 @@ impl FunctionTaskHost {
                 output: None,
             },
         );
+        self.notify_progress();
         Ok(ticket)
     }
     /// Safe in Paused. Only queue admission occurs; this never ticks a VM/clock.
@@ -591,8 +630,11 @@ fn completion_bytes(result: &Completion) -> usize {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod buffer_tests;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod typed_tests;
+
+#[cfg(test)]
+mod capture_runtime_tests;

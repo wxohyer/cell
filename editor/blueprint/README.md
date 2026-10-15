@@ -47,6 +47,17 @@ Null 清除覆盖。细粒度覆盖复用稀疏 NodeDelta 和借用库声明的�
 函数库片段必填 `library_imports` 依赖闭包；复制、克隆、粘贴保留精确实现引用和库端口身份，
 重新分配本地导入/节点/Pin 身份。相同发布身份的不同契约或实现原子拒绝，缺字段载荷不迁移。
 
+`blueprint.library_error_mode` 以完整 Node SemanticRef 和
+`blueprint.error_mode = propagate | capture_business` 设置业务错误模式；Inspector、Agent、CLI
+共享这一个正式 Command。仅有已声明业务错误的 Compute Task 可设置捕获，默认传播省略持久字段。
+捕获保留原有 Pin 身份，增加 `failed` 执行口和稳定 String `code`/`message`/`field` 输出口；
+关闭捕获前须断开这些新增口的全部连线，拒绝不会丢失连线或已确认值。
+模式切换复用稀疏 NodeDelta，确认一次事务，Undo/Redo 复用同一组 Pin 身份；技术错误、
+权限、预算、取消与来源错误仍向上传播。界面选择先留在 Draft，取消不提交作者命令。
+相同模式仍核对完整目标、实际签名与授权，成功受理不增加作者 Revision、历史或会话游标；
+durable Command 返回 `Validated`，memory-first 返回同游标的 `AcceptedInSession`。
+大节点仅为同模式生成不可回放的临时证明，真实切换仍保留完整字节回退路径。
+
 外部函数包的 Project 描述由 `FunctionPackageProjectAdapter` 管理，schema 为
 `cell.blueprint_function_package_document`、版本 1，内部资源扩展名 `.cellfunclib`。
 `prepare_function_package_import` 静态验证原 `.cellfn` 后沿 sealed import 保留原归档；

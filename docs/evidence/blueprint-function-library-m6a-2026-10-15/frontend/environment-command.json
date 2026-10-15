@@ -1,0 +1,8 @@
+{
+  "argv": [
+    "python3",
+    "scripts/check_environment.py"
+  ],
+  "cwd": "/Volumes/App/worktrees/09ff/Cell",
+  "exit_code": 0
+}

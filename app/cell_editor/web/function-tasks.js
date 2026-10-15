@@ -18,6 +18,18 @@ function clearPreparationTimer(task) {
   if (task.timer !== null) clearTimeout(task.timer);
   task.timer = null;
 }
+// Notifications are hints only. In particular typed/buffer outcomes are not
+// takeable until finally has retired execution and transferred resource leases.
+function notifyTaskReady(task) {
+  if (!task.terminal || task.running || task.readyNotified || typeof task.onReady !== "function") return;
+  if (task.buffer && task.executionRelease) return;
+  task.readyNotified = true;
+  task.onReady();
+}
+export function setFunctionTaskWake(task, callback) {
+  task.onReady = typeof callback === "function" ? callback : null;
+  if (task.onReady) { task.readyNotified = false; notifyTaskReady(task); }
+}
 function finishTask(task, outcome) {
   if (task.terminal || task.host.closed) return;
   task.terminal = true;
@@ -25,6 +37,7 @@ function finishTask(task, outcome) {
   clearPreparationTimer(task);
   task.bytes = null; task.request = null;
   task.outcome = JSON.stringify(outcome);
+  notifyTaskReady(task);
 }
 function failTask(task, error) {
   if(task.typed){finishTypedFailure(task,error);return;}
@@ -79,6 +92,7 @@ function settleBufferResources(task) {
   if(task.outcome?.error&&task.outputRelease){
     task.outcome.release=task.outputRelease;task.outcome.disposed=false;task.outputRelease=null;
   }else if(!task.outcome)callOnce(task,"outputRelease");
+  notifyTaskReady(task);
 }
 function finishBufferFailure(task,error) {
   if(task.terminal||task.host.closed)return;
@@ -139,6 +153,7 @@ function startTask(task) {
       if(task.buffer){task.running=false;settleBufferResources(task);}
       if(task.typed){task.running=false;if(task.cancelled||host.closed){disposeTypedOutcome(task.outcome);task.outcome=null;callOnce(task,"callRelease");}}
       task.bytes = null; task.request = null;
+      notifyTaskReady(task);
     }
   })();
 }
@@ -192,20 +207,21 @@ export function takeFunctionTask(task) {
   return outcome;
 }
 export function cancelFunctionTask(task) {
-  if(task.typed){task.cancelled=true;task.terminal=true;task.phase="terminal";clearPreparationTimer(task);task.controller.abort();task.bytes=null;task.request=null;if(!task.running){disposeTypedOutcome(task.outcome);task.outcome=null;callOnce(task,"callRelease");}task.host.tasks.delete(task);return;}
+  if(task.typed){task.cancelled=true;task.terminal=true;task.phase="terminal";clearPreparationTimer(task);task.controller.abort();task.bytes=null;task.request=null;if(!task.running){disposeTypedOutcome(task.outcome);task.outcome=null;callOnce(task,"callRelease");}task.host.tasks.delete(task);notifyTaskReady(task);return;}
   if(task.buffer){
     task.terminal=true;task.phase="terminal";clearPreparationTimer(task);
     task.controller.abort();
     if(task.outcome)disposeBufferOutcome(task.outcome);
     task.outcome=null;clearBufferInputs(task);
     if(!task.running)settleBufferResources(task);
-    task.host.tasks.delete(task);return;
+    task.host.tasks.delete(task);notifyTaskReady(task);return;
   }
   task.terminal = true; task.phase = "terminal";
   clearPreparationTimer(task);
   task.outcome = null; task.bytes = null; task.request = null;
   task.controller.abort();
   task.host.tasks.delete(task);
+  notifyTaskReady(task);
 }
 export function closeFunctionTasks(host) {
   if (host.closed) return;
@@ -253,7 +269,7 @@ export function discardBufferSubmission(bytes,request,inputs) {
 function disposeTypedOutcome(outcome){if(!outcome||outcome.disposed)return;outcome.disposed=true;outcome.wire=null;const release=outcome.release;outcome.release=null;if(release)release();}
 function finishTypedFailure(task,error){
  if(task.terminal||task.host.closed)return;task.terminal=true;task.phase="terminal";clearPreparationTimer(task);
- task.outcome={error:normalized(error),release:task.callRelease,disposed:false};task.callRelease=null;task.controller.abort();task.bytes=null;task.request=null;
+ task.outcome={error:normalized(error),release:task.callRelease,disposed:false};task.callRelease=null;task.controller.abort();task.bytes=null;task.request=null;notifyTaskReady(task);
 }
 function finishTypedResult(task,result){
  if(task.terminal||task.host.closed)return;

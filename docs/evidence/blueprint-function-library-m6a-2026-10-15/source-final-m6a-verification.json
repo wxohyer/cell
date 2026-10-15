@@ -1,0 +1,555 @@
+{
+  "status": "all90_source_hashes_match",
+  "phase": "M6A",
+  "phase_commit": null,
+  "verified_at_UTC": "2026-10-15T10:57:35.627291+00:00",
+  "baseline_head": "784f2da83e0f7ed6e845f8b82021f088ea1ff118",
+  "manifest_sha256": "06a2b830ce0887c9fe0b38754d75cf259165122f353f80f1bee93a842880c2aa",
+  "whole_current_source_frozen": true,
+  "scope": "HEAD tree plus complete changed production/test/template/format-registry source hashes; Markdown/evidence assembly may continue",
+  "whole_M6_complete": false,
+  "code_paths_checked": 90,
+  "mismatches": [],
+  "files": [
+    {
+      "path": "app/cell_editor/src/application_run.rs",
+      "expected_sha256": "eae4f170ea9a71971126410ae4c21026b01c5579b0fd06447143c5b7c2fcfcb0",
+      "actual_sha256": "eae4f170ea9a71971126410ae4c21026b01c5579b0fd06447143c5b7c2fcfcb0",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/application_run_control.rs",
+      "expected_sha256": "380171135f7a5f113d104d1960cc36c25b25b47e7feab0a7ccf838e670ddc977",
+      "actual_sha256": "380171135f7a5f113d104d1960cc36c25b25b47e7feab0a7ccf838e670ddc977",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host.rs",
+      "expected_sha256": "faa0a87061ad370e2955f557d87ae14562f60e4577fe57fb7d5fd032c2611e6e",
+      "actual_sha256": "faa0a87061ad370e2955f557d87ae14562f60e4577fe57fb7d5fd032c2611e6e",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks.rs",
+      "expected_sha256": "56796c4a71e0555fcc92ba27c5979c0ec2fb0b7aa14272f7fb13398c1ccd5bb7",
+      "actual_sha256": "56796c4a71e0555fcc92ba27c5979c0ec2fb0b7aa14272f7fb13398c1ccd5bb7",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks/buffer.rs",
+      "expected_sha256": "8efa96e6d9771059c5fdbd2a3a1c3bd213964e37eb8bbc5303e87ca2b4f61739",
+      "actual_sha256": "8efa96e6d9771059c5fdbd2a3a1c3bd213964e37eb8bbc5303e87ca2b4f61739",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks/buffer_tests.rs",
+      "expected_sha256": "cd04624f0910263126121f5156cd16a26056175ee6455143fca347a9994be207",
+      "actual_sha256": "cd04624f0910263126121f5156cd16a26056175ee6455143fca347a9994be207",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks/capture_runtime_tests.rs",
+      "expected_sha256": "20158d673d47e5aee420f85659a862726768681f4dea2c0576c56d2707096f27",
+      "actual_sha256": "20158d673d47e5aee420f85659a862726768681f4dea2c0576c56d2707096f27",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks/native.rs",
+      "expected_sha256": "908cd7a0c6a9f38a94cb1fa5aa7aa76b151ff4f2ce01f507ae1916bdb52ee579",
+      "actual_sha256": "908cd7a0c6a9f38a94cb1fa5aa7aa76b151ff4f2ce01f507ae1916bdb52ee579",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks/tests.rs",
+      "expected_sha256": "24ea32eaff7d1ab0f35d9fe9a44919ea768ac414ac47a42c0d9cfbae3a231526",
+      "actual_sha256": "24ea32eaff7d1ab0f35d9fe9a44919ea768ac414ac47a42c0d9cfbae3a231526",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks/typed.rs",
+      "expected_sha256": "29558830a3f14e4aad5c32012193719aa50fc47aa93d2cd89b2e4cebe04541c1",
+      "actual_sha256": "29558830a3f14e4aad5c32012193719aa50fc47aa93d2cd89b2e4cebe04541c1",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks/typed_parameter_tests.rs",
+      "expected_sha256": "c11783d42f680b661ab6c758f276c97dd56fc2618e872743e83793667a05adf1",
+      "actual_sha256": "c11783d42f680b661ab6c758f276c97dd56fc2618e872743e83793667a05adf1",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks/typed_tests.rs",
+      "expected_sha256": "e5977e6a7f907c8051ab1233049db40db4e1c7c2b2b7acd3b2f5633d22ad53c1",
+      "actual_sha256": "e5977e6a7f907c8051ab1233049db40db4e1c7c2b2b7acd3b2f5633d22ad53c1",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks/typed_web_tests.rs",
+      "expected_sha256": "4f8d17d7010eb3a0f0f644ef9a1254f79b8df7d5c1efe77c585983ae48fd4453",
+      "actual_sha256": "4f8d17d7010eb3a0f0f644ef9a1254f79b8df7d5c1efe77c585983ae48fd4453",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks/web.rs",
+      "expected_sha256": "4d9c8957c5c00fd6101fd6a98726a09b9f580919b71ade66b0ef69b8ad5b3618",
+      "actual_sha256": "4d9c8957c5c00fd6101fd6a98726a09b9f580919b71ade66b0ef69b8ad5b3618",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks/web_task_tests.rs",
+      "expected_sha256": "98c15eaf270a449d172608d5542559bd382e585ba433ac6dfb4f3eab7c2c0e40",
+      "actual_sha256": "98c15eaf270a449d172608d5542559bd382e585ba433ac6dfb4f3eab7c2c0e40",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/function_library_capture_tests.rs",
+      "expected_sha256": "040bcc53dc5bc0dae20662e1422ad92c49c7e7a2c09b74319c78e928037b956b",
+      "actual_sha256": "040bcc53dc5bc0dae20662e1422ad92c49c7e7a2c09b74319c78e928037b956b",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/function_library_tests.rs",
+      "expected_sha256": "45dfd93e89dcb69ce6ebb60880fdfb466c6fa0f8223686b592bc1395086d4428",
+      "actual_sha256": "45dfd93e89dcb69ce6ebb60880fdfb466c6fa0f8223686b592bc1395086d4428",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/ui.rs",
+      "expected_sha256": "c437010b68c2bd2deec4dd1993524b1f053943b3eb41c73321d19c99d62d80eb",
+      "actual_sha256": "c437010b68c2bd2deec4dd1993524b1f053943b3eb41c73321d19c99d62d80eb",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/ui/application_run.rs",
+      "expected_sha256": "569cfc85d429844e76c6c82f002f759b33077393cba52d672a135807162f92ea",
+      "actual_sha256": "569cfc85d429844e76c6c82f002f759b33077393cba52d672a135807162f92ea",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/ui/effect_binding_tests.rs",
+      "expected_sha256": "671d0c805892d9bddd83851624083b2c1c4e5916bb1ca2a9375ccdc3db9ac0f0",
+      "actual_sha256": "671d0c805892d9bddd83851624083b2c1c4e5916bb1ca2a9375ccdc3db9ac0f0",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/ui/function_library_background_tests.rs",
+      "expected_sha256": "85e55d1c78ac4234ccd63e40f61fa0d289675224ae97eb382e12a7e8bc066633",
+      "actual_sha256": "85e55d1c78ac4234ccd63e40f61fa0d289675224ae97eb382e12a7e8bc066633",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/ui/function_library_integration_tests.rs",
+      "expected_sha256": "57e5ba24ca1a057b666b05cabf6f7305b712baa54db026ec7990447833e6973a",
+      "actual_sha256": "57e5ba24ca1a057b666b05cabf6f7305b712baa54db026ec7990447833e6973a",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/ui/titlebar_tests.rs",
+      "expected_sha256": "9227c2db1f6396afcff857527f75b7895a17e78e5dfef5b79a24e7a276da1429",
+      "actual_sha256": "9227c2db1f6396afcff857527f75b7895a17e78e5dfef5b79a24e7a276da1429",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/src/ui/ui_behavior_tests.rs",
+      "expected_sha256": "38b3be94c5501aa8388a4face7da4f7308c110af264229ac9f6e1df65546d5e8",
+      "actual_sha256": "38b3be94c5501aa8388a4face7da4f7308c110af264229ac9f6e1df65546d5e8",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/web/function-tasks.js",
+      "expected_sha256": "c126dd6de04f2da0f1a743715fc4c83e7d38a6e0b04413d9b4835470464e15f7",
+      "actual_sha256": "c126dd6de04f2da0f1a743715fc4c83e7d38a6e0b04413d9b4835470464e15f7",
+      "matches": true
+    },
+    {
+      "path": "app/cell_editor/web/function-tasks.test.mjs",
+      "expected_sha256": "708c58996278c6a71c6239f667b6201d9ed77117d006ff86c977b9662eae6c58",
+      "actual_sha256": "708c58996278c6a71c6239f667b6201d9ed77117d006ff86c977b9662eae6c58",
+      "matches": true
+    },
+    {
+      "path": "blueprint/src/graph.rs",
+      "expected_sha256": "d997601d065241a4d560d8b8a8dc94718c7de20262b7eb1b99a3e6894d4a53d9",
+      "actual_sha256": "d997601d065241a4d560d8b8a8dc94718c7de20262b7eb1b99a3e6894d4a53d9",
+      "matches": true
+    },
+    {
+      "path": "blueprint/src/invocation.rs",
+      "expected_sha256": "5400c272232ba36a8c920f083d258b3917963e8a8b769dffed93dce4917770cf",
+      "actual_sha256": "5400c272232ba36a8c920f083d258b3917963e8a8b769dffed93dce4917770cf",
+      "matches": true
+    },
+    {
+      "path": "blueprint/src/invocation_library_capture_tests.rs",
+      "expected_sha256": "2ab92b986517421edc77f57f5df11bf273e1265289536856098210928067ab0a",
+      "actual_sha256": "2ab92b986517421edc77f57f5df11bf273e1265289536856098210928067ab0a",
+      "matches": true
+    },
+    {
+      "path": "blueprint/src/invocation_library_tests.rs",
+      "expected_sha256": "32cbf03ba6b4b1d42e1d401d15d29f3fc74a322a001a09fffd0f381b7e89085c",
+      "actual_sha256": "32cbf03ba6b4b1d42e1d401d15d29f3fc74a322a001a09fffd0f381b7e89085c",
+      "matches": true
+    },
+    {
+      "path": "blueprint/src/library.rs",
+      "expected_sha256": "43733e50eb322a6164066522db992321720d8c55163aeb8e5ddcb74955c00779",
+      "actual_sha256": "43733e50eb322a6164066522db992321720d8c55163aeb8e5ddcb74955c00779",
+      "matches": true
+    },
+    {
+      "path": "blueprint/src/program.rs",
+      "expected_sha256": "590d59931af0efef542eabf4569af89f640e4ebcbe8f9a63a3ee22587e53fc5d",
+      "actual_sha256": "590d59931af0efef542eabf4569af89f640e4ebcbe8f9a63a3ee22587e53fc5d",
+      "matches": true
+    },
+    {
+      "path": "blueprint_definition/src/data.rs",
+      "expected_sha256": "8f4e6f9872a7a6c9561e840036c7034ba08d823191724c9f3b2a81d92ff1083e",
+      "actual_sha256": "8f4e6f9872a7a6c9561e840036c7034ba08d823191724c9f3b2a81d92ff1083e",
+      "matches": true
+    },
+    {
+      "path": "blueprint_definition/src/library_call.rs",
+      "expected_sha256": "2b33d82ec0fc2a16bfc43151fd3cb331bd343934cef3886fadf0fcf66f3f050d",
+      "actual_sha256": "2b33d82ec0fc2a16bfc43151fd3cb331bd343934cef3886fadf0fcf66f3f050d",
+      "matches": true
+    },
+    {
+      "path": "blueprint_definition/src/signature.rs",
+      "expected_sha256": "e615e42dd2b98a649c5b03f298abacc3c1bfb273fde1659b573781ae4848d281",
+      "actual_sha256": "e615e42dd2b98a649c5b03f298abacc3c1bfb273fde1659b573781ae4848d281",
+      "matches": true
+    },
+    {
+      "path": "blueprint_definition/tests/library_call_compound_values.rs",
+      "expected_sha256": "e238921af52ff2127ec8db8242147e5311ca508abcc7545e48563173df61a3c1",
+      "actual_sha256": "e238921af52ff2127ec8db8242147e5311ca508abcc7545e48563173df61a3c1",
+      "matches": true
+    },
+    {
+      "path": "blueprint_definition/tests/library_error_capture.rs",
+      "expected_sha256": "f55f83f940570b9902e47e86dc521994a98965e769ac78430163b408ed29f4a8",
+      "actual_sha256": "f55f83f940570b9902e47e86dc521994a98965e769ac78430163b408ed29f4a8",
+      "matches": true
+    },
+    {
+      "path": "blueprint_function_wasm/src/native.rs",
+      "expected_sha256": "9ab1127bb0c47a9e22d04eb1c818e91c44c54c6ee4cf25466e90d1796f9ec8a7",
+      "actual_sha256": "9ab1127bb0c47a9e22d04eb1c818e91c44c54c6ee4cf25466e90d1796f9ec8a7",
+      "matches": true
+    },
+    {
+      "path": "blueprint_function_wasm/src/native/buffer.rs",
+      "expected_sha256": "29e61b3239f547e22584778c26920b53d531d6f07a7f5f81c891acaa00706060",
+      "actual_sha256": "29e61b3239f547e22584778c26920b53d531d6f07a7f5f81c891acaa00706060",
+      "matches": true
+    },
+    {
+      "path": "blueprint_function_wasm/tests/native_buffer.rs",
+      "expected_sha256": "ce13d3baafdac4f43472401e159ffc09d437e560dc720719ad197b52e4197ea1",
+      "actual_sha256": "ce13d3baafdac4f43472401e159ffc09d437e560dc720719ad197b52e4197ea1",
+      "matches": true
+    },
+    {
+      "path": "blueprint_function_wasm/tests/native_typed.rs",
+      "expected_sha256": "3ecb9657e73fdfbf02a0add1f68ffdca23f041d095f5881e2d1c6d261fa106c9",
+      "actual_sha256": "3ecb9657e73fdfbf02a0add1f68ffdca23f041d095f5881e2d1c6d261fa106c9",
+      "matches": true
+    },
+    {
+      "path": "docs/architecture/format-baseline-registry.json",
+      "expected_sha256": "365ffe37f338e2046a20e16266aaf992513f8a69eece729267942db2788c1eb8",
+      "actual_sha256": "365ffe37f338e2046a20e16266aaf992513f8a69eece729267942db2788c1eb8",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/src/author_commands.rs",
+      "expected_sha256": "9fbcb04942d4006537eb187fd3787479bc0b5960064adb4cc3cd8060d36bae8d",
+      "actual_sha256": "9fbcb04942d4006537eb187fd3787479bc0b5960064adb4cc3cd8060d36bae8d",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/src/behavior.rs",
+      "expected_sha256": "d72f40a11e50ca358e5a7ae6b55e52e72069f03810c9e20902c631c6c1a1103b",
+      "actual_sha256": "d72f40a11e50ca358e5a7ae6b55e52e72069f03810c9e20902c631c6c1a1103b",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/src/embedded_incremental_adapter.rs",
+      "expected_sha256": "208f9ab0b5fb99f9bd39dc135c07db31541ac652b9459bb47b49dae7f5a7258c",
+      "actual_sha256": "208f9ab0b5fb99f9bd39dc135c07db31541ac652b9459bb47b49dae7f5a7258c",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/src/function_library.rs",
+      "expected_sha256": "adee4b86061e5c8eedcfd69d0b1d0f52c66b43c94ce9249986900a3f0b6048d6",
+      "actual_sha256": "adee4b86061e5c8eedcfd69d0b1d0f52c66b43c94ce9249986900a3f0b6048d6",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/src/incremental_adapter.rs",
+      "expected_sha256": "1233e2cd3443fd66138df45b12a316040080360b63778e406db1638a9bbbadd4",
+      "actual_sha256": "1233e2cd3443fd66138df45b12a316040080360b63778e406db1638a9bbbadd4",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/src/inspector_schema.rs",
+      "expected_sha256": "80493fe0af8f6e191f3f3f58ba79380116b5d19f91752bff6017846728bc23a2",
+      "actual_sha256": "80493fe0af8f6e191f3f3f58ba79380116b5d19f91752bff6017846728bc23a2",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/src/lib.rs",
+      "expected_sha256": "54e34508156e53e0668bf5ca19b1f82def72d293cba7858bd372d5189f1de52f",
+      "actual_sha256": "54e34508156e53e0668bf5ca19b1f82def72d293cba7858bd372d5189f1de52f",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/src/library_error_authoring.rs",
+      "expected_sha256": "8f99c1bc9f3353e11ef50d0147decd27f9bb0dc4dc44a824e975750c2d353215",
+      "actual_sha256": "8f99c1bc9f3353e11ef50d0147decd27f9bb0dc4dc44a824e975750c2d353215",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/src/library_project_adapter.rs",
+      "expected_sha256": "c7174b7b5254115352089f0bcd9ead2687b47fbedc7e968dd5fb8e977a1ed9a2",
+      "actual_sha256": "c7174b7b5254115352089f0bcd9ead2687b47fbedc7e968dd5fb8e977a1ed9a2",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/src/program_compiler.rs",
+      "expected_sha256": "76c3868752bd3301aaa496212cd0f7cf9c6ff69439af1d36cd6eeeb2ef2f56ce",
+      "actual_sha256": "76c3868752bd3301aaa496212cd0f7cf9c6ff69439af1d36cd6eeeb2ef2f56ce",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/src/program_compiler/library_error_tests.rs",
+      "expected_sha256": "a4928a772d74553a05bd46df79cabc8cf19327cdd2335ef288c16ce13fb674d7",
+      "actual_sha256": "a4928a772d74553a05bd46df79cabc8cf19327cdd2335ef288c16ce13fb674d7",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/src/project_adapter.rs",
+      "expected_sha256": "3da52cc3ca638b80592ef3e4a5c8bfc8008fd8b3d664ec88957a8c2f514181cf",
+      "actual_sha256": "3da52cc3ca638b80592ef3e4a5c8bfc8008fd8b3d664ec88957a8c2f514181cf",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/src/semantics.rs",
+      "expected_sha256": "6418080dab81aab6ae540160d92ab6c637797b78b7c4d25d56f89d028a5563c0",
+      "actual_sha256": "6418080dab81aab6ae540160d92ab6c637797b78b7c4d25d56f89d028a5563c0",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/tests/fixtures/library-error-mode-typed.json",
+      "expected_sha256": "9acc597b509dbccf0e8959e796e0893f84234f29f28815e0ccb0fdcd672df18d",
+      "actual_sha256": "9acc597b509dbccf0e8959e796e0893f84234f29f28815e0ccb0fdcd672df18d",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/tests/library_error_mode_authoring.rs",
+      "expected_sha256": "d213461c424ee7b081d86733a9f51f35afe8c8b8bcddb3e48c438cf3a49e03e7",
+      "actual_sha256": "d213461c424ee7b081d86733a9f51f35afe8c8b8bcddb3e48c438cf3a49e03e7",
+      "matches": true
+    },
+    {
+      "path": "editor/blueprint/tests/support/library_error_mode_embedded.rs",
+      "expected_sha256": "331686917994025b6f2272945b5bb0dde50c6071c0af8302b6b67889d47c9a46",
+      "actual_sha256": "331686917994025b6f2272945b5bb0dde50c6071c0af8302b6b67889d47c9a46",
+      "matches": true
+    },
+    {
+      "path": "editor/scene/src/blueprint_incremental.rs",
+      "expected_sha256": "0c9533ccdb8be3f6765514479817955d0d449a4e42d438930cf77408cfa64b66",
+      "actual_sha256": "0c9533ccdb8be3f6765514479817955d0d449a4e42d438930cf77408cfa64b66",
+      "matches": true
+    },
+    {
+      "path": "editor/scene/src/prefab.rs",
+      "expected_sha256": "875131775a18db1fec97803deb7e2cb7eac254a388f234ae4b8a4c3716c514a2",
+      "actual_sha256": "875131775a18db1fec97803deb7e2cb7eac254a388f234ae4b8a4c3716c514a2",
+      "matches": true
+    },
+    {
+      "path": "editor/scene/src/project_adapter.rs",
+      "expected_sha256": "b3ad1af771192cb0e85cd3487f83e768ffea0f3fcad044d19c49870a1d51d884",
+      "actual_sha256": "b3ad1af771192cb0e85cd3487f83e768ffea0f3fcad044d19c49870a1d51d884",
+      "matches": true
+    },
+    {
+      "path": "editor/scene/tests/library_error_mode_authoring.rs",
+      "expected_sha256": "f2b9f93e3923c1074213c4d7875cacb0dcbfc3bb4073a97599f1d1d092c1b234",
+      "actual_sha256": "f2b9f93e3923c1074213c4d7875cacb0dcbfc3bb4073a97599f1d1d092c1b234",
+      "matches": true
+    },
+    {
+      "path": "editor/ui/src/blueprint_incremental.rs",
+      "expected_sha256": "d938e1ad7404f40d96c098ec168f0d99313f93ffab5140a8b68289d1114a1cec",
+      "actual_sha256": "d938e1ad7404f40d96c098ec168f0d99313f93ffab5140a8b68289d1114a1cec",
+      "matches": true
+    },
+    {
+      "path": "editor/ui/src/project_adapter.rs",
+      "expected_sha256": "2ddee2c450197a11760c6e08ce73d7944bd76b96cb46835d7c1a8945d48261e2",
+      "actual_sha256": "2ddee2c450197a11760c6e08ce73d7944bd76b96cb46835d7c1a8945d48261e2",
+      "matches": true
+    },
+    {
+      "path": "editor/ui/tests/library_error_mode_authoring.rs",
+      "expected_sha256": "0ac4f898967689e9d5baa0c3755518032d896a295ea7cf58bd0f19701bf0fefa",
+      "actual_sha256": "0ac4f898967689e9d5baa0c3755518032d896a295ea7cf58bd0f19701bf0fefa",
+      "matches": true
+    },
+    {
+      "path": "eui_winit/src/application_work_tests.rs",
+      "expected_sha256": "1c46f52b87f7b2e2e06da5139f6c22ca81d47af2acb6cbf29539ba682d2660ec",
+      "actual_sha256": "1c46f52b87f7b2e2e06da5139f6c22ca81d47af2acb6cbf29539ba682d2660ec",
+      "matches": true
+    },
+    {
+      "path": "eui_winit/src/lib.rs",
+      "expected_sha256": "3a94732439ea5dd0f9b403c7e4d0984280b7d5c8f3fa601ff46d050d9d08af2b",
+      "actual_sha256": "3a94732439ea5dd0f9b403c7e4d0984280b7d5c8f3fa601ff46d050d9d08af2b",
+      "matches": true
+    },
+    {
+      "path": "frontend/blueprint/src/inspector_library_error_mode.rs",
+      "expected_sha256": "0f2d621b03bc2d1254d4f6ef95c3967851469ed07b53165bfc315a9e014935b7",
+      "actual_sha256": "0f2d621b03bc2d1254d4f6ef95c3967851469ed07b53165bfc315a9e014935b7",
+      "matches": true
+    },
+    {
+      "path": "frontend/blueprint/src/inspector_library_error_mode_tests.rs",
+      "expected_sha256": "d9914268607d5819365788480c4727e6177ddae41d6db52ab33cdaca1ad0a0a8",
+      "actual_sha256": "d9914268607d5819365788480c4727e6177ddae41d6db52ab33cdaca1ad0a0a8",
+      "matches": true
+    },
+    {
+      "path": "frontend/blueprint/src/inspector_rows.rs",
+      "expected_sha256": "0bea56c1fd86c2db27a3b0b09a111d3da0087b066183250fa1d361bd8d795992",
+      "actual_sha256": "0bea56c1fd86c2db27a3b0b09a111d3da0087b066183250fa1d361bd8d795992",
+      "matches": true
+    },
+    {
+      "path": "frontend/blueprint/ui/inspector_library_error_mode_row.eui.xml",
+      "expected_sha256": "49830131a52a6f77f26e2b526ae5a978fac533adc7e64c974147c2191f6768ea",
+      "actual_sha256": "49830131a52a6f77f26e2b526ae5a978fac533adc7e64c974147c2191f6768ea",
+      "matches": true
+    },
+    {
+      "path": "project/src/change_set.rs",
+      "expected_sha256": "fb1bcfcd808118d67ddb971f05dd89bcd828bae5ef53336ae3bacce875287d82",
+      "actual_sha256": "fb1bcfcd808118d67ddb971f05dd89bcd828bae5ef53336ae3bacce875287d82",
+      "matches": true
+    },
+    {
+      "path": "project/src/domain.rs",
+      "expected_sha256": "1a15c7452ad364c6221352b7834f95a59221a3dd6709b969efe9e6e9c2fe5f2f",
+      "actual_sha256": "1a15c7452ad364c6221352b7834f95a59221a3dd6709b969efe9e6e9c2fe5f2f",
+      "matches": true
+    },
+    {
+      "path": "project/src/domain_action_source_tests.rs",
+      "expected_sha256": "1d043aadf65ce9e1df04c08785fc40592aba70bc74a70cbbcca77eff5ee33973",
+      "actual_sha256": "1d043aadf65ce9e1df04c08785fc40592aba70bc74a70cbbcca77eff5ee33973",
+      "matches": true
+    },
+    {
+      "path": "project/src/domain_relations.rs",
+      "expected_sha256": "a452fff83c963ae5c54f43a94b24a8163e21078e3cdb6fdfa55856d7dab17058",
+      "actual_sha256": "a452fff83c963ae5c54f43a94b24a8163e21078e3cdb6fdfa55856d7dab17058",
+      "matches": true
+    },
+    {
+      "path": "project/src/history.rs",
+      "expected_sha256": "fd34656d27ecedceee4c3be206832e0b461e64f78cabc821b95d772e8a11ef0f",
+      "actual_sha256": "fd34656d27ecedceee4c3be206832e0b461e64f78cabc821b95d772e8a11ef0f",
+      "matches": true
+    },
+    {
+      "path": "project/src/lease.rs",
+      "expected_sha256": "3801eedcdd54dd012d3a8e4b17b73e0118e84a64b377b9769aa0893f1be98ae5",
+      "actual_sha256": "3801eedcdd54dd012d3a8e4b17b73e0118e84a64b377b9769aa0893f1be98ae5",
+      "matches": true
+    },
+    {
+      "path": "project/src/lib.rs",
+      "expected_sha256": "24beedd051e702f5a997e0dc78259b46c93bc92f51d2b3454bc4ec7d11302932",
+      "actual_sha256": "24beedd051e702f5a997e0dc78259b46c93bc92f51d2b3454bc4ec7d11302932",
+      "matches": true
+    },
+    {
+      "path": "project/src/prepared_outcome.rs",
+      "expected_sha256": "fe9567662bf41367e91f407db7959bc18c60a0b63f6e6a4d2de50c85459afa24",
+      "actual_sha256": "fe9567662bf41367e91f407db7959bc18c60a0b63f6e6a4d2de50c85459afa24",
+      "matches": true
+    },
+    {
+      "path": "project/src/session_edit.rs",
+      "expected_sha256": "73843a7aab7180311be721485b39f972159e4f3acb3651a770d29c09a94e0995",
+      "actual_sha256": "73843a7aab7180311be721485b39f972159e4f3acb3651a770d29c09a94e0995",
+      "matches": true
+    },
+    {
+      "path": "project/src/session_history_body_tests.rs",
+      "expected_sha256": "6fd34c1b40d0f028460482890e8155eade3ed20b20023eba8bd18085535b8981",
+      "actual_sha256": "6fd34c1b40d0f028460482890e8155eade3ed20b20023eba8bd18085535b8981",
+      "matches": true
+    },
+    {
+      "path": "project/src/session_noop_tests.rs",
+      "expected_sha256": "5906c447b0695a6edb46249651c93159db373050c878cc88614e0a3d10edce4d",
+      "actual_sha256": "5906c447b0695a6edb46249651c93159db373050c878cc88614e0a3d10edce4d",
+      "matches": true
+    },
+    {
+      "path": "project/src/session_review.rs",
+      "expected_sha256": "d510c6421e05e648467036299ff4c82198dcc749fedd4f88f778ddb70075cb32",
+      "actual_sha256": "d510c6421e05e648467036299ff4c82198dcc749fedd4f88f778ddb70075cb32",
+      "matches": true
+    },
+    {
+      "path": "project/src/transaction.rs",
+      "expected_sha256": "4c611a853af530ea90c8b9acc5682fba6525481d62fe4a25bcc71857d945c22d",
+      "actual_sha256": "4c611a853af530ea90c8b9acc5682fba6525481d62fe4a25bcc71857d945c22d",
+      "matches": true
+    },
+    {
+      "path": "runtime/src/instance.rs",
+      "expected_sha256": "3e5031eb53b1149c369205e9dd3e2abfda0638589072327ffd0947a1e7fd1bca",
+      "actual_sha256": "3e5031eb53b1149c369205e9dd3e2abfda0638589072327ffd0947a1e7fd1bca",
+      "matches": true
+    },
+    {
+      "path": "runtime/src/lib.rs",
+      "expected_sha256": "dc3943c7a00138205d95f3af9049f73777f4db234367c5d9dbc6107d982aedb4",
+      "actual_sha256": "dc3943c7a00138205d95f3af9049f73777f4db234367c5d9dbc6107d982aedb4",
+      "matches": true
+    },
+    {
+      "path": "runtime/src/library_capture_tests.rs",
+      "expected_sha256": "56f30f1c29d5f7fa186d18d4ee5e1c6eb5509aa9d0909b5b65a5c4c17500a3d0",
+      "actual_sha256": "56f30f1c29d5f7fa186d18d4ee5e1c6eb5509aa9d0909b5b65a5c4c17500a3d0",
+      "matches": true
+    },
+    {
+      "path": "Cargo.toml",
+      "expected_sha256": "f9b0f42ad7ec260229c5600f5d1ec907eb33301d4d4e9e2bc1c74d1ef6884d07",
+      "actual_sha256": "f9b0f42ad7ec260229c5600f5d1ec907eb33301d4d4e9e2bc1c74d1ef6884d07",
+      "matches": true
+    },
+    {
+      "path": "Cargo.lock",
+      "expected_sha256": "ad225acde77fd6deced32b74555bf1767cefa68c44f21f6ed444bc6309448744",
+      "actual_sha256": "ad225acde77fd6deced32b74555bf1767cefa68c44f21f6ed444bc6309448744",
+      "matches": true
+    },
+    {
+      "path": "rust-toolchain.toml",
+      "expected_sha256": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb",
+      "actual_sha256": "7f5b498cd2d63c0a06d741735a73636fc0c49fac26dff2a2621ff1b4543f32fb",
+      "matches": true
+    }
+  ]
+}

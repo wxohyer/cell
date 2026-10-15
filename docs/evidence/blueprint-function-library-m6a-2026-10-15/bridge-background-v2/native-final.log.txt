@@ -1,0 +1,9 @@
+   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/09ff/Cell/eui_winit)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.90s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/eui_winit-355d97127f4cc429)
+
+running 2 tests
+test application_work_tests::application_work_snapshots_all_windows_before_callbacks_and_forgets_closed_owners ... ok
+test application_work_tests::application_work_self_continuation_returns_to_platform_between_batches ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s

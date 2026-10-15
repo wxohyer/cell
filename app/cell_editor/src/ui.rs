@@ -3279,9 +3279,16 @@ impl EuiApplication for CellEditor {
         self.run_output.set_waker(wake.clone());
         self.function_libraries.set_waker(wake.clone());
         self.ui_resource_author.set_completion_waker(wake.clone());
+        let runtime_wake = self
+            .application_run_ui
+            .bind_runtime_progress_waker(wake.clone());
+        if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+            live.host
+                .set_runtime_progress_waker(Some(runtime_wake.clone()));
+        }
         self.application_run_ui
             .scene_tasks
-            .set_completion_waker(Some(wake.clone()));
+            .set_completion_waker(Some(runtime_wake));
         self.application_run_ui
             .tasks
             .set_completion_waker(Some(wake.clone()));
@@ -3312,6 +3319,11 @@ impl EuiApplication for CellEditor {
         let prepared = self.service_application_run_preparation();
         let breakpoints_changed = self.poll_runtime_breakpoint_binding();
         let breakpoint_canvas_changed = self.poll_blueprint_breakpoints();
+        if self.application_run_ui.take_runtime_progress() {
+            self.service_application_runtime_progress();
+        }
+        // Runtime notifications service only the original zero-time continuation.
+        // Do not turn them into advance_frame (which consumes wall-clock input delta).
         project_changed
             || prepared
             || breakpoints_changed

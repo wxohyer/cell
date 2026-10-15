@@ -1,0 +1,33 @@
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+   Compiling scene_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/scene)
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/blueprint)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/ui)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene_view)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/asset_preview)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: unused import: `IdGenerator`
+   --> app/cell_editor/src/ui/function_library_background_tests.rs:308:19
+    |
+308 |     use cell_id::{IdGenerator, IdGeneratorExt, SystemIdGenerator};
+    |                   ^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 2 warnings (run `cargo fix --lib -p cell_editor --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 44.82s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56)
+
+running 4 tests
+test ui::function_library_integration_tests::background_tests::actual_library_completion_advances_from_host_wake_without_a_ui_frame ... ok
+test ui::function_library_integration_tests::background_tests::background_library_completion_respects_pause_and_original_resume ... ok
+test ui::function_library_integration_tests::background_tests::background_library_fifo_retry_gets_a_followup_wake_without_a_second_completion ... ok
+test ui::function_library_integration_tests::background_tests::background_library_late_wake_cannot_resurrect_a_stopped_run ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 1218 filtered out; finished in 15.72s

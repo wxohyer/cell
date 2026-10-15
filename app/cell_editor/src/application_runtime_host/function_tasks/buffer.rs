@@ -23,6 +23,12 @@ pub(super) struct BufferPending {
     cancelled: bool,
 }
 impl BufferPending {
+    pub(super) fn set_completion_waker(&mut self, wake: Option<eui_winit::HostWaker>) {
+        if let Some(task) = &mut self.task {
+            task.set_completion_waker(wake);
+        }
+    }
+
     pub(super) fn queued(
         module: Arc<cell_blueprint_function_wasm::ValidatedModule>,
         entry: u32,
@@ -213,7 +219,7 @@ fn start(
     if backend.is_none() {
         *backend = Some(platform::Backend::new()?);
     }
-    let task = backend.as_mut().unwrap().submit_buffer(
+    let mut task = backend.as_mut().unwrap().submit_buffer(
         work.module.clone(),
         work.entry,
         &pending.binding.spec().id,
@@ -226,6 +232,7 @@ fn start(
         capacity,
     )?;
     work.shared = Some(shared);
+    task.set_completion_waker(pending.wake.clone());
     work.task = Some(task);
     Ok(())
 }

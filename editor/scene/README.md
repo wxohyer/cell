@@ -45,6 +45,9 @@
 Scene/Prefab 仅使用 `attachment`：Inline 持有定义，Shared 持有真实 Library 资源与宿主 Slot。
 编辑委托 blueprint_editor 的共享 reducer 和来源解析器，以所属 Scene/Prefab 的一条
 `ApplySemanticAction` 提交完整作者候选与正反 Diff。局部目标校验实际 Entity/Component/Animator。
+Inline 函数库的 `blueprint.library_error_mode` 复用 Blueprint 的同一个签名 reducer；
+Scene/Prefab 冻结附件路径与完整 NodeRef 的校验保持不变。同模式经实际合同核验后成功受理，
+保持作者正文、Revision、历史和会话游标；空 Diff 不作为跳过权限或来源验证的依据。
 `behavior.extract_shared` 经 Project 的原子提取入口建立 Library 与替换来源；其 owner 正文仍须明确保存。
 
 Scene 公开 `scene.ready/closed`，Prefab 公开 `prefab.ready/closed`；AudioSource 局部目标公开

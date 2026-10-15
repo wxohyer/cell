@@ -3,7 +3,7 @@
 > 2026-10-11 开始实施；分支 `codex/blueprint-function-library`，起点 `5730aef2`。
 > 用户已批准按阶段实现、测试、运行、同步文档并提交，全部完成后统一检查。
 > 当前结论（2026-10-15）：M0–M5 已完成分阶段验收。用户随后确认继续 M6 五类全部能力、
-> 逐版验收；M6 方案审查中，尚未实现，整份路线图未完成。
+> 逐版验收；用户已批准方案，从 M6A 开始实施，整份路线图未完成。
 > 下方按阶段保留当时的待办/失败状态，后续验收不会改写这些历史记录。
 
 ## 2026-10-13 基线同步
@@ -663,3 +663,42 @@ WASM、可捕获失败、外部业务 Host、Native 子进程和实际实例复�
 合同/profile/授权/缓存的映射及逐版验收条件。该页为方案，不是实现或测试收据；重大
 运行架构和作者格式先按根 AGENTS 规则审查。后续继续遵守每版测试、实际运行、文档
 同步及独立提交，五类各自通过后才关闭 M6。
+
+用户随后已批准“按方案实施，从 M6A 开始”。当前实现错误模式与稳定附加端口、
+Core 分支接续和编译支配检查、正式作者 Command 及 Inspector；对应门禁尚未完成，
+不沿用 M5 的 1159 项完整 App 结果作为 M6 测试通过证据。
+
+## 2026-10-15 M6A 显式声明业务错误捕获
+
+M6A 的 compute Task 切片已实现并通过本版验收；M6B–M6E 仍未实现，整个 M6 保持开放。
+[本版证据](../evidence/blueprint-function-library-m6a-2026-10-15/README.md)保留全部失败候选、
+最终源码和原始回执，不能把不同快照的专项通过数叠加成当前完整门。
+
+调用点显式选择 `capture_business` 后增加稳定 failed 与 code/message/field 端口，原成功
+端口不变；缺省仍传播错误。只有真实合同声明且核验通过的 Business 可以捕获，系统故障
+沿原分类终止。编译器和 Core 共同检查全部入口、传递数据依赖、循环结果退休及完整 Return。
+作者变更使用同一正式 Command；取消不写作品，合法确认一次事务，连线保护明确拒绝，
+同模式的正式 prepare/apply 不推进正文、游标、dirty 或历史。
+
+本轮还修复实际 App 验收发现的两条必要路径：Project 在判定无变化前补齐实际来源闭包，
+并在权限、CAS、预算与严格领域证明内判定；后台 Task 提交/完成由 Host 通知接续原票据。
+Host 每轮快照待办、每窗服务一次，Web 补足安全点之后的通知预取调度，避免同轮自唤醒
+阻塞输入或丢通知。准备阶段仍只安装并排队；首次普通 tick 前的旧提示不提前执行新 Run。
+显式调试派发的真实 Task 仍可在 Paused 状态接纳回执，不自动续步或增加模拟时钟。
+
+| 层次 | 本版最终结果与准确边界 |
+| --- | --- |
+| 编译与产品 | Native/Web 产品重建通过且记录前后源一致；App/Host wasm 全目标检查、fmt、环境/LFS、格式与依赖门通过。 |
+| 完整回归 | App **1172 passed / 0 failed / 52 ignored，353.27s**；Host **50/0/5，6.72s**。App 内部受控子进程的单项输出不另加总数；默认忽略项未执行。 |
+| 共享与作者专项 | Definition 117；Core+Runtime all-targets 437；Compiler、Frontend、Runtime 及作者三域的 Native/实际 Chrome 门分别留证。最终 Project default205、memory-first294。各行重叠，不相加。 |
+| 实际 Native | 新产品正式 Bridge 冷重开，整份作者 result 等于保存基线 PR15/doc9；新 Run `…c87e3e29c29c` 在 Stop 前自然 completed，tasks/waiting/fault 均0、诊断为空。完成及 Stop 前后作者结果全等，caption 在实际输出中可见。 |
+| 最终 Native 交互 | 新产品 Escape 在同一行恢复；辅助功能确认真正返回 NeedsRebind、保留全部连线；辅助功能取消即时恢复。Draft、拒绝及取消后的完整作者结果均等于基线。较早成功 GUI 确认、Undo/Redo、保存新进程重开和最终 Native EUI Activated 回归分开记录。 |
+| 实际 Web | 同源新页面重开保留三节点三线、模式及参数，重新授予本次权限后 Run `d792d4254d26` 打印正确 caption。后继显式 Stop；不据截图推断 Web 自然终态或完整作者 JSON 相等。Escape/确认连线保护/取消的实际窗口证据及其源码快照分别保留。 |
+
+Native 最终输出另有一次音频设备 Xrun 警告，与函数库诊断为空分列；长 NeedsRebind 文本
+在属性面板中存在视觉截断，实际 AX 保留完整文字。后台通知本身使用零时间片；实际普通
+帧仍会推进 active clock，不能把整个 App 的 elapsed/active 秒数断言为零。
+
+后续按已批准顺序推进诊断/可信绑定、Native 子进程、外部 Host、真正同步 Function 与复用。
+用户补充要求 UI 优先 `cell_editor_bridge`、缺能力直接修补；Inspector EUI 观察/输入的窄
+Adapter 已完成源码映射，仍未实施，不将只读方案算作本版产品功能或后续 M6 能力完成。

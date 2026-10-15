@@ -1,0 +1,40 @@
+M6A domain_relations 源闭包窄修：独立只读审计归档
+
+本文件是此前已完成并发送Root的只读审计报告的归档转写，不是新一轮源码审计或验证。本次归档没有重新读源码、运行Cargo或操作UI，未编辑仓库。审核对象为project/src/domain_relations.rs相对当时HEAD的20行新增；审计时文件SHA256：
+a452fff83c963ae5c54f43a94b24a8163e21078e3cdb6fdfa55856d7dab17058
+源码根：/Volumes/App/worktrees/09ff/Cell。
+
+结论
+未发现此20行窄修引入应阻断的权限、身份或预算绕过。该结论是源码审计，不代替测试owner的新负向门结果；归档不虚构任何新测试通过。
+
+权限
+resolve_sources仅对supports_noop_action操作追加当前闭包验证。validate_action_root不再次授权owner；prepare_incremental_edit和durable ApplySemanticAction调用者已检查project.domain.edit。每个依赖load/load_author仍检查asset.view；依赖回指owner也检查。owner只进入evidence.assets，并非凭此加入descriptor/source-read权限。因此没有新加owner.view，也没有放宽实际source读取授权。
+指针（审计时行号）：project/src/domain_relations.rs:325、:587；project/src/session_edit.rs:1132。
+
+完整当前闭包与no-op证明
+复用原adapter.validate_document/validate_relations以及Require/RequireAuthor循环，由同一个Resolver加载。Blueprint function package source校验project、asset、精确revision、kind，以及完整library/package/module/entry/ABI/profile身份。它解决Inline action source discovery可能提前Complete、未加载libraryImport package_source的缺口。
+最终仍要求verified_noop_action的正反Diff均空，并由working state对prepared action给出专门证明；没有把empty Diff直接当作no-op。
+指针：editor/blueprint/src/function_library.rs:384、:410；project/src/domain.rs:63。
+
+预算与进展
+新当前闭包阶段最多32轮，后续原action discovery阶段另最多32轮；不是两阶段总计32轮。两阶段共享同一个Resolver的16,384 requirements、2,048 descriptors、64MiB加载预算，单descriptor上限16MiB。cache hit仍检查kind/revision/hash/长度身份。重复Require没有新descriptor进展会拒绝。最终stored-object guard沿原机制另有独立有界重读预算，不把两次读取说成只读一遍或总I/O仅64MiB。
+
+CAS与prepared evidence
+resolve_sources在返回前调用verify_stored_objects，对evidence.objects实际重读校验。因此恰好等于saved对象的内存working copy不是磁盘CAS完好证明。durable history路径将descriptors.asset_ids加入source-view授权要求；prepared apply保留Head、state epoch、adapter与权限fence。此窄修不改变上述机制。
+指针：project/src/domain_relations.rs:345、:766；project/src/history.rs:1277、:970附近。
+
+Legacy成本
+supports_noop_action=false时不进入新walker，不发生新增typed open或关系源I/O。原query owner授权及validate入口授权保持。当前Blueprint opt-in仅blueprint.library_error_mode，不对全部编辑动作扫描完整源闭包。
+
+必须保留的范围限制
+1. 本修复主要补cold初始化/prepare的源闭包。已有typed working body的warm路径保持原机制，不宣称每次warm no-op都重新读取全部CAS。
+2. package关系检查针对不可变package descriptor与精确callable身份，不是重新解压archive并重验所有guest payload；FunctionPackageDocument::validate_archive是另一入口。
+3. prepared no-op apply沿原Head/state/权限fence，本补丁没有增加apply时再次读取全部CAS的承诺。
+4. opted-in操作必须先通过当前闭包验证，不能用它修复已不合法的源闭包。对仅修改错误模式的当前opt-in合理；以后若扩展到依赖修复类操作，需重审。
+
+当时已读证据与尚待验证
+已核读product-noop-audit/app-real-import-red-second.log和app-real-import-green-first.log；后者真实imported package测试real_imported_package_same_mode_review_is_empty_before_apply实际运行且通过。这里不扩大为全Project/全App/GUI通过。
+已建议测试owner验证source权限拒绝、owner edit-only合法、缺失/同长度损坏CAS（包括exact saved cache命中）、foreign pin/kind、legacy无新增I/O。其后owner通知已冻结8个测试，覆盖以上大部分项；kind没有单列新增case，原load kind门未改。owner消息没有提供本报告可核实的新执行结果，因此本归档不据此标新测试通过。
+Owner还准确限定source-denied在action query前拒绝，generic Resolver本身不调用no-op hook，因此不把该case冒称直接观测hook调用次数。
+
+建议：新负向门由对应owner完成并提供实际日志后，连同本只读审计纳入最终候选。Root负责产品重建、Bridge和GUI验收。

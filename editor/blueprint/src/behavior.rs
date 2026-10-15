@@ -555,6 +555,25 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             for node in &mut nodes {
                 // Persistent diffs never carry transient editor selection or run status.
                 normalize_graph_node(node);
+                if let Some((_, _, id)) = crate::parse_node_target(&node.reference) {
+                    if let Some(author) =
+                        graph.data.nodes.iter().find(|candidate| candidate.id == id)
+                    {
+                        let eligible =
+                            crate::library_error_authoring::error_mode_eligible(definition, author);
+                        if !eligible {
+                            node.affordances.retain(|action| {
+                                action.operation.as_str() != "blueprint.library_error_mode"
+                            });
+                        }
+                        if let Some(property) = node
+                            .properties
+                            .get_mut(&name("blueprint.library_error_mode"))
+                        {
+                            property.mutable = eligible;
+                        }
+                    }
+                }
                 if node.reference == graph_semantic_ref(document, target) {
                     node.label = graph.name.clone();
                     contained(node, definition_ref(document, definition.id));
@@ -3332,6 +3351,22 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                     &mut behavior.definition,
                     graph_id,
                     request,
+                );
+            }
+            if operation == "blueprint.library_error_mode" {
+                let (owner, actual_graph, node) = crate::parse_node_target(&request.target)
+                    .ok_or_else(|| failure("complete library node target required"))?;
+                if owner != document || actual_graph != graph {
+                    return Err(failure("foreign library error mode target"));
+                }
+                return crate::library_error_authoring::set_error_mode(
+                    &mut behavior.definition,
+                    graph_id,
+                    node,
+                    crate::library_error_authoring::parse_error_mode(argument(
+                        request,
+                        "blueprint.error_mode",
+                    )?)?,
                 );
             }
             if matches!(

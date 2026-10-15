@@ -1,0 +1,41 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "04952029-e8f2-4c6d-8280-c2f3ee016fc5",
+    "receipt": {
+      "result": {
+        "expires_in_seconds": 300,
+        "prepared": "09fd0208-affc-4c1d-8b7f-043afee11bc7",
+        "review": {
+          "affected_assets": [
+            "asset:01a13e63-ccbb-72c2-b702-616e8aef7908"
+          ],
+          "asset": null,
+          "authorization_requirements": [
+            {
+              "capability": "asset.view",
+              "scope": "project/project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5/asset/asset:a81d7588-956e-503b-8efc-6e260fcea24a"
+            },
+            {
+              "capability": "project.domain.edit",
+              "scope": "project/project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5/asset/asset:01a13e63-ccbb-72c2-b702-616e8aef7908"
+            }
+          ],
+          "changes": [],
+          "command_id": "projectcmd:01a13ea8-4b30-7f53-89d4-66a0c436d283",
+          "expected_edit": {
+            "seq": 0,
+            "session": "projectedit:01a13ea6-d827-77c1-8850-556b0bc9e129"
+          },
+          "expected_revision": 15,
+          "is_reconciliation": false,
+          "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5"
+        }
+      },
+      "state": "completed"
+    },
+    "runtime_preparation": null,
+    "session_generation": 1
+  }
+}

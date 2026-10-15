@@ -1,0 +1,24 @@
+Set timeout to 180 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:63899/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+using deprecated parameters for the initialization function; pass a single object instead
+
+running 1 test
+Invoking test: application_runtime_host::function_tasks::web::typed_web_tests::m6a_actual_app_worker_business_capture_and_propagate
+M6A actual Worker diagnostic {"testHarnessWorker":"no-message","nativeWorker":"compiled"}
+App linked validator ms=92
+App linked validator ms=90
+App linked validator ms=90
+App linked validator ms=134
+App linked validator ms=135
+App linked validator ms=132
+App linked validator ms=130
+App linked validator ms=130
+App linked validator ms=131
+App linked validator ms=138
+App linked validator ms=138
+test application_runtime_host::function_tasks::web::typed_web_tests::m6a_actual_app_worker_business_capture_and_propagate ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 4 filtered out; finished in 3.80s

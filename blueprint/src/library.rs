@@ -1,7 +1,7 @@
 //! Frozen scalar library bindings and the checked boundary shared by VM and hosts.
 use crate::{NamedValues, SourceLocation, Value, ValueType};
 use blueprint_definition::function_library::*;
-use blueprint_definition::{FieldId, PortId};
+use blueprint_definition::{FieldId, LibraryErrorMode, PortId, library_error_port_id};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -105,6 +105,7 @@ impl std::error::Error for LibraryCallError {}
 /// Fields are private: signature, effect and stable port mapping are constructed together.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompiledLibraryCall {
+    error_mode: LibraryErrorMode,
     reference: ExactCallableRef,
     spec: CallableSpec,
     inputs: BTreeMap<PortId, CallablePortSpec>,
@@ -308,6 +309,7 @@ impl CompiledLibraryCall {
             parameters.insert(id, value);
         }
         let call = Self {
+            error_mode: LibraryErrorMode::Propagate,
             reference,
             spec: spec.clone(),
             inputs,
@@ -329,6 +331,84 @@ impl CompiledLibraryCall {
     }
     pub fn spec(&self) -> &CallableSpec {
         &self.spec
+    }
+    /// Capture is a checked calling mode, not part of the external success ABI.
+    pub fn with_error_mode(mut self, mode: LibraryErrorMode) -> Result<Self, LibraryCallError> {
+        if mode == LibraryErrorMode::CaptureBusiness {
+            if self.spec.effect != CallableEffect::Compute
+                || !self.is_task()
+                || self.spec.errors.is_empty()
+            {
+                return Err(LibraryCallError::new(
+                    LibraryCallErrorKind::Protocol,
+                    "cell.library.error_mode",
+                    "business capture requires a compute Task with declared errors",
+                ));
+            }
+            for key in ["code", "message", "field"] {
+                let id = library_error_port_id(key).map_err(|e| {
+                    LibraryCallError::new(
+                        LibraryCallErrorKind::Protocol,
+                        "cell.library.error_mode",
+                        e.to_string(),
+                    )
+                })?;
+                if self.inputs.contains_key(&id) || self.outputs.contains_key(&id) {
+                    return Err(LibraryCallError::new(
+                        LibraryCallErrorKind::Protocol,
+                        "cell.library.error_mode",
+                        "reserved error port collides with a callable port",
+                    ));
+                }
+            }
+        }
+        self.error_mode = mode;
+        Ok(self)
+    }
+    pub fn error_mode(&self) -> LibraryErrorMode {
+        self.error_mode
+    }
+    /// Host-defined failure data remains separate from spec/outputs/output_types.
+    pub fn error_output_types(&self) -> BTreeMap<String, ValueType> {
+        if self.error_mode != LibraryErrorMode::CaptureBusiness {
+            return BTreeMap::new();
+        }
+        ["code", "message", "field"]
+            .into_iter()
+            .map(|key| {
+                (
+                    library_error_port_id(key)
+                        .expect("reserved error key")
+                        .to_string(),
+                    ValueType::Str,
+                )
+            })
+            .collect()
+    }
+    pub(crate) fn error_attribution_bytes(&self) -> usize {
+        let id = &self.reference.identity;
+        let identity = id.library.id.len()
+            + id.library.version.len()
+            + id.function_id.len()
+            + id.contract_version.len()
+            + id.contract_digest.len();
+        let implementation = match &self.reference.implementation {
+            ImplementationRef::Builtin {
+                implementation_release,
+                targets,
+            } => {
+                implementation_release.len() + targets.len() * std::mem::size_of::<LibraryTarget>()
+            }
+            ImplementationRef::Wasm {
+                package_digest,
+                module_digest,
+                profile,
+                ..
+            } => package_digest.len() + module_digest.len() + profile.len(),
+        };
+        // Clone identity and possible replacement Protocol diagnostic before any
+        // error data allocation. Strings returned by the transport are moved.
+        4 * (identity + implementation + std::mem::size_of::<ExactCallableRef>() + 1024)
     }
     pub fn parameters(&self) -> &BTreeMap<FieldId, blueprint_definition::AuthorValue> {
         &self.parameters

@@ -1,0 +1,6 @@
+{
+  "reason": "Root interrupted the prior all-targets candidate after final saved-only no-op production changes; raw partial results retained and not counted as a complete gate. Final source will be validated by complete default/memory-first library suites, all-targets compile and affected real-session integration tests.",
+  "signal": "SIGINT",
+  "cargo_pid": 912,
+  "no_user_project_or_other_agent_process_targeted": true
+}

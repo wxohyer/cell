@@ -29,6 +29,53 @@ fn exec() -> PinDefinition {
 fn then(key: &str) -> PinDefinition {
     pin(key, "继续", PinType::Flow, PinDirection::Output, None)
 }
+fn library_error_pins(
+    callable_pins: &[PinDefinition],
+) -> Result<Vec<PinDefinition>, DefinitionError> {
+    let mut result = Vec::with_capacity(3);
+    for (key, label) in [
+        ("code", "错误代码"),
+        ("message", "错误消息"),
+        ("field", "错误字段"),
+    ] {
+        let id = library_error_port_id(key)?;
+        if callable_pins.iter().any(|pin| pin.port == Some(id)) {
+            return Err(DefinitionError::InvalidDeclaration(
+                "reserved library error output identity collides with a callable data port".into(),
+            ));
+        }
+        result.push(pin(
+            id.to_string(),
+            label,
+            PinType::String,
+            PinDirection::Output,
+            Some(id),
+        ));
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod library_error_identity_tests {
+    use super::*;
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    fn reserved_error_outputs_reject_colliding_callable_port_identity() {
+        let id = library_error_port_id("message").unwrap();
+        let success = pin(
+            id.to_string(),
+            "real callable output",
+            PinType::String,
+            PinDirection::Output,
+            Some(id),
+        );
+        assert!(library_error_pins(&[success]).is_err());
+        assert_eq!(library_error_pins(&[]).unwrap().len(), 3);
+    }
+}
 fn ports(values: &[PortDeclaration], direction: PinDirection) -> Vec<PinDefinition> {
     values
         .iter()
@@ -114,10 +161,12 @@ pub fn node_signature(
     let mut result = Vec::new();
     match &node.property {
         NodeProperty::LibraryCall(property) => {
+            property.validate_local()?;
             if property.is_unselected() {
                 return Ok(Vec::new());
             }
             let (import, spec, _) = definition.library_callable(property)?;
+            property.validate_error_mode(spec)?;
             let has_flow = spec.effect == function_library::CallableEffect::Write
                 || spec.call_kind == function_library::CallableKind::Task;
             if has_flow {
@@ -163,6 +212,17 @@ pub fn node_signature(
                     PinDirection::Output,
                     Some(id),
                 ));
+            }
+            if property.error_mode == LibraryErrorMode::CaptureBusiness {
+                let error_pins = library_error_pins(&result)?;
+                result.push(pin(
+                    "failed",
+                    "业务失败",
+                    PinType::Flow,
+                    PinDirection::Output,
+                    None,
+                ));
+                result.extend(error_pins);
             }
         }
         NodeProperty::Collection(p) => {

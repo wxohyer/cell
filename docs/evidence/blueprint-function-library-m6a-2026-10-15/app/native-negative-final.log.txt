@@ -1,0 +1,20 @@
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+   Compiling scene_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/scene)
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/blueprint)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/ui)
+error[E0502]: cannot borrow `*self` as immutable because it is also borrowed as mutable
+   --> frontend/blueprint/src/inspector_rows.rs:287:54
+    |
+264 |                 let row = self.rows.row(key).expect("reconciled Blueprint field");
+    |                           --------- mutable borrow occurs here
+...
+287 |                 let editable = snapshot.editable && !self.error_mode_has_unconfirmed_draft();
+    |                                                      ^^^^ immutable borrow occurs here
+288 |                 if let Some(reset) = row.id("blueprint-row-reset") {
+    |                                      --- mutable borrow later used here
+
+For more information about this error, try `rustc --explain E0502`.
+error: could not compile `blueprint_editor_frontend` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...

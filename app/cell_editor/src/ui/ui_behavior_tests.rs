@@ -443,13 +443,27 @@ fn current_ui_test_without_main_or_event_selection_keeps_events_alive_across_aut
             "0.625"
         ]
     );
-    for surface in [
+    let mut expected = print_texts(&app);
+    for (index, surface) in [
         UiAuthorSurface::Layout,
         UiAuthorSurface::Logic,
         UiAuthorSurface::Layout,
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            print_texts(&app),
+            expected,
+            "before page transition {index}: {surface:?}"
+        );
         app.set_ui_author_surface(surface).unwrap();
         settle(&mut app, None);
+        assert_eq!(
+            print_texts(&app),
+            expected,
+            "page transition {index} to {surface:?} must not generate a control event"
+        );
         // UI Hierarchy remains the host-widget reference source in both surfaces.
         let expected_sidebar = "ui-hierarchy-view";
         assert_eq!(app.structure_editor, Some(EditorKind::Ui));
@@ -474,8 +488,19 @@ fn current_ui_test_without_main_or_event_selection_keeps_events_alive_across_aut
         );
         assert!(app.ui_behavior_test_running());
         perform(&mut app, "Button", RuntimeUiAction::Activate);
+        expected.push("按钮验证通过".into());
+        assert_eq!(
+            print_texts(&app),
+            expected,
+            "one Button activation after transition {index} to {surface:?} must add exactly one Print"
+        );
     }
-    assert_eq!(print_texts(&app).len(), 9);
+    assert_eq!(
+        print_texts(&app).len(),
+        9,
+        "complete Print sequence: {:?}",
+        print_texts(&app)
+    );
     assert_eq!(
         author(&app, ui),
         before,

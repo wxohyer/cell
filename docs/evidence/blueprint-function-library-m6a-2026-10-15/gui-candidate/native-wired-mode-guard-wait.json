@@ -1,0 +1,16 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "d8f1f60a-fcf2-45b6-9bc4-dcb82f0e41b9",
+    "receipt": {
+      "error": {
+        "code": "invalid_request",
+        "message": "NeedsRebind: disconnect failed/error output wires before disabling business error capture"
+      },
+      "state": "failed"
+    },
+    "runtime_preparation": null,
+    "session_generation": 1
+  }
+}

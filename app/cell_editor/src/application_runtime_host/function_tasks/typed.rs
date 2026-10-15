@@ -19,6 +19,12 @@ pub(super) struct TypedPending {
     cancelled: bool,
 }
 impl TypedPending {
+    pub(super) fn set_completion_waker(&mut self, wake: Option<eui_winit::HostWaker>) {
+        if let Some(task) = &mut self.task {
+            task.set_completion_waker(wake);
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn is_staged(&self) -> bool {
         self.permit.as_ref().is_some_and(|p| p.is_staged())
@@ -110,7 +116,7 @@ fn start(
     if backend.is_none() {
         *backend = Some(platform::Backend::new()?);
     }
-    let task = backend.as_mut().unwrap().submit_typed(
+    let mut task = backend.as_mut().unwrap().submit_typed(
         work.module.clone(),
         work.entry,
         &pending.binding.spec().id,
@@ -121,6 +127,7 @@ fn start(
         }),
     )?;
     work.shared = Some(shared);
+    task.set_completion_waker(pending.wake.clone());
     work.task = Some(task);
     Ok(())
 }

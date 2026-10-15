@@ -190,3 +190,64 @@ fn typed_caller_peak_lease_is_kept_through_actual_exit_and_output_drop() {
     );
     assert_eq!(drops.load(std::sync::atomic::Ordering::SeqCst), 3);
 }
+
+#[test]
+fn typed_completion_wake_follows_retirement_and_late_registration_is_not_lost() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    };
+    for late_registration in [false, true] {
+        for (fault, succeeds) in [
+            (faults::Fault::None, true),
+            (faults::Fault::WrongStatus, false),
+        ] {
+            let backend = NativeBackend::new().unwrap();
+            let module = module(fault);
+            let drops = Arc::new(AtomicUsize::new(0));
+            let task = Arc::new(
+                backend
+                    .submit_typed_leased(
+                        module.clone(),
+                        0,
+                        request(&module),
+                        Box::new(Lease(drops.clone())),
+                    )
+                    .unwrap(),
+            );
+            if late_registration {
+                let deadline = Instant::now() + Duration::from_secs(15);
+                while !task.is_finished() {
+                    assert!(Instant::now() < deadline);
+                    std::thread::yield_now();
+                }
+            }
+            let (send, receive) = mpsc::channel();
+            let weak = Arc::downgrade(&task);
+            let seen = drops.clone();
+            task.set_completion_waker(Some(Arc::new(move || {
+                let task = weak.upgrade().unwrap();
+                // Reentrant registration proves the callback holds no internal lock.
+                task.set_completion_waker(None);
+                send.send((
+                    task.is_finished(),
+                    task.is_running(),
+                    seen.load(Ordering::SeqCst),
+                ))
+                .unwrap();
+            })));
+            let (finished, running, released) =
+                receive.recv_timeout(Duration::from_secs(15)).unwrap();
+            assert!(finished && !running);
+            assert_eq!(released, usize::from(!succeeds));
+            let output = task
+                .try_recv()
+                .expect("notified receipt must be physically available");
+            assert_eq!(output.is_ok(), succeeds);
+            assert!(task.try_recv().is_none());
+            drop(output);
+            assert_eq!(drops.load(Ordering::SeqCst), 1);
+            assert!(receive.try_recv().is_err());
+        }
+    }
+}

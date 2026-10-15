@@ -63,3 +63,4 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 
 - [ADR-0029：统一 Editor Input、Command 与作品权威边界](0029-editor-input-command-authority.md)
 - [ADR-0030：内存优先作者会话与延迟项目发布](0030-memory-first-editor-authoring.md)
+- [ADR-0031：函数库声明业务错误的显式调用点捕获](0031-library-business-error-capture.md)

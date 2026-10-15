@@ -395,6 +395,7 @@ fn author_fixture(limits: RunLimits, case: AuthorCase) -> AuthorRig {
     );
     AuthorRig {
         base: Rig {
+            captured: None,
             session,
             host,
             instance,

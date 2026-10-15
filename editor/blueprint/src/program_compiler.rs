@@ -11,6 +11,8 @@ use std::{
     sync::Arc,
 };
 #[cfg(test)]
+mod library_error_tests;
+#[cfg(test)]
 pub(crate) mod library_tests;
 mod trial;
 pub use trial::trial_definition;
@@ -1594,7 +1596,11 @@ fn validate_entry_returns(
             let expected: Vec<&str> = if matches!(node.kind, NodeKind::Branch) {
                 outputs.to_vec()
             } else if node.kind.has_execution_output("completed") {
-                vec!["completed"]
+                let mut branches = vec!["completed"];
+                if node.kind.has_execution_output("failed") {
+                    branches.push("failed");
+                }
+                branches
             } else if node.kind.has_execution_output("then") {
                 vec!["then"]
             } else {

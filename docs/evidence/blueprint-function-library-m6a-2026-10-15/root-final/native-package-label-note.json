@@ -1,0 +1,3 @@
+{
+  "native-package.log": "Despite this initial label, argv is cargo check for the desktop binary, not a product bundle build. Only native-bundle-build records package_macos_app and actual bundle output."
+}

@@ -1,0 +1,8 @@
+{
+  "instance": "6b5a505d-0951-4c81-8cc6-e647328a16c8",
+  "method": "function-package-catalog",
+  "body": {
+    "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+    "expected_revision": 15
+  }
+}

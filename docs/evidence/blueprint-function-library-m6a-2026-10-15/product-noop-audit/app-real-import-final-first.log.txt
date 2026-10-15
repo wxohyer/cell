@@ -1,0 +1,13 @@
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 27.49s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56)
+
+running 1 test
+test project_controller::blueprint_author::edit_tests::function_library_tests::capture_tests::real_imported_package_same_mode_review_is_empty_before_apply ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1217 filtered out; finished in 0.85s

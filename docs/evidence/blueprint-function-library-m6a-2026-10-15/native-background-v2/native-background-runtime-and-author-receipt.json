@@ -1,0 +1,22 @@
+{
+  "at_utc": "2026-10-15T10:12:06.016351+00:00",
+  "instance": "6b5a505d-0951-4c81-8cc6-e647328a16c8",
+  "run": "bprun:01a13f0b-0b84-7802-b11f-2df39b0efeda",
+  "natural_completed": true,
+  "terminal": {
+    "state": "completed",
+    "active_seconds": 0.896952166,
+    "tasks": 0,
+    "waiting": 0,
+    "faulted_instances": 0,
+    "diagnostics": [],
+    "author_history_changed": false
+  },
+  "cold_reopen_full_author_equal_previous_baseline": true,
+  "after_noop_apply_full_author_equal": true,
+  "after_natural_completion_full_author_equal": true,
+  "after_explicit_stop_full_author_equal": true,
+  "project_revision": 15,
+  "document_revision": 9,
+  "harness_correction": "First assertion incorrectly expected entire ordinary App active_seconds to stay zero. Actual natural completion is valid; ordinary frames advanced .896952166. Host-only tests separately prove notification slices add zero time. No product source changed for this assertion."
+}

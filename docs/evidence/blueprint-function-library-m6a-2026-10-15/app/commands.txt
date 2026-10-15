@@ -1,0 +1,19 @@
+Workspace: /Volumes/App/worktrees/09ff/Cell
+All commands use the existing locked toolchain and dependencies. Generated data only under /Volumes/App/codex.
+
+Native focused (8 tests, includes only m6a_ ignored artifact cases):
+env CARGO_HOME=/Volumes/App/codex/cell/blueprint-function-library/cargo-home CARGO_TARGET_DIR=/Volumes/App/codex/cell/blueprint-function-library/build TMPDIR=/Volumes/App/codex/cell/blueprint-function-library/m6/a1/tmp CELL_M3D_BUFFER_PACKAGE=/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/buffer.cellfn CELL_TYPED_TASK_PACKAGE=/Volumes/App/codex/cell/blueprint-function-library/m4c2c/typed.cellfn cargo test --locked --offline -p cell_editor --lib m6a_ -- --include-ignored --test-threads=1
+
+App wasm test build (does not execute browser):
+env CARGO_HOME=/Volumes/App/codex/cell/blueprint-function-library/cargo-home CARGO_TARGET_DIR=/Volumes/App/codex/cell/blueprint-function-library/build TMPDIR=/Volumes/App/codex/cell/blueprint-function-library/m6/a1/tmp cargo test --locked --offline -p cell_editor --lib --target wasm32-unknown-unknown --no-run
+
+Browser runner uses /Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/chrome as cwd so its normal static file server exposes cell-function-wasm/runner.js, worker.js and original capture-buffer.cellfn/capture-typed.cellfn copies. No separate HTTP harness is required.
+After build, strip-debug.py accepts the exact emitted cell_editor-*.wasm and a NEW output filename; it only removes .debug_* custom sections and records original/copy SHA, sizes and every section. Do not reseal or alter the guests.
+
+Actual browser invocation (the path below is the exact stripped file from this build):
+env TMPDIR=/Volumes/App/codex/cell/blueprint-function-library/m6/a1/tmp CHROMEDRIVER=/Volumes/App/codex/Cell-raytrace-qa/rt5/browser-tools/chromedriver-mac-arm64/chromedriver WASM_BINDGEN_USE_CHROME=1 WASM_BINDGEN_TEST_TIMEOUT=180 /Volumes/App/codex/Cell-raytrace-qa/rt5/browser-tools/wasm-cli/bin/wasm-bindgen-test-runner /Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/chrome/app-m6a-tests-stripped.wasm m6a_actual_app_worker_business_capture_and_propagate --include-ignored --nocapture
+
+The actual-browser test temporarily uses the same-Realm native Worker constructor through the existing documented worker_diagnostic helper, then restores it. Production runner/worker/validator/guest and deadlines are unchanged. Native project tests exercise formal Commands and save/reopen; browser test exercises the App-linked backend + RunSession, not full GUI authoring.
+
+Final consolidated Native execution, after the targeted negative fixture/expectation repair and frontend rebuild, uses the exact compiled binary (no further Cargo invocation):
+env TMPDIR=/Volumes/App/codex/cell/blueprint-function-library/m6/a1/tmp CELL_M3D_BUFFER_PACKAGE=/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/buffer.cellfn CELL_TYPED_TASK_PACKAGE=/Volumes/App/codex/cell/blueprint-function-library/m4c2c/typed.cellfn /Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56 m6a_ --include-ignored --test-threads=1

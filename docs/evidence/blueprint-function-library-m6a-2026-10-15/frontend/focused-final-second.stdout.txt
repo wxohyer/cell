@@ -1,0 +1,10 @@
+
+running 6 tests
+test inspector_rows::library_error_mode_tests::busy_and_revision_changes_retain_original_mode_draft_without_retargeting ... ok
+test inspector_rows::library_error_mode_tests::cancellation_after_dispatch_preserves_the_original_pending_receipt ... ok
+test inspector_rows::library_error_mode_tests::explicit_confirm_queues_one_typed_intent_and_waits_for_author_handoff ... ok
+test inspector_rows::library_error_mode_tests::mode_row_only_appears_for_declared_error_compute_tasks ... ok
+test inspector_rows::library_error_mode_tests::repeated_mode_selection_is_local_and_cancel_or_original_choice_makes_zero_commands ... ok
+test inspector_rows::library_error_mode_tests::wired_error_output_refuses_propagation_with_the_formal_error_and_preserves_the_graph ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 258 filtered out; finished in 8.10s

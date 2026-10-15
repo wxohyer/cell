@@ -1,0 +1,77 @@
+{
+  "base_head": "784f2da83e0f7ed6e845f8b82021f088ea1ff118",
+  "owned_path": "app/cell_editor/src/ui/ui_behavior_tests.rs",
+  "owned_scope": "Only current_ui_test_without_main_or_event_selection_keeps_events_alive_across_author_pages; no Helper or production changes",
+  "before_source_sha256": "be5257f4e6d0f1d6268e78cb11fcc6868581e5e3f0ec6e5d12353ddac98461f7",
+  "after_source_sha256": "38b3be94c5501aa8388a4face7da4f7308c110af264229ac9f6e1df65546d5e8",
+  "original_log": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/logs/app-full-barrier-final.log",
+  "original_failure": {
+    "line": 478,
+    "assertion": "print_texts(&app).len() == 9",
+    "actual": 10,
+    "expected": 9,
+    "stage": "After exact initial six events and three page changes/Button activations, before author/stop/final authority assertions",
+    "complete_print_texts_not_in_original_log": true
+  },
+  "root_cause": "Unresolved: neither read-only exact run nor prefix-diagnostic exact run reproduced the extra Print. No production defect or concrete duplicate event origin established.",
+  "runs": [
+    {
+      "log": "focused-existing-binary-first.log",
+      "command": "/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56 --exact ui::ui_behavior_tests::current_ui_test_without_main_or_event_selection_keeps_events_alive_across_author_pages --nocapture",
+      "source_changed": false,
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 1216,
+      "seconds": 10.44,
+      "binary_note": "Path matches the full-run log; original binary physical hash was not captured before subsequent rebuild."
+    },
+    {
+      "log": "focused-prefix-diagnostic.log",
+      "command": "cargo test -p cell_editor --lib --locked --offline -- --exact ui::ui_behavior_tests::current_ui_test_without_main_or_event_selection_keeps_events_alive_across_author_pages --nocapture",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 1216,
+      "seconds": 16.59
+    }
+  ],
+  "environment": {
+    "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+    "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+    "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m1a/tmp"
+  },
+  "changes": [
+    "Capture the already exact-validated six initial prints as the expected prefix.",
+    "Before each page transition and after its formal settle, require the complete prefix unchanged.",
+    "After each real Button activation, require exactly one additional fixed Print text.",
+    "Keep final count9 and print the full sequence on failure."
+  ],
+  "preserved_assertions": [
+    "Initial three Button and three Slider outputs are exact.",
+    "UI hierarchy page and RunId/Owner identity persist across author pages.",
+    "Runtime remains running and accepts actual events.",
+    "Author bytes/document revision/dirty, published PR/history/cursor remain unchanged.",
+    "Stopping removes the UI test window and retains prints.",
+    "Project main remains unset."
+  ],
+  "no_sleep_extension": true,
+  "no_retry_to_obtain_pass": true,
+  "no_output_filter_or_count_relaxation": true,
+  "production_changed": false,
+  "checks": [
+    "rustfmt --check passed",
+    "git diff --check passed"
+  ],
+  "logs_sha256": {
+    "focused-existing-binary-first.log": "f7ea1e4f699944415f302c72a6386bd94218f052681022b7ae07d6f33abae1cb",
+    "focused-prefix-diagnostic.log": "636e389050f6395bc09c1ab60ce2f1d29be7ed1a70be2c863415eb35ce4fd39d"
+  },
+  "unverified": [
+    "Original extra event not reproduced or identified.",
+    "No new full App run by this agent.",
+    "No Chrome/no-default-features or actual GUI-process run for this diagnosis.",
+    "Other agents own effect_bindings and overall freeze."
+  ],
+  "cargo_window": "No active Cargo; released to Root after one diagnostic focused run"
+}

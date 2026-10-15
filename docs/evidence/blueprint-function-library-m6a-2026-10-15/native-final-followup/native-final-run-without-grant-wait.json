@@ -1,0 +1,16 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "04652ab5-e38a-4c9c-88f8-eff0361fc652",
+    "receipt": {
+      "error": {
+        "code": "runtime_rejected",
+        "message": "runtime operation rejected; inspect editor diagnostics"
+      },
+      "state": "failed"
+    },
+    "runtime_preparation": null,
+    "session_generation": 1
+  }
+}

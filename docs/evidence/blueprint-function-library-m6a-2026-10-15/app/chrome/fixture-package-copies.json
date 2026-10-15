@@ -1,0 +1,12 @@
+[
+  {
+    "original": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/buffer.cellfn",
+    "copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/chrome/capture-buffer.cellfn",
+    "sha256": "91821b8304be1fa4f52b830e612618552ef6ca718a90f1136e8dd0abae9fd5cb"
+  },
+  {
+    "original": "/Volumes/App/codex/cell/blueprint-function-library/m4c2c/typed.cellfn",
+    "copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/chrome/capture-typed.cellfn",
+    "sha256": "b7265db8ebe2d23015017d86747acf62d7a1ece141633c029af14007aafc90bf"
+  }
+]

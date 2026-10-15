@@ -1,0 +1,22 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "active_view": {
+      "asset": "asset:01a13e63-ccbb-72c2-b702-616e8aef7908",
+      "editor_kind": "Blueprint",
+      "group": "main",
+      "mode": null,
+      "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+      "view_root": "279b296f-9d6a-4ef8-878b-2b03e440d0d8",
+      "zoom_factor": 1.0
+    },
+    "author_state_source": "document.query",
+    "observation_kind": "workbench_view_state",
+    "pending": false,
+    "personal_breakpoint_write_enabled": true,
+    "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+    "session_generation": 1,
+    "write_enabled": true
+  }
+}

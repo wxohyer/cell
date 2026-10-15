@@ -81,6 +81,9 @@ UI 和 GUI 不建立另一份作者正文或历史。
 受支持的 Blueprint scalar、move、member delta 校验完整 owner/definition/graph/node scope、
 声明类型及引用不变性；warm 编辑和 Undo/Redo 不做整宿主 codec/snapshot。
 Shared、无 Inline 附件及其他宿主修改走既有完整 Adapter 路径，不声称所有 UI 编辑均为增量。
+Inline 函数库的 `blueprint.library_error_mode` 复用 Blueprint 的实际合同与签名 reducer；
+宿主先核验冻结附件与完整 NodeRef，再委派模式切换或严格同模式证明。
+同模式受理保持作者正文、Revision、历史与游标，不能用空语义 Diff 跳过授权或来源验证。
 字节正文读取、保存或完整 fallback 才 materialize 当前定义与宿主结构，保留所有 Widget、CSS、
 公开 Slot、资源实例与 settings。
 

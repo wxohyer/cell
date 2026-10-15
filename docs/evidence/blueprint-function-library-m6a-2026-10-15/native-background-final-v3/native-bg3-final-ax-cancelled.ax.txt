@@ -1,0 +1,10 @@
+The following is a diff from the previous accessibility tree for Window: "Cell Editor" with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+~				47 checkbox (settable, boolean) 显示高级属性, Value: off
+~				94 checkbox (settable, boolean) on
+~				96 pop up button (settable) 捕获业务错误
+~				97 button (disabled) 确认模式
+~				98 button (disabled) 取消
+~				99 text (settable) 仅捕获已声明业务错误
+输出 code / message / field；其它失败仍终止
+~				102 button 重置
+~		71 button 试跑当前图

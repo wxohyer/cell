@@ -901,6 +901,17 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                 },
             );
         }
+        if let NodeProperty::LibraryCall(call) = &node.property {
+            properties.insert(
+                semantic_name("blueprint.library_error_mode"),
+                property(
+                    "blueprint.library_error_mode",
+                    crate::library_error_authoring::error_mode_name(call.error_mode).to_owned(),
+                    true,
+                )
+                .1,
+            );
+        }
         SemanticNode {
             reference: reference.clone(),
             kind: definition.kind.clone(),
@@ -928,6 +939,7 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                 ];
                 if node.template == NodeTemplate::LibraryCall {
                     actions.push(rebind_library_call_action());
+                    actions.push(library_error_mode_action());
                 }
                 actions
             },
@@ -1323,6 +1335,27 @@ fn create_library_call_action() -> SemanticActionDescriptor {
             fragment_offset_parameter("blueprint.position_y", "Y"),
         ],
     )
+}
+
+fn library_error_mode_action() -> SemanticActionDescriptor {
+    let mut mode = parameter(
+        "blueprint.error_mode",
+        "业务错误模式",
+        SemanticValueKind::Text,
+    );
+    mode.schema.allowed = vec![
+        SemanticValue::Text("propagate".into()),
+        SemanticValue::Text("capture_business".into()),
+    ];
+    let mut result = action(
+        "blueprint.library_error_mode",
+        "设置函数库业务错误模式",
+        ActionRisk::Reversible,
+        true,
+        vec![mode],
+    );
+    result.description = Some("Only a compute Task with declared business errors can capture them. ABI/source/budget/cancellation failures still propagate. Existing Pin identities are retained; disconnect failed/error output wires before disabling capture.".into());
+    result
 }
 
 fn rebind_library_call_action() -> SemanticActionDescriptor {
@@ -1734,7 +1767,7 @@ impl IntoSemanticValue for &str {
 }
 
 pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
-    let operations = [(create_library_call_action(), "blueprint.graph"), (rebind_library_call_action(), "blueprint.node"), (extract_function_action(), "blueprint.graph"), (organization_action(), "blueprint.graph"), (create_node_action(), "blueprint.graph"), (move_nodes_action(), "blueprint.graph"), (delete_nodes_action(), "blueprint.graph"), (duplicate_nodes_action(), "blueprint.graph"), (paste_fragment_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"), (clone_node_action(), "blueprint.node"),
+    let operations = [(create_library_call_action(), "blueprint.graph"), (rebind_library_call_action(), "blueprint.node"), (library_error_mode_action(), "blueprint.node"), (extract_function_action(), "blueprint.graph"), (organization_action(), "blueprint.graph"), (create_node_action(), "blueprint.graph"), (move_nodes_action(), "blueprint.graph"), (delete_nodes_action(), "blueprint.graph"), (duplicate_nodes_action(), "blueprint.graph"), (paste_fragment_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"), (clone_node_action(), "blueprint.node"),
         (set_property_action(), "blueprint.node"), (delete_node_action(), "blueprint.node"), (connect_port_action(), "blueprint.pin"), (disconnect_port_action(), "blueprint.pin")]
         .into_iter().map(|(mut action, kind)| {
             for parameter in &mut action.parameters {

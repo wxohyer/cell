@@ -52,12 +52,13 @@ impl HostDispatcher for Host {
         Ok(())
     }
 }
-struct Rig {
+pub(super) struct Rig {
     session: RunSession,
     host: Host,
     instance: InstanceHandle,
     key: EntryKey,
     grant: FunctionExecutionGrant,
+    capture_idle: Option<EntryKey>,
 }
 fn package() -> package::ValidatedPackage {
     let path = std::env::var("CELL_M3D_BUFFER_PACKAGE")
@@ -108,7 +109,19 @@ fn fixture(limits: RunLimits, corrupt: bool) -> Rig {
     fixture_mode(limits, corrupt, false)
 }
 fn fixture_mode(limits: RunLimits, corrupt: bool, large: bool) -> Rig {
-    let package = package();
+    fixture_package(package(), limits, corrupt, large, false)
+}
+fn fixture_package(
+    package: package::ValidatedPackage,
+    limits: RunLimits,
+    corrupt: bool,
+    large: bool,
+    capture: bool,
+) -> Rig {
+    assert_eq!(
+        package.digest(),
+        "sha256:2ebba84761efa4a00fdcd2d0a65a99860a7c8c68e20b19bdd48fb1cb7210c9e0"
+    );
     let module: Arc<ValidatedModule> = Arc::new(package.modules().values().next().unwrap().clone());
     let library = Arc::new(package.library().clone());
     let mut ids = SequenceIdGenerator::new(96_000_000);
@@ -253,6 +266,39 @@ fn fixture_mode(limits: RunLimits, corrupt: bool, large: bool) -> Rig {
             call.input_overrides
                 .insert(port, blueprint_editor::AuthorValue::String(TEXT.into()));
         }
+        if capture && function == "gunzip" {
+            let NodeProperty::LibraryCall(property) = &mut def.graphs[0]
+                .data
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == node)
+                .unwrap()
+                .property
+            else {
+                unreachable!()
+            };
+            property.error_mode = LibraryErrorMode::CaptureBusiness;
+            let item = def
+                .graph(graph)
+                .unwrap()
+                .nodes
+                .iter()
+                .find(|n| n.id == node)
+                .unwrap();
+            let signature = blueprint_editor::node_signature(&def, graph, item, &[]).unwrap();
+            let generator = cell_id::NamespacedIdGenerator::new(*node.as_raw());
+            let item = def.graphs[0]
+                .data
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == node)
+                .unwrap();
+            item.pins = signature
+                .iter()
+                .map(|pin| generator.derive(format!("pin/{}", pin.id)))
+                .collect();
+            item.dynamic_pins = signature;
+        }
         nodes.push((node, entry));
     }
     connect(&mut def, graph, beginid, "then", nodes[0].0, "exec");
@@ -331,6 +377,61 @@ fn fixture_mode(limits: RunLimits, corrupt: bool, large: bool) -> Rig {
         printid,
         "value",
     );
+    if capture {
+        let target = nodes
+            .iter()
+            .find(|(_, entry)| entry.reference.identity.function_id == "gunzip")
+            .unwrap()
+            .0;
+        let mut previous = target;
+        for key in ["code", "message", "field"] {
+            let print = NodeData::new(ids.generate(), NodeTemplate::PrintString);
+            let print_id = print.id;
+            def.graphs[0].data.nodes.push(print);
+            connect(
+                &mut def,
+                graph,
+                previous,
+                if previous == target { "failed" } else { "then" },
+                print_id,
+                "exec",
+            );
+            connect(
+                &mut def,
+                graph,
+                target,
+                &library_error_port_id(key).unwrap().to_string(),
+                print_id,
+                "value",
+            );
+            previous = print_id;
+        }
+    }
+    let capture_idle = if capture {
+        let idle = NodeData::new(ids.generate(), NodeTemplate::BeginPlay);
+        let idle_node = idle.id;
+        let idle_event = ids.generate();
+        let idle_handler = ids.generate();
+        def.graphs[0].data.nodes.push(idle);
+        def.events.push(EventDeclaration {
+            id: idle_event,
+            name: "capture idle".into(),
+            parameters: vec![],
+            host_event: None,
+            entry: Some(idle_node),
+        });
+        def.handlers.push(EventHandlerDeclaration {
+            id: idle_handler,
+            event: idle_event,
+            graph,
+            entry: idle_node,
+            target: None,
+            host_event: "m6a.idle".into(),
+        });
+        Some(EntryKey::Handler(idle_handler))
+    } else {
+        None
+    };
     let sourcekey = DefinitionSourceKey {
         definition: def.id,
         resource: FrozenResourceRef {
@@ -406,6 +507,7 @@ fn fixture_mode(limits: RunLimits, corrupt: bool, large: bool) -> Rig {
         instance,
         key,
         grant,
+        capture_idle,
     }
 }
 fn advance(rig: &mut Rig) {
@@ -420,6 +522,7 @@ fn until(mut f: impl FnMut() -> bool) {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires final built CELL_M3D_BUFFER_PACKAGE artifact"]
 fn final_buffer_package_frontend_compiles_and_real_native_gzip_roundtrip_runs() {
@@ -436,6 +539,7 @@ fn final_buffer_package_frontend_compiles_and_real_native_gzip_roundtrip_runs() 
     r.session.stop(&mut r.host);
     assert_eq!(r.session.bytes_observation().resident_bytes, 0);
 }
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires final built CELL_M3D_BUFFER_PACKAGE artifact"]
 fn paused_buffer_intent_does_not_start_then_real_terminal_admits_without_tick() {
@@ -467,6 +571,7 @@ fn paused_buffer_intent_does_not_start_then_real_terminal_admits_without_tick() 
     });
     assert_eq!(r.host.messages, vec![TEXT]);
 }
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires final built CELL_M3D_BUFFER_PACKAGE artifact"]
 fn native_buffer_bad_gzip_and_revoked_start_finish_original_ticket() {
@@ -507,6 +612,7 @@ fn native_buffer_bad_gzip_and_revoked_start_finish_original_ticket() {
         LibraryCallErrorKind::Permission
     );
 }
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires final built CELL_M3D_BUFFER_PACKAGE artifact"]
 fn native_buffer_guest_credit_refusal_never_executes_or_leaves_suspended_ticket() {
@@ -537,6 +643,7 @@ fn native_buffer_guest_credit_refusal_never_executes_or_leaves_suspended_ticket(
     assert_eq!(r.session.bytes_observation().copy_bytes, 0);
     assert_eq!(r.session.bytes_observation().staging_bytes, 0);
 }
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires final built CELL_M3D_BUFFER_PACKAGE artifact"]
 fn native_buffer_queue_backpressure_keeps_same_permit_and_grant_revocation_discards_it() {
@@ -574,6 +681,7 @@ fn native_buffer_queue_backpressure_keeps_same_permit_and_grant_revocation_disca
     assert_eq!(r.session.bytes_observation().copy_bytes, 0);
     assert_eq!(r.session.bytes_observation().staging_bytes, 0);
 }
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires final built CELL_M3D_BUFFER_PACKAGE artifact"]
 fn native_buffer_running_owner_retirement_preserves_credits_until_actual_exit() {
@@ -593,6 +701,7 @@ fn native_buffer_running_owner_retirement_preserves_credits_until_actual_exit() 
     assert_eq!(r.session.bytes_observation().pins, 0);
     assert!(r.session.take_completed().is_empty());
 }
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires final built CELL_M3D_BUFFER_PACKAGE artifact"]
 fn native_buffer_running_grant_revoke_prefers_permission_after_real_exit() {
@@ -624,6 +733,7 @@ fn native_buffer_running_grant_revoke_prefers_permission_after_real_exit() {
     assert_eq!(r.session.bytes_observation().copy_bytes, 0);
     assert_eq!(r.session.bytes_observation().pins, 0);
 }
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires final built CELL_M3D_BUFFER_PACKAGE artifact"]
 fn native_buffer_fifo_retry_uses_original_candidate_then_delivers_once() {
@@ -660,6 +770,7 @@ fn native_buffer_fifo_retry_uses_original_candidate_then_delivers_once() {
     assert_eq!(r.session.bytes_observation().copy_bytes, 0);
     assert_eq!(r.session.bytes_observation().staging_bytes, 0);
 }
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires final built CELL_M3D_BUFFER_PACKAGE artifact"]
 fn buffer_failure_with_insufficient_current_live_budget_returns_fatal_stop_not_retry() {
@@ -716,4 +827,118 @@ fn buffer_failure_with_insufficient_current_live_budget_returns_fatal_stop_not_r
     drop(data);
     drop(guard);
     assert_eq!(r.session.bytes_observation().copy_bytes, 0);
+}
+
+// Same immutable package and original author compiler/permit path on both hosts.
+pub(super) fn m6a_fixture_from_bytes(bytes: &[u8]) -> Rig {
+    fixture_package(
+        package::read_zip(bytes).unwrap(),
+        Default::default(),
+        true,
+        false,
+        true,
+    )
+}
+pub(super) fn m6a_pump(rig: &mut Rig) -> bool {
+    advance(rig);
+    rig.host.tasks.len() == 0 && rig.session.observe().tasks == 0
+}
+pub(super) fn m6a_assert_captured(rig: &mut Rig) {
+    assert!(
+        rig.session.observe().diagnostics.is_empty(),
+        "{:?}",
+        rig.session.observe().diagnostics
+    );
+    assert_eq!(
+        rig.host.calls, 2,
+        "from_utf8 then real failing gunzip; no to_utf8 success fallback"
+    );
+    assert_eq!(rig.host.messages.len(), 3);
+    assert_eq!(rig.host.messages[0], "org.cell.buffer.codec");
+    assert!(!rig.host.messages[1].is_empty());
+    assert_eq!(rig.host.messages[2], "");
+    assert_eq!(rig.session.bytes_observation().copy_bytes, 0);
+    assert_eq!(rig.host.tasks.retained, 0);
+    let before = rig.host.messages.clone();
+    assert!(m6a_pump(rig));
+    assert_eq!(rig.host.messages, before);
+}
+pub(super) fn m6a_success_credit_fixture(bytes: &[u8]) -> Rig {
+    fixture_package(
+        package::read_zip(bytes).unwrap(),
+        RunLimits {
+            ready_items: 1,
+            ..Default::default()
+        },
+        false,
+        false,
+        true,
+    )
+}
+pub(super) fn m6a_stage_success(rig: &mut Rig) -> bool {
+    if let Some(idle) = rig.capture_idle {
+        let at_gunzip = rig
+            .host
+            .tasks
+            .pending
+            .values()
+            .any(|pending| pending.binding.reference().identity.function_id == "gunzip");
+        if !at_gunzip {
+            advance(rig);
+            return false;
+        }
+        rig.session
+            .start(rig.instance, idle, Default::default())
+            .unwrap();
+        rig.capture_idle = None;
+    }
+    rig.host.tasks.drain(&mut rig.session).unwrap();
+    rig.host.tasks.pending.values().any(|pending| {
+        pending.binding.reference().identity.function_id == "gunzip"
+            && pending.buffer.as_ref().is_some_and(|work| work.is_frozen())
+    })
+}
+pub(super) fn m6a_assert_staged_credit(rig: &mut Rig) {
+    let ticket = *rig.host.tasks.pending.keys().next().unwrap();
+    let stats = rig.session.bytes_observation();
+    assert!(
+        stats.copy_bytes > 0 && stats.staging_bytes > 0,
+        "original sealed buffer output and permit remain charged until FIFO admission: {stats:?}"
+    );
+    assert!(rig.host.messages.is_empty());
+    for _ in 0..3 {
+        rig.host.tasks.drain(&mut rig.session).unwrap();
+        assert_eq!(rig.session.bytes_observation(), stats);
+        assert_eq!(
+            rig.host.tasks.pending.keys().copied().collect::<Vec<_>>(),
+            vec![ticket]
+        );
+        assert_eq!(rig.host.calls, 3);
+    }
+}
+pub(super) fn m6a_assert_success_credit_returned(rig: &Rig) {
+    assert!(
+        rig.session.observe().diagnostics.is_empty(),
+        "{:?}",
+        rig.session.observe().diagnostics
+    );
+    assert_eq!(rig.host.messages, [TEXT]);
+    assert_eq!(rig.host.calls, 4);
+    assert_eq!(rig.session.bytes_observation().copy_bytes, 0);
+    assert_eq!(rig.session.bytes_observation().staging_bytes, 0);
+    assert_eq!(rig.host.tasks.retained, 0);
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires frozen CELL_M3D_BUFFER_PACKAGE artifact"]
+fn m6a_real_app_buffer_business_capture_uses_original_permit() {
+    let bytes = std::fs::read(std::env::var("CELL_M3D_BUFFER_PACKAGE").unwrap()).unwrap();
+    let mut rig = m6a_fixture_from_bytes(&bytes);
+    until(|| m6a_pump(&mut rig));
+    m6a_assert_captured(&mut rig);
+    let mut rig = m6a_success_credit_fixture(&bytes);
+    until(|| m6a_stage_success(&mut rig));
+    m6a_assert_staged_credit(&mut rig);
+    until(|| m6a_pump(&mut rig));
+    m6a_assert_success_credit_returned(&rig);
 }

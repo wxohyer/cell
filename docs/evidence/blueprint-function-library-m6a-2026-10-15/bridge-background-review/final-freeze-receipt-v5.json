@@ -1,0 +1,85 @@
+{
+  "reviewed_utc": "2026-10-15T10:05:31.796412+00:00",
+  "head": "784f2da83e0f7ed6e845f8b82021f088ea1ff118",
+  "owner_manifest_sha256": "ae3ce9e1a2f4803f236ce25163e97ea5845bbe5333ea94bf2f5fdebde916835c",
+  "owner_manifest_expected": "ae3ce9e1a2f4803f236ce25163e97ea5845bbe5333ea94bf2f5fdebde916835c",
+  "source_count": 22,
+  "source_mismatches": [],
+  "changed_since_v4": {
+    "eui_winit/src/lib.rs": {
+      "before": "738521574d5bd596f36c0fd96ba100f8dc06a896d03679721d0e7389b995c184",
+      "after": "3a94732439ea5dd0f9b403c7e4d0984280b7d5c8f3fa601ff46d050d9d08af2b"
+    },
+    "eui_winit/src/application_work_tests.rs": {
+      "before": "459eed43bbb2e20e7716936f8b5b2e591339ddf62bcc5fafe756aee3d3297bf6",
+      "after": "1c46f52b87f7b2e2e06da5139f6c22ca81d47af2acb6cbf29539ba682d2660ec"
+    }
+  },
+  "verified_source_sha256": {
+    "blueprint_function_wasm/src/native.rs": "9ab1127bb0c47a9e22d04eb1c818e91c44c54c6ee4cf25466e90d1796f9ec8a7",
+    "blueprint_function_wasm/src/native/buffer.rs": "29e61b3239f547e22584778c26920b53d531d6f07a7f5f81c891acaa00706060",
+    "app/cell_editor/src/application_runtime_host.rs": "faa0a87061ad370e2955f557d87ae14562f60e4577fe57fb7d5fd032c2611e6e",
+    "app/cell_editor/src/application_runtime_host/function_tasks.rs": "56796c4a71e0555fcc92ba27c5979c0ec2fb0b7aa14272f7fb13398c1ccd5bb7",
+    "app/cell_editor/src/application_runtime_host/function_tasks/native.rs": "908cd7a0c6a9f38a94cb1fa5aa7aa76b151ff4f2ce01f507ae1916bdb52ee579",
+    "app/cell_editor/src/application_runtime_host/function_tasks/web.rs": "4d9c8957c5c00fd6101fd6a98726a09b9f580919b71ade66b0ef69b8ad5b3618",
+    "app/cell_editor/src/application_runtime_host/function_tasks/buffer.rs": "8efa96e6d9771059c5fdbd2a3a1c3bd213964e37eb8bbc5303e87ca2b4f61739",
+    "app/cell_editor/src/application_runtime_host/function_tasks/typed.rs": "29558830a3f14e4aad5c32012193719aa50fc47aa93d2cd89b2e4cebe04541c1",
+    "app/cell_editor/src/application_run.rs": "6ba924c736f1c7ebc4c85d253ad519a53e96d56f1001d3e42d733089d07776f7",
+    "app/cell_editor/src/application_run_control.rs": "380171135f7a5f113d104d1960cc36c25b25b47e7feab0a7ccf838e670ddc977",
+    "app/cell_editor/src/ui/application_run.rs": "96d4c887588b280c7c20dbf42ee88d92fa8d78e35e6f1aef274dd0883a282bc9",
+    "app/cell_editor/src/ui.rs": "c437010b68c2bd2deec4dd1993524b1f053943b3eb41c73321d19c99d62d80eb",
+    "app/cell_editor/web/function-tasks.js": "c126dd6de04f2da0f1a743715fc4c83e7d38a6e0b04413d9b4835470464e15f7",
+    "eui_winit/src/lib.rs": "3a94732439ea5dd0f9b403c7e4d0984280b7d5c8f3fa601ff46d050d9d08af2b",
+    "blueprint_function_wasm/tests/native_typed.rs": "3ecb9657e73fdfbf02a0add1f68ffdca23f041d095f5881e2d1c6d261fa106c9",
+    "blueprint_function_wasm/tests/native_buffer.rs": "ce13d3baafdac4f43472401e159ffc09d437e560dc720719ad197b52e4197ea1",
+    "app/cell_editor/src/ui/function_library_background_tests.rs": "4d273ace90dc05e55cdb433024bfd1bc9f5274038a7ac96b71abb9c56943e8ad",
+    "app/cell_editor/src/ui/function_library_integration_tests.rs": "57e5ba24ca1a057b666b05cabf6f7305b712baa54db026ec7990447833e6973a",
+    "app/cell_editor/src/application_runtime_host/function_tasks/web_task_tests.rs": "98c15eaf270a449d172608d5542559bd382e585ba433ac6dfb4f3eab7c2c0e40",
+    "app/cell_editor/src/application_runtime_host/function_tasks/typed_web_tests.rs": "4f8d17d7010eb3a0f0f644ef9a1254f79b8df7d5c1efe77c585983ae48fd4453",
+    "app/cell_editor/web/function-tasks.test.mjs": "708c58996278c6a71c6239f667b6201d9ed77117d006ff86c977b9662eae6c58",
+    "eui_winit/src/application_work_tests.rs": "1c46f52b87f7b2e2e06da5139f6c22ca81d47af2acb6cbf29539ba682d2660ec"
+  },
+  "artifacts": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/fairness-v2/app-host-final.log",
+      "sha256": "e59958de6ffa3b59f598ccc1cd4b9fd2abad42fc593d3bb3c7d7f82db3529c64",
+      "matches_manifest": true
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/fairness-v2/final-handoff.txt",
+      "sha256": "a830d068a18be75fb1acdaeb9342927b0c449a865f3ab822ce40fcaa1978cef4",
+      "matches_manifest": true
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/fairness-v2/native-final.log",
+      "sha256": "ae620c2b411996ac280a6ec01d62e164950367181d1ff33c5bb8d62bd06f77c5",
+      "matches_manifest": true
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/fairness-v2/native-green.log",
+      "sha256": "7b069fa22ad9002fd46e66ba644d775cd629fca615dd9fb5bc2f3e47d8224ef2",
+      "matches_manifest": true
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/fairness-v2/native-red.log",
+      "sha256": "ff001c6bd17034fb9093748f5a18069d3b3646c749f7051c9f57336816003b63",
+      "matches_manifest": true
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/fairness-v2/normal-frame-regression.log",
+      "sha256": "ad81c3387dc1a49db6f65d3d2b483109e9b8dd65551688f7e29c053cab9f803a",
+      "matches_manifest": true
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/fairness-v2/red-regression.rs.txt",
+      "sha256": "b7ad94bd574465c299471e5587696fb35171a04e737dba453e595b7a67e72e32",
+      "matches_manifest": true
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/fairness-v2/wasm-check.log",
+      "sha256": "24889ed5da720f0d761ba971a949109611d3de608708125d9ed1aec7579fef69",
+      "matches_manifest": true
+    }
+  ],
+  "auditor_execution": "Read only; no Cargo, UI, source edit or instance operation."
+}

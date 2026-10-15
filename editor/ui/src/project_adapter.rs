@@ -49,6 +49,9 @@ impl UiProjectAdapter {
 }
 
 impl ProjectDomainAdapter for UiProjectAdapter {
+    fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
+        request.operation.as_str() == "blueprint.library_error_mode"
+    }
     fn working_state_schema(&self) -> Option<&str> {
         Some(crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA)
     }

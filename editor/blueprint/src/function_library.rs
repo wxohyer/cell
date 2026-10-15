@@ -1,4 +1,5 @@
 //! Read-only catalog entries and shared author helpers for library call nodes.
+pub use crate::library_error_authoring::{error_mode_eligible, set_error_mode};
 pub use blueprint_definition::function_library::*;
 use blueprint_definition::{
     AuthorValue, BlueprintDefinition, GraphId, LibraryCallProperty, LibraryImport,
@@ -885,6 +886,7 @@ pub fn create_call(
     node.property = NodeProperty::LibraryCall(LibraryCallProperty {
         import: Some(import_id),
         function_id: entry.reference.identity.function_id.clone(),
+        error_mode: crate::LibraryErrorMode::Propagate,
         input_overrides: BTreeMap::new(),
         parameter_overrides: BTreeMap::new(),
     });
@@ -1114,12 +1116,16 @@ pub(crate) fn validate_override_delta(
     let (NodeProperty::LibraryCall(old), NodeProperty::LibraryCall(new)) = (before, after) else {
         return Err(fail("library delta requires library call properties"));
     };
-    if old.import != new.import || old.function_id != new.function_id {
+    if old.import != new.import
+        || old.function_id != new.function_id
+        || old.error_mode != new.error_mode
+    {
         return Err(fail("library field edit cannot rebind a function"));
     }
     let mut checked = NodeProperty::LibraryCall(LibraryCallProperty {
         import: new.import,
         function_id: new.function_id.clone(),
+        error_mode: new.error_mode,
         input_overrides: BTreeMap::new(),
         parameter_overrides: BTreeMap::new(),
     });
@@ -1291,5 +1297,7 @@ pub(crate) fn resolve_call(
             overrides,
         )
     };
-    call.map(Arc::new).map_err(|error| error.to_string())
+    call.and_then(|call| call.with_error_mode(property.error_mode))
+        .map(Arc::new)
+        .map_err(|error| error.to_string())
 }

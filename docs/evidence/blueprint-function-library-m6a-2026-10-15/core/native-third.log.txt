@@ -1,0 +1,38 @@
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+warning: field `list` is never read
+  --> blueprint/src/library_compound_tests.rs:20:5
+   |
+14 | struct Fixture {
+   |        ------- field in this struct
+...
+20 |     list: TypeId,
+   |     ^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `blueprint` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.39s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/blueprint-d93b31f71d2e0ecc)
+
+running 8 tests
+test invocation::tests::library_tests::capture_tests::m6a_mode_checked_and_success_abi_does_not_grow ... ok
+test invocation::tests::library_tests::capture_tests::m6a_legacy_nested_wrong_kind_and_implicit_return_cannot_bypass_capture_gate ... ok
+
+thread 'invocation::tests::library_tests::capture_tests::m6a_capture_single_value_budget_fails_before_publishing_error_outputs' (1431244) panicked at blueprint/src/invocation_library_capture_tests.rs:64:9:
+capture did not await a real host ticket: Faulted("execution value size budget exhausted")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test invocation::tests::library_tests::capture_tests::m6a_single_string_task_error_cannot_be_an_implicit_success_return ... ok
+test invocation::tests::library_tests::capture_tests::m6a_capture_single_value_budget_fails_before_publishing_error_outputs ... FAILED
+test invocation::tests::library_tests::capture_tests::m6a_success_business_success_visits_replace_complete_output_sets ... ok
+test invocation::tests::library_tests::capture_tests::m6a_multi_output_success_and_business_paths_are_real_flow ... ok
+test invocation::tests::library_tests::capture_tests::m6a_forged_branch_merge_entry_bypass_and_old_loop_result_are_rejected ... ok
+test invocation::tests::library_tests::capture_tests::m6a_system_and_undeclared_business_errors_cannot_be_captured ... ok
+
+failures:
+
+failures:
+    invocation::tests::library_tests::capture_tests::m6a_capture_single_value_budget_fails_before_publishing_error_outputs
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 202 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p blueprint --lib`

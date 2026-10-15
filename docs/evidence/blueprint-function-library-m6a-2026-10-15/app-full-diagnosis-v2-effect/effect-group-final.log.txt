@@ -1,0 +1,21 @@
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 22.04s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56)
+
+running 8 tests
+test ui::scene_tests::effect_bindings::capture_effect_binding_dialog_gpu ... ignored, renders actual Effect binding dialog through Metal to /tmp
+test ui::scene_tests::effect_bindings::effect_modal_is_global_and_real_scene_creation_and_open_do_not_panic ... ok
+test ui::scene_tests::effect_bindings::effect_resource_drop_creates_playable_scene_instance_in_one_command ... ok
+test ui::scene_tests::effect_bindings::choosing_current_effect_clock_keeps_dynamic_and_fixed_edit_widgets ... ok
+test ui::scene_tests::effect_bindings::effect_binding_numbers_and_checkbox_are_draft_and_cancel_is_zero_commands ... ok
+effect readonly boundary: cursor=ProjectEditCursor { session: ProjectEditSessionId("projectedit:01a13e7c-429f-78e1-96ee-b1a53f06d0e7"), seq: 7 } fully_published=Ok(true) publication=false source_refs=6
+test ui::scene_tests::effect_bindings::effect_binding_confirm_is_one_transaction_and_saved_binding_reopens_exactly ... ok
+test ui::scene_tests::effect_bindings::effect_binding_stale_selection_and_changed_permissions_reject_confirmation ... ok
+test ui::scene_tests::effect_bindings::effect_binding_shared_clip_switch_retires_old_fields_and_saves_visible_mapping ... ok
+
+test result: ok. 7 passed; 0 failed; 1 ignored; 0 measured; 1209 filtered out; finished in 18.46s

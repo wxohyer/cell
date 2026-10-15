@@ -1,0 +1,10 @@
+{
+  "runner.js": {
+    "source": "/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm/web/runner.js",
+    "sha256": "70a4a4a2c448bdfe56d377cf941a669df40249b190a11fb03ac9fa536b191014"
+  },
+  "worker.js": {
+    "source": "/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm/web/worker.js",
+    "sha256": "f69f7c9dbfc45af7ea18db1fcd3673fc661ce1878e81bd8bb125c7ab8017cd09"
+  }
+}

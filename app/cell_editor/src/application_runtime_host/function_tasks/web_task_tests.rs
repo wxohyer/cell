@@ -61,8 +61,18 @@ async fn module() -> Arc<ValidatedModule> {
     Arc::new(module)
 }
 async fn wait(task: &mut BufferTask) -> Result<BufferOutput, LibraryCallError> {
+    let notified = Arc::new(AtomicUsize::new(0));
+    let wake = notified.clone();
+    task.set_completion_waker(Some(Arc::new(move || {
+        wake.fetch_add(1, Ordering::SeqCst);
+    })));
+
     for _ in 0..2000 {
-        if let Some(result) = task.poll() {
+        if notified.load(Ordering::SeqCst) > 0 {
+            assert_eq!(notified.load(Ordering::SeqCst), 1);
+            let result = task
+                .poll()
+                .expect("completion wake precedes no physical retirement barrier");
             if result.is_err() {
                 console_log!("App buffer diagnostic: {}", diagnostics(&task.value));
             }

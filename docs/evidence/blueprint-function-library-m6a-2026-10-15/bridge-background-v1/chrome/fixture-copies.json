@@ -1,0 +1,37 @@
+[
+  {
+    "source": "/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm/web/runner.js",
+    "copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/chrome/cell-function-wasm/runner.js",
+    "sha256": "70a4a4a2c448bdfe56d377cf941a669df40249b190a11fb03ac9fa536b191014"
+  },
+  {
+    "source": "/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm/web/worker.js",
+    "copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/chrome/cell-function-wasm/worker.js",
+    "sha256": "f69f7c9dbfc45af7ea18db1fcd3673fc661ce1878e81bd8bb125c7ab8017cd09"
+  },
+  {
+    "source": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/buffer-five.wasm",
+    "copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/chrome/capture-buffer.wasm",
+    "sha256": "6dd7e13906238328ae4243ec1b040350e7aeb886616f5c900823e7dcb97da9d2"
+  },
+  {
+    "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2c/web/cell_function_typed_fixture.wasm",
+    "copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/chrome/capture-typed.wasm",
+    "sha256": "914eaaa0311a96c8f53397fb85efbd84cb349898484c7cfb28c5af78ef585470"
+  },
+  {
+    "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2c/web/probe-vectors.json",
+    "copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/chrome/capture-typed-vectors.json",
+    "sha256": "15718d99188ba369c315da3d7274fef537675aff0654485d13dbf7d6580b6b21"
+  },
+  {
+    "source": "/Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/buffer.cellfn",
+    "copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/chrome/capture-buffer.cellfn",
+    "sha256": "91821b8304be1fa4f52b830e612618552ef6ca718a90f1136e8dd0abae9fd5cb"
+  },
+  {
+    "source": "/Volumes/App/codex/cell/blueprint-function-library/m4c2c/typed.cellfn",
+    "copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/bridge-background-audit/chrome/capture-typed.cellfn",
+    "sha256": "b7265db8ebe2d23015017d86747acf62d7a1ece141633c029af14007aafc90bf"
+  }
+]

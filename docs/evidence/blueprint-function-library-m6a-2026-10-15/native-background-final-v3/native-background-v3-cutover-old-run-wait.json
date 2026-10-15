@@ -1,0 +1,18 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "eaed154b-2ff3-4e9c-8f18-a2ffdb2b3cad",
+    "receipt": {
+      "result": {
+        "author_history_changed": false,
+        "preparation": null,
+        "run": null,
+        "state": "stopped"
+      },
+      "state": "completed"
+    },
+    "runtime_preparation": null,
+    "session_generation": 1
+  }
+}

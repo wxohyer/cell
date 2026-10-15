@@ -921,6 +921,36 @@ impl ProgramInvocation {
         self.library_error = Some(error);
         message
     }
+    fn capture_budget_result<T>(
+        &mut self,
+        call: &crate::CompiledLibraryCall,
+        result: Result<T, String>,
+    ) -> Result<T, String> {
+        result.map_err(|message| {
+            self.record_library_error(
+                call,
+                crate::LibraryCallError::new(
+                    crate::LibraryCallErrorKind::Budget,
+                    "cell.library.capture_budget",
+                    message,
+                ),
+            )
+        })
+    }
+    fn resume_budget_result<T>(
+        &mut self,
+        result: Result<T, String>,
+        captured: bool,
+    ) -> Result<T, String> {
+        if !captured {
+            return result;
+        }
+        let call = self
+            .suspended_library
+            .clone()
+            .ok_or("captured resume has no frozen library binding")?;
+        self.capture_budget_result(&call, result)
+    }
     pub fn source_location(&self) -> Option<SourceLocation> {
         self.last_source.clone()
     }
@@ -945,6 +975,8 @@ impl ProgramInvocation {
     }
     pub fn resume(&mut self, payload: ResumePayload) -> Result<(), String> {
         let event_payload = matches!(&payload, ResumePayload::Event { .. });
+        let mut captured_business = false;
+        let mut failure_outputs = None;
         let payload = if let ResumePayload::LibraryTask { ticket, result } = payload {
             if !matches!(self.state, InvocationState::Suspended(Suspension::HostTask { ticket: expected }) if expected == ticket)
             {
@@ -959,7 +991,73 @@ impl ProgramInvocation {
                     ticket,
                     result: Ok(values),
                 },
-                Err(error) => return Err(self.record_library_error(&call, error)),
+                Err(error) => {
+                    // Attribution validates the exact declared code and field before
+                    // capture. Reserve its diagnostic/identity copies first.
+                    self.capture_budget_result(
+                        &call,
+                        self.budget.retain(call.error_attribution_bytes()),
+                    )?;
+                    let error = error.attributed(&call, self.last_source.clone());
+                    if call.error_mode() != blueprint_definition::LibraryErrorMode::CaptureBusiness
+                        || error.kind != crate::LibraryCallErrorKind::Business
+                    {
+                        return Err(self.record_library_error(&call, error));
+                    }
+                    let text = error.code.len()
+                        + error.message.len()
+                        + error.field.as_ref().map_or(0, String::len);
+                    if [&error.code, &error.message]
+                        .into_iter()
+                        .any(|s| s.len() > self.limits.value_bytes)
+                        || error
+                            .field
+                            .as_ref()
+                            .is_some_and(|s| s.len() > self.limits.value_bytes)
+                    {
+                        return self.capture_budget_result(
+                            &call,
+                            Err("captured business error exceeds single-value budget".into()),
+                        );
+                    }
+                    let reservation = (|| {
+                        let bytes =
+                            crate::run_support::private_rows_bytes::<(String, Value)>(
+                                3,
+                                3 * 64 + text,
+                            )?
+                            .checked_add(crate::run_support::private_rows_bytes::<(
+                                String,
+                                ValueType,
+                            )>(3, 3 * 64)?)
+                            .ok_or("captured business error budget reservation overflow")?;
+                        self.budget.retain(bytes)
+                    })();
+                    self.capture_budget_result(&call, reservation)?;
+                    // Copy only bounded logical text after preflight; transport
+                    // String capacity is never retained as an uncharged value.
+                    let values = [
+                        ("code", error.code.clone()),
+                        ("message", error.message.clone()),
+                        ("field", error.field.as_ref().cloned().unwrap_or_default()),
+                    ]
+                    .into_iter()
+                    .map(|(key, text)| {
+                        (
+                            blueprint_definition::library_error_port_id(key)
+                                .expect("reserved error key")
+                                .to_string(),
+                            Value::Str(text),
+                        )
+                    })
+                    .collect();
+                    failure_outputs = Some(call.error_output_types());
+                    captured_business = true;
+                    ResumePayload::HostTask {
+                        ticket,
+                        result: Ok(values),
+                    }
+                }
             }
         } else {
             payload
@@ -1028,7 +1126,9 @@ impl ProgramInvocation {
                 },
             ) if *ticket == actual => {
                 let values = result?;
-                let values = if let Some(call) = self.suspended_library.clone() {
+                let values = if captured_business {
+                    values
+                } else if let Some(call) = self.suspended_library.clone() {
                     self.budget.retain(
                         crate::run_support::private_rows_bytes::<(PortId, Value)>(values.len(), 0)?,
                     )?;
@@ -1060,24 +1160,26 @@ impl ProgramInvocation {
                         validate_public_value(value)?;
                     }
                 }
-                validate_parameters(
-                    &values,
-                    self.suspended_host_outputs
-                        .as_deref()
-                        .ok_or("frozen host result schema is missing")?,
-                    self.limits.value_bytes,
-                )
-                .map_err(|error| {
-                    self.host_parameter_error(
-                        error,
-                        self.suspended_node.as_ref().and_then(|id| {
-                            self.frames
-                                .last()
-                                .and_then(|frame| frame.graph.nodes.get(id))
-                        }),
-                        "result",
+                if !captured_business {
+                    validate_parameters(
+                        &values,
+                        self.suspended_host_outputs
+                            .as_deref()
+                            .ok_or("frozen host result schema is missing")?,
+                        self.limits.value_bytes,
                     )
-                })?;
+                    .map_err(|error| {
+                        self.host_parameter_error(
+                            error,
+                            self.suspended_node.as_ref().and_then(|id| {
+                                self.frames
+                                    .last()
+                                    .and_then(|frame| frame.graph.nodes.get(id))
+                            }),
+                            "result",
+                        )
+                    })?;
+                }
                 values
             }
             _ => {
@@ -1114,39 +1216,46 @@ impl ProgramInvocation {
             values
         };
         for value in values.values() {
-            validate_value(value, self.limits.value_bytes)?;
+            self.resume_budget_result(
+                validate_value(value, self.limits.value_bytes),
+                captured_business,
+            )?;
             // A completed host task delivers outputs once; cached aliases do not charge again.
-            self.budget.process_value(value)?;
-            self.budget.retain(value_bytes(value))?;
+            self.resume_budget_result(self.budget.process_value(value), captured_business)?;
+            self.resume_budget_result(self.budget.retain(value_bytes(value)), captured_business)?;
         }
         if self.suspended_node.is_some() {
-            let payload_copy = self.suspended_outputs.keys().try_fold(0usize, |sum, pin| {
-                sum.checked_add(
-                    clone_payload_bytes(
-                        values
-                            .get(pin)
-                            .ok_or("resume result is missing a declared output")?,
+            let reservation = (|| {
+                let resume_outputs = failure_outputs.as_ref().unwrap_or(&self.suspended_outputs);
+                let payload_copy = resume_outputs.keys().try_fold(0usize, |sum, pin| {
+                    sum.checked_add(
+                        clone_payload_bytes(
+                            values
+                                .get(pin)
+                                .ok_or("resume result is missing a declared output")?,
+                        )
+                        .checked_mul(3)
+                        .ok_or("resume output copy overflow")?,
                     )
-                    .checked_mul(3)
-                    .ok_or("resume output copy overflow")?,
-                )
-                .ok_or("resume output copy overflow")
-            })?;
-            let rows = crate::run_support::private_rows_bytes::<(String, Value)>(
-                self.suspended_outputs.len() * 2,
-                self.suspended_outputs.keys().map(|s| s.len() * 2).sum(),
-            )?;
-            self.budget.retain(
-                payload_copy
+                    .ok_or("resume output copy overflow")
+                })?;
+                let rows = crate::run_support::private_rows_bytes::<(String, Value)>(
+                    resume_outputs.len() * 2,
+                    resume_outputs.keys().map(|s| s.len() * 2).sum(),
+                )?;
+                let bytes = payload_copy
                     .checked_add(rows)
                     .and_then(|n| n.checked_add(std::mem::size_of::<EffectResult>() + 256))
-                    .ok_or("resume output reservation overflow")?,
-            )?;
+                    .ok_or("resume output reservation overflow")?;
+                self.budget.retain(bytes)
+            })();
+            self.resume_budget_result(reservation, captured_business)?;
         }
+        let resume_outputs = failure_outputs.as_ref().unwrap_or(&self.suspended_outputs);
         if let Some(node) = self.suspended_node.take() {
             let frame = self.frames.last_mut().ok_or("suspended frame is missing")?;
             let mut checked = HostValues::new();
-            for (pin, ty) in &self.suspended_outputs {
+            for (pin, ty) in resume_outputs {
                 checked.insert(
                     pin.clone(),
                     cast(
@@ -1160,6 +1269,12 @@ impl ProgramInvocation {
             }
             frame.last_value = checked.values().next().cloned().unwrap_or(Value::None);
             frame.latest_outputs = checked.clone();
+            if captured_business {
+                frame.next = frame.graph.nodes[&node]
+                    .execution_outputs
+                    .get("failed")
+                    .cloned();
+            }
             frame.effects.insert(
                 node,
                 EffectResult {
@@ -1296,6 +1411,15 @@ impl ProgramInvocation {
                     .nodes
                     .get(&id)
                     .ok_or("execution node is missing")?;
+                if matches!(
+                    source.kind,
+                    NodeKind::LibraryTask { .. } | NodeKind::LibraryFunction { .. }
+                ) {
+                    frame.effects.remove(&id);
+                    frame.latest_outputs.clear();
+                    frame.last_value = Value::None;
+                    self.library_error = None;
+                }
                 self.last_source = self
                     .program
                     .sources
@@ -1763,6 +1887,7 @@ impl ProgramInvocation {
             }
             NodeKind::LibraryFunction { call: binding }
             | NodeKind::LibraryTask { call: binding } => {
+                self.library_error = None;
                 if binding.is_task() && self.frames[index].function {
                     return Err(self.record_library_error(
                         binding,

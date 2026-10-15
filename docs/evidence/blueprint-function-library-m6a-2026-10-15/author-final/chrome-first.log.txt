@@ -1,0 +1,19 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/09ff/Cell/project)
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 37.14s
+     Running tests/library_error_mode_authoring.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/library_error_mode_authoring-c60e5dc74e1e629d.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:62290/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 5 tests
+test mode_plan_query_noop_and_invalid_targets_keep_the_original_authority ... ok
+test every_connected_capture_output_refuses_disable_without_losing_a_wire_or_value ... ok
+test captured_fragment_and_whole_document_copy_keep_reserved_port_contracts ... ok
+test capture_sparse_delta_retains_original_pins_and_exact_undo_redo_images ... ok
+test actual_session_capture_connect_then_disable_never_reads_stale_base_topology ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 1 filtered out; finished in 1.77s

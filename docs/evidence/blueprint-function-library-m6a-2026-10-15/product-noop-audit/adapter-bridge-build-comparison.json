@@ -1,0 +1,72 @@
+[
+  {
+    "path": "editor/blueprint/src/project_adapter.rs",
+    "build_before": "3da52cc3ca638b80592ef3e4a5c8bfc8008fd8b3d664ec88957a8c2f514181cf",
+    "build_after": "3da52cc3ca638b80592ef3e4a5c8bfc8008fd8b3d664ec88957a8c2f514181cf",
+    "current": "3da52cc3ca638b80592ef3e4a5c8bfc8008fd8b3d664ec88957a8c2f514181cf",
+    "matches_current": true
+  },
+  {
+    "path": "editor/blueprint/src/library_project_adapter.rs",
+    "build_before": "c7174b7b5254115352089f0bcd9ead2687b47fbedc7e968dd5fb8e977a1ed9a2",
+    "build_after": "c7174b7b5254115352089f0bcd9ead2687b47fbedc7e968dd5fb8e977a1ed9a2",
+    "current": "c7174b7b5254115352089f0bcd9ead2687b47fbedc7e968dd5fb8e977a1ed9a2",
+    "matches_current": true
+  },
+  {
+    "path": "editor/blueprint/src/incremental_adapter.rs",
+    "build_before": "1233e2cd3443fd66138df45b12a316040080360b63778e406db1638a9bbbadd4",
+    "build_after": "1233e2cd3443fd66138df45b12a316040080360b63778e406db1638a9bbbadd4",
+    "current": "1233e2cd3443fd66138df45b12a316040080360b63778e406db1638a9bbbadd4",
+    "matches_current": true
+  },
+  {
+    "path": "editor/blueprint/src/library_error_authoring.rs",
+    "build_before": "8f99c1bc9f3353e11ef50d0147decd27f9bb0dc4dc44a824e975750c2d353215",
+    "build_after": "8f99c1bc9f3353e11ef50d0147decd27f9bb0dc4dc44a824e975750c2d353215",
+    "current": "8f99c1bc9f3353e11ef50d0147decd27f9bb0dc4dc44a824e975750c2d353215",
+    "matches_current": true
+  },
+  {
+    "path": "editor/blueprint/src/embedded_incremental_adapter.rs",
+    "build_before": "208f9ab0b5fb99f9bd39dc135c07db31541ac652b9459bb47b49dae7f5a7258c",
+    "build_after": "208f9ab0b5fb99f9bd39dc135c07db31541ac652b9459bb47b49dae7f5a7258c",
+    "current": "208f9ab0b5fb99f9bd39dc135c07db31541ac652b9459bb47b49dae7f5a7258c",
+    "matches_current": true
+  },
+  {
+    "path": "editor/ui/src/project_adapter.rs",
+    "build_before": "2ddee2c450197a11760c6e08ce73d7944bd76b96cb46835d7c1a8945d48261e2",
+    "build_after": "2ddee2c450197a11760c6e08ce73d7944bd76b96cb46835d7c1a8945d48261e2",
+    "current": "2ddee2c450197a11760c6e08ce73d7944bd76b96cb46835d7c1a8945d48261e2",
+    "matches_current": true
+  },
+  {
+    "path": "editor/scene/src/project_adapter.rs",
+    "build_before": "b3ad1af771192cb0e85cd3487f83e768ffea0f3fcad044d19c49870a1d51d884",
+    "build_after": "b3ad1af771192cb0e85cd3487f83e768ffea0f3fcad044d19c49870a1d51d884",
+    "current": "b3ad1af771192cb0e85cd3487f83e768ffea0f3fcad044d19c49870a1d51d884",
+    "matches_current": true
+  },
+  {
+    "path": "editor/scene/src/prefab.rs",
+    "build_before": "875131775a18db1fec97803deb7e2cb7eac254a388f234ae4b8a4c3716c514a2",
+    "build_after": "875131775a18db1fec97803deb7e2cb7eac254a388f234ae4b8a4c3716c514a2",
+    "current": "875131775a18db1fec97803deb7e2cb7eac254a388f234ae4b8a4c3716c514a2",
+    "matches_current": true
+  },
+  {
+    "path": "app/cell_editor/src/automation/engine.rs",
+    "build_before": "39211cd23d3f6578c15bd3cb66f634e391663aad6466bba7048f7a37b5d0fe36",
+    "build_after": "39211cd23d3f6578c15bd3cb66f634e391663aad6466bba7048f7a37b5d0fe36",
+    "current": "39211cd23d3f6578c15bd3cb66f634e391663aad6466bba7048f7a37b5d0fe36",
+    "matches_current": true
+  },
+  {
+    "path": "project/src/open.rs",
+    "build_before": "418d39215cf318997cc518e8c9a27af108e2bb15ddf2d4340be394ef37a1f410",
+    "build_after": "418d39215cf318997cc518e8c9a27af108e2bb15ddf2d4340be394ef37a1f410",
+    "current": "418d39215cf318997cc518e8c9a27af108e2bb15ddf2d4340be394ef37a1f410",
+    "matches_current": true
+  }
+]

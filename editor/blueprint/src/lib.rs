@@ -71,6 +71,8 @@ pub use blueprint_definition::{
     WireRoute,
 };
 pub use blueprint_definition::{FunctionPurity, InterfaceVisibility};
+pub use blueprint_definition::{LibraryErrorMode, library_error_port_id};
+pub mod library_error_authoring;
 
 pub use graph_address::{
     graph_semantic_ref, node_semantic_ref, parse_graph_target, parse_node_target, parse_pin_target,

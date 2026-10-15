@@ -11,7 +11,10 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 pub(crate) struct LiveApplicationUi {
@@ -68,6 +71,10 @@ pub(crate) struct DeferredRunInput {
     pub retry_at: web_time::Instant,
 }
 pub(crate) struct ApplicationRunUi {
+    #[cfg(test)]
+    pub test_run_limits: Option<cell_runtime::RunLimits>,
+    runtime_progress: Arc<AtomicBool>,
+    pub runtime_progress_waker: Option<eui_winit::HostWaker>,
     pub shared: SharedApplicationRun,
     pub tasks: ProjectTaskHost<(u64, Result<Arc<PreparedRunInput>, String>)>,
     pub preparing: Option<PreparingRun>,
@@ -106,6 +113,10 @@ pub(crate) struct ApplicationRunUi {
 impl Default for ApplicationRunUi {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
+            test_run_limits: None,
+            runtime_progress: Arc::new(AtomicBool::new(false)),
+            runtime_progress_waker: None,
             shared: Rc::new(RefCell::new(None)),
             tasks: Default::default(),
             preparing: None,
@@ -146,6 +157,33 @@ impl Drop for ApplicationRunUi {
     }
 }
 impl ApplicationRunUi {
+    pub(crate) fn bind_runtime_progress_waker(
+        &mut self,
+        wake: eui_winit::HostWaker,
+    ) -> eui_winit::HostWaker {
+        let flag = self.runtime_progress.clone();
+        let notify = wake.clone();
+        let runtime: eui_winit::HostWaker = Arc::new(move || {
+            if !flag.swap(true, Ordering::AcqRel) {
+                notify();
+            }
+        });
+        self.runtime_progress_waker = Some(runtime.clone());
+        if self.runtime_progress.load(Ordering::Acquire) {
+            wake();
+        }
+        runtime
+    }
+    pub(crate) fn request_runtime_progress(&self) {
+        if let Some(wake) = &self.runtime_progress_waker {
+            wake();
+        } else {
+            self.runtime_progress.store(true, Ordering::Release);
+        }
+    }
+    pub(crate) fn take_runtime_progress(&self) -> bool {
+        self.runtime_progress.swap(false, Ordering::AcqRel)
+    }
     pub fn needs_frame(&self) -> bool {
         self.tasks.is_pending()
             || self.event_once_started.is_some()

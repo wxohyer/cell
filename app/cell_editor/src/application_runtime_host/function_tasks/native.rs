@@ -54,6 +54,14 @@ impl Backend {
 }
 pub(super) struct Task(NativeTask);
 impl Task {
+    #[cfg(test)]
+    pub(super) fn is_finished(&self) -> bool {
+        self.0.is_finished()
+    }
+    pub(super) fn set_completion_waker(&mut self, wake: Option<eui_winit::HostWaker>) {
+        self.0.set_completion_waker(wake);
+    }
+
     pub(super) fn poll(&mut self) -> Option<Result<Output, LibraryCallError>> {
         self.0
             .try_recv()
@@ -102,6 +110,10 @@ fn map_error(error: NativeError) -> LibraryCallError {
 
 pub(super) struct TypedTask(NativeTypedTask);
 impl TypedTask {
+    pub(super) fn set_completion_waker(&mut self, wake: Option<eui_winit::HostWaker>) {
+        self.0.set_completion_waker(wake);
+    }
+
     #[cfg(test)]
     pub(super) fn is_running(&self) -> bool {
         self.0.is_running()
@@ -137,6 +149,10 @@ impl TypedOutput {
 }
 pub(super) struct BufferTask(NativeBufferTask);
 impl BufferTask {
+    pub(super) fn set_completion_waker(&mut self, wake: Option<eui_winit::HostWaker>) {
+        self.0.set_completion_waker(wake);
+    }
+
     #[cfg(test)]
     pub(super) fn is_running(&self) -> bool {
         self.0.is_running()

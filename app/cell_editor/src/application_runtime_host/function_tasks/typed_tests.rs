@@ -60,7 +60,7 @@ impl HostDispatcher for Host {
     }
 }
 
-struct Rig {
+pub(super) struct Rig {
     session: RunSession,
     host: Host,
     instance: InstanceHandle,
@@ -74,6 +74,7 @@ struct Rig {
     position: FieldId,
     done: VariantId,
     grant: FunctionExecutionGrant,
+    captured: Option<[VariableId; 3]>,
 }
 
 fn pin(node: &NodeData, key: &str) -> BlueprintPinId {
@@ -149,6 +150,15 @@ fn fixture(limits: RunLimits, scale: f64, input_gain: f64) -> Rig {
     );
     let bytes = std::fs::read(&path).expect("read explicit frozen typed package");
     let package = package::read_zip(&bytes).expect("validate actual complete .cellfn");
+    fixture_package(package, limits, scale, input_gain, false)
+}
+fn fixture_package(
+    package: package::ValidatedPackage,
+    limits: RunLimits,
+    scale: f64,
+    input_gain: f64,
+    capture: bool,
+) -> Rig {
     assert_eq!(
         package.digest(),
         PACKAGE,
@@ -355,6 +365,23 @@ fn fixture(limits: RunLimits, scale: f64, input_gain: f64) -> Rig {
             .parameter_overrides
             .insert(parameter, blueprint_editor::AuthorValue::Number(scale));
     }
+    let captured = if capture {
+        let NodeProperty::LibraryCall(property) = &mut def.graphs[0]
+            .data
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == call)
+            .unwrap()
+            .property
+        else {
+            unreachable!()
+        };
+        property.error_mode = LibraryErrorMode::CaptureBusiness;
+        configure(&mut def, graph, call);
+        Some([ids.generate::<VariableId>(), ids.generate(), ids.generate()])
+    } else {
+        None
+    };
     let mut previous = call;
     let mut previous_exec = "completed";
     for (key, variable) in [("result", samples), ("state", state), ("maximum", maximum)] {
@@ -374,6 +401,39 @@ fn fixture(limits: RunLimits, scale: f64, input_gain: f64) -> Rig {
         connect(&mut def, graph, call, &port.to_string(), id, "value");
         previous = id;
         previous_exec = "then";
+    }
+    if let Some(variables) = captured {
+        let mut previous = call;
+        for (key, variable) in ["code", "message", "field"].into_iter().zip(variables) {
+            def.variables.push(VariableDeclaration {
+                id: variable,
+                name: format!("captured_{key}"),
+                data_type: PinType::String,
+                default: AuthorValue::String("not captured".into()),
+            });
+            let mut setter = NodeData::new(ids.generate(), NodeTemplate::SetVariable);
+            setter.property = NodeProperty::Variable(Some(variable));
+            let id = setter.id;
+            def.graphs[0].data.nodes.push(setter);
+            configure(&mut def, graph, id);
+            connect(
+                &mut def,
+                graph,
+                previous,
+                if previous == call { "failed" } else { "then" },
+                id,
+                "exec",
+            );
+            connect(
+                &mut def,
+                graph,
+                call,
+                &library_error_port_id(key).unwrap().to_string(),
+                id,
+                "value",
+            );
+            previous = id;
+        }
     }
     def.validate(Default::default()).unwrap();
     let source = DefinitionSourceKey {
@@ -512,6 +572,7 @@ fn fixture(limits: RunLimits, scale: f64, input_gain: f64) -> Rig {
         position,
         done,
         grant,
+        captured,
     }
 }
 fn until(mut predicate: impl FnMut() -> bool) {
@@ -605,6 +666,7 @@ fn staged(rig: &mut Rig) {
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires frozen CELL_TYPED_TASK_PACKAGE artifact"]
 fn typed_package_author_compiler_manifest_and_real_app_task_preserve_values() {
@@ -616,6 +678,7 @@ fn typed_package_author_compiler_manifest_and_real_app_task_preserve_values() {
     assert_eq!(rig.host.tasks.retained, 0);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires frozen CELL_TYPED_TASK_PACKAGE artifact"]
 fn typed_real_app_business_range_has_no_success_fallback() {
@@ -644,6 +707,7 @@ fn typed_real_app_business_range_has_no_success_fallback() {
     assert_eq!(rig.session.bytes_observation().copy_bytes, 0);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires frozen CELL_TYPED_TASK_PACKAGE artifact"]
 fn typed_full_fifo_keeps_same_staged_candidate_without_rerunning_guest() {
@@ -689,6 +753,7 @@ fn typed_full_fifo_keeps_same_staged_candidate_without_rerunning_guest() {
     assert_eq!(rig.host.tasks.retained, 0);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires frozen CELL_TYPED_TASK_PACKAGE artifact"]
 fn typed_revoked_staged_success_never_writes_author_variables() {
@@ -729,6 +794,7 @@ fn typed_revoked_staged_success_never_writes_author_variables() {
     assert_eq!(rig.host.tasks.retained, 0);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires frozen CELL_TYPED_TASK_PACKAGE artifact"]
 fn typed_staged_success_with_expired_catalog_proof_fails_original_live_ticket() {
@@ -838,6 +904,7 @@ fn typed_staged_success_with_expired_catalog_proof_fails_original_live_ticket() 
     assert_eq!(rig.session.bytes_observation().pins, 0);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires frozen CELL_TYPED_TASK_PACKAGE artifact"]
 fn typed_owner_retirement_and_stop_refund_peak_only_after_real_backend_retirement() {
@@ -882,6 +949,7 @@ fn typed_owner_retirement_and_stop_refund_peak_only_after_real_backend_retiremen
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires frozen CELL_TYPED_TASK_PACKAGE artifact"]
 fn typed_peak_credit_refusal_finishes_original_ticket_without_starting_backend() {
@@ -910,5 +978,112 @@ fn typed_peak_credit_refusal_finishes_original_ticket_without_starting_backend()
     assert_eq!(rig.host.tasks.retained, 0);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "typed_parameter_tests.rs"]
 mod compound_parameters;
+
+pub(super) fn m6a_fixture_from_bytes(bytes: &[u8]) -> Rig {
+    fixture_package(
+        package::read_zip(bytes).unwrap(),
+        Default::default(),
+        2.,
+        1.5,
+        true,
+    )
+}
+pub(super) fn m6a_pump(rig: &mut Rig) -> bool {
+    advance(rig);
+    rig.host.tasks.len() == 0 && rig.session.observe().tasks == 0
+}
+pub(super) fn m6a_assert_captured(rig: &mut Rig) {
+    assert_no_success(rig);
+    assert!(
+        rig.session.observe().diagnostics.is_empty(),
+        "{:?}",
+        rig.session.observe().diagnostics
+    );
+    let vars = rig.captured.unwrap();
+    assert_eq!(
+        rig.session.variable(rig.instance, vars[0]).unwrap(),
+        Value::Str("test.typed.range".into())
+    );
+    assert!(
+        matches!(rig.session.variable(rig.instance, vars[1]).unwrap(), Value::Str(v) if !v.is_empty() && v != "not captured")
+    );
+    assert!(
+        matches!(rig.session.variable(rig.instance, vars[2]).unwrap(), Value::Str(v) if v != "not captured")
+    );
+    assert_eq!(rig.host.calls, 1);
+    assert_eq!(rig.session.bytes_observation().copy_bytes, 0);
+    assert_eq!(rig.host.tasks.retained, 0);
+    assert!(m6a_pump(rig));
+    assert_eq!(rig.host.calls, 1);
+}
+pub(super) fn m6a_success_credit_fixture(bytes: &[u8]) -> Rig {
+    let mut rig = fixture_package(
+        package::read_zip(bytes).unwrap(),
+        RunLimits {
+            ready_items: 1,
+            ..Default::default()
+        },
+        2.,
+        0.1,
+        true,
+    );
+    rig.session
+        .start(rig.instance, rig.idle, Default::default())
+        .unwrap();
+    rig
+}
+pub(super) fn m6a_stage_success(rig: &mut Rig) -> bool {
+    rig.host.tasks.drain(&mut rig.session).unwrap();
+    rig.host
+        .tasks
+        .pending
+        .values()
+        .any(|pending| pending.typed.as_ref().is_some_and(|work| work.is_staged()))
+}
+pub(super) fn m6a_assert_staged_credit(rig: &mut Rig) {
+    let ticket = *rig.host.tasks.pending.keys().next().unwrap();
+    let stats = rig.session.bytes_observation();
+    assert!(
+        stats.copy_bytes >= PEAK,
+        "capture mode must retain the original staging lease until FIFO admission"
+    );
+    assert_no_success(rig);
+    for _ in 0..3 {
+        rig.host.tasks.drain(&mut rig.session).unwrap();
+        assert_eq!(rig.session.bytes_observation(), stats);
+        assert_eq!(
+            rig.host.tasks.pending.keys().copied().collect::<Vec<_>>(),
+            vec![ticket]
+        );
+        assert_eq!(rig.host.calls, 1);
+    }
+}
+pub(super) fn m6a_assert_success_credit_returned(rig: &Rig) {
+    assert_success(rig, f64::from(0.1f32 * 2.0));
+    for id in rig.captured.unwrap() {
+        assert_eq!(
+            rig.session.variable(rig.instance, id).unwrap(),
+            Value::Str("not captured".into())
+        );
+    }
+    assert_eq!(rig.host.calls, 1);
+    assert_eq!(rig.session.bytes_observation().copy_bytes, 0);
+    assert_eq!(rig.host.tasks.retained, 0);
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires frozen CELL_TYPED_TASK_PACKAGE artifact"]
+fn m6a_real_app_typed_business_capture_uses_original_peak_lease() {
+    let path = std::env::var("CELL_TYPED_TASK_PACKAGE").unwrap();
+    let mut rig = m6a_fixture_from_bytes(&std::fs::read(&path).unwrap());
+    finished(&mut rig);
+    m6a_assert_captured(&mut rig);
+    let mut rig = m6a_success_credit_fixture(&std::fs::read(path).unwrap());
+    until(|| m6a_stage_success(&mut rig));
+    m6a_assert_staged_credit(&mut rig);
+    finished(&mut rig);
+    m6a_assert_success_credit_returned(&rig);
+}

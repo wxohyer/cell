@@ -1,0 +1,19 @@
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+   Compiling scene_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/scene)
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/blueprint)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/ui)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene_view)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/asset_preview)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+error[E0609]: no field `document_revision` on type `cell_project::ProjectWorkingCopy`
+   --> app/cell_editor/src/project_controller/function_library_capture_tests.rs:455:31
+    |
+455 |     assert_eq!(image.document.document_revision, snapshot.document_revision);
+    |                               ^^^^^^^^^^^^^^^^^ unknown field
+    |
+    = note: available fields are: `domain`, `revision`, `bytes`, `dirty`
+
+For more information about this error, try `rustc --explain E0609`.
+error: could not compile `cell_editor` (lib test) due to 1 previous error

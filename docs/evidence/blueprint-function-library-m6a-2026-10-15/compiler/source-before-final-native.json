@@ -1,0 +1,14 @@
+{
+  "head": "784f2da83e0f7ed6e845f8b82021f088ea1ff118",
+  "source_files": {
+    "editor/blueprint/src/program_compiler.rs": "76c3868752bd3301aaa496212cd0f7cf9c6ff69439af1d36cd6eeeb2ef2f56ce",
+    "editor/blueprint/src/program_compiler/library_error_tests.rs": "3914180fef83390e9699af2905cc80ce93e67f41dbdcd3a4177043522bc67c80",
+    "editor/blueprint/src/function_library.rs": "74f6c9f48984a98e5efc04bd5e2c91061a2a213d730e31ca89e161c36a3752f8",
+    "blueprint/src/program.rs": "a4c08508f84998db8a7347363474e722078a1e0fb4a66c8175a53a5a6a4c47b2",
+    "blueprint/src/library.rs": "43733e50eb322a6164066522db992321720d8c55163aeb8e5ddcb74955c00779",
+    "blueprint/src/graph.rs": "d997601d065241a4d560d8b8a8dc94718c7de20262b7eb1b99a3e6894d4a53d9",
+    "blueprint_definition/src/library_call.rs": "2b33d82ec0fc2a16bfc43151fd3cb331bd343934cef3886fadf0fcf66f3f050d",
+    "blueprint_definition/src/signature.rs": "e615e42dd2b98a649c5b03f298abacc3c1bfb273fde1659b573781ae4848d281"
+  },
+  "note": "Selected compiler/Core/Definition paths only, not entire shared build source proof."
+}

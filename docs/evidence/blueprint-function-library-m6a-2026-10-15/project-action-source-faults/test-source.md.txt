@@ -1,0 +1,17 @@
+# M6A opt-in action source closure fault regression source
+
+基线 HEAD 784f2da83e0f7ed6e845f8b82021f088ea1ff118（共享未提交 M6A）。仅新增 project/src/domain_action_source_tests.rs，独占此文件，未更改已冻结 domain_relations.rs 或 lib.rs。
+
+8 个测试使用 domain-neutral fake Adapter，经 crate::domain_relations::resolve_action_sources 实际解析 MemoryStorage 中写入的 content CAS、Catalog Asset/AssetRevision 与 exact pin；不构造库 trustedSource，也不冒充 Blueprint 包 authority。
+
+- opt-in 时 validate_relations 才声明的当前闭包分三轮加载，在 narrow action_source_requirements Complete 前完整；历史 pin 不被较新 current 或 dirty draft 替换。
+- owner 正式 project.domain.edit Allow / asset.view Deny，Source view Allow，仍成功；没有额外 owner view 需求。
+- Source view Deny 在 action-specific hint 前拒绝，且无 metadata/read。
+- 缺 active Source 或 exact revision、foreign pin asset identity 受控拒绝且无读取。
+- 缺 CAS 拒绝；metadata 长度错误或上下文预算不足在 payload 读取前拒绝。
+- 同长度 CAS digest 错误必须拒绝，包括 source WorkingCopy 恰等真正 saved bytes、初次 load 能命中缓存的情形；最终 stored-evidence guard 仍实际读取磁盘。
+- legacy false opt-in 保持 narrow Complete，零 validate callbacks、零 metadata、零 payload read；故障 Source 不造成额外读取。
+
+Storage 代理只计数并转发真实 MemoryStorage，不替换返回值或授权。此组只证明 prepare-time current closure 的读门，不声称 warm body 每次重读 CAS，也不扩大 prepared apply 重读 archive chunks。
+
+本代理只做 rustfmt --check 与 git diff --check，均 exit0；没有运行 Cargo。模块应由拥有 lib.rs 接线者以 cfg(all(test, not(target_arch = "wasm32"))) 注册，Native focused 过滤 domain_action_source_tests。编译/测试结果待接线代理提供，不把本文件当已通过证据。

@@ -98,6 +98,15 @@ SHA-256/长度和完整连续分块；归档按至多 4 个、每块至多 4 MiB
 | FunctionPackageExecutionIntent | 现有 Automation Request 或 GUI 意图内的 grant/revoke 请求；携带原 session_generation、ProjectRevision 和确切 package source/digest |
 | VerifiedFunctionPackageExecution | 不可反序列化的本地授权证明，绑定原 Session；发布执行授权前再次验证，不随工程分发 |
 | Worker 完成回执与任务 metadata | 有界平台适配载荷；真实 guest 输入/输出分别由显式 scalar、buffer、typed Wire 合同验证，不是新 Project 资源 |
+| LibraryCallProperty.error_mode | 作者调用点内部字段，默认 propagate 省略；capture_business 显式选择声明业务错误捕获，不改变 CallableSpec、精确实现引用或包摘要 |
+
+M6A 的错误模式沿现有 Blueprint/UI/Scene/Prefab 内嵌作者信封及片段 codec 保存，
+不新增文件格式或格式版本。缺省保持现有普通调用的规范字节；显式值严格验证，
+未知值、错误形状和额外字段拒绝。捕获只允许声明过业务错误的 compute Task。
+其 failed 与三个错误文本口使用宿主保留角色的稳定身份，不加入外部成功输出合同。
+普通调用和其它节点的动态口上限仍为 514，捕获节点为新增四口扩至 518，总领域预算不变。
+相关实现与本阶段验证状态以 [M6 方案](../development/blueprint-function-library-m6-plan.md)
+和[阶段进展](../development/blueprint-function-library-progress.md)为准。
 
 来源声明和重绑定仍经 Project Command：客户端声明与授权读取的确切包描述比较，跨项目片段中的
 不可用来源只能变成保留合同的未解析状态，不能自动选择 latest 或静默授予执行。执行授权意图

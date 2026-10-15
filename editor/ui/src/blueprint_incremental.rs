@@ -156,7 +156,9 @@ impl Guard {
                 return Err(invalid("embedded scalar needs a frozen NodeRef"));
             }
             match edit.get("field").and_then(Value::as_str) {
-                Some("Title" | "Enabled" | "Presentation") => {}
+                // The shared Working reducer proves the exact LibraryCall
+                // identity/contract is retained and only its mode/pins change.
+                Some("Title" | "Enabled" | "Presentation" | "LibraryErrorMode") => {}
                 Some("Property") => {
                     let before: NodeProperty = serde_json::from_value(
                         edit.get("before")

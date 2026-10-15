@@ -46,7 +46,11 @@ WASM、静态描述、完整性索引、帮助和许可。用户导入一次，�
 插件自定义 UI 脚本、自动热替换、任意 Rust 类型导出或跨包重入调用。
 标准主机节点、蓝图编写的 Function/Task 继续存在；函数库不重写整个节点系统。
 
-## 2 当前实现与具体缺口
+## 2 最初基线与具体缺口
+
+本节保留方案实施前的源码基线，不是当前能力清单。M0–M5 的实际实现、依赖、
+测试与产品验收见[阶段进展](../development/blueprint-function-library-progress.md)；
+用户已批准继续 [M6 五类能力](../development/blueprint-function-library-m6-plan.md)。
 
 以下是核对基线的源码事实；下文拟议类型名均非现成接口。
 
@@ -64,7 +68,8 @@ WASM、静态描述、完整性索引、帮助和许可。用户导入一次，�
 | [冻结运行输入](../../app/cell_editor/src/run_input.rs) | 精确 revision、作者 fingerprint、资源闭包 | 纳入库资源、锁与模块 blob；活动运行不跟随作者升级 |
 | [导入准备](../../project/src/import_prepare.rs)、[Session 端口](../../project/src/session_port.rs) | stage/seal/prepare/apply 与原子发布 | 库领域 Adapter 和依赖解析；Project 不依赖 WASM 引擎 |
 
-当前 Cargo manifest/lock 没有 Wasmtime 执行后端。Cell 自身可构建到 Web 不等于可导入用户 WASM。
+最初基线的 Cargo manifest/lock 没有 Wasmtime 执行后端；M2 随后已接入锁定后端。
+Cell 自身可构建到 Web 不等于可导入用户 WASM，后者已有独立的静态包与双宿主验收。
 当前 `ResumePayload::HostTask` 的错误为 String，恢复错误会终止当前任务；不存在通用失败执行引脚。
 
 ## 3 核心决策
@@ -506,6 +511,13 @@ kind 区分解析/授权/输入/业务失败/trap/预算/输出/内部协议。r
 或有界诊断关联，必须保留可信错误种类和节点来源；不要靠解析任意 guest 错误文本决定宿主错误等级。
 需要可捕获业务结果的算法可声明普通的 status/ok/data 输出，不能把 trap 包装成正常结果。
 正式 Result 类型或失败分支作为后续语言能力，需与 VM 一同设计。
+
+M6A 已实现调用点显式的业务错误捕获并通过本版验收，决策见
+[ADR-0031](../adr/0031-library-business-error-capture.md)。普通调用仍保持前述首版行为。
+仅有声明错误的 compute Task 可选择捕获；新增失败口和错误文本属于调用模式，不改
+外部成功合同。先核验实际错误 code/field，再决定捕获；系统错误仍终止调用链。
+编译及 Core 同时检查成功/失败分支的数据支配、循环结果退休和显式完整 Return，
+不能从错误文本或上一轮结果合成成功值。具体实现/实际验收状态仍以阶段进展为准。
 
 Task 状态为 queued/preparing/running/staged/completed/failed/cancelled；只有一个终态可接纳。
 staged 表示 guest 已结束，宿主持有有界成功或失败候选，尚未提交完成门。

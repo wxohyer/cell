@@ -1,0 +1,10 @@
+
+running 1 test
+test inspector_rows::library_error_mode_tests::busy_and_revision_changes_retain_original_mode_draft_without_retargeting ... FAILED
+
+failures:
+
+failures:
+    inspector_rows::library_error_mode_tests::busy_and_revision_changes_retain_original_mode_draft_without_retargeting
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 263 filtered out; finished in 8.40s

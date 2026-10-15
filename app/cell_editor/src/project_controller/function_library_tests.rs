@@ -631,3 +631,6 @@ fn external_function_package_command_and_actual_rust_guest_save_cold_reopen() {
         vec!["12.5"]
     );
 }
+
+#[path = "function_library_capture_tests.rs"]
+mod capture_tests;

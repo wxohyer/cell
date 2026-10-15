@@ -1,0 +1,115 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "21fa3026-d7a3-4252-8bcf-684d9ee59d94",
+    "receipt": {
+      "result": {
+        "active_seconds": 0.30590713,
+        "audio": {
+          "device": "Running",
+          "listener_available": true,
+          "sources": []
+        },
+        "author_history_changed": false,
+        "diagnostics": [],
+        "faulted_instances": 0,
+        "instances": [
+          {
+            "faulted": false,
+            "handle": {
+              "generation": 1,
+              "instance": "bpinstance:01a13eae-8fe9-79e1-9ce4-a0622390ffda",
+              "owner": {
+                "generation": 1,
+                "owner": "bpowner:01a13eae-8fe5-73f3-8521-1d1f1d5d15c2",
+                "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6"
+              }
+            },
+            "owner_state": "ready",
+            "queued_events": 0,
+            "source": {
+              "asset": "asset:01a13e63-ccbb-72c2-b702-616e8aef7908",
+              "definition": "bpdefinition:537bdb82-2c22-5c4f-886c-ab0503671fac",
+              "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5"
+            },
+            "tasks": 1,
+            "waiting": 1
+          }
+        ],
+        "owners": [
+          {
+            "handle": {
+              "generation": 1,
+              "owner": "bpowner:01a13eae-8fe5-73f3-8521-1d1f1d5d15c2",
+              "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6"
+            },
+            "instances": [
+              {
+                "generation": 1,
+                "instance": "bpinstance:01a13eae-8fe9-79e1-9ce4-a0622390ffda",
+                "owner": {
+                  "generation": 1,
+                  "owner": "bpowner:01a13eae-8fe5-73f3-8521-1d1f1d5d15c2",
+                  "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6"
+                }
+              }
+            ],
+            "kind": "application",
+            "parent": null,
+            "state": "ready"
+          }
+        ],
+        "queued_events": 0,
+        "regions": [
+          {
+            "available": true,
+            "generation": 2,
+            "name": "left",
+            "occupant": null,
+            "reserved": null,
+            "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6",
+            "size": {
+              "height": 865.0,
+              "width": 720.0
+            }
+          },
+          {
+            "available": true,
+            "generation": 1,
+            "name": "main",
+            "occupant": null,
+            "reserved": null,
+            "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6",
+            "size": {
+              "height": 865.0,
+              "width": 1440.0
+            }
+          },
+          {
+            "available": true,
+            "generation": 2,
+            "name": "right",
+            "occupant": null,
+            "reserved": null,
+            "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6",
+            "size": {
+              "height": 865.0,
+              "width": 720.0
+            }
+          }
+        ],
+        "run": "bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6",
+        "service_waits": 0,
+        "source_stale": false,
+        "state": "running",
+        "tasks": 1,
+        "ui": [],
+        "waiting": 1
+      },
+      "state": "completed"
+    },
+    "runtime_preparation": null,
+    "session_generation": 1
+  }
+}

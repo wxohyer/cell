@@ -327,7 +327,12 @@ pub(crate) fn prepared_program_error(message: String) -> RuntimeError {
         "prepared program index budget exhausted"
         | "prepared graph node budget exhausted"
         | "prepared graph pin budget exhausted"
-        | "prepared validation scratch budget exhausted" => RuntimeErrorKind::Budget,
+        | "prepared validation scratch budget exhausted"
+        | "library capture validation exceeds structure budget"
+        | "library capture validation exceeds work budget"
+        | "library capture validation exceeds graph depth"
+        | "library capture validation scratch overflow"
+        | "library capture validation exceeds scratch/graph budget" => RuntimeErrorKind::Budget,
         _ => RuntimeErrorKind::Protocol,
     };
     RuntimeError::new(kind, message)

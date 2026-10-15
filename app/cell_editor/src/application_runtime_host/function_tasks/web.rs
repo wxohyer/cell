@@ -19,6 +19,8 @@ extern "C" {
     fn take(task: &JsValue) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = cancelFunctionTask)]
     fn cancel(task: &JsValue);
+    #[wasm_bindgen(js_name = setFunctionTaskWake)]
+    fn set_task_wake(task: &JsValue, wake: &JsValue);
     #[wasm_bindgen(js_name = closeFunctionTasks)]
     fn close(host: &JsValue);
 }
@@ -62,6 +64,7 @@ impl Backend {
         )
         .map_err(js_error)?;
         Ok(Task {
+            wake: None,
             value: task,
             taken: false,
         })
@@ -73,10 +76,29 @@ impl Drop for Backend {
     }
 }
 pub(super) struct Task {
+    wake: Option<Closure<dyn FnMut()>>,
     value: JsValue,
     taken: bool,
 }
 impl Task {
+    #[cfg(test)]
+    pub(super) fn is_finished(&self) -> bool {
+        js_sys::Reflect::get(&self.value, &"terminal".into())
+            .ok()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    }
+    pub(super) fn set_completion_waker(&mut self, wake: Option<eui_winit::HostWaker>) {
+        let callback = wake.map(|wake| Closure::wrap(Box::new(move || wake()) as Box<dyn FnMut()>));
+        set_task_wake(
+            &self.value,
+            callback
+                .as_ref()
+                .map_or(&JsValue::NULL, |wake| wake.as_ref()),
+        );
+        self.wake = callback;
+    }
+
     pub(super) fn cancel(&self) {
         cancel(&self.value);
     }
@@ -149,6 +171,7 @@ impl Task {
 }
 impl Drop for Task {
     fn drop(&mut self) {
+        set_task_wake(&self.value, &JsValue::NULL);
         self.cancel();
     }
 }
@@ -295,6 +318,7 @@ impl Backend {
         );
         match result {
             Ok(value) => Ok(BufferTask {
+                wake: None,
                 value,
                 taken: false,
                 digest: module.digest().into(),
@@ -316,12 +340,24 @@ impl Backend {
     }
 }
 pub(super) struct BufferTask {
+    wake: Option<Closure<dyn FnMut()>>,
     value: JsValue,
     taken: bool,
     digest: String,
     function: String,
 }
 impl BufferTask {
+    pub(super) fn set_completion_waker(&mut self, wake: Option<eui_winit::HostWaker>) {
+        let callback = wake.map(|wake| Closure::wrap(Box::new(move || wake()) as Box<dyn FnMut()>));
+        set_task_wake(
+            &self.value,
+            callback
+                .as_ref()
+                .map_or(&JsValue::NULL, |wake| wake.as_ref()),
+        );
+        self.wake = callback;
+    }
+
     pub(super) fn cancel(&self) {
         cancel(&self.value);
     }
@@ -383,6 +419,7 @@ impl BufferTask {
 }
 impl Drop for BufferTask {
     fn drop(&mut self) {
+        set_task_wake(&self.value, &JsValue::NULL);
         self.cancel();
     }
 }
@@ -594,6 +631,7 @@ impl Backend {
         );
         match result {
             Ok(value) => Ok(TypedTask {
+                wake: None,
                 value,
                 taken: false,
                 module,
@@ -609,6 +647,7 @@ impl Backend {
     }
 }
 pub(super) struct TypedTask {
+    wake: Option<Closure<dyn FnMut()>>,
     value: JsValue,
     taken: bool,
     module: Arc<ValidatedModule>,
@@ -624,6 +663,17 @@ struct TypedReceipt {
     error: Option<ErrorReceipt>,
 }
 impl TypedTask {
+    pub(super) fn set_completion_waker(&mut self, wake: Option<eui_winit::HostWaker>) {
+        let callback = wake.map(|wake| Closure::wrap(Box::new(move || wake()) as Box<dyn FnMut()>));
+        set_task_wake(
+            &self.value,
+            callback
+                .as_ref()
+                .map_or(&JsValue::NULL, |wake| wake.as_ref()),
+        );
+        self.wake = callback;
+    }
+
     #[cfg(test)]
     pub(super) fn is_running(&self) -> bool {
         js_sys::Reflect::get(&self.value, &"running".into())
@@ -726,6 +776,7 @@ impl TypedTask {
 }
 impl Drop for TypedTask {
     fn drop(&mut self) {
+        set_task_wake(&self.value, &JsValue::NULL);
         self.cancel();
     }
 }

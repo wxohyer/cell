@@ -253,6 +253,12 @@ Desktop 与 Web 都在初始化完成后安装窗口所属的 `HostWaker`，通�
 代表应用已消费其回执。Web 使用正式 `EventLoopProxy` 发送通知，回调不直接借用应用或执行编辑逻辑。
 已消费或其它窗口的通知不申请新帧，不把单纯 pending 转成 continuous redraw。
 
+`ApplicationWork` 用户事件只登记有效窗口的待办；`AboutToWait` 一次取得当前批次，
+每窗至多服务一次。服务期间的新通知留给下一平台轮，避免持续可运行的应用在同一
+用户事件 drain 中阻塞窗口输入。Web 对安全点之后被提前取出的通知显式安排下一轮，
+不依赖重绘或猜测等待时长。只有 `service_host_work` 返回投影变化时才走普通帧处理；
+Runtime 等后台接续可以消费结果并返回 false，不推进应用的独立模拟时钟。
+
 `can_close_host_window` 默认允许退出。应用可在已接受作者任务尚未完成时拒绝关闭并显示原因；
 Native 主窗口、辅助窗口及 macOS 菜单的正常退出均经过该门禁。
 该机制不承诺拦截系统强制结束进程，作者持久性继续由 ProjectSession 发布 / 恢复合同保证。

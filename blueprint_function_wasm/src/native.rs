@@ -124,9 +124,50 @@ pub struct PreparationInfo {
     pub cache_hit: bool,
 }
 
+/// A notification carries no result or authority; callers recheck the original task.
+pub type NativeCompletionWaker = Arc<dyn Fn() + Send + Sync + 'static>;
+struct CompletionNotification {
+    ready: AtomicBool,
+    wake: Mutex<Option<NativeCompletionWaker>>,
+}
+impl CompletionNotification {
+    fn new() -> Self {
+        Self {
+            ready: AtomicBool::new(false),
+            wake: Mutex::new(None),
+        }
+    }
+    fn is_ready(&self) -> bool {
+        self.ready.load(Ordering::Acquire)
+    }
+    fn set_waker(&self, wake: Option<NativeCompletionWaker>) {
+        let notify = {
+            let mut current = self.wake.lock().unwrap_or_else(|p| p.into_inner());
+            *current = wake;
+            self.is_ready().then(|| current.clone()).flatten()
+        };
+        if let Some(notify) = notify {
+            notify();
+        }
+    }
+    fn mark_ready(&self) {
+        let notify = {
+            let current = self.wake.lock().unwrap_or_else(|p| p.into_inner());
+            if self.ready.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            current.clone()
+        };
+        if let Some(notify) = notify {
+            notify();
+        }
+    }
+}
+
 // Terminal publication and cancellation share one lock. Taking the result does
 // not clear terminal, so a worker can never publish a second completion.
 struct Completion<T> {
+    notification: CompletionNotification,
     state: Mutex<CompletionState<T>>,
     cancelled: AtomicBool,
     executing: AtomicBool,
@@ -139,6 +180,7 @@ struct CompletionState<T> {
 impl<T> Completion<T> {
     fn new() -> Self {
         Self {
+            notification: CompletionNotification::new(),
             state: Mutex::new(CompletionState {
                 terminal: false,
                 result: None,
@@ -161,6 +203,7 @@ impl<T> Completion<T> {
         if let Some(dequeue) = dequeue {
             dequeue();
         }
+        self.notification.mark_ready();
     }
     fn cancel(&self) {
         let dequeue = {
@@ -181,6 +224,7 @@ impl<T> Completion<T> {
         if let Some(dequeue) = dequeue {
             dequeue();
         }
+        self.notification.mark_ready();
     }
     fn bind_queue<J: QueuedJob + 'static>(self: &Arc<Self>, queue: &Arc<PendingQueue<J>>) {
         let queue = Arc::downgrade(queue);
@@ -209,6 +253,9 @@ pub struct NativeTask {
     completion: Arc<Completion<NativeOutput>>,
 }
 impl NativeTask {
+    pub fn set_completion_waker(&self, wake: Option<NativeCompletionWaker>) {
+        self.completion.notification.set_waker(wake);
+    }
     pub fn try_recv(&self) -> Option<Result<NativeOutput, NativeError>> {
         self.completion.take()
     }
@@ -251,11 +298,14 @@ impl NativeTypedOutput {
 }
 pub struct NativeTypedTask {
     inner: NativeTask,
-    retired: Arc<AtomicBool>,
+    retired: Arc<CompletionNotification>,
 }
 impl NativeTypedTask {
+    pub fn set_completion_waker(&self, wake: Option<NativeCompletionWaker>) {
+        self.retired.set_waker(wake);
+    }
     pub fn try_recv(&self) -> Option<Result<NativeTypedOutput, NativeError>> {
-        if !self.retired.load(Ordering::Acquire) {
+        if !self.retired.is_ready() {
             return None;
         }
         self.inner
@@ -266,7 +316,7 @@ impl NativeTypedTask {
         self.inner.cancel()
     }
     pub fn is_finished(&self) -> bool {
-        self.retired.load(Ordering::Acquire) && self.inner.is_finished()
+        self.retired.is_ready() && self.inner.is_finished()
     }
     pub fn is_running(&self) -> bool {
         self.inner.is_running()
@@ -340,10 +390,10 @@ impl std::fmt::Debug for CallerLease {
         f.write_str("CallerLease")
     }
 }
-struct TaskRetirement(Arc<AtomicBool>);
+struct TaskRetirement(Arc<CompletionNotification>);
 impl Drop for TaskRetirement {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
+        self.0.mark_ready();
     }
 }
 struct TaskJob {
@@ -598,7 +648,7 @@ impl NativeBackend {
         let completion = Arc::new(Completion::new());
         register(&self.inner.task_controls, &completion);
         completion.bind_queue(&self.inner.tasks);
-        let retired = Arc::new(AtomicBool::new(false));
+        let retired = Arc::new(CompletionNotification::new());
         self.inner.tasks.push(Work::Scalar(TaskJob {
             verified,
             entry,

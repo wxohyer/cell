@@ -582,6 +582,7 @@ impl CellEditor {
         let mut shared = self.application_run_ui.shared.borrow_mut();
         let live = shared.as_mut().ok_or("没有可继续的项目运行")?;
         live.run.resume()?;
+        self.application_run_ui.request_runtime_progress();
         live.scene_presentation.retry_render();
         live.host
             .synchronize_gate(RunState::Running)
@@ -881,6 +882,14 @@ impl CellEditor {
     }
 
     pub(super) fn update_application_run(&mut self, delta: f32) {
+        self.advance_application_runtime(delta, true);
+    }
+    pub(super) fn service_application_runtime_progress(&mut self) {
+        self.advance_application_runtime(0., false);
+        self.sync_application_output();
+        self.run_output.collect();
+    }
+    fn advance_application_runtime(&mut self, delta: f32, presentation: bool) {
         self.service_application_run_preparation();
         // There is no runtime source to authorize without a live run. Keep
         // preparation/receipt draining below, but do not contend with a preview
@@ -944,6 +953,9 @@ impl CellEditor {
         let mut authorization_error = None;
         let mut shared = self.application_run_ui.shared.borrow_mut();
         if let Some(live) = shared.as_mut() {
+            // Preparation only queues startup. Late notifications cannot take
+            // its first time slice, but receipts still drain while debug-paused.
+            let may_advance = presentation || live.run.has_started_normal_tick();
             live.authorized = false;
             if let Some(Ok((session, revision, _))) = &source {
                 if *revision != live.run.frozen_input().project_revision
@@ -1000,10 +1012,12 @@ impl CellEditor {
                 );
                 live.run.stop(&mut live.host);
             }
-            if live.authorized && live.run.observe().state == RunState::Running {
-                live.host
-                    .scene_host
-                    .set_audio_listener_fallback(live.scene_presentation.audio_listener_pose());
+            if may_advance && live.authorized && live.run.observe().state == RunState::Running {
+                if presentation {
+                    live.host
+                        .scene_host
+                        .set_audio_listener_fallback(live.scene_presentation.audio_listener_pose());
+                }
                 if let Err(error) = live.host.pump(live.run.session_mut()) {
                     retain_application_failure(
                         &mut self.run_output,
@@ -1014,7 +1028,8 @@ impl CellEditor {
                     );
                     live.run.stop(&mut live.host);
                 }
-                if live.run.observe().state == RunState::Running
+                if presentation
+                    && live.run.observe().state == RunState::Running
                     && let Err(error) = live
                         .host
                         .scene_host
@@ -1064,7 +1079,29 @@ impl CellEditor {
                     live.run.stop(&mut live.host);
                 }
             }
+            if !presentation && live.authorized && live.run.observe().state == RunState::Running {
+                // A slice may have freed FIFO capacity. Retry the same frozen
+                // candidate once; a completed worker will not notify again.
+                if let Err(error) = live.host.drain_library_completions(live.run.session_mut()) {
+                    retain_application_failure(
+                        &mut self.run_output,
+                        &mut visible_diagnostic,
+                        Some(live.run.observe().run),
+                        "外部函数结果接纳失败",
+                        error,
+                    );
+                    live.run.stop(&mut live.host);
+                }
+            }
             let observation = live.run.observe();
+            if !presentation
+                && may_advance
+                && live.authorized
+                && observation.state == RunState::Running
+                && (observation.ready_items > 0 || observation.queued_events > 0)
+            {
+                self.application_run_ui.request_runtime_progress();
+            }
             append_run_diagnostics(
                 &mut self.run_output,
                 &observation,
@@ -1173,7 +1210,9 @@ impl CellEditor {
                 break;
             }
         }
-        self.apply_application_focus_intents();
+        if presentation {
+            self.apply_application_focus_intents();
+        }
         if let Some(error) = authorization_error {
             let run = self
                 .application_run_ui
@@ -1193,7 +1232,7 @@ impl CellEditor {
         }
         self.publish_application_run_diagnostic(visible_diagnostic);
         self.finish_event_once_if_ready();
-        if let Some(view) = self.application_run_ui.view {
+        if presentation && let Some(view) = self.application_run_ui.view {
             crate::application_run_surface::ApplicationRunSurface::invalidate_changed_view(
                 self.declarative.runtime_mut().scene_mut(),
                 view,
@@ -1236,6 +1275,7 @@ impl CellEditor {
         );
         let mut host =
             crate::application_runtime_host::ApplicationRuntimeHost::new(input.clone(), ui_host)?;
+        host.set_runtime_progress_waker(self.application_run_ui.runtime_progress_waker.clone());
         host.scene_host.set_audio_device(self.audio_device.clone());
         host.scene_host
             .set_audio_listener_fallback(scene_presentation.audio_listener_pose());
@@ -1256,6 +1296,17 @@ impl CellEditor {
             self.application_run_ui.purpose,
             crate::application_run_control::RunPurpose::EventOnce(_)
         );
+        #[cfg(test)]
+        let mut run = crate::application_run::ApplicationRun::start_with_test_limits(
+            input.clone(),
+            &mut host,
+            breakpoint_bindings.policies.clone(),
+            self.application_run_ui
+                .test_run_limits
+                .clone()
+                .unwrap_or_default(),
+        )?;
+        #[cfg(not(test))]
         let mut run = crate::application_run::ApplicationRun::start_with_debug_policies(
             input.clone(),
             &mut host,

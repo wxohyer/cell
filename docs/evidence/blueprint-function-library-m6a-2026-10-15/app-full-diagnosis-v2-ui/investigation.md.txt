@@ -1,0 +1,21 @@
+# UI 跨作者页事件回归诊断 v2
+
+基线、前后源码SHA、精确命令和日志身份见 receipt.json。仅拥有 ui/ui_behavior_tests.rs 中指定case；没有修改生产、公共Helper或另一个effect_bindings测试。
+
+## 实际失败
+
+完整 app-full-barrier-final.log 显示：第478行最终Print计数为10而预期9。此前前6项完整顺序（Button×3与Slider0.125/0.375/0.625）断言已经通过。失败发生在3次作者页切换及各一次Button事件之后；原日志只有长度，没有完整Print正文，无法判断额外条目来自Button、Slider或何阶段。不是PR/history/author断言失败，不能套用其它autosave测试的修法。
+
+## 最小复现与诊断
+
+先零源码变化，使用full日志列出的测试binary路径直接exact运行：1通过，10.44秒。未在重编前保存该binary物理SHA，因此只记录实际路径与原日志，不宣称已证明它与原full artifact逐字节相同。
+
+Root授权后仅增强此case阶段诊断：初始6项仍以静态精确序列校验；随后每次切页前和正式settle后都要求完整prefix不变；真实Button动作后要求精确追加一次“按钮验证通过”；原最终9条检查仍保留，并在失败打印完整序列。Run/Owner、运行中、UI hierarchy、停止后保留输出与清窗口、作者全文/PR/history/cursor与main未设置等门均保持原样。
+
+重新编译并exact运行诊断版：1通过，16.59秒。没有扩大等待，没有sleep，没有重复尝试某个输入或改变预期取通过，没有过滤多余输出、放宽为>=9，也没有改生产事件分发规则。
+
+## 结论与边界
+
+两次合理相关focused均未复现额外Print；当前无法建立具体生产root cause，也不声称此诊断增强已修复原并发失败。可保留强prefix门用于最终full：如再出现，原始日志会区分“导航本身产生额外事件”与“单个Button触发多条/迟到事件”，并保留实际全部正文。
+
+fmt与diff check通过。没有新full App、Chrome、no-default-features或实际GUI进程验收；Root在所有源冻结后进行最后full。Cargo窗口已释放。

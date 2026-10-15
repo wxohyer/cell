@@ -1,0 +1,41 @@
+   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+   Compiling scene_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/scene)
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/blueprint)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/ui)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene_view)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/asset_preview)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/09ff/Cell/frontend/scene)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 30.50s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56)
+
+running 8 tests
+test ui::scene_tests::effect_bindings::capture_effect_binding_dialog_gpu ... ignored, renders actual Effect binding dialog through Metal to /tmp
+test ui::scene_tests::effect_bindings::effect_modal_is_global_and_real_scene_creation_and_open_do_not_panic ... ok
+test ui::scene_tests::effect_bindings::effect_resource_drop_creates_playable_scene_instance_in_one_command ... ok
+test ui::scene_tests::effect_bindings::choosing_current_effect_clock_keeps_dynamic_and_fixed_edit_widgets ... ok
+test ui::scene_tests::effect_bindings::effect_binding_numbers_and_checkbox_are_draft_and_cancel_is_zero_commands ... ok
+effect readonly boundary: cursor=ProjectEditCursor { session: ProjectEditSessionId("projectedit:01a13e7a-4479-75e1-b12e-7a9dadba5d4e"), seq: 7 } fully_published=Ok(true) publication=false source_refs=6
+
+thread 'ui::scene_tests::effect_bindings::effect_binding_shared_clip_switch_retires_old_fields_and_saves_visible_mapping' (1635552) panicked at app/cell_editor/src/ui/effect_binding_tests.rs:43:10:
+effect binding control must exist in the real widget tree
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test ui::scene_tests::effect_bindings::effect_binding_shared_clip_switch_retires_old_fields_and_saves_visible_mapping ... FAILED
+test ui::scene_tests::effect_bindings::effect_binding_confirm_is_one_transaction_and_saved_binding_reopens_exactly ... ok
+test ui::scene_tests::effect_bindings::effect_binding_stale_selection_and_changed_permissions_reject_confirmation ... ok
+
+failures:
+
+failures:
+    ui::scene_tests::effect_bindings::effect_binding_shared_clip_switch_retires_old_fields_and_saves_visible_mapping
+
+test result: FAILED. 6 passed; 1 failed; 1 ignored; 0 measured; 1209 filtered out; finished in 13.85s
+
+error: test failed, to rerun pass `-p cell_editor --lib`

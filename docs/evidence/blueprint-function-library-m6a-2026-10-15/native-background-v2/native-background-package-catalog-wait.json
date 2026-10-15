@@ -1,0 +1,386 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "6e2e1c26-36df-4c5f-acdd-312aaedc03b8",
+    "receipt": {
+      "result": {
+        "packages": [
+          {
+            "descriptor": {
+              "archive_len": 124725,
+              "archive_sha256": "sha256:ed1dd5069210abc1fe0332df02361d9e16b952f929e6d9bbb12daded1b6f1ab6",
+              "chunks": [
+                {
+                  "blob": "blob:ed1dd5069210abc1fe0332df02361d9e16b952f929e6d9bbb12daded1b6f1ab6",
+                  "len": 124725,
+                  "offset": 0,
+                  "role": "archive.0000"
+                }
+              ],
+              "library": {
+                "description": "相同算法与静态类型记录用于 Native/Web 实际执行验收。",
+                "functions": [
+                  {
+                    "call_kind": "task",
+                    "capabilities": [],
+                    "category": "探针/文本",
+                    "description": "",
+                    "determinism": "input_deterministic",
+                    "effect": "compute",
+                    "errors": [],
+                    "id": "concat",
+                    "inputs": [
+                      {
+                        "constraints": {
+                          "kind": "string",
+                          "max_bytes": 4096
+                        },
+                        "key": "left",
+                        "name": "left",
+                        "value_type": "string"
+                      },
+                      {
+                        "constraints": {
+                          "kind": "string",
+                          "max_bytes": 4096
+                        },
+                        "key": "right",
+                        "name": "right",
+                        "value_type": "string"
+                      }
+                    ],
+                    "name": "拼接文本",
+                    "outputs": [
+                      {
+                        "constraints": {
+                          "kind": "string",
+                          "max_bytes": 8192
+                        },
+                        "key": "result",
+                        "name": "result",
+                        "value_type": "string"
+                      }
+                    ],
+                    "parameters": [],
+                    "query_epoch": "none",
+                    "state_model": "invocation",
+                    "version": "1.0.0"
+                  },
+                  {
+                    "call_kind": "task",
+                    "capabilities": [],
+                    "category": "探针/错误",
+                    "description": "",
+                    "determinism": "input_deterministic",
+                    "effect": "compute",
+                    "errors": [
+                      {
+                        "code": "org.cell.probe.rejected",
+                        "description": "用于验证声明业务错误的传递。",
+                        "name": "预期拒绝",
+                        "retryable": false
+                      }
+                    ],
+                    "id": "fail",
+                    "inputs": [
+                      {
+                        "constraints": {
+                          "kind": "string",
+                          "max_bytes": 1024
+                        },
+                        "key": "message",
+                        "name": "message",
+                        "value_type": "string"
+                      }
+                    ],
+                    "name": "声明失败",
+                    "outputs": [
+                      {
+                        "constraints": {
+                          "kind": "none"
+                        },
+                        "key": "result",
+                        "name": "result",
+                        "value_type": "string"
+                      }
+                    ],
+                    "parameters": [],
+                    "query_epoch": "none",
+                    "state_model": "invocation",
+                    "version": "1.0.0"
+                  },
+                  {
+                    "call_kind": "task",
+                    "capabilities": [],
+                    "category": "探针/数值",
+                    "description": "",
+                    "determinism": "input_deterministic",
+                    "effect": "compute",
+                    "errors": [],
+                    "id": "identity_i64",
+                    "inputs": [
+                      {
+                        "constraints": {
+                          "kind": "none"
+                        },
+                        "key": "value",
+                        "name": "value",
+                        "value_type": "integer"
+                      }
+                    ],
+                    "name": "保留整数",
+                    "outputs": [
+                      {
+                        "constraints": {
+                          "kind": "none"
+                        },
+                        "key": "result",
+                        "name": "result",
+                        "value_type": "integer"
+                      }
+                    ],
+                    "parameters": [],
+                    "query_epoch": "none",
+                    "state_model": "invocation",
+                    "version": "1.0.0"
+                  },
+                  {
+                    "call_kind": "task",
+                    "capabilities": [],
+                    "category": "探针/逻辑",
+                    "description": "",
+                    "determinism": "input_deterministic",
+                    "effect": "compute",
+                    "errors": [],
+                    "id": "invert_bool",
+                    "inputs": [
+                      {
+                        "constraints": {
+                          "kind": "none"
+                        },
+                        "key": "value",
+                        "name": "value",
+                        "value_type": "boolean"
+                      }
+                    ],
+                    "name": "布尔取反",
+                    "outputs": [
+                      {
+                        "constraints": {
+                          "kind": "none"
+                        },
+                        "key": "result",
+                        "name": "result",
+                        "value_type": "boolean"
+                      }
+                    ],
+                    "parameters": [],
+                    "query_epoch": "none",
+                    "state_model": "invocation",
+                    "version": "1.0.0"
+                  },
+                  {
+                    "call_kind": "task",
+                    "capabilities": [],
+                    "category": "探针/数值",
+                    "description": "",
+                    "determinism": "input_deterministic",
+                    "effect": "compute",
+                    "errors": [],
+                    "id": "lerp",
+                    "inputs": [
+                      {
+                        "constraints": {
+                          "kind": "none"
+                        },
+                        "key": "a",
+                        "name": "a",
+                        "value_type": "number"
+                      },
+                      {
+                        "constraints": {
+                          "kind": "none"
+                        },
+                        "key": "b",
+                        "name": "b",
+                        "value_type": "number"
+                      },
+                      {
+                        "constraints": {
+                          "kind": "none"
+                        },
+                        "default": {
+                          "kind": "number",
+                          "value": 0.5
+                        },
+                        "key": "t",
+                        "name": "t",
+                        "value_type": "number"
+                      }
+                    ],
+                    "name": "线性插值",
+                    "outputs": [
+                      {
+                        "constraints": {
+                          "kind": "none"
+                        },
+                        "key": "result",
+                        "name": "result",
+                        "value_type": "number"
+                      }
+                    ],
+                    "parameters": [],
+                    "query_epoch": "none",
+                    "state_model": "invocation",
+                    "version": "1.0.0"
+                  },
+                  {
+                    "call_kind": "task",
+                    "capabilities": [],
+                    "category": "探针/数值",
+                    "description": "",
+                    "determinism": "input_deterministic",
+                    "effect": "compute",
+                    "errors": [
+                      {
+                        "code": "org.cell.probe.integer_overflow",
+                        "description": "两倍结果超出 i64 范围。",
+                        "name": "整数溢出",
+                        "retryable": false
+                      }
+                    ],
+                    "id": "pair",
+                    "inputs": [
+                      {
+                        "constraints": {
+                          "kind": "none"
+                        },
+                        "key": "value",
+                        "name": "value",
+                        "value_type": "integer"
+                      }
+                    ],
+                    "name": "整数双输出",
+                    "outputs": [
+                      {
+                        "constraints": {
+                          "kind": "none"
+                        },
+                        "key": "original",
+                        "name": "original",
+                        "value_type": "integer"
+                      },
+                      {
+                        "constraints": {
+                          "kind": "none"
+                        },
+                        "key": "doubled",
+                        "name": "doubled",
+                        "value_type": "integer"
+                      }
+                    ],
+                    "parameters": [],
+                    "query_epoch": "none",
+                    "state_model": "invocation",
+                    "version": "1.0.0"
+                  },
+                  {
+                    "call_kind": "task",
+                    "capabilities": [],
+                    "category": "探针/逻辑",
+                    "description": "",
+                    "determinism": "input_deterministic",
+                    "effect": "compute",
+                    "errors": [],
+                    "id": "unit",
+                    "inputs": [],
+                    "name": "零输出任务",
+                    "outputs": [],
+                    "parameters": [],
+                    "query_epoch": "none",
+                    "state_model": "invocation",
+                    "version": "1.0.0"
+                  }
+                ],
+                "id": "org.cell.probe",
+                "name": "Cell 标量 WASM 探针",
+                "namespace": "bb1f0127-d977-4f44-995a-82b5dba0f117",
+                "schema_id": "cell.blueprint_function_library",
+                "schema_version": 1,
+                "version": "1.0.0"
+              },
+              "modules": [
+                {
+                  "abi_version": 1,
+                  "entries": [
+                    {
+                      "contract_digest": "sha256:9805423f35517f4df69a7e90c3ed76b61c5dbf40785d17565878b408a4ced8f1",
+                      "contract_version": "1.0.0",
+                      "entry_key": 0,
+                      "function_id": "identity_i64"
+                    },
+                    {
+                      "contract_digest": "sha256:32593f0513c331c742548c86f1dfb3bdb69d904affaf98486120692d1c6792ce",
+                      "contract_version": "1.0.0",
+                      "entry_key": 1,
+                      "function_id": "lerp"
+                    },
+                    {
+                      "contract_digest": "sha256:bd84d88432b29c80928f0d0a0ed43b218b3cead040d624ad52a6a0ee328e5fd3",
+                      "contract_version": "1.0.0",
+                      "entry_key": 2,
+                      "function_id": "concat"
+                    },
+                    {
+                      "contract_digest": "sha256:b7838b28363f5a47edf30eacf3d59eb089efc279cddace901f9f72c38244645d",
+                      "contract_version": "1.0.0",
+                      "entry_key": 3,
+                      "function_id": "pair"
+                    },
+                    {
+                      "contract_digest": "sha256:c1055480265735e0e6eb029cd1a5a3ffc4fc0fb10cdb402dc25c239276619471",
+                      "contract_version": "1.0.0",
+                      "entry_key": 4,
+                      "function_id": "fail"
+                    },
+                    {
+                      "contract_digest": "sha256:7f64e14f33e70f91ac243de1af006f8dd6727607f618dace0ac54b4731febdb3",
+                      "contract_version": "1.0.0",
+                      "entry_key": 5,
+                      "function_id": "invert_bool"
+                    },
+                    {
+                      "contract_digest": "sha256:6f715fcc79b8cad073238ea66261f37f232ed64047e5c4563f3b2c088087a283",
+                      "contract_version": "1.0.0",
+                      "entry_key": 6,
+                      "function_id": "unit"
+                    }
+                  ],
+                  "len": 395583,
+                  "path": "code/fixture.wasm",
+                  "profile": "cell.scalar.v1",
+                  "sha256": "sha256:9c5002671954da8378517623d341f0cd26ce3cc6dab0e712b1370f37a8f178c9"
+                }
+              ],
+              "package_digest": "sha256:dd83971ba6a1ac204b576df1caa3558e29fe8bbe7ab9193d588a8812fcb60fbd",
+              "schema_id": "cell.blueprint_function_package_document",
+              "schema_version": 1
+            },
+            "name": "M6CaptureProbe",
+            "source": {
+              "asset": "a81d7588-956e-503b-8efc-6e260fcea24a",
+              "project": "01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+              "revision": "8a0b39d8-47fb-54ef-8b99-bbf3731eb871"
+            }
+          }
+        ],
+        "project": "project:01a13e62-dd08-7fd2-b1ab-51ffda99a1e5",
+        "project_revision": 15
+      },
+      "state": "completed"
+    },
+    "runtime_preparation": null,
+    "session_generation": 1
+  }
+}

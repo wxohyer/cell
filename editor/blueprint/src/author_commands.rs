@@ -34,6 +34,10 @@ pub enum BlueprintEditKind {
         source: blueprint_definition::LibraryPackageSource,
         mode: crate::function_library::LibraryRebindMode,
     },
+    SetLibraryErrorMode {
+        node: NodeId,
+        mode: crate::LibraryErrorMode,
+    },
     Move {
         node: NodeId,
         position: Vec2,
@@ -203,6 +207,24 @@ impl BlueprintAuthorPlan {
                     node_ref(node),
                     "blueprint.library_call_rebind",
                     "重绑定精确函数包来源",
+                )
+            }
+            BlueprintEditKind::SetLibraryErrorMode { node, mode } => {
+                if !document.nodes.iter().any(|candidate| {
+                    candidate.id == node && candidate.template == NodeTemplate::LibraryCall
+                }) {
+                    return Err(invalid("错误模式目标必须是现有函数库节点"));
+                }
+                arguments.insert(
+                    name("blueprint.error_mode"),
+                    SemanticValue::Text(
+                        crate::library_error_authoring::error_mode_name(mode).into(),
+                    ),
+                );
+                (
+                    node_ref(node),
+                    "blueprint.library_error_mode",
+                    "设置函数库业务错误模式",
                 )
             }
             BlueprintEditKind::CreateLibraryCall { entry, position } => {

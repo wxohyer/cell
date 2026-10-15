@@ -1,0 +1,23 @@
+{
+  "nontest_production_equal_ignoring_whitespace": true,
+  "original_sha256": "7b483d16e6893a3d7b1356789871d921d70749b9f65b215f0861e6acfe6c0743",
+  "current_sha256": "3801eedcdd54dd012d3a8e4b17b73e0118e84a64b377b9769aa0893f1be98ae5",
+  "normalized_production_sha256": "c9062ef54d885a0cb35d5d94922d1936dc73843d7227a1d470e84b42317519ae",
+  "head": "784f2da83e0f7ed6e845f8b82021f088ea1ff118",
+  "logs": {
+    "original-default-lib.log": "88d3ada5d9164eb43a5505fa34f2f5718ad034dba8615c5ffd3d19bedb3ce7bc",
+    "lease-final-v2.log": "61b31ef546e1d97eb11978661e4c3d0989cc63bd68273fc06297d61345aec22d",
+    "minimal-before.log": "9af3935fb2b8e29cbe867ed3a019670e998bb5a02f04cf5fe80c8ef28ac96945",
+    "lease-final.log": "87bae8bf3f5e39f962f4c5f0c66514c7e2c0023f66cc18534ec1dff782d001c5"
+  },
+  "final_result": {
+    "log": "lease-final-v2.log",
+    "passed": 12,
+    "failed": 0,
+    "ignored": 0,
+    "seconds": 0.31
+  },
+  "rustfmt_exit": 0,
+  "diff_check_exit": 0,
+  "shared_deadline_seconds": 2
+}

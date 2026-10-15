@@ -2,6 +2,9 @@ use super::*;
 use crate::{CompiledLibraryCall, LibraryCallError, LibraryCallErrorKind};
 use blueprint_definition::function_library::*;
 
+#[path = "invocation_library_capture_tests.rs"]
+mod capture_tests;
+
 fn binding(effect: CallableEffect, kind: CallableKind) -> Arc<CompiledLibraryCall> {
     binding_with_input_key(effect, kind, "input")
 }

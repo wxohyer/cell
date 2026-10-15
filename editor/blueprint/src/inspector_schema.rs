@@ -30,6 +30,7 @@ pub enum Field {
     CollectionCount,
     LibraryInput(crate::PortId),
     LibraryParameter(crate::FieldId),
+    LibraryErrorMode,
     LibraryDiagnostic,
 }
 
@@ -71,6 +72,7 @@ impl Field {
             Self::LibraryInput(id) => return Cow::Owned(format!("library.input.{id}")),
             Self::LibraryParameter(id) => return Cow::Owned(format!("library.parameter.{id}")),
             Self::LibraryDiagnostic => "library.diagnostic",
+            Self::LibraryErrorMode => "library.error_mode",
         })
     }
 }
@@ -108,9 +110,10 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
     }
     use crate::NodeProperty as P;
     match field {
-        Field::LibraryInput(_) | Field::LibraryParameter(_) | Field::LibraryDiagnostic => {
-            FieldEditorKind::ReadOnly
-        }
+        Field::LibraryInput(_)
+        | Field::LibraryParameter(_)
+        | Field::LibraryDiagnostic
+        | Field::LibraryErrorMode => FieldEditorKind::ReadOnly,
         Field::Symbol
         | Field::ReceiverEvent
         | Field::HostOperation
@@ -309,7 +312,7 @@ pub fn parse_field(
         _ => Err(error()),
     };
     let (name, value) = match field {
-        Field::LibraryInput(_) | Field::LibraryParameter(_) => {
+        Field::LibraryInput(_) | Field::LibraryParameter(_) | Field::LibraryErrorMode => {
             return Err("函数库字段需要当前图与节点的完整作者上下文".into());
         }
         Field::LibraryDiagnostic => return Err("函数库合同信息为只读".into()),
@@ -708,6 +711,15 @@ fn library_fields(
         reference.identity.contract_digest
     );
     let mut rows = Vec::with_capacity(spec.inputs.len() + spec.parameters.len());
+    if crate::library_error_authoring::capture_business_eligible(spec) {
+        rows.push(FieldSpec {
+            field: Field::LibraryErrorMode,
+            key: Field::LibraryErrorMode.key(),
+            label: "业务错误".into(),
+            editor: FieldEditorKind::Choice,
+            value: crate::library_error_authoring::error_mode_name(property.error_mode).into(),
+        });
+    }
     let crate::GraphTarget::Definition { graph, .. } = ctx.graph;
     let connected_inputs = ctx
         .definition
@@ -1137,6 +1149,7 @@ fn library_edit(
         crate::NodeProperty::LibraryCall(blueprint_definition::LibraryCallProperty {
             import: call.import,
             function_id: call.function_id.clone(),
+            error_mode: call.error_mode,
             input_overrides: Default::default(),
             parameter_overrides: Default::default(),
         });
@@ -1175,6 +1188,22 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
         });
     }
     match field {
+        Field::LibraryErrorMode => {
+            if library_context(node, ctx).is_ok_and(|(_, _, spec, _)| {
+                crate::library_error_authoring::capture_business_eligible(spec)
+            }) {
+                result.extend([
+                    ReferenceChoice {
+                        label: "传播错误（默认）".into(),
+                        value: V::Text("propagate".into()),
+                    },
+                    ReferenceChoice {
+                        label: "捕获业务错误".into(),
+                        value: V::Text("capture_business".into()),
+                    },
+                ]);
+            }
+        }
         Field::ReceiverEvent => {
             if let P::PublicInterface(ref p) = node.property
                 && let Some(import) = d.imports.iter().find(|i| Some(i.id) == p.import)
@@ -1521,6 +1550,9 @@ pub fn field_value(
         return None;
     }
     match field {
+        Field::LibraryErrorMode => library_context(node, ctx).ok().map(|(call, _, _, _)| {
+            V::Text(crate::library_error_authoring::error_mode_name(call.error_mode).into())
+        }),
         Field::Symbol => {
             if let P::Local(local) = node.property {
                 return Some(
@@ -1650,6 +1682,33 @@ pub fn parse_typed_field(
 ) -> Result<BlueprintEditKind, String> {
     if !choices(node, field, ctx).iter().any(|c| &c.value == value) {
         return Err("选项已失效或属于另一份定义".into());
+    }
+    if field == Field::LibraryErrorMode {
+        // The preview uses the same actual topology and reducer as the Command.
+        // Its candidate is discarded; the original Arc and lease remain unchanged.
+        library_context(node, ctx)?;
+        let mode = crate::library_error_authoring::parse_error_mode(value)
+            .map_err(|error| error.to_string())?;
+        let crate::GraphTarget::Definition { graph, .. } = ctx.graph;
+        let data = ctx.definition.graph(graph).ok_or("当前图已退休")?;
+        let author = data
+            .nodes
+            .iter()
+            .find(|author| author.id == node.id)
+            .ok_or("当前节点已退休")?;
+        crate::library_error_authoring::mode_candidate(
+            &ctx.definition,
+            graph,
+            author,
+            data.presentation.nodes.get(&node.id),
+            mode,
+            None,
+        )
+        .map_err(|error| error.to_string())?;
+        return Ok(BlueprintEditKind::SetLibraryErrorMode {
+            node: node.id,
+            mode,
+        });
     }
     let name = match field {
         Field::Symbol => "blueprint.symbol",

@@ -1,0 +1,60 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling cell_runtime v0.1.0 (/Volumes/App/worktrees/09ff/Cell/runtime)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.20s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_runtime-a06ba2d515eb306b)
+
+running 6 tests
+test library_capture_tests::capture_runtime_full_fifo_preserves_exact_ticket_until_capacity_returns ... FAILED
+test library_capture_tests::capture_runtime_paused_business_resumes_once_without_fault_or_retry ... FAILED
+test library_capture_tests::capture_runtime_propagate_mode_preserves_existing_business_failure ... FAILED
+test library_capture_tests::capture_runtime_stop_and_owner_retirement_reject_late_error ... FAILED
+test library_capture_tests::capture_runtime_stop_discards_already_queued_business_receipt ... FAILED
+test library_capture_tests::capture_runtime_system_and_undeclared_errors_still_fault ... FAILED
+
+failures:
+
+---- library_capture_tests::capture_runtime_full_fifo_preserves_exact_ticket_until_capacity_returns stdout ----
+
+thread 'library_capture_tests::capture_runtime_full_fifo_preserves_exact_ticket_until_capacity_returns' (1398818) panicked at runtime/src/library_capture_tests.rs:133:14:
+called `Result::unwrap()` on an `Err` value: LibraryCallError { kind: Protocol, code: "cell.library.binding", message: "functions.compute: scalar v1 does not enable retries", field: None, reference: None, source: None }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- library_capture_tests::capture_runtime_paused_business_resumes_once_without_fault_or_retry stdout ----
+
+thread 'library_capture_tests::capture_runtime_paused_business_resumes_once_without_fault_or_retry' (1398819) panicked at runtime/src/library_capture_tests.rs:133:14:
+called `Result::unwrap()` on an `Err` value: LibraryCallError { kind: Protocol, code: "cell.library.binding", message: "functions.compute: scalar v1 does not enable retries", field: None, reference: None, source: None }
+
+---- library_capture_tests::capture_runtime_propagate_mode_preserves_existing_business_failure stdout ----
+
+thread 'library_capture_tests::capture_runtime_propagate_mode_preserves_existing_business_failure' (1398820) panicked at runtime/src/library_capture_tests.rs:133:14:
+called `Result::unwrap()` on an `Err` value: LibraryCallError { kind: Protocol, code: "cell.library.binding", message: "functions.compute: scalar v1 does not enable retries", field: None, reference: None, source: None }
+
+---- library_capture_tests::capture_runtime_stop_and_owner_retirement_reject_late_error stdout ----
+
+thread 'library_capture_tests::capture_runtime_stop_and_owner_retirement_reject_late_error' (1398821) panicked at runtime/src/library_capture_tests.rs:133:14:
+called `Result::unwrap()` on an `Err` value: LibraryCallError { kind: Protocol, code: "cell.library.binding", message: "functions.compute: scalar v1 does not enable retries", field: None, reference: None, source: None }
+
+---- library_capture_tests::capture_runtime_stop_discards_already_queued_business_receipt stdout ----
+
+thread 'library_capture_tests::capture_runtime_stop_discards_already_queued_business_receipt' (1398822) panicked at runtime/src/library_capture_tests.rs:133:14:
+called `Result::unwrap()` on an `Err` value: LibraryCallError { kind: Protocol, code: "cell.library.binding", message: "functions.compute: scalar v1 does not enable retries", field: None, reference: None, source: None }
+
+---- library_capture_tests::capture_runtime_system_and_undeclared_errors_still_fault stdout ----
+
+thread 'library_capture_tests::capture_runtime_system_and_undeclared_errors_still_fault' (1398823) panicked at runtime/src/library_capture_tests.rs:133:14:
+called `Result::unwrap()` on an `Err` value: LibraryCallError { kind: Protocol, code: "cell.library.binding", message: "functions.compute: scalar v1 does not enable retries", field: None, reference: None, source: None }
+
+
+failures:
+    library_capture_tests::capture_runtime_full_fifo_preserves_exact_ticket_until_capacity_returns
+    library_capture_tests::capture_runtime_paused_business_resumes_once_without_fault_or_retry
+    library_capture_tests::capture_runtime_propagate_mode_preserves_existing_business_failure
+    library_capture_tests::capture_runtime_stop_and_owner_retirement_reject_late_error
+    library_capture_tests::capture_runtime_stop_discards_already_queued_business_receipt
+    library_capture_tests::capture_runtime_system_and_undeclared_errors_still_fault
+
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 204 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p cell_runtime --lib`

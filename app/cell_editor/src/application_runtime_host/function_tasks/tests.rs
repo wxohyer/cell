@@ -47,6 +47,17 @@ fn fixture(
     limits: RunLimits,
 ) -> (RunSession, Host, InstanceHandle, EntryKey, PortId) {
     let module = Arc::new(ValidatedModule::validate(faults::build(fault).into()).unwrap());
+    fixture_module(
+        module,
+        limits,
+        blueprint_editor::LibraryErrorMode::Propagate,
+    )
+}
+fn fixture_module(
+    module: Arc<ValidatedModule>,
+    limits: RunLimits,
+    mode: blueprint_editor::LibraryErrorMode,
+) -> (RunSession, Host, InstanceHandle, EntryKey, PortId) {
     let library = Arc::new(module.section().library.clone());
     let entry = &module.section().entries[0];
     let reference = ExactCallableRef {
@@ -71,6 +82,8 @@ fn fixture(
             &reference.identity.contract_digest,
             Default::default(),
         )
+        .unwrap()
+        .with_error_mode(mode)
         .unwrap(),
     );
     let libraries = Arc::new(PreparedFunctionLibraries {
@@ -145,6 +158,31 @@ fn fixture(
     graph
         .connect_execution("external", "completed", "return")
         .unwrap();
+    if mode == blueprint_editor::LibraryErrorMode::CaptureBusiness {
+        graph.add_node(Node::new(
+            "unexpected_capture",
+            NodeKind::Return {
+                outputs: BTreeMap::from([(result.to_string(), ValueType::Float)]),
+            },
+        ));
+        graph.add_node(Node::new(
+            "capture_sentinel",
+            NodeKind::Const {
+                value: Value::Float(-999.),
+            },
+        ));
+        graph
+            .connect(
+                "capture_sentinel",
+                "out",
+                "unexpected_capture",
+                &result.to_string(),
+            )
+            .unwrap();
+        graph
+            .connect_execution("external", "failed", "unexpected_capture")
+            .unwrap();
+    }
     let graph_id = ids.generate();
     let key = EntryKey::Task(ids.generate());
     program.graphs.insert(graph_id, Arc::new(graph));
@@ -604,5 +642,71 @@ fn stop_and_owner_retirement_clear_already_accepted_paused_fifo_receipts() {
             session.tick(Duration::ZERO, &mut host).unwrap();
             assert!(session.take_completed().is_empty());
         }
+    }
+}
+
+#[test]
+fn m6a_actual_app_capture_keeps_undeclared_and_malformed_guest_errors_as_faults() {
+    // Keep the real Business vector declaration/ABI and mutate only its emitted
+    // response bytes, with identical length so WASM data offsets remain exact.
+    let original = faults::build(faults::Fault::Business);
+    let marker = br#"{"wire_version":1,"error":{"code":"org.example.math.invalid_input""#;
+    let positions: Vec<_> = original
+        .windows(marker.len())
+        .enumerate()
+        .filter_map(|(offset, bytes)| (bytes == marker).then_some(offset))
+        .collect();
+    assert_eq!(
+        positions.len(),
+        1,
+        "match guest response, not contract declaration"
+    );
+    for malformed_utf8 in [false, true] {
+        let mut bytes = original.clone();
+        let start = positions[0];
+        if malformed_utf8 {
+            bytes[start] = 0xff;
+        } else {
+            let declared = b"org.example.math.invalid_input";
+            let undeclared = b"org.example.math.unknown_input";
+            assert_eq!(declared.len(), undeclared.len());
+            let offset = marker
+                .windows(declared.len())
+                .position(|v| v == declared)
+                .unwrap();
+            bytes[start + offset..start + offset + declared.len()].copy_from_slice(undeclared);
+        }
+        let module = Arc::new(ValidatedModule::validate(bytes.into()).unwrap());
+        let (mut session, mut host, _, _, _) = fixture_module(
+            module,
+            Default::default(),
+            blueprint_editor::LibraryErrorMode::CaptureBusiness,
+        );
+        until(|| {
+            host.tasks.drain(&mut session).unwrap();
+            host.tasks.len() == 0
+        });
+        session.tick(Duration::ZERO, &mut host).unwrap();
+        assert!(session.take_completed().is_empty());
+        let observation = session.observe();
+        let error = observation
+            .diagnostics
+            .last()
+            .unwrap()
+            .library_error
+            .as_ref()
+            .unwrap();
+        let (kind, code) = if malformed_utf8 {
+            (LibraryCallErrorKind::Output, "cell.sdk.invalid_output")
+        } else {
+            (LibraryCallErrorKind::Protocol, "cell.sdk.undeclared_error")
+        };
+        assert_eq!(
+            error.kind, kind,
+            "malformed_utf8={malformed_utf8}: system errors must not branch as Business"
+        );
+        assert_eq!(error.code, code);
+        assert_eq!(host.calls, 1);
+        assert_eq!(host.tasks.retained, 0);
     }
 }

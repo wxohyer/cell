@@ -184,6 +184,12 @@ enum FieldDelta {
         before: NodeProperty,
         after: NodeProperty,
     },
+    LibraryErrorMode {
+        before: Box<NodeData>,
+        after: Box<NodeData>,
+        before_presentation: Option<NodePresentation>,
+        after_presentation: Option<NodePresentation>,
+    },
     Presentation {
         before: Option<NodePresentation>,
         after: Option<NodePresentation>,
@@ -282,10 +288,7 @@ fn node_text(node: &NodeData) -> usize {
                         .input_overrides
                         .values()
                         .chain(call.parameter_overrides.values())
-                        .map(|value| match value {
-                            blueprint_definition::AuthorValue::String(text) => text.len(),
-                            _ => 0,
-                        })
+                        .map(blueprint_definition::AuthorValue::text_bytes)
                         .sum::<usize>()
             }
             _ => 0,
@@ -471,6 +474,65 @@ impl Working {
             }};
         }
         match &delta.edit {
+            FieldDelta::LibraryErrorMode {
+                before,
+                after,
+                before_presentation,
+                after_presentation,
+            } => {
+                let (_, target, _) = parse_node_target(&delta.target)
+                    .ok_or_else(|| invalid("complete mode target required"))?;
+                let GraphTarget::Definition { graph, .. } = target;
+                let NodeProperty::LibraryCall(call) = &after.property else {
+                    return Err(invalid("library mode delta requires a call node"));
+                };
+                let (expected, appearance) = crate::library_error_authoring::mode_candidate(
+                    self.base.document.definition(),
+                    graph,
+                    before,
+                    before_presentation.as_ref(),
+                    call.error_mode,
+                    Some(&after.pins),
+                )?;
+                if &expected != after.as_ref() || &appearance != after_presentation {
+                    return Err(invalid(
+                        "library mode delta differs from the actual signature transition",
+                    ));
+                }
+                let (expected, replacement, expected_presentation, replacement_presentation) =
+                    if reverse {
+                        (after, before, after_presentation, before_presentation)
+                    } else {
+                        (before, after, before_presentation, after_presentation)
+                    };
+                if image.node.as_ref() != expected.as_ref()
+                    || &image.presentation != expected_presentation
+                {
+                    return Err(invalid("library mode delta old image differs"));
+                }
+                // The only signature-changing overlay keeps the base topology.
+                // Validate identities against every current overlay, not just the
+                // cold document, so hostile deltas cannot alias another new Pin.
+                let mut pins = std::collections::BTreeSet::new();
+                for reference in self.base.index.keys() {
+                    let (_, current) = self.image(reference)?;
+                    let node = if reference == &delta.target {
+                        replacement.as_ref()
+                    } else {
+                        current.node.as_ref()
+                    };
+                    if node.pins.iter().any(|pin| !pins.insert(*pin)) {
+                        return Err(invalid(
+                            "library mode delta duplicates a persistent Pin identity",
+                        ));
+                    }
+                }
+                if pins.len() > DefinitionLimits::default().ports {
+                    return Err(invalid("library mode exceeds definition port budget"));
+                }
+                image.node = Arc::new(replacement.as_ref().clone());
+                image.presentation = replacement_presentation.clone();
+            }
             FieldDelta::Title { before, after } => {
                 assign!(Arc::make_mut(&mut image.node).title, before, after)
             }
@@ -539,10 +601,26 @@ impl Working {
             .filter(|bytes| *bytes <= DefinitionLimits::default().text_bytes)
             .ok_or_else(|| invalid("incremental text budget exceeded"))?;
         let node_changed = !Arc::ptr_eq(&old.node, &image.node);
-        let old_len = if node_changed { json_len(&old.node) } else { 0 }
+        let mode_change = matches!(delta.edit, FieldDelta::LibraryErrorMode { .. });
+        let node_len = |node: &NodeData| {
+            if mode_change {
+                // A signature changes JSON shape. Account for the actual pretty
+                // encoding and its containing indentation, not compact byte growth.
+                let text = serde_json::to_string_pretty(node).expect("validated node");
+                let indent = match &self.base.document {
+                    Document::Program(_) => 16,
+                    Document::Library(_) => 12,
+                    Document::Definition(_) => 10,
+                };
+                text.len() + text.bytes().filter(|byte| *byte == b'\n').count() * indent
+            } else {
+                json_len(node)
+            }
+        };
+        let old_len = if node_changed { node_len(&old.node) } else { 0 }
             + old.presentation.as_ref().map_or(0, json_len);
         let new_len = if node_changed {
-            json_len(&image.node)
+            node_len(&image.node)
         } else {
             0
         } + image.presentation.as_ref().map_or(0, json_len);
@@ -1463,6 +1541,136 @@ impl Working {
     }
 }
 
+impl Working {
+    fn prepare_error_mode(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if request.expected_revision != Some(revision) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "incremental author revision changed",
+            ));
+        }
+        if asset != self.base.asset || request.dry_run {
+            return Err(invalid("library mode owner or dry-run differs"));
+        }
+        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
+        let (_, before) = self.image(&request.target)?;
+        let (_, target, id) = parse_node_target(&request.target)
+            .ok_or_else(|| invalid("complete library mode node required"))?;
+        let GraphTarget::Definition { graph, .. } = target;
+        let mode = crate::library_error_authoring::parse_error_mode(
+            crate::project_adapter::argument(request, "blueprint.error_mode")?,
+        )?;
+        if matches!(&before.node.property, NodeProperty::LibraryCall(call) if call.error_mode == mode)
+        {
+            crate::library_error_authoring::validate_mode_target(
+                self.base.document.definition(),
+                graph,
+                &before.node,
+            )?;
+            // An ephemeral proof, never a journal/recovery delta. Large existing
+            // overrides need no encoding/copy just to prove the same mode. Only
+            // is_noop_action may accept this exact proof, after recomputing it.
+            return Ok(Some(ProjectDomainDeltaResult {
+                delta: serde_json::json!({"library_error_mode_noop": {
+                    "schema_version": 1,
+                    "asset": asset,
+                    "revision": revision,
+                    "request_id": request.request_id,
+                    "target": &request.target,
+                    "mode": crate::library_error_authoring::error_mode_name(mode),
+                }}),
+                diff: SemanticDiff::default(),
+                reverse_diff: SemanticDiff::default(),
+            }));
+        }
+        if json_len(&before.node) > MAX_DELTA_BYTES / 4 {
+            return Ok(None);
+        }
+        let (after_node, after_presentation) = crate::library_error_authoring::mode_candidate(
+            self.base.document.definition(),
+            graph,
+            &before.node,
+            before.presentation.as_ref(),
+            mode,
+            None,
+        )?;
+        let delta = NodeDelta {
+            schema_version: 1,
+            asset,
+            target: request.target.clone(),
+            edit: FieldDelta::LibraryErrorMode {
+                before: Box::new(before.node.as_ref().clone()),
+                after: Box::new(after_node),
+                before_presentation: before.presentation.clone(),
+                after_presentation,
+            },
+        };
+        if json_len(&delta) > MAX_DELTA_BYTES {
+            return Ok(None);
+        }
+        let applied = self.apply(&delta, false)?;
+        let (_, after) = applied.image(&request.target)?;
+        let before_editor = self.editor(&before);
+        let after_editor = applied.editor(&after);
+        let mut old_snapshot = BlueprintSemanticAdapter::new_for_graph(
+            asset.into_raw(),
+            target,
+            revision,
+            &before_editor,
+            &self.base.registry,
+        )
+        .node_family_snapshot(id)
+        .expect("indexed mode node");
+        let mut new_snapshot = BlueprintSemanticAdapter::new_for_graph(
+            asset.into_raw(),
+            target,
+            revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("author revision exhausted"))?,
+            &after_editor,
+            &self.base.registry,
+        )
+        .node_family_snapshot(id)
+        .expect("mode retains node");
+        for node in old_snapshot.nodes.iter_mut().chain(&mut new_snapshot.nodes) {
+            behavior::normalize_graph_node(node);
+        }
+        let mut diff = cell_semantics::diff_complete_snapshots(&old_snapshot, &new_snapshot)
+            .map_err(|error| invalid(error.to_string()))?;
+        let mut reverse_diff =
+            cell_semantics::diff_complete_snapshots(&new_snapshot, &old_snapshot)
+                .map_err(|error| invalid(error.to_string()))?;
+        if before != after {
+            let record = |image: &NodeImage| json(&(&image.node, &image.presentation));
+            let old =
+                SemanticValue::Text(serde_json::to_string(&record(&before)?).expect("mode image"));
+            let new =
+                SemanticValue::Text(serde_json::to_string(&record(&after)?).expect("mode image"));
+            let change = |before, after| SemanticChange::PropertyChanged {
+                target: request.target.clone(),
+                property: name("behavior.library_error_mode_record"),
+                before: Some(before),
+                after: Some(after),
+            };
+            diff.changes.insert(0, change(old.clone(), new.clone()));
+            reverse_diff.changes.insert(0, change(new, old));
+        }
+        if json_len(&diff) + json_len(&reverse_diff) > MAX_DIFF_BYTES {
+            return Ok(None);
+        }
+        Ok(Some(ProjectDomainDeltaResult {
+            delta: json(&delta)?,
+            diff,
+            reverse_diff,
+        }))
+    }
+}
+
 impl ProjectDomainWorkingState for Working {
     fn schema(&self) -> &str {
         self.schema
@@ -1476,12 +1684,42 @@ impl ProjectDomainWorkingState for Working {
     fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
         &self.base.references
     }
+    fn is_noop_action(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        prepared: &ProjectDomainDeltaResult,
+    ) -> Result<bool, ProjectCommandError> {
+        if request.operation.as_str() != "blueprint.library_error_mode"
+            || !prepared.diff.changes.is_empty()
+            || !prepared.reverse_diff.changes.is_empty()
+        {
+            return Ok(false);
+        }
+        // Re-run the same bounded author reducer against this immutable state.
+        // Empty presentation Diff alone cannot establish that authorship is
+        // unchanged: the exact node, Pin inventory and appearance must agree.
+        let Some(verified) = self.prepare_error_mode(asset, revision, request)? else {
+            return Ok(false);
+        };
+        if prepared.delta != verified.delta
+            || !verified.diff.changes.is_empty()
+            || !verified.reverse_diff.changes.is_empty()
+        {
+            return Ok(false);
+        }
+        Ok(verified.delta.get("library_error_mode_noop").is_some())
+    }
     fn prepare_action(
         &self,
         asset: AssetId,
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if request.operation.as_str() == "blueprint.library_error_mode" {
+            return self.prepare_error_mode(asset, revision, request);
+        }
         if matches!(
             request.operation.as_str(),
             "behavior.variable_set" | "behavior.interface_set"
@@ -1630,6 +1868,9 @@ impl ProjectDomainWorkingState for Working {
             }
             FieldDelta::Property { before, after } => {
                 ("behavior.node_property", json(before)?, json(after)?)
+            }
+            FieldDelta::LibraryErrorMode { .. } => {
+                unreachable!("mode has its own complete receipt")
             }
             FieldDelta::Presentation { before, after } => {
                 ("behavior.node_presentation", json(before)?, json(after)?)

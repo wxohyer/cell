@@ -84,7 +84,15 @@ impl NodeData {
         {
             return Err(DefinitionError::InvalidNode(self.id));
         }
-        if self.dynamic_pins.len() > 514
+        let max_dynamic_pins = if self.template == NodeTemplate::LibraryCall
+            && matches!(&self.property, NodeProperty::LibraryCall(property)
+                if property.error_mode == LibraryErrorMode::CaptureBusiness)
+        {
+            518
+        } else {
+            514
+        };
+        if self.dynamic_pins.len() > max_dynamic_pins
             || (!self.dynamic_pins.is_empty() && !self.template.has_dynamic_signature())
         {
             return Err(DefinitionError::InvalidNode(self.id));

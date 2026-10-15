@@ -1,0 +1,117 @@
+    Blocking waiting for file lock on build directory
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+warning: associated items `rebase_publication_metadata`, `from_domain_delta`, and `is_domain_delta` are never used
+   --> project/src/change_set.rs:40:19
+    |
+ 37 | impl ProjectChangeSet {
+    | --------------------- associated items in this implementation
+...
+ 40 |     pub(crate) fn rebase_publication_metadata(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+273 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+338 |     pub(crate) fn is_domain_delta(&self) -> bool {
+    |                   ^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: associated function `with_baseline` is never used
+  --> project/src/working_document.rs:37:19
+   |
+29 | impl ProjectDocumentBytes {
+   | ------------------------- associated function in this implementation
+...
+37 |     pub(crate) fn with_baseline(state: Arc<dyn ProjectDomainWorkingState>, bytes: Vec<u8>) -> Self {
+   |                   ^^^^^^^^^^^^^
+
+warning: method `store_resource_object_bounded` is never used
+    --> project/src/publication.rs:1046:25
+     |
+  83 | impl<S: AsyncStorage> ProjectPublisher<S> {
+     | ----------------------------------------- method in this implementation
+...
+1046 |     pub(crate) async fn store_resource_object_bounded(
+     |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: type alias `RecoveryStorageFrame` is never used
+   --> project/src/session_recovery.rs:370:6
+    |
+370 | type RecoveryStorageFrame = (RecoveryFrame, Option<(BlobId, Vec<u8>)>);
+    |      ^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `with_checkpoint`, `with_history_execute`, `with_history_move`, `with_history_seed`, `from_domain_delta`, and `to_storage_frame` are never used
+   --> project/src/session_recovery.rs:373:19
+    |
+372 | impl PendingRecoveryFrame {
+    | ------------------------- associated items in this implementation
+373 |     pub(crate) fn with_checkpoint(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^
+...
+379 |     pub(crate) fn with_history_execute(mut self, change: &crate::ProjectChangeSet) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^^^^
+...
+385 |     pub(crate) fn with_history_move(mut self, id: db::ChangeSetId, undo: bool) -> Self {
+    |                   ^^^^^^^^^^^^^^^^^
+...
+393 |     pub(crate) fn with_history_seed(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+400 |     pub(crate) fn from_domain_delta(
+    |                   ^^^^^^^^^^^^^^^^^
+...
+523 |     pub(crate) fn to_storage_frame(&self) -> Result<RecoveryStorageFrame, RecoveryLogError> {
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: methods `object_roots` and `materialize` are never used
+   --> project/src/session_recovery.rs:556:8
+    |
+555 | impl RecoveryFrame {
+    | ------------------ methods in this implementation
+556 |     fn object_roots(&self) -> Result<std::collections::BTreeMap<BlobId, u64>, RecoveryLogError> {
+    |        ^^^^^^^^^^^^
+...
+592 |     pub(crate) async fn materialize<S: AsyncStorage>(
+    |                         ^^^^^^^^^^^
+
+warning: function `recovery_object_error` is never used
+   --> project/src/session_recovery.rs:666:4
+    |
+666 | fn recovery_object_error(error: crate::ProjectCommitError) -> RecoveryLogError {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_project` (lib) generated 7 warnings
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/blueprint)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 30.43s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/blueprint_editor-251f3ad6a47f4b64.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:61592/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+using deprecated parameters for the initialization function; pass a single object instead
+
+running 10 tests
+Invoking test: program_compiler::library_error_tests::success_output_on_failed_flow_is_rejected
+test program_compiler::library_error_tests::success_output_on_failed_flow_is_rejected ... ok
+Invoking test: program_compiler::library_error_tests::safe_repeated_visits_keep_separate_branch_qualified_consumers
+test program_compiler::library_error_tests::safe_repeated_visits_keep_separate_branch_qualified_consumers ... ok
+Invoking test: program_compiler::library_error_tests::output_task_cannot_implicitly_return_from_an_unconnected_failed_branch
+test program_compiler::library_error_tests::output_task_cannot_implicitly_return_from_an_unconnected_failed_branch ... ok
+Invoking test: program_compiler::library_error_tests::output_task_accepts_explicit_typed_returns_on_both_capture_branches
+test program_compiler::library_error_tests::output_task_accepts_explicit_typed_returns_on_both_capture_branches ... ok
+Invoking test: program_compiler::library_error_tests::ordinary_propagating_task_does_not_gain_a_new_branch_restriction
+test program_compiler::library_error_tests::ordinary_propagating_task_does_not_gain_a_new_branch_restriction ... ok
+Invoking test: program_compiler::library_error_tests::merged_success_and_failure_reachability_does_not_grant_output
+test program_compiler::library_error_tests::merged_success_and_failure_reachability_does_not_grant_output ... ok
+Invoking test: program_compiler::library_error_tests::loop_cannot_make_last_visit_success_available_to_failure_path
+test program_compiler::library_error_tests::loop_cannot_make_last_visit_success_available_to_failure_path ... ok
+Invoking test: program_compiler::library_error_tests::error_output_on_success_flow_is_rejected_through_pure_data_dependencies
+test program_compiler::library_error_tests::error_output_on_success_flow_is_rejected_through_pure_data_dependencies ... ok
+Invoking test: program_compiler::library_error_tests::capture_compile_keeps_exact_binding_and_host_ports_out_of_callable_outputs
+test program_compiler::library_error_tests::capture_compile_keeps_exact_binding_and_host_ports_out_of_callable_outputs ... ok
+Invoking test: program_compiler::library_error_tests::another_real_event_entry_cannot_bypass_capture_branch
+test program_compiler::library_error_tests::another_real_event_entry_cannot_bypass_capture_branch ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 2 filtered out; finished in 0.10s

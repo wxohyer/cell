@@ -10,7 +10,7 @@ assert.equal(source.split("import(url.href)").length, 2, "one controlled module-
 // replaced. Each test gets an isolated environment; no real timers or globals.
 const instantiate = new Function("load", "performance", "setTimeout", "clearTimeout", "document", "location",
   source.replace("import(url.href)", "load(url.href)").replace(/^export /gm, "") +
-  "\nreturn {createFunctionTasks,submitFunctionTask,takeFunctionTask,cancelFunctionTask,closeFunctionTasks,submitBufferFunctionTask,takeBufferFunctionTask,bufferFunctionResultMetadata,bufferFunctionResultView,disposeBufferFunctionResult,submitTypedFunctionTask,takeTypedFunctionTask,typedFunctionResultMetadata,disposeTypedFunctionResult};");
+  "\nreturn {setFunctionTaskWake,createFunctionTasks,submitFunctionTask,takeFunctionTask,cancelFunctionTask,closeFunctionTasks,submitBufferFunctionTask,takeBufferFunctionTask,bufferFunctionResultMetadata,bufferFunctionResultView,disposeBufferFunctionResult,submitTypedFunctionTask,takeTypedFunctionTask,typedFunctionResultMetadata,disposeTypedFunctionResult};");
 function deferred() {
   let resolve, reject;
   const promise = new Promise((a, b) => { resolve = a; reject = b; });
@@ -329,4 +329,38 @@ test("typed App retains peak lease until complete result disposal and guards rec
 });
 test("typed running cancel waits for invocation promise retirement before releasing peak lease",async()=>{
  const h=harness();let releases=0;const task=h.bridge.submitTypedFunctionTask(h.host,new Uint8Array([1]),"digest","typed",new Uint8Array([1]),()=>releases++);await h.load();await h.prepare();h.bridge.cancelFunctionTask(task);assert.equal(releases,0);await flush();assert.equal(releases,1);assert.equal(h.bridge.takeTypedFunctionTask(task),undefined);
+});
+
+
+test("task wake is takeable only after retirement, supports late registration and callback removal", async()=>{
+ for(const kind of ["scalar","buffer","typed"]) for(const late of [false,true]) {
+  const h=harness();let releases=0,wakes=0;
+  const task=kind==="scalar"?h.submit():kind==="buffer"?h.submitBuffer():h.bridge.submitTypedFunctionTask(h.host,new Uint8Array([1]),"digest","typed",new Uint8Array([1]),()=>releases++);
+  let outcome;
+  const wake=()=>{
+   wakes++;assert(!task.running);h.bridge.setFunctionTaskWake(task,null);
+   if(kind==="buffer"){assert.equal(h.resources.execution,1);assert.equal(h.resources.output,0);outcome=h.bridge.takeBufferFunctionTask(task);}
+   else if(kind==="typed"){assert.equal(releases,0);outcome=h.bridge.takeTypedFunctionTask(task);}
+   else outcome=h.bridge.takeFunctionTask(task);
+   assert.notEqual(outcome,undefined);
+  };
+  if(!late)h.bridge.setFunctionTaskWake(task,wake);
+  await h.load();await h.prepare();
+  if(kind==="buffer")await h.completeBuffer();else await h.complete();
+  if(late){assert.equal(wakes,0);h.bridge.setFunctionTaskWake(task,wake);}
+  assert.equal(wakes,1);
+  if(kind==="buffer"){h.bridge.disposeBufferFunctionResult(outcome);assert.equal(h.resources.output,1);}
+  if(kind==="typed"){h.bridge.disposeTypedFunctionResult(outcome);assert.equal(releases,1);}
+  h.bridge.cancelFunctionTask(task);await flush();assert.equal(wakes,1);
+ }
+});
+test("running cancellation wake follows actual buffer and typed resource retirement",async()=>{
+ for(const kind of ["buffer","typed"]){
+  const h=harness();let releases=0,wakes=0;
+  const task=kind==="buffer"?h.submitBuffer():h.bridge.submitTypedFunctionTask(h.host,new Uint8Array([1]),"digest","typed",new Uint8Array([1]),()=>releases++);
+  await h.load();await h.prepare();
+  h.bridge.setFunctionTaskWake(task,()=>{wakes++;assert.equal(task.running,false);assert.equal(kind==="buffer"?h.resources.execution:releases,1);});
+  h.bridge.cancelFunctionTask(task);assert.equal(wakes,0);await flush();assert.equal(wakes,1);
+  h.bridge.setFunctionTaskWake(task,null);h.bridge.closeFunctionTasks(h.host);await flush();assert.equal(wakes,1);
+ }
 });

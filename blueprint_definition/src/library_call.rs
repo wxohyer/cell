@@ -5,8 +5,62 @@ use crate::function_library::{
     *,
 };
 use crate::*;
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Author-selected handling of declared business errors, independent of the callable ABI.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryErrorMode {
+    #[default]
+    Propagate,
+    CaptureBusiness,
+}
+impl LibraryErrorMode {
+    pub fn is_propagate(&self) -> bool {
+        matches!(self, Self::Propagate)
+    }
+}
+impl<'de> Deserialize<'de> for LibraryErrorMode {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ModeVisitor;
+        impl serde::de::Visitor<'_> for ModeVisitor {
+            type Value = LibraryErrorMode;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("propagate or capture_business string")
+            }
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                match value {
+                    "propagate" => Ok(LibraryErrorMode::Propagate),
+                    "capture_business" => Ok(LibraryErrorMode::CaptureBusiness),
+                    _ => Err(E::unknown_variant(
+                        value,
+                        &["propagate", "capture_business"],
+                    )),
+                }
+            }
+        }
+        deserializer.deserialize_str(ModeVisitor)
+    }
+}
+
+/// Reserved call-mode output identities; neither library names nor CallableSpec
+/// outputs participate. These IDs never become part of the callable contract.
+pub fn library_error_port_id(key: &str) -> Result<PortId, DefinitionError> {
+    if !matches!(key, "code" | "message" | "field") {
+        return Err(invalid("unknown reserved library error output key"));
+    }
+    let namespace = cell_id::CellId::from_bytes([
+        0x52, 0x6d, 0x78, 0xd4, 0x54, 0x89, 0x4d, 0x29, 0x93, 0xa1, 0x9a, 0x6e, 0xdc, 0x19, 0x41,
+        0x82,
+    ])
+    .expect("reserved library error namespace is non-nil");
+    Ok(
+        cell_id::NamespacedIdGenerator::new(namespace).derive(format!(
+            "cell.blueprint.library-call.v1\0error-output\0{key}"
+        )),
+    )
+}
 
 strict_map_struct! {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -94,6 +148,8 @@ strict_map_struct! {
 pub struct LibraryCallProperty {
     pub import: Option<LibraryImportId>,
     pub function_id: String,
+    #[serde(default, skip_serializing_if="LibraryErrorMode::is_propagate")]
+    pub error_mode: LibraryErrorMode,
     #[serde(default, with="crate::function_library::author_value_codec::map")]
     pub input_overrides: BTreeMap<PortId, AuthorValue>,
     #[serde(default, with="crate::function_library::author_value_codec::map")]
@@ -314,7 +370,11 @@ impl LibraryCallProperty {
     }
     pub(crate) fn validate_local(&self) -> Result<(), DefinitionError> {
         if self.is_unselected() {
-            return Ok(());
+            return if self.error_mode.is_propagate() {
+                Ok(())
+            } else {
+                Err(invalid("an unselected library call must propagate errors"))
+            };
         }
         if self.import.is_none() {
             return Err(invalid("a selected library function requires an import"));
@@ -329,6 +389,18 @@ impl LibraryCallProperty {
             .chain(self.parameter_overrides.values())
         {
             library_author_value_copy_cost(value, Default::default())?;
+        }
+        Ok(())
+    }
+    pub(crate) fn validate_error_mode(&self, spec: &CallableSpec) -> Result<(), DefinitionError> {
+        if self.error_mode == LibraryErrorMode::CaptureBusiness
+            && (spec.effect != CallableEffect::Compute
+                || spec.call_kind != CallableKind::Task
+                || spec.errors.is_empty())
+        {
+            return Err(invalid(
+                "business error capture requires a compute Task with declared errors",
+            ));
         }
         Ok(())
     }
@@ -541,6 +613,7 @@ impl BlueprintDefinition {
                 continue;
             }
             let (import, spec, _) = self.library_callable(property)?;
+            property.validate_error_mode(spec)?;
             for (port, value) in &property.input_overrides {
                 let field = spec
                     .inputs

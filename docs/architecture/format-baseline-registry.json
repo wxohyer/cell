@@ -2583,6 +2583,22 @@
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter.rs",
+      "function": "apply",
+      "serde_call": "serde_json::to_string_pretty",
+      "count": 1,
+      "review": "nested_dto_or_third_party; M6A bounds the already validated signature-changing NodeDelta by its actual pretty NodeData length and containing indentation before updating author body byte accounting; not an independent author serializer or envelope",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter.rs",
+      "function": "prepare_error_mode",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "review": "nested_dto_or_third_party; M6A emits bounded complete before/after node and presentation images in the semantic mode record diff under the original owner/revision; stable pin identities and inverse replay are validated by the same author reducer",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter.rs",
       "function": "prepare_action",
       "serde_call": "serde_json::to_string",
       "count": 2,

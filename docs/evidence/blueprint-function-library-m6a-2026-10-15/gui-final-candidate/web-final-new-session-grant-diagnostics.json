@@ -1,0 +1,14 @@
+[
+  {
+    "level": "warn",
+    "message": "运行准备 1 失败：项目运行准备失败：请先批准外部函数包“Cell 标量 WASM 探针”的本项目执行：sha256:dd83971ba6a1ac204b576df1caa3558e29fe8bbe7ab9193d588a8812fcb60fbd",
+    "timestamp": "2026-10-15T07:33:42.280Z",
+    "url": "chrome-extension://fmkadmapgofadopljbjfkapdkoienihi/build/installHook.js"
+  },
+  {
+    "level": "warn",
+    "message": "运行准备 1 失败：项目运行准备失败：请先批准外部函数包“Cell 标量 WASM 探针”的本项目执行：sha256:dd83971ba6a1ac204b576df1caa3558e29fe8bbe7ab9193d588a8812fcb60fbd",
+    "timestamp": "2026-10-15T08:10:07.264Z",
+    "url": "chrome-extension://fmkadmapgofadopljbjfkapdkoienihi/build/installHook.js"
+  }
+]

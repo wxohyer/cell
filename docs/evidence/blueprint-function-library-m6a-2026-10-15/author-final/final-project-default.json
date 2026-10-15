@@ -1,0 +1,30 @@
+{
+  "argv": [
+    "cargo",
+    "test",
+    "--locked",
+    "--offline",
+    "-p",
+    "blueprint_editor",
+    "-p",
+    "ui_editor",
+    "-p",
+    "scene_editor",
+    "--test",
+    "library_error_mode_authoring"
+  ],
+  "environment": {
+    "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/tmp",
+    "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+    "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build"
+  },
+  "head": "784f2da83e0f7ed6e845f8b82021f088ea1ff118",
+  "started_utc": "2026-10-15T06:52:23.210564+00:00",
+  "elapsed_seconds": 70.73613841699989,
+  "exit": 0,
+  "source_equal": true,
+  "source_count": 33,
+  "project_source_final_equal_before": true,
+  "project_source_final_equal_after": true,
+  "log_sha256": "03e1c55638e6e201c0dde2d756087e5226721792c4db2eba815a6f22aaca4d09"
+}

@@ -198,8 +198,26 @@ impl ApplicationRun {
         host: &mut impl ApplicationHost,
         policies: Vec<(blueprint::DefinitionSourceKey, blueprint::DebugPolicy)>,
     ) -> Result<Self, String> {
-        let mut session =
-            RunSession::new(Default::default(), Default::default()).map_err(|e| e.to_string())?;
+        Self::start_with_limits(input, host, policies, Default::default())
+    }
+    /// Test composition uses the same constructor with a small real FIFO.
+    /// Production entrypoints always pass the existing default RunLimits.
+    #[cfg(test)]
+    pub(crate) fn start_with_test_limits(
+        input: Arc<PreparedRunInput>,
+        host: &mut impl ApplicationHost,
+        policies: Vec<(blueprint::DefinitionSourceKey, blueprint::DebugPolicy)>,
+        limits: cell_runtime::RunLimits,
+    ) -> Result<Self, String> {
+        Self::start_with_limits(input, host, policies, limits)
+    }
+    fn start_with_limits(
+        input: Arc<PreparedRunInput>,
+        host: &mut impl ApplicationHost,
+        policies: Vec<(blueprint::DefinitionSourceKey, blueprint::DebugPolicy)>,
+        limits: cell_runtime::RunLimits,
+    ) -> Result<Self, String> {
+        let mut session = RunSession::new(limits, Default::default()).map_err(|e| e.to_string())?;
         session
             .freeze_resources(input.resources.clone())
             .map_err(|e| e.to_string())?;
@@ -347,6 +365,11 @@ impl ApplicationRun {
     }
     pub fn observe(&self) -> RunObservation {
         self.session.observe()
+    }
+    /// Whether the original ordinary tick path has been attempted. Preparation,
+    /// observation and controlled debug steps do not set this existing marker.
+    pub(crate) fn has_started_normal_tick(&self) -> bool {
+        self.normal_tick_started
     }
     pub fn tick(
         &mut self,

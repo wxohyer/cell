@@ -1,0 +1,9 @@
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (bin "cell_editor_desktop") generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.05s
+/Volumes/App/codex/cell/blueprint-function-library/m6/a1/native-app-background-v3/.Cell Editor.app.stage-szpzihv9: replacing existing signature
+/Volumes/App/codex/cell/blueprint-function-library/m6/a1/native-app-background-v3/Cell Editor.app

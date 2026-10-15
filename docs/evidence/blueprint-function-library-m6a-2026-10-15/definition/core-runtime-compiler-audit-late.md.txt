@@ -1,0 +1,112 @@
+# M6A Core/Runtime/Compiler 独立只读审计：晚修闭环
+
+基线与最终读取HEAD：`784f2da83e0f7ed6e845f8b82021f088ea1ff118`，共享工作树。
+当前结论：第一轮发现的nested wrong-kind与implicit-return两条可达通路，已由Core owner
+补生产门及实际回归，本轮逐项复核已闭环。在授权M6A范围内未发现其它可达缺陷。
+源码与原日志SHA见`core-runtime-compiler-audit-source.json`；它保留首次读取快照，
+另列final_source_sha256和最终日志，不覆盖审计历史。
+
+本代理没有修改Core、Runtime、Compiler、作者或其它仓库文件，没有运行新Cargo或
+重复Definition测试。实现/测试由各owner完成；本轮只读冻结源码、测试体、原日志和
+来源watch receipt，并更新codex目录报告，不扩展M6B。
+
+## 1 nested wrong-kind：已关闭
+
+初次问题：legacy SubGraph若只藏一个LibraryFunction变体、但binding为合法Task+
+CaptureBusiness，旧has_capture只认LibraryTask，导致nested signature与branch gate
+全段跳过；VM实际合并两变体后仍按binding.is_task发Task。
+
+最终program.rs `validate_library_error_graph`（约1315）按实际binding.error_mode在
+LibraryFunction与LibraryTask两变体发现capture，然后检查call.is_task与节点kind一致，
+检查required_library_calls精确Arc、真实input/output schema、output库存/唯一性。
+legacy SubGraph同一递归路径不可绕过，depth最多64。wrongkind在进入执行前即拒绝，
+不靠运行时wait-in-function或正确Editor作者生成器保证安全。
+
+实际测试`m6a_legacy_nested_wrong_kind_and_implicit_return_cannot_bypass_capture_gate`
+对手写nested两种情形调用公开branch gate和PreparedProgram::prepare，均拒绝。
+已在Core最终Native与实际Chrome原日志读到该测试通过。
+
+## 2 implicit last/latest return：已关闭
+
+初次问题：capture failure把error String写入last_value/latest_outputs，而complete_frame
+旧单输出fallback可填充一个缺失的成功entry输出。旧proof只检查node.inputs显式读取，
+没有把frame隐式输出当消费点，手写String Task/legacy single-output可绕过。
+
+最终`CaptureReturnSchema`为每个真实entry携完整EntryPort schema，legacy携实际
+output_pin+ValueType。analysis逐entry、逐call从U开始独立填state；nonvoid的每条
+可终止分支必须有显式Return，且Return.outputs必须完整等于真实stable PortId集及
+各ValueType，不能用显示名、空Return、外来ID或部分字段冒充。
+Return本身的data依赖仍进入S/F支配证明，因此完整schema不授予跨branch读取资格。
+
+VM旧complete_frame fallback保留供其它既有非capture程序使用；本次关闭依赖冻结
+program准入证明，未无条件重写所有旧执行语义。
+
+实际回归包括：
+
+- `m6a_single_string_task_error_cannot_be_an_implicit_success_return`：手写Task无Return、
+  空Return、wrong-schema Return都不能Prepare；不使用Number类型转换失败掩盖漏洞。
+- 同一测试中的void入口outputs清空后，真实Business可Completed(empty)，缺failed连线
+  不制造输出，也不会为修复非void返回而误拒合法void处理器。
+- `m6a_complete_explicit_string_returns_allow_deliberate_branch_fallback`：成功与失败两边
+  各有完整String Return，真实VM分别返回成功正文和显式选定error code；每次host Task
+  只启动一次，terminal library_error为空。
+- legacy回归传真实pin/type返回schema，既拒wrongkind也拒合法Task的隐式返回。
+
+上述测试均在最终Core Native10和实际Chrome10内执行通过。
+
+## 3 structured Budget只来自可信资源门
+
+invocation.rs约924的capture_budget_result是私有helper；逐个调用点已复核：
+
+- attribution复制费用的本地RunBudget::retain；
+- 内部已归属Business的三项String长度检查；
+- 三map/control rows的checked费用算术与本地retain，在实际String/map复制前；
+- captured-only的内部三Str validate_value、process_value、retain，以及最终
+  alias/rows预留。三Str及其output schema由同一冻结helper私有构造，未由guest传schema。
+
+没有用错误文本包含budget/timeout等词推断类别，也没有把host/guest Err任意map成Budget。
+非捕获resume保留原结果；Permission/Trap/Timeout/Cancelled/Output/Protocol及未声明
+Business仍走attributed后原失败路径。attributed在capture分类前先校验真实code/field，
+host错误数据与spec成功outputs仍分离，成功接纳不能把failure文本当成功ABI。
+
+新的Budget错误保留actual CallableRef和SourceLocation。单值/早期retain/最终alias
+预留不足均有实际VM回归，失败时无effects发布、不复跑：早/晚边界来自成功边界
+公开retained_bytes实测，再以fresh Invocation before+1与before+cost-1限制真实失败，
+不是预扣或重置私有预算计数器来造fixture。
+
+Runtime instance.rs prepared_program_error只增加以下五个内部精确文本为Budget：
+structure/work/depth/scratch-overflow/scratch-graph-budget。未知或只包含budget单词的
+文本、branch/schema错误保持Protocol；新增Runtime回归直接覆盖这个区别。
+
+## 4 分支/入口/循环与旧状态
+
+每capture call独立U/S/F三态，从每个实际entry开始；新call访问退休本node旧effects、
+latest_outputs/last_value，并清当前缓存。每个新flow demand与resume也清cache，
+失败只发布三项错误map，成功只发布完整成功map。分析传播纯data依赖至实际effect
+消费者，拒错误分支、合流、另一入口绕过及循环沿用旧分支；允许正确分支下重复调用。
+Explicit Variable/Local写入保持原独立存储语义，不把旧effects当隐式Result/phi。
+
+新增root/schema/pin数、text、index、adjacency、state和queue都在有界结构/scratch
+预检后分配，roots入口最初为零heap借用iterator；每entryfill/return port比较也受work
+累计8M限制。源码继续保留Program.validate与PreparedProgram入口，手写Program不依赖
+Editor已经正确生成的假设。Compiler最终仍调用同一Program.validate，无第二套证明。
+
+## 5 读取到的实际验证与限制
+
+| owner原始门 | 本轮读到的结果 | 原日志 |
+| --- | --- | --- |
+| Core最终Native | 10通过，0失败/ignored，202 filtered，0.01s | /m6/a/core/native-structured-budget-final.log |
+| Core实际Chrome | 10通过，0失败/ignored，62 filtered，0.06s；明确headless Chrome | /m6/a/core/chrome-structured-budget-final.log |
+| Runtime最终Native | 8通过，0失败/ignored，204 filtered，0.02s | /m6/a1/logs/runtime-capture-final-native.log |
+| Runtime实际Chrome | 8通过，0失败/ignored，52 filtered，0.05s；明确headless Chrome | /m6/a1/logs/runtime-capture-final-chrome.log |
+
+表中相对生成物根均为`/Volumes/App/codex/cell/blueprint-function-library`，完整绝对路径及
+SHA记录在audit-source JSON。日志是owner执行结果，本代理没有重跑。
+Runtime两份命令receipt均exit0/source_equal=true，日志SHA与receipt相符。Runtime Chrome
+watch全部当前源码仍匹配；Runtime Native当前差异仅Core测试文件晚修，审计关注的
+Core program/invocation/graph/library四个生产文件均与两份Runtime watch匹配。
+因此不把测试文件晚改描述为生产源码回退或整工作树clean。
+
+本审计没有替代全包/全App门、真实SDK/WASM外部算法、正式作者操作、Native/Web产品
+GUI与保存冷重开，也不宣称完整M6A或M6整体完成。仅关闭本轮两个Core源码安全缺口
+及新增可信Budget路径的独立复核；后续阶段与M6B能力不在本审计范围。

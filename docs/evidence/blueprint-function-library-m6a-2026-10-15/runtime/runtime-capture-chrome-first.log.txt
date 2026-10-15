@@ -1,0 +1,42 @@
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
+   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
+   Compiling cell_runtime v0.1.0 (/Volumes/App/worktrees/09ff/Cell/runtime)
+warning: method `target_for_test` is never used
+  --> runtime/src/public.rs:44:19
+   |
+39 | impl PublicEndpointLease {
+   | ------------------------ method in this implementation
+...
+44 |     pub(crate) fn target_for_test(&self) -> InstanceHandle {
+   |                   ^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `begin_public_request` is never used
+   --> runtime/src/public.rs:723:19
+    |
+155 | impl RunSession {
+    | --------------- method in this implementation
+...
+723 |     pub(crate) fn begin_public_request(
+    |                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_runtime` (lib test) generated 2 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.32s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/cell_runtime-f8e9ea51ed7ebc0d.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:59711/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 6 tests
+test library_capture_tests::capture_runtime_system_and_undeclared_errors_still_fault ... ok
+test library_capture_tests::capture_runtime_stop_discards_already_queued_business_receipt ... ok
+test library_capture_tests::capture_runtime_stop_and_owner_retirement_reject_late_error ... ok
+test library_capture_tests::capture_runtime_propagate_mode_preserves_existing_business_failure ... ok
+test library_capture_tests::capture_runtime_paused_business_resumes_once_without_fault_or_retry ... ok
+test library_capture_tests::capture_runtime_full_fifo_preserves_exact_ticket_until_capacity_returns ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 52 filtered out; finished in 0.04s

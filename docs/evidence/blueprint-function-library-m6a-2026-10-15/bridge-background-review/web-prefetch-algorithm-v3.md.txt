@@ -1,0 +1,56 @@
+# M6A1 追加审计 v3：Web AboutToWait 后预取与轮次唤醒
+
+本报告只核锁定 winit 0.30.13 算法及 proposed batch/taken 方案；不关闭 v2 的 P1，不声称实现已落地或已通过测试。本代理没有改源码、运行 Cargo 或 UI。原报告和 v2 保留。依赖 SHA 与捕获时间见 `web-prefetch-source-v3.json`。本次读取期间 `eui_winit/src/lib.rs` 已并行新增测试 module 声明（生产路由尚未改变），所以本报告不能作为最终生产快照接线复审。
+
+结论：owner 所提“共享 pending + 本轮 taken，NewEvents 重置 taken；Web take 后再 mark 时设置 wait_duration(ZERO)”在下列精确条件下可以同时避免 lost wake 和当前轮重复 App 服务。单纯把 UserEvent 改为置 pending 而无 Web late 调度不足。
+
+## 冻结第三方算法
+
+锁定源位于 cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/winit-0.30.13/src。
+
+- `platform_impl/web/event_loop/runner.rs:559–576` 的 run_until_cleared 先处理 NewEvents/事件、销毁与 redraw，再 handle_event(AboutToWait)，最后 apply_control_flow。
+- `runner.rs:595–640` 的 handle_event 在回调返回后仍 prefetch window commands 和 proxy_spawner.fetch 产生的 UserEvent，并递归调用 handle_event。这个逻辑也发生在 AboutToWait 回调返回之后、apply_control_flow 之前；不是 AboutToWait 返回就必然结束该轮。
+- `runner.rs:490–536` 在 runner 忙/RefCell 正被借用时只缓存 send_events，不开启嵌套新轮。在正常 App callback 内 proxy 发送的新 hint 因此可在上述 prefetch 被拿走，却没有新的 NewEvents。
+- `runner.rs:430–440` 的下一次 poll/resume_time_reached 会明确生成 NewEvents，再进 run_until_cleared。
+- `runner.rs:766–768` 的 set_control_flow 只更新 Cell。`:646–680` 的 apply_control_flow 最终读取该 Cell；Wait 什么也不安排，WaitUntil 则以剩余 duration 安排后续调度。
+- 公共 `event_loop.rs:184–189` 的 ControlFlow::wait_duration(Duration::ZERO) 得到 WaitUntil(now)，不是 Wait。`runner.rs:665–676` 对已经到达的截止使用 0ms。Web 默认 WaitUntilStrategy::Scheduler（platform/web.rs:343–363），schedule.rs:51–105 使用 scheduler.postTask，缺失时以 setTimeout + MessageChannel（:123–165）后续任务执行；不是直接重新进入当前 App callback。
+
+因此，AboutToWait 消费一次 pending 后 App 自重 arm，后续 prefetched UserEvent 若只置 pending，winit 可能吃掉 proxy 提示，最终 apply_control_flow 仍选择 Wait，直到无关新输入才继续。这是 late mark 必须安排下一平台轮的原因。
+
+## proposed gate 所需语义
+
+1. pending 与 taken 是不同状态。mark 总是保留 pending；只报告“本轮 take 已发生”供 Web 选择零等待。NewEvents 仅 reset taken，不能清 pending，否则会丢此前 late mark。
+2. AboutToWait 的 take 在调用任何 App callback 前设置 taken=true，再取走 pending。若本轮没有 pending，也应将该轮标为已经过 take 边界，确保其后的 prefetched UserEvent 被识别为 late。
+3. UserEvent 永远只 mark，不 service App、advance_frame 或 tick。late mark 也如此。一次 AboutToWait 最多 take/service 一次，不能 while-pending 或在 mark 内“补跑”。
+4. Web late mark 用 ActiveEventLoop::set_control_flow(ControlFlow::wait_duration(ZERO)) 触发下轮；Native 继续由 proxy/OS 下一轮产生 NewEvents，不需要 Web 的额外 fallback。
+5. 下轮 NewEvents 将 taken 复位，保留 pending；AboutToWait 才消费它。这样同轮 recursive prefetch 仅增加 pending，不再制造 App 工作或新的自喂 hint，递归能够结束。
+
+## ControlFlow 是否会被覆盖
+
+当前 `eui_winit/src/lib.rs` Web 路由唯一正式 set_control_flow 位于 about_to_wait 的末尾（原行 1635）。时序为：
+
+```
+AboutToWait callback:
+  take pending + service one snapshot
+  set scheduler's ordinary ControlFlow
+callback returns
+winit handle_event prefetch:
+  late ApplicationWork -> mark pending -> set WaitUntil(now)
+all recursive events return
+winit apply_control_flow -> reads final WaitUntil(now)
+```
+
+按此位置，late handler 的设置发生在同一次 AboutToWait 普通设置之后，**不会被该次 ordinary Wait/Poll 赋值覆盖**。其后 apply_control_flow 不重算 App scheduler，只读取最终 Cell。下一轮 about_to_wait 可以正常恢复普通策略，因为 pending 已得到一次服务机会。
+
+反之，若 patch 将零等待安排在 about_to_wait 正常 set_control_flow 之前，则会被后者覆盖；必须将其并入最终 ControlFlow 决策，或让 late UserEvent 后置覆盖。不要将 WaitUntil 转成即时 service。若以后增加其它可重入 prefetch 路由中的 set_control_flow，也必须检查其优先级；当前源码搜索只发现 Web 这一处普通赋值。
+
+对 Poll 的 late 覆盖也仍会安排下一轮，只是一次 WaitUntil(now)；其后恢复 scheduler 原策略，不改变 Frame/动画 delta。本方案承诺“归还浏览器事件循环的一次异步调度机会”，不承诺浏览器隐藏页 timer 不节流或 OS 对所有任务类别的硬实时公平性。
+
+## 修后需要的最窄证据
+
+- 模拟 runner 的关键顺序：NewEvents、普通 UserEvent、AboutToWait take/service、callback 后 prefetch late UserEvent、最后 apply。断言 service 只一次、pending 仍真、最后 ControlFlow 是即期 WaitUntil；下轮 NewEvents 后再 service 一次。错误实现“只 pending + Wait”必须被此测试拒绝。
+- 空 snapshot 后 late mark 同样需要下一轮，验证 take 无工作仍封住本轮边界；NewEvents 不可清 pending。
+- 普通 ControlFlow 为 Wait/Poll/WaitUntil 三种时，late wake 都不会消失；同轮无 late 时保持原策略。覆盖 clear/关闭窗口、错误 owner、多窗 snapshot 每窗一次。
+- 修后核三个生产入口：Native 单窗、多窗、Web UserEvent 均不直接 service；各 AboutToWait 正式接一次快照；Web new_events 正式 reset 入口存在。不要只测试未接线 helper。
+
+等待 owner 最终 patch/SHA 后才能关闭实现接线审计。此报告只证明 proposed 算法与本机锁定 winit 的行为相容，并明确覆盖风险；没有新增运行通过声明。

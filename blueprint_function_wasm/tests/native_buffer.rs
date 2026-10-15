@@ -274,3 +274,60 @@ fn call_capacity_refuses_second_eight_mib_allocation_before_reserving_it() {
     assert_eq!(backend.buffer_transport_stats().input_bytes, 0);
     assert_eq!(backend.buffer_transport_stats().output_bytes, 0);
 }
+
+#[test]
+fn buffer_completion_wake_follows_execution_credit_and_late_registration() {
+    use std::sync::mpsc;
+    for late_registration in [false, true] {
+        let backend = NativeBackend::new().unwrap();
+        let module = build_module("ok");
+        let execution = Arc::new(AtomicUsize::new(0));
+        let output = Arc::new(AtomicUsize::new(0));
+        let task = Arc::new(
+            backend
+                .submit_buffer(
+                    module.clone(),
+                    0,
+                    host(&module),
+                    Box::new(Guard(execution.clone())),
+                    Box::new(Guard(output.clone())),
+                )
+                .unwrap(),
+        );
+        if late_registration {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while !task.is_finished() {
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+        }
+        let (send, receive) = mpsc::channel();
+        let weak = Arc::downgrade(&task);
+        let execution_seen = execution.clone();
+        let output_seen = output.clone();
+        task.set_completion_waker(Some(Arc::new(move || {
+            let task = weak.upgrade().unwrap();
+            task.set_completion_waker(None);
+            send.send((
+                task.is_finished(),
+                task.is_running(),
+                execution_seen.load(Ordering::SeqCst),
+                output_seen.load(Ordering::SeqCst),
+            ))
+            .unwrap();
+        })));
+        assert_eq!(
+            receive.recv_timeout(Duration::from_secs(15)).unwrap(),
+            (true, false, 1, 0)
+        );
+        let result = task
+            .try_recv()
+            .expect("notified buffer receipt must be takeable")
+            .unwrap();
+        assert!(task.try_recv().is_none());
+        assert_eq!(output.load(Ordering::SeqCst), 0);
+        drop(result);
+        assert_eq!(output.load(Ordering::SeqCst), 1);
+        assert!(receive.try_recv().is_err());
+    }
+}

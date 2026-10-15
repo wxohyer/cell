@@ -129,6 +129,46 @@ fn application_waker(
     })
 }
 
+/// Work received during a proxy drain is only marked. AboutToWait takes one
+/// snapshot before any App callback; self-wakes cannot extend that snapshot.
+#[derive(Default)]
+struct PendingApplicationWork {
+    windows: std::collections::HashSet<winit::window::WindowId>,
+    taken_this_turn: bool,
+}
+impl PendingApplicationWork {
+    fn begin_turn(&mut self) {
+        self.taken_this_turn = false;
+    }
+    /// Returns true only when this work needs a subsequent platform turn.
+    fn notify(
+        &mut self,
+        owner: winit::window::WindowId,
+        notified: winit::window::WindowId,
+    ) -> bool {
+        if owner != notified {
+            return false;
+        }
+        self.windows.insert(owner);
+        self.taken_this_turn
+    }
+    fn take(&mut self) -> Vec<winit::window::WindowId> {
+        if std::mem::replace(&mut self.taken_this_turn, true) {
+            return Vec::new();
+        }
+        self.windows.drain().collect()
+    }
+    #[cfg(any(not(target_arch = "wasm32"), test))]
+    fn forget(&mut self, owner: winit::window::WindowId) {
+        self.windows.remove(&owner);
+    }
+}
+#[cfg(any(target_arch = "wasm32", test))]
+fn deferred_application_work_flow() -> winit::event_loop::ControlFlow {
+    // A platform yield, not a simulation delta or a duration-based fairness guess.
+    winit::event_loop::ControlFlow::wait_duration(std::time::Duration::ZERO)
+}
+
 fn application_work_requires_frame<U: EuiApplication>(
     app: &mut U,
     owner: winit::window::WindowId,
@@ -592,6 +632,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     let mut native_menu = None;
     let mut scheduler = FrameScheduler::default();
+    let mut application_work = PendingApplicationWork::default();
     // Keep the scheduler active until the first RedrawRequested is delivered.
     // Some platforms may discard a redraw requested before `run` starts, so
     // entering event-driven mode here can leave a newly opened window blank.
@@ -599,6 +640,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
 
     #[allow(deprecated)]
     event_loop.run(move |event, target| match event {
+        Event::NewEvents(_) => application_work.begin_turn(),
         Event::WindowEvent { event, window_id } if window_id == window.id() => {
             let activity = scheduler.handle_window_event(&event);
             if activity == ActivityTransition::Paused { state.app.gpu_surface_unavailable(); }
@@ -687,12 +729,16 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             }
         }
         Event::UserEvent(HostUserEvent::ApplicationWork(window_id)) => {
-            if application_work_requires_frame(&mut state.app, window.id(), window_id) {
-                state.advance_frame();
-                window.request_redraw();
-            }
+            application_work.notify(window.id(), window_id);
         }
         Event::AboutToWait => {
+            let ready = application_work.take();
+            for notified in ready {
+                if application_work_requires_frame(&mut state.app, window.id(), notified) {
+                    state.advance_frame();
+                    window.request_redraw();
+                }
+            }
             #[cfg(target_os = "macos")]
             {
                 let latest = state.app.native_menu_groups();
@@ -774,8 +820,10 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
     let mut next_host_id = 1_u64;
     window.request_redraw();
 
+    let mut application_work = PendingApplicationWork::default();
     #[allow(deprecated)]
     event_loop.run(move |event, target| match event {
+        Event::NewEvents(_) => application_work.begin_turn(),
         Event::WindowEvent { event, window_id } => {
             if matches!(event, WindowEvent::CloseRequested) {
                 if window_id == primary_window {
@@ -788,6 +836,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                     if let Some(host) = windows.get_mut(&window_id) { host.state.advance_frame(); host.state.window.request_redraw(); }
                     return;
                 }
+                application_work.forget(window_id);
                 if let Some(closed) = windows.remove(&window_id) {
                     let host_id = closed.host_id;
                     let app = closed.state.into_app();
@@ -858,6 +907,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             }
 
             if close_auxiliary {
+                application_work.forget(window_id);
                 if let Some(closed) = windows.remove(&window_id) {
                     let host_id = closed.host_id;
                     let app = closed.state.into_app();
@@ -964,13 +1014,21 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             }
         }
         Event::UserEvent(HostUserEvent::ApplicationWork(window_id)) => {
-            if let Some(host) = windows.get_mut(&window_id)
-                && application_work_requires_frame(&mut host.state.app, host.state.window.id(), window_id) {
+            if windows.contains_key(&window_id) {
+                application_work.notify(window_id, window_id);
+            }
+        }
+        Event::AboutToWait => {
+            // Snapshot every window before servicing any App. A callback may
+            // wake itself or another window, but both wait for the next turn.
+            let ready = application_work.take();
+            for notified in ready {
+                if let Some(host) = windows.get_mut(&notified)
+                    && application_work_requires_frame(&mut host.state.app, host.state.window.id(), notified) {
                     host.state.advance_frame();
                     host.state.window.request_redraw();
                 }
-        }
-        Event::AboutToWait => {
+            }
             #[cfg(target_os = "macos")]
             if let Some(primary) = windows.get(&primary_window) {
                 let latest = primary.state.app.native_menu_groups();
@@ -1362,6 +1420,7 @@ mod web {
         initializing: bool,
         pinch: Option<WebPinchInput>,
         proxy: winit::event_loop::EventLoopProxy<HostUserEvent>,
+        application_work: PendingApplicationWork,
     }
 
     impl<U: EuiApplication> ApplicationHandler<HostUserEvent> for WebHost<U> {
@@ -1447,17 +1506,21 @@ mod web {
             });
         }
 
-        fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: HostUserEvent) {
+        fn new_events(&mut self, _event_loop: &ActiveEventLoop, _cause: winit::event::StartCause) {
+            self.application_work.begin_turn();
+        }
+        fn user_event(&mut self, event_loop: &ActiveEventLoop, event: HostUserEvent) {
             let mut slot = self.state.borrow_mut();
             let Some(state) = slot.as_mut() else {
                 return;
             };
             match event {
                 HostUserEvent::ApplicationWork(window_id) => {
-                    if application_work_requires_frame(&mut state.app, state.window.id(), window_id)
-                    {
-                        state.advance_frame();
-                        state.window.request_redraw();
+                    if self.application_work.notify(state.window.id(), window_id) {
+                        // winit Web prefetches UserEvents after AboutToWait.
+                        // Override its already-selected idle flow, without
+                        // servicing again or depending on a redraw/RAF.
+                        event_loop.set_control_flow(deferred_application_work_flow());
                     }
                 }
             }
@@ -1616,7 +1679,15 @@ mod web {
         }
 
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+            let ready = self.application_work.take();
             if let Some(state) = self.state.borrow_mut().as_mut() {
+                for notified in ready {
+                    if application_work_requires_frame(&mut state.app, state.window.id(), notified)
+                    {
+                        state.advance_frame();
+                        state.window.request_redraw();
+                    }
+                }
                 // Callback wakes allow host-thread retirement of !Send staging handles even
                 // while runtime playback is paused. Readiness gets one redraw, not a busy loop.
                 state.collect_resource_completions(self.scheduler.is_active());
@@ -1847,6 +1918,7 @@ mod web {
             initializing: false,
             pinch: None,
             proxy,
+            application_work: PendingApplicationWork::default(),
         });
         Ok(())
     }
@@ -3891,3 +3963,6 @@ mod web_gpu_startup_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod application_work_tests;

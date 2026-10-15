@@ -1,6 +1,6 @@
 # 蓝图函数库实施里程碑
 
-> 状态：2026-10-15，M0–M5 已完成实现与分阶段验收；用户已要求继续 M6 五类全部能力、逐版验收。M6 尚未实现，当前进入[实施方案](blueprint-function-library-m6-plan.md)审查；不能将 M0–M5 完成写成整份路线图完成。
+> 状态：2026-10-15，M0–M5 已完成实现与分阶段验收；用户已批准继续 M6 五类全部能力及[实施方案](blueprint-function-library-m6-plan.md)，逐版验收。当前 M6A 实施中，其他 M6 子阶段未实现；整份路线图尚未完成。
 > 基线：`5730aef29c9054435b6ccadc5e83f4f9f35aa2e6`。
 > 唯一设计入口：[蓝图函数库统一设计](../architecture/blueprint-function-library-design.md)。
 
@@ -21,7 +21,7 @@
 | M3 Bytes 和批量算法 | M2A | Bytes 正式值与 store、预算、staging 接纳、窄整数/f32、gzip/gunzip | 数据跨节点传递、解压上限、取消回收和峰值预算双端通过 |
 | M4 复合类型扩展 | M3 | LibraryType 来源、derive/声明、Record/List/tag Enum、复合值校验 | 类型身份不伪造；同形不同来源拒绝；大小深度与复制一致 |
 | M5 发布与产品验收 | M2A；交付范围含 Bytes/复合类型时再依赖 M3/M4 | 精确闭包发布、离线发行、故障恢复、性能与 UI 报告 | 干净 Native/Web 环境、无全局缓存、缺包/升级/回退验收 |
-| M6 后续能力 | 用户已确认五类全做；方案审查后逐版实施 | 同步 WASM Function、可捕获错误、额外 Host、进程隔离、实例优化 | 五类各自实现与实际验收，详见 M6 方案；当前均未完成 |
+| M6 后续能力 | 用户已确认五类全做；方案已批准并逐版实施 | 同步 WASM Function、可捕获错误、额外 Host、进程隔离、实例优化 | M6A compute Task 显式捕获已通过；Host、隔离、同步与实例优化仍未完成，不能关闭 M6 |
 
 最早可交付的产品范围为 M1A + M2A + 对应 M5：标量函数库，内置 Function 与外部 Task。
 带真实字节压缩的版本再完成 M3 与相应 M5；M4 不作为首个标量版本的强制前置。
@@ -155,7 +155,8 @@ WASM digest、配置、命令、结果与未解决问题。本文不预建未执
 | M5 发布 | [M5B](../evidence/blueprint-function-library-m5b-2026-10-15/README.md) publisher 7/7、Controller 3/3，实际精确保存闭包及许可核验；[M5C](../evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md) 证明实际双目标导出、Native 导入/隔离冷缓存新进程复跑、Web 导入编辑/重载/下载及完整本地静态分发。 |
 | M5 恢复与回退 | [M5D](../evidence/blueprint-function-library-m5d-recovery-2026-10-15/README.md) 证明兼容发行重绑定及 Undo/Redo、缺来源实际拒绝与新进程完整作者比较、GUI exact restore、未授权拒绝及批准后的真实运行。许可修订保持同模块与合同，不称算法升级。 |
 | M5 性能 | [F22](../evidence/blueprint-function-library-m5-f22-2026-10-15/README.md) 记录真实 release SDK 分解与 Native/Chrome buffer 任务阶梯/热调用/预算边界；不推称 App/VM 高频吞吐。 |
-| 最终构建与测试 | 最新完整 App 1159 passed / 0 failed / 50 ignored，367.14s、exit0；其后 wasm all-targets exit0、12.73s。历史失败、仅测试准备修正和警告保留；50 ignored 不计为执行通过。 |
+| M0–M5 最终构建与测试 | 完整 App 1159 passed / 0 failed / 50 ignored，367.14s、exit0；其后 wasm all-targets exit0、12.73s。历史失败、仅测试准备修正和警告保留；50 ignored 不计为执行通过。 |
+| M6A 显式业务错误捕获 | [M6A](../evidence/blueprint-function-library-m6a-2026-10-15/README.md) 记录正式模式 Command、稳定错误端口、分支检查、同模式零效果、Native/Web 真实 guest、GUI 与保存冷重开。最终 App 1172/0/52、Host 50/0/5，wasm 全目标与双端产品构建通过；忽略项不计执行通过。 |
 
 当前覆盖限制：Web UI constructor 全套产品表单未做窗口复跑，已有共享 Chrome 回归；
 Web 保存重开没有完整作者 JSON 比较，Native 则有完整查询及保存字节比较。运行公开属性

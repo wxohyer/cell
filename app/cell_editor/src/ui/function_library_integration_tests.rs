@@ -559,3 +559,6 @@ fn rendered_restore_and_upgrade_keep_selected_node_context_and_reject_stale_auth
         assert_eq!(authority(&app), after_title);
     }
 }
+
+#[path = "function_library_background_tests.rs"]
+mod background_tests;

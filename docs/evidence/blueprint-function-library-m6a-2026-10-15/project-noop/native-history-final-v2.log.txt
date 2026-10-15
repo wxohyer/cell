@@ -1,0 +1,19 @@
+   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/09ff/Cell/project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.62s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_project-802ff63e7fce15c5)
+
+running 12 tests
+test history::session_edit::session_history_body_tests::noop_tests::permissions_stale_cursor_and_failed_proof_reject_before_any_noop_acceptance ... ok
+test history::session_edit::session_history_body_tests::noop_tests::reviewed_noop_keeps_same_cursor_and_never_reduces_again_at_apply ... ok
+test history::session_edit::session_history_body_tests::noop_tests::durable_verified_noop_is_validated_and_caches_command_identity_without_publication ... ok
+test history::session_edit::session_history_body_tests::noop_tests::direct_verified_noop_keeps_clean_dirty_history_redo_recovery_and_receipts ... ok
+test history::session_edit::session_history_body_tests::noop_tests::reviewed_noop_cannot_apply_after_cursor_or_policy_changed ... ok
+test history::session_edit::session_history_body_tests::noop_tests::empty_diffs_without_optin_or_with_real_mutation_keep_ordinary_edit_semantics ... ok
+test history::session_edit::session_history_body_tests::noop_tests::source_authorization_precedes_noop_proof_in_both_lanes ... ok
+test history::session_edit::session_history_body_tests::cold_history_body_preserves_validation_and_failed_delta_state ... ok
+test history::session_edit::session_history_body_tests::scoped_save_full_rewind_reopens_byte_redo_body_for_delta ... ok
+test history::session_edit::session_history_body_tests::noop_tests::durable_prepared_noop_keeps_original_head_permissions_and_body_fence ... ok
+test history::session_edit::session_history_body_tests::noop_tests::saved_only_noop_retains_absence_across_direct_review_and_exhausted_sequence ... ok
+test history::session_edit::session_history_body_tests::noop_tests::noops_skip_sequence_overflow_and_receipts_remain_bounded_with_old_id_tombstone ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 273 filtered out; finished in 0.02s

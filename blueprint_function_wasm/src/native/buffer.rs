@@ -71,20 +71,23 @@ impl fmt::Debug for NativeBufferOutput {
             .finish_non_exhaustive()
     }
 }
-struct ExitReceipt(Arc<AtomicBool>);
+struct ExitReceipt(Arc<CompletionNotification>);
 impl Drop for ExitReceipt {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
+        self.0.mark_ready();
     }
 }
 pub struct NativeBufferTask {
     completion: Arc<Completion<NativeBufferOutput>>,
-    exited: Arc<AtomicBool>,
+    exited: Arc<CompletionNotification>,
 }
 impl NativeBufferTask {
+    pub fn set_completion_waker(&self, wake: Option<NativeCompletionWaker>) {
+        self.exited.set_waker(wake);
+    }
     /// No terminal receipt until the actual Store and job have retired.
     pub fn try_recv(&self) -> Option<Result<NativeBufferOutput, NativeError>> {
-        if self.exited.load(Ordering::Acquire) {
+        if self.exited.is_ready() {
             self.completion.take()
         } else {
             None
@@ -94,7 +97,7 @@ impl NativeBufferTask {
         self.completion.cancel();
     }
     pub fn is_finished(&self) -> bool {
-        self.exited.load(Ordering::Acquire) && self.completion.terminal()
+        self.exited.is_ready() && self.completion.terminal()
     }
     pub fn is_running(&self) -> bool {
         self.completion.executing.load(Ordering::Acquire)
@@ -159,7 +162,7 @@ impl NativeBackend {
         let mut input_budget = TransportBudget::new(self.inner.buffer_inputs.clone());
         input_budget.grow(input_capacity)?;
         let completion = Arc::new(Completion::new());
-        let exited = Arc::new(AtomicBool::new(false));
+        let exited = Arc::new(CompletionNotification::new());
         register(&self.inner.buffer_controls, &completion);
         completion.bind_queue(&self.inner.tasks);
         self.inner.tasks.push(Work::Buffer(BufferJob {

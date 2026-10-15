@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "baseline": "784f2da83e0f7ed6e845f8b82021f088ea1ff118",
+  "read_at_utc": "2026-10-15T05:55:00.197674+00:00",
+  "mode": "readonly source audit, no Cargo, sources may still be edited by owners",
+  "sha256": {
+    "blueprint/src/program.rs": "acdf61a539a260f98989beac04f7d1f5186e9d42f16ef7809679f4210eba0d7a",
+    "blueprint/src/library.rs": "43733e50eb322a6164066522db992321720d8c55163aeb8e5ddcb74955c00779",
+    "blueprint/src/graph.rs": "d997601d065241a4d560d8b8a8dc94718c7de20262b7eb1b99a3e6894d4a53d9",
+    "blueprint/src/invocation.rs": "f51284a89daf8cb35337c3bca54ef4396388b71cebace2b223d2246351886c0b",
+    "blueprint/src/prepared_program.rs": "3d33b98cffef92495af1d1e242e315b83d01f378e44c686c00ecf116bd66d296",
+    "runtime/src/scheduler.rs": "929a05540027e1eeaa7537ea9127b4413a589b35324b194b7bd780ab6266791f",
+    "runtime/src/typed_tasks.rs": "7c033cc419310d77f3b706026c5a7d7cb1c179819c23920de694a63013aa436f",
+    "runtime/src/library_capture_tests.rs": "32be8d562080a6c05ef8eda22eab13020be0cfd7f5cf94ae77d25a88f747dab0",
+    "editor/blueprint/src/program_compiler.rs": "8d08e06c6e9431e44cd92cc7d2c01ca3e8900e5eb44114b90f07deb9eb5848a0",
+    "editor/blueprint/src/function_library.rs": "74f6c9f48984a98e5efc04bd5e2c91061a2a213d730e31ca89e161c36a3752f8",
+    "editor/blueprint/src/program_compiler/library_error_tests.rs": "45299f3d03fe7252fadbfe02ab89e0ee0040dec513d3df4192502126a861b6e6"
+  },
+  "updated_at_utc": "2026-10-15T05:57:34.246948+00:00",
+  "latest_rechecked_sha256": {
+    "blueprint/src/program.rs": "acdf61a539a260f98989beac04f7d1f5186e9d42f16ef7809679f4210eba0d7a",
+    "blueprint/src/invocation.rs": "f51284a89daf8cb35337c3bca54ef4396388b71cebace2b223d2246351886c0b"
+  }
+}

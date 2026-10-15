@@ -344,7 +344,8 @@ impl Node {
             NodeKind::LibraryFunction { call } | NodeKind::LibraryTask { call } => {
                 input_types.extend(call.input_types());
                 output_types.extend(call.output_types());
-                call.output_types().into_keys().collect()
+                output_types.extend(call.error_output_types());
+                output_types.keys().cloned().collect()
             }
             NodeKind::HostQuery {
                 inputs, outputs, ..
@@ -709,7 +710,12 @@ impl NodeKind {
     pub fn has_execution_output(&self, pin: &str) -> bool {
         match self {
             Self::LibraryFunction { call } => call.is_write() && pin == "then",
-            Self::LibraryTask { .. } => pin == "completed",
+            Self::LibraryTask { call } => {
+                pin == "completed"
+                    || pin == "failed"
+                        && call.error_mode()
+                            == blueprint_definition::LibraryErrorMode::CaptureBusiness
+            }
             Self::BeginPlay | Self::ConsoleLog { .. } | Self::PrintString => pin == "then",
             Self::Branch => matches!(pin, "true" | "false"),
             Self::Delay

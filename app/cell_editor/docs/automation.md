@@ -184,6 +184,7 @@ AuthorValue 参数是 namespaced SemanticValue，而不是内部持久 DTO：
 | `behavior.binding_create/remove` | Definition / Binding | kind=resource/local_target；创建稳定声明后再赋对应 Slot。 |
 | `behavior.resource_bind` / `local_bind` | Binding | `behavior.resource` namespacedObject，或 `behavior.target` 完整宿主局部Reference。 |
 | 既有 `blueprint.*` 图操作 | 内嵌 Graph / Node / Pin | 资产仍是原 UI/Scene/Prefab，模板允许值与字段约束从正式 schema 读取。 |
+| `blueprint.library_error_mode` | 完整 LibraryCall Node Reference | `blueprint.error_mode: Text` 为 `propagate` / `capture_business`；仅声明业务错误的 compute Task 可设置。确认一次修改模式及稳定端口，关闭捕获前必须断开新增失败/错误线；同模式零修改。 |
 
 Host 事件目录来源于正式 Adapter：UI 对象/owner 的 `ui.behavior_events`，Scene/Prefab
 owner 的 `behavior.host_events`；不要从展示文字或源码猜 `onClick` 字符串权限。
@@ -351,6 +352,12 @@ Name choices 猜测。尺寸、挂载、预留或退休后应重新观察；整�
 成功结果包含确切 RunId；取消、代际退休和安装失败返回确定错误。Ready 之后的业务故障在
 `run.observe` 中观察，不把“已入准备队列”当作安装完成。读取确定终态后 ack；Pending 和
 Unknown 不可 ack，Unknown 不可盲目重新启动。启动后的动态导航服务不受 receipt ack 影响。
+
+外部函数 Task 的提交、完成通知和原 Runtime 接续由窗口所属的 Host 安全点消费，
+不要求鼠标操作或可见绘制才能取得结果。运行准备仍只安装并排队，首次普通 tick 前的
+旧通知不能提前启动新 Run。通知只推进原运行的零时间片；它不会增加
+`active_seconds`，也不会代替 Delay、动画或场景采样所需的正常时钟。暂停只允许有界
+结果进入原 FIFO，恢复后才继续 VM；停止后的迟到通知不能恢复旧 Run。
 
 推荐的无源码操作流程：
 

@@ -1,0 +1,43 @@
+M6A Bridge后台真实Task进度：诊断、窄修与验证（2026-10-15）
+
+来源与旧观察
+Root的native-final-capture-settled-wait.json与native-final-capture-observe-after-gates-wait.json记录同一Run bprun:01a13eae-8fde-7521-97ef-1e37b1820ec6；active_seconds=0.30590713、tasks1、waiting1、Running保持不变。Root记录间隔134.78秒。没有从这些观察推断算法挂死或worker已物理退出。
+源码链：eui_winit ApplicationWork调用service_host_work，只有返回true才advance_frame；CellEditor旧service_host_work只服务Bridge/Project/运行准备，未消费运行中library completion；FunctionTaskHost/Native任务没有Host completion waker。真实drain/tick仅位于帧驱动update_application_run。Observe被视为只读，不产生view_changed。这是没有绘制帧时的进度缺口。
+本代理未操作当前窗口或旧运行。Root已另行停止旧Run并保留作者不变证据，新产品必须freshRun验证。
+
+真正的红
+app-red-host.log：使用真实已导入scalar .cellfn、正式作者Command与执行批准，GraphTrial的原RunSession已进入tasks1/waiting1。随后不调用任何UI update/process_frame，只等待Host通知并服务service_host_work，5秒未得到终态通知而超时。此红不单独证明worker物理退出，物理退出语义另由下述backend/WBT门验证。
+app-red.log是新测试缺Arc import的编译错误；app-red-actual.log是测试授权窗口仍开启而正式Start被正确拒绝。两项setup错误原样保留，不算产品失败。
+
+生产窄修
+1. Native增加task-local CompletionNotification，注册与ready在同一Mutex握手，ready以Acquire/Release可见；所有回调在Mutex外执行，支持结果已ready后注册。scalar维持原terminal receipt语义。typed TaskRetirement、buffer最后字段ExitReceipt在原Job/执行guard/输入资源退出后才mark_ready；成功输出自己的credit仍保持到原Output drop，不提前退款。
+2. FunctionTaskHost保留可选HostWaker，每个新意图入队也通知。typed/buffer真实submit仍在原drain，提交后绑定实际平台Task notifier；scalar在原submit后绑定。没有新线程、第二Runtime或第二任务队列。
+3. Web JS正式bridge加入setFunctionTaskWake；buffer/typed仅在finally置running=false并完成原资源settle后通知（loading失败可立即通知）；注册时重查ready。Rust Task持有Closure，Drop先撤除JS回调再cancel，避免迟到JS调用已销毁闭包。Waker不携结果或授权。
+4. ApplicationRunUi持coalesced AtomicBool。运行安装、新意图、物理可接纳完成、显式resume及真实ready工作触发该flag；等待/Paused不会仅因为pending自唤醒。
+5. CellEditor的Host安全点消费flag，复用同一授权/原ticket/源身份检查与RunSession Duration::ZERO slice。runtime-only工作不加入service_host_work的“需要advance_frame”返回值，因此不靠Bridge Observe或绘制推进simulation clock。没有改eui_winit。
+6. 后台路径先drain，Running才pump和零dt tick，再drain一次。第一轮FIFO满时保持原candidate；tick腾出容量后第二轮接纳，若ready_items/queued_events确有工作才coalesced再wake。没有等待已经发生的completion再次通知，也不在无进展时循环。
+7. Scene.advance、listener presentation pose更新、focus-intent呈现和Scene view invalidation只走原Frame路径；后台不重放输入或Scene采样。原权限检查、event-once累计steps/墙钟预算保留，未盲清author gate。Paused仅接纳原FIFO，不pump/tick VM；Stop/Owner退休/撤权仍沿原身份与grant检查。
+8. 测试仅通过cfg(test)注入ready_items=1。生产入口仍使用原默认RunLimits，没有外部可配限额或Runtime setter。
+
+最终验证（不重复计中间子集）
+- App真实Host-only：app-background-final-fixed-import.log，5 passed / 0 failed，17.17秒。
+  a. 真实Wasm通知驱动原续体完成、Print12.5，整个阶段无UI frame，active_time不变、作者不变。
+  b. 显式Paused只接纳原FIFO；多次service不跑VM、不自wake；明确resume恢复同一Run一次。
+  c. ready_items=1实际FIFO先满，保持真实已完成候选；零dt slice执行空entry腾位，post-drain接纳；后继wake恢复原Task一次，不重复算法/Print。
+  d. Stop后旧无权限waker不能复活Run或改作者。
+  e. 真实结果已缓存后撤grant，后台接纳仍Permission，不发布成功Print。
+- Native buffer6 + typed4：native-retirement-full.log，全部通过。新增2项涵盖真实Wasm、立即/迟到注册、notified时可take、execution/job lease已退休、output credit仍保留，以及callback内重新清除waker不死锁。原故障、取消、内存/输出生命周期门同时通过。
+- JS生产bridge：js-wake-final.log，22 passed / 0 failed。包含3profile early/late callback、takeable、回调撤除、运行中cancel须等真实Promise retirement。此受控Node门不替代真实Chrome。
+- App wasm测试构建：wasm-first.log成功；保留58个warning（含原Web与test-only unused）。
+- 实际Chrome：chrome/actual-final.log，6 passed / 0 failed / 0 ignored，8.42秒。
+  原buffer/typed真实guest等待函数现在必须先收到Rust注册回调再poll，且必须立即有物理可接纳结果；scalar新增只由意图/完成通知驱动原RunSession，无任何frame且active_time0；原M6A三profile/credit门也仍通过。
+- selected rustfmt与diff --check通过。Native最终只有既有debug linker compact-unwind大小warning。
+
+修补过程保留
+app-green-first.log为第一个真正无frame绿；app-background-group-first.log为4项中间绿。
+app-background-final.log是清理unused导入时错删IdGeneratorExt产生的测试编译错误，最后仅修测试import为IdGeneratorExt+SystemIdGenerator，app-background-final-fixed-import.log最终5项全绿。
+Native2项子集日志native-retirement-wake.log与全部10项日志均保留，只按全部10项计。
+所有原件和13生产+7测试源SHA在source-manifest.json；本轮实际Chrome后只增加Native-only撤权用例与修Native-only测试import，未再改13生产文件或Chrome所执行路径。
+
+边界与后续
+零delta通知不让Delay/Scene动画时间前进；正常帧仍拥有simulation clock。scalar保持原terminal合同，不把它扩大为typed/buffer式执行lease退休保证。未修改guest ABI/profile/fuel/期限/权限或作者格式。本代理没有产品GUI验收，也没有提交。Root需按冻结源重建Native/Web后台版、fresh Bridge Run验证锁屏自然完成，并运行其最终受影响自动门；旧产品/旧full标签不能冒称新源已过。

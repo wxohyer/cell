@@ -80,4 +80,7 @@ mod library_type_tests;
 mod numeric_fanout_tests;
 
 #[cfg(test)]
+mod library_capture_tests;
+
+#[cfg(test)]
 mod typed_parameter_tests;

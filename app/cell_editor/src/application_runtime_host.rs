@@ -96,6 +96,13 @@ impl ApplicationRuntimeHost {
             + self.blueprint_pending.len()
             + self.function_tasks.len()
     }
+    pub(crate) fn set_runtime_progress_waker(&mut self, wake: Option<eui_winit::HostWaker>) {
+        self.function_tasks.set_completion_waker(wake);
+    }
+    #[cfg(test)]
+    pub(crate) fn library_receipt_ready_for_test(&self) -> bool {
+        self.function_tasks.scalar_receipt_ready_for_test()
+    }
     pub(crate) fn pending_library_tasks(&self) -> usize {
         self.function_tasks.len()
     }

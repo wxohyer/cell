@@ -450,7 +450,17 @@ impl Drop for RemoveFileOnDrop {
     }
 }
 
+#[cfg(test)]
+#[derive(Default)]
+struct LeaseHeartbeatTestProgress {
+    waiting: bool,
+    completed: u64,
+    timestamp: Option<u64>,
+}
+
 struct LeaseHeartbeatWorker {
+    #[cfg(test)]
+    test_progress: Arc<(Mutex<LeaseHeartbeatTestProgress>, Condvar)>,
     stop: Arc<(Mutex<bool>, Condvar)>,
     thread: Option<JoinHandle<()>>,
 }
@@ -465,6 +475,13 @@ impl LeaseHeartbeatWorker {
     ) -> std::io::Result<Self> {
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let worker_stop = Arc::clone(&stop);
+        #[cfg(test)]
+        let test_progress = Arc::new((
+            Mutex::new(LeaseHeartbeatTestProgress::default()),
+            Condvar::new(),
+        ));
+        #[cfg(test)]
+        let worker_progress = Arc::clone(&test_progress);
         let thread = std::thread::Builder::new()
             .name("cell-project-lease-heartbeat".into())
             .spawn(move || {
@@ -476,6 +493,12 @@ impl LeaseHeartbeatWorker {
                     if *guard {
                         break;
                     }
+                    #[cfg(test)]
+                    {
+                        let mut progress = worker_progress.0.lock().unwrap();
+                        progress.waiting = true;
+                        worker_progress.1.notify_all();
+                    }
                     let guard = match worker_stop.1.wait_timeout(guard, interval) {
                         Ok((guard, _)) => guard,
                         Err(poisoned) => poisoned.into_inner().0,
@@ -483,11 +506,28 @@ impl LeaseHeartbeatWorker {
                     if *guard {
                         break;
                     }
+                    #[cfg(test)]
+                    {
+                        worker_progress.0.lock().unwrap().waiting = false;
+                    }
                     drop(guard);
 
+                    #[cfg(test)]
+                    let mut test_timestamp = None;
                     let result = unix_ms().and_then(|timestamp| {
+                        #[cfg(test)]
+                        {
+                            test_timestamp = Some(timestamp);
+                        }
                         write_heartbeat_if_owner(&owner_path, &heartbeat_path, lease_id, timestamp)
                     });
+                    #[cfg(test)]
+                    {
+                        let mut progress = worker_progress.0.lock().unwrap();
+                        progress.completed += 1;
+                        progress.timestamp = result.as_ref().ok().and(test_timestamp);
+                        worker_progress.1.notify_all();
+                    }
                     if let Err(error) = result {
                         let ownership_lost =
                             matches!(error, ProjectLeaseError::OwnershipChanged { .. });
@@ -504,6 +544,8 @@ impl LeaseHeartbeatWorker {
                 }
             })?;
         Ok(Self {
+            #[cfg(test)]
+            test_progress,
             stop,
             thread: Some(thread),
         })
@@ -1131,21 +1173,111 @@ mod tests {
             project,
             "host-a".into(),
             &probe,
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        let worker = lease.heartbeat_worker.as_ref().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let stop = loop {
+            let (progress, timed_out) = worker
+                .test_progress
+                .1
+                .wait_timeout_while(
+                    worker.test_progress.0.lock().unwrap(),
+                    deadline.saturating_duration_since(Instant::now()),
+                    |progress| !progress.waiting,
+                )
+                .unwrap();
+            assert!(
+                !timed_out.timed_out(),
+                "heartbeat worker did not enter its wait"
+            );
+            drop(progress);
+            let stop = worker.stop.0.lock().unwrap();
+            if worker.test_progress.0.lock().unwrap().waiting {
+                break stop;
+            }
+            // A spurious wake may have started a write before we acquired the
+            // real gate. Wait for its next idle point, within the same bound.
+            drop(stop);
+        };
+
+        // The real wait mutex now excludes an active worker write. Install a
+        // known old sidecar without relying on wall-clock granularity, then
+        // wake this exact worker and await its actual write completion.
+        write_heartbeat_if_owner(&lease.path, &lease.heartbeat_path, lease.record.lease_id, 0)
+            .unwrap();
+        let completed = worker.test_progress.0.lock().unwrap().completed;
+        worker.stop.1.notify_one();
+        drop(stop);
+        let (progress, timed_out) = worker
+            .test_progress
+            .1
+            .wait_timeout_while(
+                worker.test_progress.0.lock().unwrap(),
+                deadline.saturating_duration_since(Instant::now()),
+                |progress| progress.completed == completed,
+            )
+            .unwrap();
+        assert!(
+            !timed_out.timed_out(),
+            "heartbeat worker did not complete a write"
+        );
+        let written_timestamp = progress
+            .timestamp
+            .expect("worker heartbeat write must succeed");
+        drop(progress);
+        let latest: LeaseHeartbeatRecord =
+            serde_json::from_slice(&fs::read(&lease.heartbeat_path).unwrap()).unwrap();
+        assert_eq!(latest.version, LEASE_FORMAT_VERSION);
+        assert_eq!(latest.lease_id, lease.record.lease_id);
+        assert_eq!(latest.heartbeat_unix_ms, written_timestamp);
+        assert!(latest.heartbeat_unix_ms > 0);
+        assert!(lease.health_error().is_none());
+    }
+
+    #[test]
+    fn heartbeat_worker_interval_completes_without_manual_notification() {
+        let (_temporary, workspace, project) = fixture();
+        let probe = FakeProcessProbe::new([]);
+        let lease = ProjectWriteLease::acquire_with_probe(
+            workspace.layout(),
+            project,
+            "host-a".into(),
+            &probe,
             Duration::from_millis(10),
         )
         .unwrap();
-        let initial: LeaseHeartbeatRecord =
-            serde_json::from_slice(&fs::read(&lease.heartbeat_path).unwrap()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            let latest: LeaseHeartbeatRecord =
-                serde_json::from_slice(&fs::read(&lease.heartbeat_path).unwrap()).unwrap();
-            if latest.heartbeat_unix_ms > initial.heartbeat_unix_ms {
-                break;
-            }
-            assert!(Instant::now() < deadline, "heartbeat did not advance");
-            std::thread::yield_now();
-        }
+        let worker = lease.heartbeat_worker.as_ref().unwrap();
+        // No stop.notify here: only the worker's interval (or a permitted
+        // Condvar wake) can reach this real write completion. Acquisition's
+        // initial sidecar write does not increment the worker-only counter.
+        let (progress, timed_out) = worker
+            .test_progress
+            .1
+            .wait_timeout_while(
+                worker.test_progress.0.lock().unwrap(),
+                deadline.saturating_duration_since(Instant::now()),
+                |progress| progress.completed == 0,
+            )
+            .unwrap();
+        assert!(
+            !timed_out.timed_out(),
+            "heartbeat timer did not complete a write"
+        );
+        let written_timestamp = progress
+            .timestamp
+            .expect("timer heartbeat write must succeed");
+        drop(progress);
+        let latest: LeaseHeartbeatRecord =
+            serde_json::from_slice(&fs::read(&lease.heartbeat_path).unwrap()).unwrap();
+        assert_eq!(latest.version, LEASE_FORMAT_VERSION);
+        assert_eq!(latest.lease_id, lease.record.lease_id);
+        // A subsequent genuine timer tick may replace the sidecar before this
+        // read; both records still belong to this exact lease.
+        assert!(latest.heartbeat_unix_ms >= written_timestamp);
+        assert!(written_timestamp > 0);
         assert!(lease.health_error().is_none());
     }
 

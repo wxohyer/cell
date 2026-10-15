@@ -577,3 +577,33 @@ constructor摘要限额后续修补由另owner完成；其后full首轮1158/1/50
 constructor后新Web库存另收11文件230326384字节、65静态检查及11文件HTTP重放通过；旧230320933字节库存、六件旧报告/helper与旧dist归档均保留，M5C清楚分列身份，不代替D4F GUI。
 
 M5当前选定源码新增21项清单（原20项+recipe-worker测试），旧清单保留且不称全source；M5B/M5C补收wasm完整警告原件与Root终态来源，未提前关闭M5整体门。
+
+## 2026-10-15 M4 作者与公开构造参数整合验收
+
+M4D4B 已提交 `412f7b08`：函数 Inspector 的 Record/List/tag Enum 编辑使用临时 Draft，
+完整所属来源参与字段归一，确认一次正式 Command，取消不改作者状态。公开查询中的
+稳定 JSON 字段键崩溃另由 `85d33248` 修复。Native/Web 实际函数创作、真实 typed Task
+运行与重开证据见 [M4D4D](../evidence/blueprint-function-library-m4d4d-gui-2026-10-15/README.md)。
+
+公开 UI 构造合同超过旧 16 KiB 展示摘要限额时曾被截断，`46c30e6c` 沿原查询总预算提供
+完整操作合同，缺失/截断/超预算明确报错；没有增加另一套作者权威或无界查询。
+[M4D4E](../evidence/blueprint-function-library-m4d4e-constructor-query-2026-10-15/README.md)
+记录 Native 8、实际 Chrome 8 与 App 定向 5 项通过。
+
+[M4D4F](../evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/README.md)
+另证 Native 实际 UI 资源实例的 Settings 五种叶值和 Samples 列表编辑、Draft 取消、
+一次确认、完整 Undo/Redo 及保存新进程冷重开。正式 Query 提供 clean/Revision，实际
+保存正文补足展示摘要省略的复合值；重开后完整保存字节 SHA 保持相同，界面测试有
+3 个 ready owner、0 fault。运行接口值已脱敏，不能把它称为逐值 runtime readback。
+
+截至 `46c30e6c`，M4 已实现批准的复合类型、真实 guest、参数作者与公开构造归一范围，
+并完成上述平台矩阵。Web 构造参数共享回归已测，整套 Web 构造表单窗口未另行复跑；
+这项限制与 Native 的实际表单验收分别列出，不扩大为未执行的平台声明。
+
+## 2026-10-15 M5 高频调用与字节任务性能
+
+`9dbdc9d5` 的 [F22 证据](../evidence/blueprint-function-library-m5-f22-2026-10-15/README.md)
+记录真实 release SDK 的直接调用/SDK/JSON 分解，以及同一 buffer guest 的 Native/Chrome
+长度阶梯、预算拒绝和热 gzip/gunzip。高频标量每路 100000 次、25 个 batch，百分位属于
+batch 均值，不是逐次尾延迟。Native 与 Chrome 的 backend 时钟口径分别保留，不作不公平
+平台倍数比较；该数据也不代表整个 App/Blueprint VM 的高频吞吐。

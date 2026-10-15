@@ -40,7 +40,9 @@ Agent/CLI 使用相同操作和当前图完整 SemanticRef。作者保存精确�
 当前生产目录只提供 compute Function。SDK/Runtime 的 Query/Effect 能力不等于 UI 上下文目标已经
 接入函数库；蓝图 Self 是行为 Instance handle，而 UI 值操作要求真实 UiWidget object handle。
 因此 UI/Scene 查询和修改继续使用现有类型化 Host 节点，不把名字、整数或 Self 伪装成控件对象。
-生产库的受控 Handle/Binding 上下文、外部函数包和 WASM Task 按后续阶段接入。
+生产库的受控 Handle/Binding 上下文按独立需求接入。项目外部函数包已支持 scalar、buffer、
+typed 三种正式 Task profile，导入、精确来源、复合参数编辑与执行授权见
+[项目函数库](docs/function-libraries.md)。
 
 无窗口回归从正式 Command 创建节点，检查 Undo/Redo、冻结运行输出和保存重开；它不能代替
 真实 Native/Web 窗口的节点面板、连线与视觉验收。当前阶段证据见

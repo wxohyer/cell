@@ -1,7 +1,7 @@
 # 项目函数包与本次执行授权
 
 函数节点共用 Blueprint 的作者 Command、参数 Draft、编译器和运行时 continuation。
-内置标量 Function 在正式 Rust 目录中注册；外部 `.cellfn` 的 scalar/buffer 函数作为 Task 运行，
+内置 Function 在正式 Rust 目录中注册；外部 `.cellfn` 的 scalar/buffer/typed 函数作为 Task 运行，
 提供 `exec` 和 `completed` 执行引脚。外部目录来自项目中保存的精确包描述，节点不会
 按库名称或最新版本寻找替代代码。
 
@@ -22,7 +22,7 @@
    执行权限需要重新授予，旧会话的授权 proof 不能转移。
 
 “撤销执行授权”使尚未接纳的工作或成功结果失效。暂停期间仍可收集 guest 的有界完成结果
-到 Runtime FIFO，VM 和 active clock 保持暂停；恢复后接纳一次。已进入该 FIFO 的结果
+到 Runtime FIFO，VM 和 active clock 保持暂停；恢复后消费并继续 VM 一次。已进入该 FIFO 的结果
 已经完成接纳，后续撤销不改写其既有结果，后续调用需要新的有效授权。
 停止 Run、关闭 Owner 或切换项目会退役原工作和 ticket，迟到结果不能恢复旧图。
 
@@ -120,20 +120,19 @@ Runtime 的每块 8 MiB、实体/staging 各 32 MiB、peak 64 MiB 仍生效；SD
 [M3D 验收](../../../docs/evidence/blueprint-function-library-m3d-2026-10-14/README.md)。
 
 
-## M4A 类型来源迁移状态
+## 复合类型与来源
 
-运行 TypeKey/ValueType 已改为完整 TypeSource 与 Clone/borrow，既有 Definition
-代码来源与资源身份保持；自动化只读类型投影可展示 Library 的完整发布/provenance，
-不把库值导航到伪 Blueprint 资源。原 scalar/buffer 节点和参数作者格式仍使用原权威。
-Native 新构建已重开并运行同一 buffer QA 图，保留用户新增节点和连线。
+Record、List 和带标签 Enum 使用库声明的稳定成员身份；类型来源包含完整库发布及
+WASM provenance。同形结构不能替代不同来源的类型，库类型也不会导航到伪 Blueprint
+资源。运行准备冻结实际 LibrarySpec、类型表与精确包；接收方仍需核对自己的实际来源，
+运行值自身不能授予类型来源资格。
 
-当前 Runtime 尚无可信 library type manifest，安装、公开/本地/恢复入值边界都拒绝
-Library 类型。Core synthetic Record/List/tag Enum 执行只证明基础能力；
-SDK 类型导出、复合作者参数、真实 guest 双宿主与保存重开属于后续阶段。
-当前完整 App 门禁失败仍在复核，结果和实际画面见
-[M4A 验收](../../../docs/evidence/blueprint-function-library-m4a-2026-10-14/README.md)。
+默认值、独立参数和未连线输入覆盖共用 AuthorValue。Blueprint/函数库 AuthorValue 信封的
+i64 使用十进制字符串 codec；UI 构造值沿 UI codec 保留精确 JSON 整数。f32 按声明归一；
+Color 支持合同允许的 HDR 分量，Vector 保持实际维数与数值规则。
+旧 scalar/buffer 包仍通过窄适配器调用，不能用任意 JSON 绕过类型、来源或预算检查。
 
-## Typed Task App桥接（M4C2C）
+## Typed Task 执行与预算
 
 `cell.typed.v1` 沿正式package/catalog/完整WASM provenance与本次session执行grant接入，
 导入不授执行。App先记录typed意图，在drain通过真实Runtime悬挂ticket取得一次输入
@@ -151,6 +150,33 @@ caller费用为36MiB，Web另计owned envelope/模块拷贝；完整output与cre
 success，沿原ticket交Permission，不写成功变量。字段保留stable ID，numeric/f32/+0、
 i64字符串、Color/Vector与Record/List/tag Enum遵守同一合同。
 
-本阶段compound call默认、参数和未连线override仍不提供author编辑；这些值将在M4D
-统一为AuthorValue权威并保库字段i64十进制codec，实际编辑器author/run/save/冷重开仍
-是独立门禁。实际Native包6项和App-linked Chrome backend2项只作为相应链路证据。
+## 复合参数编辑与公开 UI 构造参数
+
+选中函数节点后，Inspector 按同一合同展开 Record 字段、List 元素和 Enum 分支。
+编辑期间只更新表单 Draft；确认后通过原 Project Command 一次提交，取消不改正文、
+dirty 或历史。连线输入优先，保留的未连线覆盖仍按完整所属 Definition 和库来源校验。
+撤销/重做、复制和保存重开沿原作者路径，不建立表单自己的持久状态。
+
+UI 资源实例的公开构造参数使用实际组件来源及转发关系重建合同。公开操作合同不受
+16 KiB 展示摘要截断影响，仍受 Project 查询总预算约束；超预算或不完整合同明确报错。
+可编辑的复合字段沿同一 AuthorValue 归一和正式 Command 路径提交。
+
+函数 Inspector 的 Native/Web 实际创作、运行和重开证据见
+[M4D4 GUI](../../../docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/README.md)；
+UI 构造参数的 Native 实际表单、取消、一次提交、Undo/Redo、完整保存冷重开和界面测试见
+[M4D4F](../../../docs/evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/README.md)。
+公开构造合同的共享 Native/Chrome 回归见
+[M4D4E](../../../docs/evidence/blueprint-function-library-m4d4e-constructor-query-2026-10-15/README.md)。
+这些证据分列共享测试与实际窗口覆盖，不宣称已做 Web 构造参数全部表单的窗口验收。
+
+## 保存运行包与本地分发
+
+先设置项目入口并保存，再使用“文件 → 导出已保存运行包 → Native… / Web…”。
+两种目标均核验同一精确保存闭包与支持的 profile，输出 `.cellpack`，包含实际函数包和许可。
+导出不自动保存 Draft，也不携带本次执行授权。导入到另一项目后，先核对来源，再为该项目
+明确授权；新的应用会话需重新授权。
+
+Web 发行需要完整静态目录及同源 HTTP 服务，包含 Worker/runner 和所需响应头。
+本地回环服务可用于离线分发；不能以 `file://` 打开，全面阻断回环网络也无法重载 Worker。
+精确包核验、Native 隔离冷缓存和 Web 实际导入/编辑/重载/下载见
+[M5C](../../../docs/evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md)。

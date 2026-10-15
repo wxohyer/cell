@@ -1,0 +1,48 @@
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: function `supports_function_release_profile` is never used
+  --> app/cell_editor/src/application_runtime_host.rs:26:15
+   |
+26 | pub(crate) fn supports_function_release_profile(
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: fields `id` and `revision` are never read
+  --> app/cell_editor/src/project_controller/ui_publication_handoff_tests.rs:24:5
+   |
+22 | struct Saved {
+   |        ----- fields in this struct
+23 |     asset: AssetId,
+24 |     id: ProjectCommandId,
+   |     ^^
+25 |     revision: ProjectRevision,
+   |     ^^^^^^^^
+   |
+   = note: `Saved` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 3 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 01s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56)
+real UI save=Saved { asset: AssetId("asset:01a13d0e-83af-7ff1-bc6d-4b8cfa997c3d"), id: ProjectCommandId("projectcmd:01a13d0e-83c6-73e0-a625-e69b16f382a4"), revision: ProjectRevision(2), cursor: ProjectEditCursor { session: ProjectEditSessionId("projectedit:01a13d0e-82fb-7981-be1d-333d76b92a2c"), seq: 2 }, status: Applied }; exact-callpoint-reads=1; injected=1; projection-dirty=true
+
+thread 'project_controller::ui_author::publication_handoff_tests::ui_save_applied_metadata_busy_retries_original_receipt_without_replay' (924377) panicked at app/cell_editor/src/project_controller/ui_publication_handoff_tests.rs:365:5:
+Applied metadata Busy must schedule a correlated readonly handoff, not leave a settled stale dirty projection
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/b940084d7eb6a299eb4bfeb8e34901bc051e7ac4/library/std/src/panicking.rs:679:5
+   1: core::panicking::panic_fmt
+             at /rustc/b940084d7eb6a299eb4bfeb8e34901bc051e7ac4/library/core/src/panicking.rs:80:14
+   2: cell_editor::project_controller::ui_author::publication_handoff_tests::ui_save_applied_metadata_busy_retries_original_receipt_without_replay
+             at ./src/project_controller/ui_publication_handoff_tests.rs:365:5
+   3: cell_editor::project_controller::ui_author::publication_handoff_tests::ui_save_applied_metadata_busy_retries_original_receipt_without_replay::{closure#0}
+             at ./src/project_controller/ui_publication_handoff_tests.rs:336:75
+   4: <cell_editor::project_controller::ui_author::publication_handoff_tests::ui_save_applied_metadata_busy_retries_original_receipt_without_replay::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /Users/wcr/.rustup/toolchains/1.99.0-aarch64-apple-darwin/lib/rustlib/src/rust/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/b940084d7eb6a299eb4bfeb8e34901bc051e7ac4/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+error: test failed, to rerun pass `-p cell_editor --lib`

@@ -1,0 +1,16 @@
+
+running 7 tests
+test project_controller::ui_author::publication_handoff_tests::ui_save_applied_metadata_busy_retries_original_receipt_without_replay ... ok
+test project_controller::ui_author::publication_handoff_tests::ui_save_busy_handoff_exhausts_read_budget_without_replaying_save ... ok
+test project_controller::ui_author::publication_handoff_tests::ui_save_handoff_reads_newer_author_instead_of_clearing_its_dirty ... ok
+test project_controller::ui_author::publication_handoff_tests::ui_save_no_change_receipt_reconciles_stale_ui_without_advancing_publication ... ok
+test project_controller::ui_author::publication_handoff_tests::ui_save_old_owner_receipt_cannot_rebase_a_foreign_ui ... ok
+test project_controller::ui_author::publication_handoff_tests::ui_save_permission_metadata_failure_preserves_applied_without_automatic_retry ... ok
+test project_controller::ui_author::publication_handoff_tests::ui_save_real_failed_request_is_not_a_successful_handoff ... FAILED
+
+failures:
+
+failures:
+    project_controller::ui_author::publication_handoff_tests::ui_save_real_failed_request_is_not_a_successful_handoff
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 1190 filtered out; finished in 9.65s

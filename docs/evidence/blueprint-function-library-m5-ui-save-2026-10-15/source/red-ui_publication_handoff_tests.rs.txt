@@ -1,0 +1,382 @@
+//! Real Session publication and exact UI metadata-callpoint faults; never fake Applied.
+#![cfg(all(feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+use super::*;
+use cell_project::*;
+use std::cell::Cell;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+thread_local! { static UI_METADATA_CALL:Cell<bool> = const {Cell::new(false)}; }
+pub(super) fn at_ui_metadata<T>(read: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            UI_METADATA_CALL.with(|flag| flag.set(self.0));
+        }
+    }
+    let previous = UI_METADATA_CALL.with(|flag| flag.replace(true));
+    let _restore = Restore(previous);
+    read()
+}
+#[derive(Clone, Debug)]
+struct Saved {
+    asset: AssetId,
+    id: ProjectCommandId,
+    revision: ProjectRevision,
+    cursor: ProjectEditCursor,
+    status: ProjectCommandStatus,
+}
+#[derive(Default)]
+struct Observations {
+    saves: Vec<Saved>,
+    target: Option<(AssetId, ProjectRevision)>,
+    inject: Option<ProjectSessionErrorCode>,
+    remaining: usize,
+    callpoint_reads: usize,
+    injected: usize,
+}
+struct Probe {
+    inner: ProjectSessionHandle,
+    state: Arc<Mutex<Observations>>,
+}
+macro_rules! forward {
+        ($(
+            $(#[$attribute:meta])*
+            fn $name:ident $(<$generic:lifetime>)? (
+                &$($borrow:lifetime)? self $(, $argument:ident: $type:ty)* $(,)?
+            ) -> $result:ty;
+        )*) => {
+            $(
+                $(#[$attribute])*
+                fn $name $(<$generic>)? (
+                    &$($borrow)? self $(, $argument: $type)*
+                ) -> $result {
+                    self.inner.$name($($argument),*)
+                }
+            )*
+        };
+    }
+
+impl ProjectSessionQueryPort for Probe {
+    fn session_author_image(
+        &self,
+        project: ProjectId,
+        asset: AssetId,
+        revision: ProjectRevision,
+        cursor: ProjectEditCursor,
+        max_bytes: u64,
+    ) -> Result<ProjectSessionAuthorImage, ProjectSessionPortError> {
+        self.metadata(project, asset, revision, cursor, max_bytes)
+    }
+    forward! {
+        fn authorize_asset_views(&self, project: db::ProjectId, assets: &[db::AssetId], revision: ProjectRevision) -> Result<(), ProjectSessionPortError>;
+        fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError>;
+        #[cfg(feature = "memory-authoring-test")]
+        fn edit_cursor(&self) -> Result<ProjectEditCursor, ProjectSessionPortError>;
+        #[cfg(feature = "memory-authoring-test")]
+        fn session_is_fully_published(&self, project: db::ProjectId, cursor: ProjectEditCursor) -> Result<bool, ProjectSessionPortError>;
+        #[cfg(feature = "memory-authoring-test")]
+        #[cfg(feature = "memory-authoring-test")]
+        fn recovery_candidates(&self) -> ProjectSessionFuture<'_, Vec<cell_project::session_recovery::RecoveryCandidate>>;
+        #[cfg(feature = "memory-authoring-test")]
+        fn reconcile_session_recovery(&self, request: cell_project::session_recovery::RecoveryReconciliationRequest) -> ProjectSessionFuture<'_, cell_project::session_recovery::RecoveryRestoreReport>;
+        fn resource_package_companions(&self, assets: &[db::AssetId], revision: ProjectRevision) -> Result<Vec<db::AssetId>, ProjectSessionPortError>;
+        fn read_saved_author_document(&self, request: ProjectSavedAuthorDocumentRequest, context: OperationContext) -> ProjectSessionFuture<'_, ProjectSavedAuthorDocument>;
+        fn read_resource_blob(&self, request: ProjectResourceBlobRequest, context: OperationContext) -> ProjectSessionFuture<'_, ProjectResourceBlob>;
+        fn read_asset_metadata(&self, project: db::ProjectId, asset: db::AssetId, revision: ProjectRevision) -> ProjectSessionFuture<'_, AuthorizedAssetEntry>;
+        fn query_assets(&self, request: ProjectAssetQuery) -> ProjectSessionFuture<'_, ProjectAssetPage>;
+        fn query_domain(&self, request: ProjectDomainQuery) -> ProjectSessionFuture<'_, ProjectDomainView>;
+        fn query_entrypoint(&self, query: ProjectEntrypointQuery) -> ProjectSessionFuture<'_, ProjectEntrypointView>;
+        fn manifest(&self) -> &db::ProjectManifest;
+        fn query_project_settings(&self, query: ProjectSettingsQuery) -> ProjectSessionFuture<'_, ProjectSettingsView>;
+        fn access_mode(&self) -> Result<ProjectAccessMode, ProjectSessionPortError>;
+        fn current_explorer_snapshot(&self) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError>;
+        fn current_browser_snapshot(&self, location: Option<&ProjectEntryRef>) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError>;
+        fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError>;
+        fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError>;
+    }
+
+    fn read_author_document(
+        &self,
+        request: ProjectAuthorDocumentRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
+        self.inner.read_author_document(request, context)
+    }
+}
+
+impl ProjectSessionAdapterPort for Probe {
+    forward! {
+        fn configure_domain_adapter(&self, adapter: Arc<dyn ProjectDomainAdapter>) -> Result<(), ProjectSessionPortError>;
+        fn register_entrypoint_policy(&self, policy: ProjectEntrypointPolicy) -> Result<(), ProjectSessionPortError>;
+        fn register_domain_adapter(&self, adapter: Arc<dyn ProjectDomainAdapter>) -> Result<(), ProjectSessionPortError>;
+        fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError>;
+        fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError>;
+    }
+}
+
+impl ProjectSessionCommandPort for Probe {
+    fn save_document_session_edits(
+        &self,
+        id: ProjectCommandId,
+        asset: AssetId,
+        label: String,
+        revision: ProjectRevision,
+        cursor: ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, ProjectSessionSaveResult> {
+        self.document_save(id, asset, label, revision, cursor)
+    }
+    forward! {
+        fn execute_command_at_revision(&self, command: ProjectCommand, label: String, revision: ProjectRevision) -> ProjectSessionFuture<'_, ProjectCommandResult>;
+        #[cfg(feature = "memory-authoring-test")]
+        fn accept_session_edit(&self, id: ProjectCommandId, command: ProjectCommand, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionEditResult>;
+        #[cfg(feature = "memory-authoring-test")]
+        fn accept_prepared_session_edit(&self, plan: ProjectPreparedCommand, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionEditResult>;
+        #[cfg(feature = "memory-authoring-test")]
+        fn save_all_session_edits(&self, id: ProjectCommandId, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionSaveResult>;
+        #[cfg(feature = "memory-authoring-test")]
+        #[cfg(feature = "memory-authoring-test")]
+        fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64>;
+        #[cfg(feature = "memory-authoring-test")]
+        fn restore_session_recovery(&self, paths: Vec<cell_storage::VirtualPath>) -> ProjectSessionFuture<'_, cell_project::session_recovery::RecoveryRestoreReport>;
+        fn begin_import(&self, budget: ImportBudget, revision: ProjectRevision, context: OperationContext) -> ProjectSessionFuture<'_, ImportRun>;
+        fn stage_import_blob<'a>(&'a self, run: &'a ImportRun, bytes: &'a [u8], context: OperationContext) -> ProjectSessionFuture<'a, StagedBlob>;
+        fn seal_import<'a>(&'a self, run: &'a ImportRun, context: OperationContext) -> ProjectSessionFuture<'a, SealedImport>;
+        fn cancel_import<'a>(&'a self, run: &'a ImportRun, context: OperationContext) -> ProjectSessionFuture<'a, ()>;
+        fn prepare_import_graph(&self, seal: SealedImport, graph: ImportCandidateGraph, destination: ProjectEntryRef, label: String, revision: ProjectRevision, context: OperationContext) -> ProjectSessionFuture<'_, ProjectPreparedCommand>;
+        fn prepare_command(&self, command: ProjectCommand, label: String, revision: ProjectRevision) -> ProjectSessionFuture<'_, ProjectPreparedCommand>;
+        fn apply_prepared(&self, plan: ProjectPreparedCommand) -> ProjectSessionFuture<'_, ProjectCommandResult>;
+        fn execute_command<'a>(&'a self, command: ProjectCommand, label: String) -> ProjectSessionFuture<'a, ProjectCommandResult>;
+    }
+}
+
+impl ProjectSessionExternalPort for Probe {
+    forward! {
+        fn poll_external_changes(&self) -> Result<ProjectSessionExternalState, ProjectSessionPortError>;
+        fn prepare_external_changes(&self) -> ProjectSessionFuture<'_, ExternalChangePlan>;
+        fn apply_external_changes(&self, plan: ExternalChangePlan, resolutions: BTreeMap<String, ExternalChangeResolution>) -> ProjectSessionFuture<'_, ProjectCommandResult>;
+        fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()>;
+    }
+}
+impl Probe {
+    fn arm(
+        &self,
+        asset: AssetId,
+        revision: ProjectRevision,
+        code: ProjectSessionErrorCode,
+        remaining: usize,
+    ) {
+        let mut s = self.state.lock().unwrap();
+        s.target = Some((asset, revision));
+        s.inject = Some(code);
+        s.remaining = remaining;
+    }
+}
+impl Probe {
+    fn metadata(
+        &self,
+        project: ProjectId,
+        asset: AssetId,
+        revision: ProjectRevision,
+        cursor: ProjectEditCursor,
+        max_bytes: u64,
+    ) -> Result<ProjectSessionAuthorImage, ProjectSessionPortError> {
+        if UI_METADATA_CALL.with(Cell::get) {
+            let mut s = self.state.lock().unwrap();
+            s.callpoint_reads += 1;
+            if s.target == Some((asset, revision)) && s.remaining > 0 {
+                s.remaining -= 1;
+                s.injected += 1;
+                return Err(ProjectSessionPortError::new(
+                    s.inject.unwrap(),
+                    "UI publication metadata injected",
+                    "one correlated metadata read fault",
+                ));
+            }
+        }
+        self.inner
+            .session_author_image(project, asset, revision, cursor, max_bytes)
+    }
+    fn document_save(
+        &self,
+        id: ProjectCommandId,
+        asset: AssetId,
+        label: String,
+        revision: ProjectRevision,
+        cursor: ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, ProjectSessionSaveResult> {
+        Box::pin(async move {
+            let result = self
+                .inner
+                .save_document_session_edits(id, asset, label, revision, cursor)
+                .await?;
+            let mut s = self.state.lock().unwrap();
+            s.saves.push(Saved {
+                asset,
+                id: result.command.command_id,
+                revision: result.command.revision,
+                cursor: result.saved_through,
+                status: result.command.status,
+            });
+            if s.inject.is_some() {
+                s.target = Some((asset, result.command.revision));
+            }
+            drop(s);
+            Ok(result)
+        })
+    }
+}
+
+fn settle(controller: &mut ProjectController) {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(o) = controller.poll_async_without_publication() {
+            assert!(o.error_code.is_none(), "{o:?}");
+        }
+        if !controller.has_pending_operation()
+            && !controller.has_pending_publication()
+            && !controller.author_read_requested()
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < end,
+            "UI source/publication did not settle: {}",
+            controller.ui_status()
+        );
+        std::thread::yield_now();
+    }
+}
+struct Fixture {
+    _temporary: tempfile::TempDir,
+    controller: ProjectController,
+    probe: Arc<Probe>,
+    session: ProjectSessionHandle,
+    asset: AssetId,
+}
+impl Fixture {
+    fn new() -> Self {
+        let (temporary, mut controller) =
+            crate::project_controller::tests::controller_fixture("UiPublicationHandoff");
+        let probe = Arc::new(Probe {
+            inner: controller.session.as_ref().unwrap().clone(),
+            state: Arc::new(Mutex::new(Observations::default())),
+        });
+        let session: ProjectSessionHandle = probe.clone();
+        controller.session = Some(session.clone());
+        controller.activate_production_authoring().unwrap();
+        // Install the one wrapper identity before any UI author read, edit, or save.
+        let asset = crate::project_controller::tests::create_asset_for_test(
+            &mut controller,
+            None,
+            ProjectAssetTemplate::Ui,
+        )
+        .parse()
+        .unwrap();
+        let initial = controller.handle(
+            PROJECT_BROWSER_SOURCE_ID,
+            ProjectExplorerAction::OpenPreview {
+                key: asset.to_string(),
+            },
+        );
+        assert!(initial.error_code.is_none(), "{initial:?}");
+        settle(&mut controller);
+        let root = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .root;
+        assert!(controller.ui_select_node(root).error_code.is_none());
+        let edited =
+            controller.ui_set_property("name", SemanticValue::Text("Real saved UI".into()));
+        assert!(edited.error_code.is_none(), "{edited:?}");
+        settle(&mut controller);
+        assert!(controller.ui_snapshot().unwrap().dirty);
+        Self {
+            _temporary: temporary,
+            controller,
+            probe,
+            session,
+            asset,
+        }
+    }
+    fn save_receipt(&mut self) -> ProjectControllerOutcome {
+        let dispatched = self.controller.ui_save();
+        assert!(dispatched.error_code.is_none(), "{dispatched:?}");
+        assert!(self.controller.has_pending_publication());
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(o) = self.controller.poll_async_without_publication() {
+                assert!(o.error_code.is_none(), "{o:?}");
+                if !self.controller.has_pending_publication() {
+                    return o;
+                }
+            }
+            assert!(Instant::now() < end, "real save receipt timed out");
+            std::thread::yield_now();
+        }
+    }
+    fn actual(&self) -> ProjectSessionAuthorImage {
+        let current = self.session.current_explorer_snapshot().unwrap();
+        let cursor = self.session.edit_cursor().unwrap();
+        self.session
+            .session_author_image(
+                current.project_id,
+                self.asset,
+                ProjectRevision::new(current.generation),
+                cursor,
+                32 * 1024 * 1024,
+            )
+            .unwrap()
+    }
+}
+#[test]
+fn ui_save_applied_metadata_busy_retries_original_receipt_without_replay() {
+    let mut f = Fixture::new();
+    let before = f.controller.ui_snapshot().unwrap().clone();
+    f.probe.arm(
+        f.asset,
+        before.project_revision,
+        ProjectSessionErrorCode::Busy,
+        1,
+    );
+    let _receipt = f.save_receipt();
+    let real = f.actual();
+    assert!(!real.document.dirty, "real Core save is durable and clean");
+    let observed = f.probe.state.lock().unwrap();
+    assert_eq!(observed.saves.len(), 1);
+    assert_eq!(observed.injected, 1);
+    assert_eq!(observed.saves[0].status, ProjectCommandStatus::Applied);
+    assert_eq!(observed.saves[0].asset, f.asset);
+    assert_eq!(
+        observed.saves[0].cursor.session,
+        before.edit_cursor.unwrap().session
+    );
+    eprintln!(
+        "real UI save={:?}; exact-callpoint-reads={}; injected={}; projection-dirty={}",
+        observed.saves[0],
+        observed.callpoint_reads,
+        observed.injected,
+        f.controller.ui_snapshot().unwrap().dirty
+    );
+    drop(observed);
+    assert!(
+        f.controller.ui_author.refresh_requested || f.controller.has_pending_operation(),
+        "Applied metadata Busy must schedule a correlated readonly handoff, not leave a settled stale dirty projection"
+    );
+    let history = f.session.history_state().unwrap();
+    settle(&mut f.controller);
+    assert!(!f.controller.ui_snapshot().unwrap().dirty);
+    assert_eq!(
+        f.controller.ui_snapshot().unwrap().document_revision,
+        real.document.revision
+    );
+    assert_eq!(f.session.history_state().unwrap(), history);
+    assert_eq!(
+        f.probe.state.lock().unwrap().saves.len(),
+        1,
+        "read handoff must never replay Save"
+    );
+}

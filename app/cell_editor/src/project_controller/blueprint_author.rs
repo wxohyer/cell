@@ -3452,6 +3452,9 @@ impl ProjectController {
             // A clean owner publishes nothing. Its receipt retains the previous
             // saved prefix and must not acknowledge unrelated confirmed edits.
             return if current {
+                if let Ok(saved) = &result {
+                    self.rebase_session_ui_publication(saved);
+                }
                 outcome(format!("{label}: no changes to save"))
             } else {
                 outcome("Original project document save completed")

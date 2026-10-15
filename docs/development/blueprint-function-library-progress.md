@@ -521,3 +521,18 @@ Native 新增 6 项实际资源包回归与 1 项 Desktop 权限拒绝通过，�
 
 这只是 App 发布器可复用的 Project 基础。M4D4B Inspector 与实际双端作者闭环仍继续，
 M5 的 App 静态核验、离线分发、故障／性能及完整 App 门没有由本阶段代替。
+
+## M5 UI Save 成功回执与只读回显交接（专项门完成）
+
+同一真实 Session 的 DocumentSave 已 Applied 后，精确 UI metadata 调用点注入一次
+Busy，复现 Core clean 而 UI 保持 dirty 且未安排读取的缺陷。保留错误分类的 metadata
+helper 与原有有界 UI reader 接续，沿原 Session、binding generation、UI request key、
+command ID 和 saved-through 读取真实当前作者状态；不重复保存、不抹掉新编辑。
+非 Busy 或读取耗尽保留原 Applied，并显示回显读取失败；旧 owner 不改当前 UI。
+Validated／empty 保存仅核对当前 UI，不记录新发布或推进无关 saved prefix。
+
+原受控红 0/1 转为新交接组 7/7，既有 titlebar、SaveAll 与 scoped-save 11 项通过。
+Logic Save 增加真实 publication lane 接纳与作者队列已排空断言，未改变 handled bool
+的事件消费含义。原失败和 fixture 修正均见
+[专项证据](../evidence/blueprint-function-library-m5-ui-save-2026-10-15/README.md)。
+这不反推历史完整套件的原失败原因；完整 App、实际 GUI 与 M5 总门继续验证。

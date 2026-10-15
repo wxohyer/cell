@@ -1,0 +1,14 @@
+diff --git a/app/cell_editor/src/project_controller/blueprint_author.rs b/app/cell_editor/src/project_controller/blueprint_author.rs
+index e8101a81..71fdf005 100644
+--- a/app/cell_editor/src/project_controller/blueprint_author.rs
++++ b/app/cell_editor/src/project_controller/blueprint_author.rs
+@@ -3452,6 +3452,9 @@ impl ProjectController {
+             // A clean owner publishes nothing. Its receipt retains the previous
+             // saved prefix and must not acknowledge unrelated confirmed edits.
+             return if current {
++                if let Ok(saved) = &result {
++                    self.rebase_session_ui_publication(saved);
++                }
+                 outcome(format!("{label}: no changes to save"))
+             } else {
+                 outcome("Original project document save completed")

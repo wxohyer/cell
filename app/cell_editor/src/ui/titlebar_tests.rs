@@ -1037,7 +1037,21 @@ fn titlebar_ui_logic_save_and_history_keep_the_ui_asset_owner() {
     );
     let save = action_id(&mut app, PrimaryAction::UiSave);
     assert!(enabled(&app, save));
+    let target = app.project_controller.ui_snapshot().unwrap().clone();
     assert!(activate(&mut app, save));
+    assert!(
+        app.author_views.drain_actions().is_empty(),
+        "Save drains the revision-bound author intent synchronously"
+    );
+    assert!(
+        app.project_controller.has_pending_publication(),
+        "Logic Save must enter the actual publication lane: project={} asset={} revision={} cursor={:?} status={}",
+        target.project,
+        target.asset,
+        target.document_revision,
+        target.edit_cursor,
+        app.project_controller.ui_status()
+    );
     settle(&mut app, None);
     assert_eq!(
         app.project_controller.active_document(),

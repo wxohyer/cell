@@ -325,6 +325,14 @@ async fn resolve_sources<S: AsyncStorage>(
     if request.is_none() {
         resolver.authorize(asset)?;
     }
+    if request.is_some_and(|request| adapter.supports_noop_action(request)) {
+        // A no-op proof must retain the same fully validated current source
+        // closure as an ordinary candidate. Action-specific discovery can be
+        // intentionally narrower (for example Inline code with a package pin).
+        // Complete that closure with the same reader, permissions, budgets and
+        // CAS evidence before asking the domain to prove authorship unchanged.
+        resolver.validate_action_root(adapter, asset, bytes).await?;
+    }
     for _ in 0..MAX_ROUNDS {
         let requirements = match request {
             Some(request) => {
@@ -570,6 +578,18 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
         bytes: &[u8],
     ) -> Result<(), ProjectCommandError> {
         self.authorize(asset)?;
+        self.validate_action_root(adapter, asset, bytes).await
+    }
+
+    // The owning action was already authorized by domain.edit. Do not add an
+    // owner asset.view requirement; every actual source read still authorizes
+    // independently in load/load_author, including a source back to this owner.
+    async fn validate_action_root(
+        &mut self,
+        adapter: &dyn ProjectDomainAdapter,
+        asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<(), ProjectCommandError> {
         self.evidence.assets.insert(asset);
         adapter.validate_document(bytes)?;
 

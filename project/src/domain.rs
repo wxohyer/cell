@@ -29,6 +29,19 @@ pub trait ProjectDomainWorkingState: Send + Sync {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError>;
+    /// Opt in only when the exact prepared action is proven to preserve the
+    /// complete current author state. Project calls this after authorization
+    /// and preparation, and also requires both semantic diffs to be empty.
+    /// An empty Diff alone is never proof. This check must not encode the body.
+    fn is_noop_action(
+        &self,
+        _asset: AssetId,
+        _revision: u64,
+        _request: &SemanticActionRequest,
+        _prepared: &ProjectDomainDeltaResult,
+    ) -> Result<bool, ProjectCommandError> {
+        Ok(false)
+    }
     /// Check complete identity, exact old values and budgets before returning a new body.
     /// Errors must leave the original body unchanged. Recovery uses this same reducer.
     fn transition(
@@ -47,6 +60,18 @@ pub struct ProjectDomainDeltaResult {
     pub delta: serde_json::Value,
     pub diff: SemanticDiff,
     pub reverse_diff: SemanticDiff,
+}
+
+pub(crate) fn verified_noop_action(
+    body: &dyn ProjectDomainWorkingState,
+    asset: AssetId,
+    revision: u64,
+    request: &SemanticActionRequest,
+    prepared: &ProjectDomainDeltaResult,
+) -> Result<bool, ProjectCommandError> {
+    Ok(prepared.diff.changes.is_empty()
+        && prepared.reverse_diff.changes.is_empty()
+        && body.is_noop_action(asset, revision, request, prepared)?)
 }
 
 /// Project-owned publication identity for a domain candidate. Author document
@@ -184,6 +209,11 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// validation. This does not accept an action or waive any authorization.
     fn supports_incremental_action(&self, _request: &SemanticActionRequest) -> bool {
         true
+    }
+    /// Narrow applicability for a durable no-op proof. False preserves the
+    /// existing byte path without an additional typed open or reducer call.
+    fn supports_noop_action(&self, _request: &SemanticActionRequest) -> bool {
+        false
     }
     fn open_working_state(
         &self,

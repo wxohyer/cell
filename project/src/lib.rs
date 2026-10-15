@@ -206,6 +206,8 @@ pub use web_session::{
 /// Serialized protocol version for project command/snapshot/diff contracts.
 pub const PROJECT_SESSION_SCHEMA_VERSION: u32 = 1;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod domain_action_source_tests;
 #[cfg(test)]
 mod test_support;
 

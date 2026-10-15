@@ -15,6 +15,12 @@ use crate::{
 #[cfg(feature = "memory-first-authoring")]
 const MAX_EDIT_RECEIPTS: usize = 256;
 
+#[cfg(feature = "memory-first-authoring")]
+pub(super) struct PreparedIncrementalEdit {
+    pub change: ProjectChangeSet,
+    pub no_op: bool,
+}
+
 #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 #[path = "session_history_body_tests.rs"]
 mod session_history_body_tests;
@@ -194,7 +200,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &mut self,
         request: &ProjectSessionEditRequest,
     ) -> ProjectSessionEditResult {
-        self.accept_in_session_with_plan(request, None, false, None)
+        self.accept_in_session_with_plan(request, None, false, None, false)
             .await
     }
 
@@ -210,7 +216,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             command: prepared.request.clone(),
             expected,
         };
-        self.accept_in_session_with_plan(&request, Some(prepared), false, None)
+        self.accept_in_session_with_plan(&request, Some(prepared), false, None, false)
             .await
     }
 
@@ -221,6 +227,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         mut prepared: Option<crate::PreparedProjectCommand<G>>,
         reviewed_author: bool,
         reviewed_bases: Option<BTreeMap<db::AssetId, crate::ProjectWorkingCopy>>,
+        verified_noop: bool,
     ) -> ProjectSessionEditResult {
         let command = &request.command;
         if let Some((previous, receipt)) = self.edit_receipts.get(&command.command_id) {
@@ -244,6 +251,28 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     "command ID belongs to an older accepted edit",
                 ),
             );
+        }
+        if let Some(previous) = self.prepared_outcomes.noop_result(command) {
+            return match previous {
+                Ok((receipt, cursor)) if request.expected == cursor => ProjectSessionEditResult {
+                    command_id: receipt.command_id,
+                    status: ProjectSessionEditStatus::AcceptedInSession,
+                    published_revision: receipt.revision,
+                    from: cursor,
+                    to: cursor,
+                    changes: Vec::new(),
+                    history: receipt.history,
+                    diagnostics: Vec::new(),
+                },
+                Ok(_) => self.edit_failure(
+                    command,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::InvalidRequest,
+                        "command ID was already used with a different no-op cursor",
+                    ),
+                ),
+                Err(error) => self.edit_failure(command, error),
+            };
         }
         if request.expected != self.edit_cursor() {
             return self.edit_failure(
@@ -356,6 +385,57 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         } else {
             None
         };
+        if verified_noop {
+            if !reviewed_author
+                || !matches!(command.command, ProjectCommand::ApplySemanticAction { .. })
+                || prepared.as_ref().is_none_or(|plan| {
+                    !plan.change.operations().is_empty()
+                        || !plan.change.forward_changes().is_empty()
+                        || !plan.change.reverse_changes().is_empty()
+                })
+            {
+                return self.edit_failure(
+                    command,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::InvalidRequest,
+                        "invalid internal no-op review",
+                    ),
+                );
+            }
+            return self.accept_noop(request);
+        }
+        // Prepare once before the edit-sequence/recovery allocation. A proven
+        // no-op remains legal even when the next mutation sequence is exhausted.
+        let incremental = if matches!(command.command, ProjectCommand::ApplySemanticAction { .. })
+            && prepared.is_none()
+        {
+            match self.prepare_incremental_edit(command).await {
+                Ok(Some(edit)) if edit.no_op => return self.accept_noop(request),
+                Ok(edit) => edit.map(|edit| edit.change),
+                Err(error) => return self.edit_failure(command, error),
+            }
+        } else {
+            None
+        };
+        let fallback = if matches!(command.command, ProjectCommand::ApplySemanticAction { .. })
+            && prepared.is_none()
+            && incremental.is_none()
+        {
+            let mut next_ids = self.ids.clone();
+            let change = match self.prepare_change_set(command, &mut next_ids).await {
+                Ok(change) => change,
+                Err(error) => return self.edit_failure(command, error),
+            };
+            if change.is_verified_domain_noop() {
+                if let Err(error) = self.authorize_change_set(&command.principal, &change, false) {
+                    return self.edit_failure(command, error);
+                }
+                return self.accept_noop(request);
+            }
+            Some((change, next_ids))
+        } else {
+            None
+        };
         let Some(next_seq) = self.edit_seq.checked_add(1) else {
             return self.edit_failure(
                 command,
@@ -373,10 +453,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let mut nonundo_change = None;
         let (changes, recovery_frame) = match &command.command {
             ProjectCommand::ApplySemanticAction { .. } if prepared.is_none() => {
-                let incremental = match self.prepare_incremental_edit(command).await {
-                    Ok(change) => change,
-                    Err(error) => return self.edit_failure(command, error),
-                };
                 if let Some(change) = incremental {
                     let next_epoch = match self.state_epoch.checked_add(1) {
                         Some(epoch) => epoch,
@@ -411,11 +487,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         .commit_prepared::<ProjectResourceState>(prepared);
                     (changes, recovery_frame)
                 } else {
-                    let mut next_ids = self.ids.clone();
-                    let change = match self.prepare_change_set(command, &mut next_ids).await {
-                        Ok(change) => change,
-                        Err(error) => return self.edit_failure(command, error),
-                    };
+                    let (change, next_ids) = fallback.expect("prepared semantic fallback");
                     if let Err(error) = self.validate_change_documents(&change).await {
                         return self.edit_failure(command, error);
                     }
@@ -915,16 +987,47 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             self.record_session_save_edit(command, &receipt);
         }
         self.record_recovery_frame(recovery_frame, &mut receipt.diagnostics);
+        self.remember_edit_receipt(request, &receipt);
+        receipt
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn accept_noop(&mut self, request: &ProjectSessionEditRequest) -> ProjectSessionEditResult {
+        let receipt = ProjectSessionEditResult {
+            command_id: request.command.command_id,
+            status: ProjectSessionEditStatus::AcceptedInSession,
+            published_revision: self.revision,
+            from: self.edit_cursor(),
+            to: self.edit_cursor(),
+            changes: Vec::new(),
+            history: self.history_state(),
+            diagnostics: Vec::new(),
+        };
+        self.prepared_outcomes.remember_noop(
+            &request.command,
+            &self.validated(&request.command),
+            self.edit_cursor(),
+        );
+        self.remember_edit_receipt(request, &receipt);
+        receipt
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn remember_edit_receipt(
+        &mut self,
+        request: &ProjectSessionEditRequest,
+        receipt: &ProjectSessionEditResult,
+    ) {
+        let command_id = request.command.command_id;
         self.edit_receipts
-            .insert(command.command_id, (request.clone(), receipt.clone()));
-        self.accepted_edit_ids.insert(command.command_id);
-        self.edit_receipt_order.push_back(command.command_id);
+            .insert(command_id, (request.clone(), receipt.clone()));
+        self.accepted_edit_ids.insert(command_id);
+        self.edit_receipt_order.push_back(command_id);
         while self.edit_receipt_order.len() > MAX_EDIT_RECEIPTS {
             if let Some(oldest) = self.edit_receipt_order.pop_front() {
                 self.edit_receipts.remove(&oldest);
             }
         }
-        receipt
     }
 
     #[cfg(feature = "memory-first-authoring")]
@@ -1022,7 +1125,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     pub(super) async fn prepare_incremental_edit(
         &mut self,
         command: &ProjectCommandRequest,
-    ) -> Result<Option<ProjectChangeSet>, ProjectCommandError> {
+    ) -> Result<Option<PreparedIncrementalEdit>, ProjectCommandError> {
         let ProjectCommand::ApplySemanticAction { asset, request } = &command.command else {
             return Ok(None);
         };
@@ -1093,6 +1196,31 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let Some(applied) = body.prepare_action(*asset, copy.revision, request)? else {
             return Ok(None);
         };
+        if crate::domain::verified_noop_action(
+            body.as_ref(),
+            *asset,
+            copy.revision,
+            request,
+            &applied,
+        )? {
+            let change = ProjectChangeSet::from_verified_domain_noop(
+                db::ChangeSetId::from_raw(command.command_id.into_raw()),
+                &command.label,
+                &self.state.catalog,
+                *asset,
+            )
+            .with_source_reads(
+                &self.state.catalog,
+                body.referenced_assets()
+                    .iter()
+                    .map(|reference| reference.asset),
+            );
+            self.authorize_change_set(&command.principal, &change, false)?;
+            return Ok(Some(PreparedIncrementalEdit {
+                change,
+                no_op: true,
+            }));
+        }
         let before = crate::session_recovery::RecoveryCopyMeta::from(copy);
         let after = crate::session_recovery::RecoveryCopyMeta {
             domain: copy.domain.clone(),
@@ -1127,7 +1255,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .map(|reference| reference.asset),
         );
         self.authorize_change_set(&command.principal, &change, false)?;
-        Ok(Some(change))
+        Ok(Some(PreparedIncrementalEdit {
+            change,
+            no_op: false,
+        }))
     }
 
     #[cfg(feature = "memory-first-authoring")]

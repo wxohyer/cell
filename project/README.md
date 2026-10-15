@@ -29,6 +29,16 @@ ProjectDomainAdapter / Command 路径，不另建历史、保存器或作者 Rev
 会话内 typed 正文、可逆 delta、惰性字节物化及明确回退范围见
 [会话内增量作者正文](docs/session-incremental-authoring.md)。
 
+领域可通过默认关闭的 no-op 准入与实际 working-state 证明，确认一个正式命令没有作者
+效果。Project 先检查权限、身份、基线和来源，再要求正反 Diff 均为空及领域对当前正文的
+严格无变化证明；空 Diff 本身不能使真实修改被忽略。证明只用于原准备计划，不是客户端
+可提交的授权或作品字段；未选择该能力的 Adapter 保持原路径，不额外物化全文。
+
+已验证无变化的内存命令返回 `AcceptedInSession`、空 changes 和相同 EditCursor，持久
+命令返回 `Validated`，都不新增历史、发布、恢复帧或保存记录。原 command ID 回执、
+异参拒绝以及审阅后应用的 Head/Session/权限/游标检查仍生效。具体领域的证明和测试
+由所属 Adapter 提供，不能用 GUI 不发送请求替代 Agent/CLI 的相同行为。
+
 自动保存使用 `save_all_session_edits_with_history(..., Preserve)`：发布正式版本，保留
 作者 Undo/Redo 分支，不插入保存检查点。手动保存继续使用 `Checkpoint`，保留现有
 UndoSave 语义。Desktop/Web 共用同一冻结发布协议；未知保存结果仍只允许原请求、

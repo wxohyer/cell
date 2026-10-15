@@ -1,0 +1,13 @@
+# Recipe worker baseline 回归调查
+
+基线与前后源码 SHA、正式命令和原始日志指纹见 receipt.json。实际测试文件为 app/cell_editor/src/project_controller/render_recipe_preview_busy_tests.rs。
+
+原 constructor-final full 在释放实际 WorkerGate 后等待数据超时15秒，错误只打印 None。32 次 PendingBusy 与 zero foreground queries 已先行通过，失败尚未进入 final fresh Ready / full input 断言。原日志没有 pending/data/input/live baseline 细节，因此无法确定当次是 worker未完成还是已完成数据因fresh baseline变化而不可见。
+
+源码事实：recipe_preview_data 对内部已Some的数据也会核 fresh baseline，失配则返回None且不设置error。Controller自身 poll_async 可调独立 autosave，无需UI帧。该fixture做过真实导入和CreateRecipe Accepted setup，却未在捕获固定baseline前显式发布setup；若保存推进PR，固定baseline观测窗口可能失效。这是直接源码支持的干扰路径，不宣称已确定性复现原故障，也没有将新constructor生产改动直接归因为Recipe问题。
+
+经Root确认，最窄修正只调用现有真实publish_fixture：正常save_project、drain并重新读取author，在req/baseline/Gate之前完成。没有改生产、没有fake Ready，没有重试candidate，没有扩大15秒或放宽原门。补充超时诊断以区分input/data/wanted与expired baseline，并保存轮询outcomes。
+
+focused-first.log：1 passed、0 failed、0 ignored、1208 filtered out，运行1.18秒。真实author transport进入、32次zero门、实际worker释放、freshReady和实际generation19/Draft/曝光-2输入、完成后的freshauthority非零全部通过。rustfmt与diff check通过。
+
+原1157绿snapshot与constructor-final原始失败日志均保留；本代理不重跑full，不声称新source全量已过。Cargo窗口已释放Root进行下一轮冻结full。无Chrome/no-default-features验证。

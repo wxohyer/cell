@@ -14,6 +14,7 @@ mod function_packages;
 pub(crate) mod project_settings;
 mod read_tasks;
 mod resource_packages;
+mod run_release_export;
 mod scene_edit_queue;
 mod scene_loading;
 mod scene_read_retry;
@@ -379,6 +380,11 @@ enum ProjectTaskEvent {
         event: Box<ProjectTaskEvent>,
     },
     PackageExported(Result<cell_project::ResourcePackageExport, ProjectSessionPortError>),
+    SavedRunExported {
+        project: ProjectId,
+        session: cell_project::ProjectSessionHandle,
+        result: Result<crate::run_release::RunRelease, String>,
+    },
     PackageImportCompleted {
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
     },
@@ -884,8 +890,7 @@ impl ProjectController {
     }
     /// Publication is independent of author admission. Awaiters must drain this
     /// lane, but subsequent scalar edits must not be blocked by it.
-    #[cfg(test)]
-    pub fn has_pending_publication(&self) -> bool {
+    pub(crate) fn has_pending_publication(&self) -> bool {
         self.session_save_pending()
     }
     #[cfg(all(feature = "memory-authoring-test", not(target_arch = "wasm32")))]
@@ -3789,6 +3794,35 @@ impl ProjectController {
                     );
                 }
                 result
+            }
+            ProjectTaskEvent::SavedRunExported {
+                project,
+                session,
+                result,
+            } => {
+                if self.current_project_id() != Some(project)
+                    || !self.session.as_ref().is_some_and(|bound| {
+                        cell_project::ProjectSessionHandle::ptr_eq(bound, &session)
+                    })
+                {
+                    return outcome("原项目的运行包核验已结束；项目已切换，未打开保存窗口");
+                }
+                match result {
+                    Ok(release) => {
+                        let target = match release.report.target {
+                            cell_blueprint_function::LibraryTarget::Native => "Native",
+                            cell_blueprint_function::LibraryTarget::Web => "Web",
+                        };
+                        self.package_export = Some(release.cellpack);
+                        outcome(format!(
+                            "已核验 {target} 已保存版本 PR{}，共 {} 项资源及依赖；未保存的正文草稿不包含，请选择保存位置",
+                            release.report.project_revision, release.report.exported_asset_count
+                        ))
+                    }
+                    Err(message) => {
+                        scene_controller_error(ProjectSessionErrorCode::InvalidRequest, message)
+                    }
+                }
             }
             ProjectTaskEvent::PackageExported(result) => match result {
                 Ok(export) => {

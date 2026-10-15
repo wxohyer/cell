@@ -1,0 +1,14 @@
+{
+  "observed_browser_download_name": "Resources (1).cellpack",
+  "observed_origin": "http://127.0.0.1:18125",
+  "path": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/WebBrowserExport.cellpack",
+  "legacy_path_symlink": "/Users/wcr/Downloads/Resources (1).cellpack",
+  "bytes": 260429,
+  "sha256": "3ed95b2f78c0ad06b26c306f8aa9244644c8654310da81d7d77972b9ef56cc65",
+  "source_project": "project:01a13d69-1dc0-7a01-87bf-5cb28e519e67",
+  "assets": 2,
+  "contains_saved_Web_caption": true,
+  "contains_exact_package_9155": true,
+  "capture_at": "2026-10-15T11:08:12.513673",
+  "download_event_limit": "CUA waitForEvent timed out; completion independently observed Chrome Downloads and Finder exact selected path"
+}

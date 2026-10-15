@@ -133,6 +133,54 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
     }
 }
 
+/// A positive drop starts from a fully delivered source lease. Negative tests
+/// keep their own deliberately stale/busy windows and do not use this barrier.
+fn settle_drop_source(app: &mut CellEditor) -> String {
+    let ready = |app: &CellEditor| {
+        !app.project_controller.has_pending_operation()
+            && !app.project_controller.has_pending_publication()
+            && !app.project_controller.has_pending_author_operation()
+            && !app.project_controller.background_read_in_flight_for_test()
+            && !app.project_controller.scene_residency_loading()
+            && app.project_controller.scene_snapshot().is_some()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        if let Some(outcome) = app.project_controller.poll_async() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            app.apply_project_outcome(outcome);
+        }
+        present(app, &eui::UiInputFrame::default());
+        assert!(
+            std::time::Instant::now() < deadline,
+            "positive drop source did not settle: {}; {}",
+            drop_diagnostics(app),
+            app.project_controller.source_busy_observation_for_test(),
+        );
+        if ready(app)
+            && let Some(target) = app.project_controller.scene_drop_target_id()
+            && app
+                .scene_drop_configuration
+                .as_ref()
+                .is_some_and(|(configured, _)| configured == &target)
+        {
+            // Verify delivery/geometry remained current through the final real
+            // frame, before any pointer gesture or immutable intent exists.
+            present(app, &eui::UiInputFrame::default());
+            if ready(app)
+                && app.project_controller.scene_drop_target_id().as_ref() == Some(&target)
+                && app
+                    .scene_drop_configuration
+                    .as_ref()
+                    .is_some_and(|(configured, _)| configured == &target)
+            {
+                return target;
+            }
+        }
+        std::thread::yield_now();
+    }
+}
+
 fn create_scene(app: &mut CellEditor) -> db::AssetId {
     let before = app.project_controller.current_catalog_for_test().unwrap();
     let created = app
@@ -477,6 +525,7 @@ fn assert_capture_released(app: &mut CellEditor) {
 
 fn assert_success(mode: ProjectBrowserViewMode) {
     let mut fixture = Fixture::new("ScenePointerDrop", mode);
+    let settled_target = settle_drop_source(&mut fixture.app);
     let before = author_mark(&fixture.app);
     let paths = resource_paths(&fixture.app);
     let source = with_browser(&fixture.app, |browser| {
@@ -496,6 +545,15 @@ fn assert_success(mode: ProjectBrowserViewMode) {
     assert_eq!(
         fixture.app.project_controller.scene_selected_prefab(),
         Some(fixture.first_prefab)
+    );
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .scene_drop_target_id()
+            .as_ref(),
+        Some(&settled_target),
+        "view-only Browser selection must preserve the settled Scene target"
     );
     let dropped = queued_drop(&mut fixture.app, fixture.second_prefab);
     let signal = dropped
@@ -521,6 +579,15 @@ fn assert_success(mode: ProjectBrowserViewMode) {
             action: ProjectExplorerAction::DropOnTarget { keys, .. },
         } if source_id == "project" && keys == &vec![fixture.second_prefab.to_string()]
     ));
+    let ProjectBrowserAction::Explorer {
+        action: ProjectExplorerAction::DropOnTarget { target, .. },
+        ..
+    } = &intent
+    else {
+        unreachable!("checked real pointer drop intent")
+    };
+    let frozen_target = target.clone();
+    assert_eq!(frozen_target, settled_target);
     assert_eq!(
         author_mark(&fixture.app),
         before,
@@ -534,11 +601,32 @@ fn assert_success(mode: ProjectBrowserViewMode) {
             key: fixture.first_prefab.to_string(),
         },
     );
-    settle(&mut fixture.app, Some(selected));
+    assert!(selected.error_code.is_none(), "{selected:?}");
+    fixture.app.apply_project_outcome(selected);
     assert_eq!(
         fixture.app.project_controller.scene_selected_prefab(),
         Some(fixture.first_prefab)
     );
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .scene_drop_target_id()
+            .as_ref(),
+        Some(&frozen_target),
+        "synchronous selection must not replace the completed intent's target"
+    );
+    assert_eq!(author_mark(&fixture.app), before);
+    assert!(
+        !fixture
+            .app
+            .project_controller
+            .has_pending_author_operation()
+    );
+    assert!(!fixture.app.project_controller.has_pending_operation());
+    assert!(!fixture.app.project_controller.has_pending_publication());
+    // Dispatch the original immutable B intent before unrelated complete frames
+    // can retire its lease. The original post-drop settle remains below.
     fixture.app.handle_browser_action(intent);
     settle(&mut fixture.app, None);
     let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();

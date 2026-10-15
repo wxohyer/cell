@@ -1,0 +1,16 @@
+{
+  "environment": {
+    "CARGO_HOME": "/Volumes/App/codex/cell/blueprint-function-library/cargo-home",
+    "CARGO_TARGET_DIR": "/Volumes/App/codex/cell/blueprint-function-library/build",
+    "TMPDIR": "/Volumes/App/codex/cell/blueprint-function-library/m1a/tmp",
+    "CELL_TYPED_PARAMETER_TASK_PACKAGE": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frozen-release/typed-author.cellfn"
+  },
+  "final_command": "cargo test -p cell_editor --lib run_release::tests --locked --offline -- --include-ignored --nocapture",
+  "working_directory": "/Volumes/App/worktrees/09ff/Cell",
+  "final_log": "publisher-native-final.txt",
+  "format_checks": [
+    "rustfmt --edition 2024 --check app/cell_editor/src/run_release.rs app/cell_editor/src/run_release_tests.rs",
+    "git diff --check -- app/cell_editor/src/run_release.rs app/cell_editor/src/run_release_tests.rs"
+  ],
+  "note": "The initial parent run omitted CELL_TYPED_PARAMETER_TASK_PACKAGE; the preserved final-first log uses the environment above and exposed only a test assertion about the compressed codec header."
+}

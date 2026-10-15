@@ -1,0 +1,149 @@
+{
+  "schema_version": 1,
+  "status": "draft-gui-release-native-clean-cache-and-web-static-service-verified",
+  "phase_commit": null,
+  "head_verified": false,
+  "observed_head": "9dbdc9d584386bd74830e20d977b963b2058289a",
+  "scope": "Root actual GUI export/import and clean-cache run; independent static 151-check audit; documents-only evidence integration",
+  "package": {
+    "native": "packages/NativeTypedRun.cellpack",
+    "web": "packages/WebTypedRun.cellpack",
+    "bytes_each": 260601,
+    "sha256": "482801deee6870236dcc05f8b97d00380b2be084ce9d7951240fe182b9f71def",
+    "identical": true,
+    "canonical_function_package_digest": "sha256:9155be816ce1fd976525e75bbc17c2d7ea9e2f203e0a8fc2ada2e2b0533d529f",
+    "module_digest": "sha256:5ba35a945ace5290d7451b7ca5b52f42c50d26cab6257c4f33f357b5baacbc22"
+  },
+  "static_audit": {
+    "status": "passed",
+    "checks": 151,
+    "report": "audit/gui-export-package-audit.json",
+    "limitations": [
+      "No Cargo/formal Rust codec execution in this read-only audit; Python independently follows inspected byte layout/checksum/schema rules.",
+      "No WASM instruction/profile validator or contract_digest algorithm rerun; actual module bytes match locked digest and complete declarations, not an execution claim.",
+      "No GUI import, guest run, lifecycle approval or cold reopen performed here.",
+      "No claim this resource archive is an App runnable release/offline distribution or a complete project.",
+      "No generic proof that arbitrary user literals/compiled WASM contain no secrets; inspected assets/archive have no session credentials/state containers."
+    ]
+  },
+  "native": {
+    "import_project": "project:01a13d71-20f4-7551-a426-a76339b9d179",
+    "asset": "asset:faeef034-c93d-51a1-8f73-650a1072550b",
+    "project_revision": 2,
+    "document_revision": 0,
+    "dirty": false,
+    "next_cursor": null,
+    "prior_pid": 75104,
+    "new_pid": 78268,
+    "binary_sha256": "38c39fccfc664cfe204b2b8aa97fce40fd6b6f327238bea72999f05ec3ebac8f",
+    "launch": "native/native-offline-launch.json",
+    "grant_required_after_import": true,
+    "fresh_grant_required_on_new_session": true,
+    "output_run": "65b81171e48e",
+    "fresh_user_data": true,
+    "HOME_unset": true,
+    "CARGO_HOME_unset": true,
+    "RUSTUP_HOME_unset": true,
+    "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+    "OS_network_disconnected": false,
+    "proof_of_network_isolation": false,
+    "archived_bundle_after_constructor_rebuild": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/native-app-query-fixed/Cell Editor.app/Contents/MacOS/cell_editor_desktop"
+  },
+  "web": {
+    "existing_gui_import_edit_cold_reload_run_evidence": "../blueprint-function-library-m4d4d-gui-2026-10-15/README.md",
+    "CDP_offline_first_attempt": "web/web-network-offline-first-events.json",
+    "CDP_offline_first_screenshot": "web/web-network-offline-first.jpg",
+    "first_attempt_result": "Worker failed while loopback worker fetch aborted; failure retained",
+    "Root_restored_offline_false": true,
+    "supported_release_form": "Complete same-origin loopback static HTTP service; scripts/inventory and actual all-file HTTP smoke retained",
+    "full_browser_install_cache_or_airplane_reload_verified": false,
+    "recipe": "web/refreshed-runtime/start-offline.py",
+    "recipe_docs": "web/refreshed-runtime/OFFLINE-README.md.txt",
+    "actual_browser_download": {
+      "file": "packages/WebBrowserExport.cellpack",
+      "bytes": 260429,
+      "sha256": "3ed95b2f78c0ad06b26c306f8aa9244644c8654310da81d7d77972b9ef56cc65",
+      "source_project": "project:01a13d69-1dc0-7a01-87bf-5cb28e519e67",
+      "receipt": "web/web-browser-download-receipt.json",
+      "UI_excerpt": "web/web-download-ui-excerpt.txt",
+      "content_verification": "web/browser-download-content-verification.json",
+      "observed_landed_file": true,
+      "download_event_tool_success": false,
+      "trigger_actor_attribution": "uncertain; mixed Root/user browser operations before observation",
+      "different_from_earlier_native_produced_target_packages": true
+    },
+    "previous_static_inventory": {
+      "path": "web/web-static-inventory.json",
+      "file_count": 11,
+      "total_bytes": 230320933,
+      "static_checks": 45,
+      "status": "passed"
+    },
+    "previous_actual_http_smoke": {
+      "path": "web/web-static-server-smoke.json",
+      "requests": 11,
+      "all_passed": true,
+      "browser_UI_guest_run": false,
+      "initial_harness_failure": "web/web-static-server-smoke-first-header-case.json"
+    },
+    "static_inventory": {
+      "path": "web/refreshed-runtime/web-static-constructor-final-inventory.json",
+      "file_count": 11,
+      "total_bytes": 230326384,
+      "static_checks": 65,
+      "status": "passed",
+      "main_wasm_bytes": 227890742,
+      "main_wasm_sha256": "3ddb61491c7643504792510b4d1265d0cc41e63872be65a18248b4663ef0b40b"
+    },
+    "actual_http_smoke": {
+      "path": "web/refreshed-runtime/web-static-constructor-final-smoke.json",
+      "requests": 11,
+      "all_passed": true,
+      "browser_UI_guest_run": false
+    },
+    "identity_note": "Current constructor rebuild 230326384B; prior 230320933B evidence and archived prior dist retained independently. No stale bundle digest substitution."
+  },
+  "limitations": [
+    "No source edits, Cargo build/test, UI automation, package export or app execution by this evidence editor; actual GUI/run artifacts are Root originals.",
+    "GUI FileSetMain/Save/export sequence is Root operation provenance; raw package bytes and independent audit prove resulting artifact identities, not an event-by-event OS menu recording.",
+    "Native clean-cache isolation is process environment/user-data isolation, not OS airplane mode.",
+    "Current author query belongs to imported new project; not claimed byte-identical to old author JSON because formal import remaps IDs.",
+    "151 independent checks follow inspected bytes; no Rust codec/contract_digest/profile-validator execution is inferred from the Python audit.",
+    "Do not declare whole M4 complete from this selected evidence."
+  ],
+  "current_full_app_gate": {
+    "latest_recorded_app_lib": {
+      "passed": 1159,
+      "failed": 0,
+      "ignored": 50,
+      "seconds": 367.14,
+      "exit_code": 0
+    },
+    "evidence": "../blueprint-function-library-m5b-2026-10-15/full-app/constructor-final-second.log.txt",
+    "current_HEAD_verified": false,
+    "separate_owner_scope": [
+      "UI constructor fix tests and D4F GUI",
+      "compatible upgrade af96 grant/run/UndoRedo/restore lifecycle"
+    ],
+    "no_aggregate_M4_completion_claim": true,
+    "wasm_alltargets": {
+      "status": "passed",
+      "target": "wasm32-unknown-unknown",
+      "package": "cell_editor",
+      "targets": "all-targets",
+      "exit_code": 0,
+      "exit_code_provenance": "Root collected session2167: App constructor second exit0 followed by wasm all-targets exit0. No standalone original wasm result JSON or exact argv record was provided.",
+      "exact_argv": null,
+      "build_seconds": 12.73,
+      "warnings": "preserved in original log",
+      "log": "audit/app-wasm-constructor-final.txt",
+      "guest_or_GUI_execution": false
+    },
+    "pending_lifecycle_evidence": [
+      "NativeMissingSourceQA formal Commands missing-source/restore owner work; evidence not yet collected",
+      "Root aggregate M5/M4 conclusions"
+    ]
+  },
+  "selected_current_M5_source_manifest": "source-final-current.json",
+  "selected_current_M5_source_count": 21
+}

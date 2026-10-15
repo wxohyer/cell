@@ -1,0 +1,338 @@
+{
+  "scope": "All original six full-App runs and provided source/result records; focused fixture corrections. Earlier records remain unchanged.",
+  "files": [
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/default-final-first.log",
+      "copied_path": "full-app/default-final-first.log.txt",
+      "original_sha256": "a7e23b27f3f7ebffc6461d34e4d060e89d438c2ba2e1e6d86a50233c50c0f7d4",
+      "copied_sha256": "a7e23b27f3f7ebffc6461d34e4d060e89d438c2ba2e1e6d86a50233c50c0f7d4",
+      "original_bytes": 331519,
+      "copied_bytes": 331519,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/source-before.json",
+      "copied_path": "full-app/default-final-first-source-before.json",
+      "original_sha256": "f3806adfd91054ceffd478e3f81f0e3741f332374c525d42fc0d4360fdf55eb8",
+      "copied_sha256": "f3806adfd91054ceffd478e3f81f0e3741f332374c525d42fc0d4360fdf55eb8",
+      "original_bytes": 4141,
+      "copied_bytes": 4141,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/default-final-second.log",
+      "copied_path": "full-app/default-final-second.log.txt",
+      "original_sha256": "cc9f1a49d7d8db99e2c54966309d2a31ebe77bc1470b5698dc5016c37fc99ed1",
+      "copied_sha256": "cc9f1a49d7d8db99e2c54966309d2a31ebe77bc1470b5698dc5016c37fc99ed1",
+      "original_bytes": 330950,
+      "copied_bytes": 330950,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/default-final-second-result.json",
+      "copied_path": "full-app/default-final-second-result.json",
+      "original_sha256": "d6a477bddb9db4f1b32b5437f8071da9262ab23fe21c94a764dc15feeb7942a3",
+      "copied_sha256": "f07165265b4b2a5fe6df0f629ed312e2ec630f965882cf7e812135ce8dde0d3b",
+      "original_bytes": 66,
+      "copied_bytes": 67,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/default-final-second-source-before.json",
+      "copied_path": "full-app/default-final-second-source-before.json",
+      "original_sha256": "32a9c571c81437d1491abdf9b3d25bfe57b2b3768d16efe3f85976f420b66455",
+      "copied_sha256": "3d928c281d357ffe0ac91fa10e3881c9b30d1f6e32cf721d62cf2119db411654",
+      "original_bytes": 3034,
+      "copied_bytes": 3035,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/default-final-third.log",
+      "copied_path": "full-app/default-final-third.log.txt",
+      "original_sha256": "c92872657b29fae376651cb3a8f2dc70b60beeadc3f4cd1f75349700f2ad722a",
+      "copied_sha256": "c92872657b29fae376651cb3a8f2dc70b60beeadc3f4cd1f75349700f2ad722a",
+      "original_bytes": 330350,
+      "copied_bytes": 330350,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/default-final-third-result.json",
+      "copied_path": "full-app/default-final-third-result.json",
+      "original_sha256": "57c6ac3d4500f57bf3e7d6c1067fcd090d908613129a05b1d2d20b19441b7a74",
+      "copied_sha256": "19f7856de8992c4c85589a2d98a9557c4112782351773b4403eb2ee4c596b066",
+      "original_bytes": 66,
+      "copied_bytes": 67,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/default-final-third-source-before.json",
+      "copied_path": "full-app/default-final-third-source-before.json",
+      "original_sha256": "884df025382f1929570d7e769c3b3c4005a143bf210932c447b26e6138b06e3a",
+      "copied_sha256": "14df3d20084b6ffaa9fa01978c0013281648144d472b80e1434a6fdd98dac412",
+      "original_bytes": 3517,
+      "copied_bytes": 3518,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/default-final-fourth.log",
+      "copied_path": "full-app/default-final-fourth.log.txt",
+      "original_sha256": "0c42a1e620efcf7e5edcf46a7bead7f06a44fdd68cc4a5dece55de83e08a163a",
+      "copied_sha256": "0546aa3fe6d8b89160a521f7559ca308021c3ae1d73972d6b38633ba4c2c3f0b",
+      "original_bytes": 330894,
+      "copied_bytes": 330893,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/default-final-fourth-result.json",
+      "copied_path": "full-app/default-final-fourth-result.json",
+      "original_sha256": "ee99d1140248128654abfa1be4608808e7d1820b1f8dc4d4647594fb9efdfd4b",
+      "copied_sha256": "22e174ae0d9bce70bb01a89066f9f4ec0f0335b38391b6c7d5d12b72778005ac",
+      "original_bytes": 64,
+      "copied_bytes": 65,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/default-final-fourth-source-before.json",
+      "copied_path": "full-app/default-final-fourth-source-before.json",
+      "original_sha256": "8550ceef7b84545bd96bd2cf4de5391a511bf0a8957cd4eafd528946788a5a9f",
+      "copied_sha256": "3918f9eb8c5e6e92f6929763127e88c232fd4047990068586c5564207c45e8be",
+      "original_bytes": 2854,
+      "copied_bytes": 2855,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/menu-test/focused-first.log",
+      "copied_path": "focused-fixes/menu-test/focused-first.log.txt",
+      "original_sha256": "57333243ab1eb79b0c1fc5c11a898284c6748c3aef1d6644b7ce1bc0844afca1",
+      "copied_sha256": "d303cd053717070777cfcf6719ee96bd368797c5e1e308dee5ce64202febd726",
+      "original_bytes": 757,
+      "copied_bytes": 756,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/menu-test/investigation.md",
+      "copied_path": "focused-fixes/menu-test/investigation.md.txt",
+      "original_sha256": "f75b4d08f31ce91aa5d4ec0f250d235f6adf578e391961af1444065c9e4fdff8",
+      "copied_sha256": "f75b4d08f31ce91aa5d4ec0f250d235f6adf578e391961af1444065c9e4fdff8",
+      "original_bytes": 2995,
+      "copied_bytes": 2995,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/menu-test/receipt.json",
+      "copied_path": "focused-fixes/menu-test/receipt.json",
+      "original_sha256": "21336cef2dc94d39b2045668c20cc42e5c975d2db18cd581e22067b1e215b49e",
+      "copied_sha256": "21336cef2dc94d39b2045668c20cc42e5c975d2db18cd581e22067b1e215b49e",
+      "original_bytes": 2407,
+      "copied_bytes": 2407,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/inspector-test/focused-first.log",
+      "copied_path": "focused-fixes/inspector-test/focused-first.log.txt",
+      "original_sha256": "a9fee3975e73277b4a0632b7d1779b0d14bf2b0ed768347cfe507a9bb5b4c9e8",
+      "copied_sha256": "e34b01aa903cbf8ff4f5a71345b8bf3a0f962c307f138481d86313303be2de20",
+      "original_bytes": 819,
+      "copied_bytes": 818,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/inspector-test/investigation.md",
+      "copied_path": "focused-fixes/inspector-test/investigation.md.txt",
+      "original_sha256": "28ffb4221025c919b3bc02be5b3ea829c472450060fdd2ff8435ffc4a9504100",
+      "copied_sha256": "28ffb4221025c919b3bc02be5b3ea829c472450060fdd2ff8435ffc4a9504100",
+      "original_bytes": 2986,
+      "copied_bytes": 2986,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/inspector-test/receipt.json",
+      "copied_path": "focused-fixes/inspector-test/receipt.json",
+      "original_sha256": "afa6d80f01545c79671859de23217fd33fcfaf16ef14f15476a1aafff7d23bbb",
+      "copied_sha256": "afa6d80f01545c79671859de23217fd33fcfaf16ef14f15476a1aafff7d23bbb",
+      "original_bytes": 1769,
+      "copied_bytes": 1769,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/close-reopen-test/focused-first.log",
+      "copied_path": "focused-fixes/close-reopen-test/focused-first.log.txt",
+      "original_sha256": "29dcfd7d34e955339c75c98b28f4c3883dbe1bdf317b79408df3aaa1d899195d",
+      "copied_sha256": "b7ac4c857d6e925329ae8b2bb8e908f0f238b677386f48bfaec29ccf03bd212f",
+      "original_bytes": 804,
+      "copied_bytes": 803,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/close-reopen-test/read-only-investigation.md",
+      "copied_path": "focused-fixes/close-reopen-test/read-only-investigation.md.txt",
+      "original_sha256": "d2700a022e627f4962fe09eee278b084d99082290ce38d8d5595069ddb3a57a6",
+      "copied_sha256": "d2700a022e627f4962fe09eee278b084d99082290ce38d8d5595069ddb3a57a6",
+      "original_bytes": 1803,
+      "copied_bytes": 1803,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/close-reopen-test/receipt-before-focused.json",
+      "copied_path": "focused-fixes/close-reopen-test/receipt-before-focused.json",
+      "original_sha256": "b68c8ac9a9160f5ec04d56a5c2ef22055984f6bd5dc6adb7426e286413d5ebef",
+      "copied_sha256": "b68c8ac9a9160f5ec04d56a5c2ef22055984f6bd5dc6adb7426e286413d5ebef",
+      "original_bytes": 1762,
+      "copied_bytes": 1762,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/close-reopen-test/receipt-final.json",
+      "copied_path": "focused-fixes/close-reopen-test/receipt-final.json",
+      "original_sha256": "886b174e8c927ecae27a291649c4680ec6d6ec245000fcd3ae21adaeb363a5bf",
+      "copied_sha256": "886b174e8c927ecae27a291649c4680ec6d6ec245000fcd3ae21adaeb363a5bf",
+      "original_bytes": 2622,
+      "copied_bytes": 2622,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/close-reopen-test/source-after-focused.json",
+      "copied_path": "focused-fixes/close-reopen-test/source-after-focused.json",
+      "original_sha256": "e1c9cb1813eae2cf4cf6580d04da90ea6295bea56dbb0258984bfc1fc165a3d4",
+      "copied_sha256": "e1c9cb1813eae2cf4cf6580d04da90ea6295bea56dbb0258984bfc1fc165a3d4",
+      "original_bytes": 4613,
+      "copied_bytes": 4613,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/tab-return-test/focused-diagnostic-first.log",
+      "copied_path": "focused-fixes/tab-return-test/focused-diagnostic-first.log.txt",
+      "original_sha256": "a0a09ce74955185619735e7f5170ff51a0c032ba0753539d82da8481f9fce008",
+      "copied_sha256": "a445a8cd9454193a96b39ed285abb62a061ff197f7eb96e27a7946c87163a1ea",
+      "original_bytes": 2671,
+      "copied_bytes": 2670,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/tab-return-test/focused-final.log",
+      "copied_path": "focused-fixes/tab-return-test/focused-final.log.txt",
+      "original_sha256": "e2504cf829fca92b14356842f53eb5b87b39a0661331c6df02bb0ccfb681ba75",
+      "copied_sha256": "d82a921bc496b55557333543fd8c8ac3154210b1f8c9e657c3e8d011117caf8c",
+      "original_bytes": 2671,
+      "copied_bytes": 2670,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/tab-return-test/investigation.md",
+      "copied_path": "focused-fixes/tab-return-test/investigation.md.txt",
+      "original_sha256": "44583c0cd91209744735aaa26df7d8e28f30502b2db0580c295594996555bd58",
+      "copied_sha256": "44583c0cd91209744735aaa26df7d8e28f30502b2db0580c295594996555bd58",
+      "original_bytes": 2015,
+      "copied_bytes": 2015,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/tab-return-test/receipt.json",
+      "copied_path": "focused-fixes/tab-return-test/receipt.json",
+      "original_sha256": "cefd20d91c5b7cd8e0d2030442250a3041813c4a57c1eb5f96f8917b985bcb21",
+      "copied_sha256": "cefd20d91c5b7cd8e0d2030442250a3041813c4a57c1eb5f96f8917b985bcb21",
+      "original_bytes": 2976,
+      "copied_bytes": 2976,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/tab-return-test/source-after-focused.json",
+      "copied_path": "focused-fixes/tab-return-test/source-after-focused.json",
+      "original_sha256": "111d520e5c68ac9a58e48079ea5cb6ae88794f5a789ead1a37a8e0485c0a4242",
+      "copied_sha256": "111d520e5c68ac9a58e48079ea5cb6ae88794f5a789ead1a37a8e0485c0a4242",
+      "original_bytes": 4943,
+      "copied_bytes": 4943,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/constructor-final.log",
+      "copied_path": "full-app/constructor-final.log.txt",
+      "original_sha256": "02dc0c0fc7e3f02fb1710a37a1c40e891e1a90b7ca539c354bfa08dba376dcbf",
+      "copied_sha256": "02dc0c0fc7e3f02fb1710a37a1c40e891e1a90b7ca539c354bfa08dba376dcbf",
+      "original_bytes": 331375,
+      "copied_bytes": 331375,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/constructor-final-source-before.json",
+      "copied_path": "full-app/constructor-final-source-before.json",
+      "original_sha256": "1c9e2d5e97af00872f048fffe1cae1a48f0287bc75e34cba70a0d0037dbb80dd",
+      "copied_sha256": "b60c94d4d28b13f46c85e42059db7c99c51f67cfe168f555bd17e5aff45dd06c",
+      "original_bytes": 2923,
+      "copied_bytes": 2924,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/constructor-final-result.json",
+      "copied_path": "full-app/constructor-final-result.json",
+      "original_sha256": "9e04dbd17cb9bd4818b1237485b6038a0c2eca0028df2e7788ad3e7fc4826f83",
+      "copied_sha256": "312ce4e34456ba0b6152368c84df619a75aae91776ffb04f499dd997f18c7837",
+      "original_bytes": 66,
+      "copied_bytes": 67,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/constructor-final-second.log",
+      "copied_path": "full-app/constructor-final-second.log.txt",
+      "original_sha256": "f06b0f58a8973241952c3c92f285b755c543e4b351b2296059e17e2aadd486d2",
+      "copied_sha256": "110e9dc84e2c1f78ac37b8fa5a2a647b582fa81d5f9be7393b0290b7708f7a09",
+      "original_bytes": 330774,
+      "copied_bytes": 330773,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/constructor-final-second-source-before.json",
+      "copied_path": "full-app/constructor-final-second-source-before.json",
+      "original_sha256": "0319829988a4cd29a8ec038bbd51fbc5b12a87383c304c2c657c023364d5591b",
+      "copied_sha256": "a9c33f009bfac1846882c6ea8b88788cb84c59c254f1adf7c930be4da4f03767",
+      "original_bytes": 3073,
+      "copied_bytes": 3074,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/constructor-final-second-result.json",
+      "copied_path": "full-app/constructor-final-second-result.json",
+      "original_sha256": "0a67ff70110e348ea5015c0d135d7c5fd0d5052210ff593175c6db8db95d54f8",
+      "copied_sha256": "3d98d39924317b18fb93811d7e91d0ff1672f3c534db6d9980478c16b3e16625",
+      "original_bytes": 64,
+      "copied_bytes": 65,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/recipe-worker-test/focused-first.log",
+      "copied_path": "focused-fixes/recipe-worker-test/focused-first.log.txt",
+      "original_sha256": "2cf4b1b3bb55d7876a68989017bb588acc05527854a7687e2ba9dd084e824472",
+      "copied_sha256": "fa1f74b1e092a895081452a937761445c11a5cc52d222d053e4669565434719f",
+      "original_bytes": 841,
+      "copied_bytes": 840,
+      "normalization": "EOF whitespace trim + one LF"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/recipe-worker-test/investigation.md",
+      "copied_path": "focused-fixes/recipe-worker-test/investigation.md.txt",
+      "original_sha256": "93333c9cb1b1309aa579e389c72287c795d1352560583f1f8db130a35b457131",
+      "copied_sha256": "93333c9cb1b1309aa579e389c72287c795d1352560583f1f8db130a35b457131",
+      "original_bytes": 1978,
+      "copied_bytes": 1978,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/recipe-worker-test/receipt.json",
+      "copied_path": "focused-fixes/recipe-worker-test/receipt.json",
+      "original_sha256": "562fbb6002c287d9f0878f74584bd48bd0cbe7784f11a2f44c3beec6161c2b06",
+      "copied_sha256": "562fbb6002c287d9f0878f74584bd48bd0cbe7784f11a2f44c3beec6161c2b06",
+      "original_bytes": 3480,
+      "copied_bytes": 3480,
+      "normalization": "none (byte identical)"
+    },
+    {
+      "original_path": "/Volumes/App/codex/cell/blueprint-function-library/m5/full-app/constructor-wasm-final.log",
+      "copied_path": "app-wasm-constructor-final.txt",
+      "original_sha256": "cdcc0f23be2f52dc1de5fc9c9325142846c6a772c62ee6d20fa020a70a31bb74",
+      "copied_sha256": "cdcc0f23be2f52dc1de5fc9c9325142846c6a772c62ee6d20fa020a70a31bb74",
+      "original_bytes": 26589,
+      "copied_bytes": 26589,
+      "normalization": "none (byte identical)"
+    }
+  ]
+}

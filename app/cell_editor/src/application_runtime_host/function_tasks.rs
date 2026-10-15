@@ -29,6 +29,19 @@ const RESULT_RESERVATION: usize = 1024 * 1024;
 const RETAINED_LIMIT: usize = 8 * RESULT_RESERVATION;
 const TASK_LIMIT: usize = RETAINED_LIMIT / RESULT_RESERVATION;
 
+pub(super) fn supports_release_profile(
+    target: cell_blueprint_function::LibraryTarget,
+    profile: &str,
+) -> bool {
+    use cell_blueprint_function::LibraryTarget;
+    use cell_blueprint_function_wasm::section::{BUFFER_PROFILE, PROFILE, TYPED_PROFILE};
+    match target {
+        LibraryTarget::Native | LibraryTarget::Web => {
+            matches!(profile, PROFILE | BUFFER_PROFILE | TYPED_PROFILE)
+        }
+    }
+}
+
 type Completion = Result<HostValues, LibraryCallError>;
 struct Pending {
     scope: InvocationScope,
@@ -167,9 +180,13 @@ impl FunctionTaskHost {
         };
         if *abi_version != 1
             || module.section().profile != *profile
-            || !matches!(
-                profile.as_str(),
-                "cell.scalar.v1" | "cell.buffer.v1" | "cell.typed.v1"
+            || !supports_release_profile(
+                if cfg!(target_arch = "wasm32") {
+                    cell_blueprint_function::LibraryTarget::Web
+                } else {
+                    cell_blueprint_function::LibraryTarget::Native
+                },
+                profile,
             )
         {
             return Err(failure(

@@ -682,11 +682,21 @@ fn application_control_cancelled_preparation_discards_an_already_completed_recei
 #[test]
 fn application_control_close_and_reopen_same_project_invalidates_the_old_run() {
     let (temp, mut app, _, _) = ui_main();
+    // Finish setup publication before observing close/reopen. Resolver time is
+    // real elapsed time, so an accepted setup edit may otherwise autosave in
+    // start()'s installation frame and correctly make close return Busy.
+    let saved = app.project_controller.save_project();
+    settle(&mut app, Some(saved));
     start(&mut app);
     let old_project = app.project_controller.current_project_id();
     let old_generation = app.project_controller.application_session_generation();
     let outcome = app.project_controller.close_project();
-    assert!(outcome.error_code.is_none());
+    assert!(
+        outcome.error_code.is_none(),
+        "{outcome:?}; pending={} publication={}",
+        app.project_controller.has_pending_operation(),
+        app.project_controller.has_pending_publication(),
+    );
     app.apply_project_outcome(outcome);
     app.update_application_run(0.);
     assert!(app.application_run_ui.shared.borrow().is_none());
@@ -1872,6 +1882,11 @@ fn scene_behavior_preview_freezes_current_scene_keeps_main_and_restores_exclusiv
     open(&mut app, scene);
     install_scene_preview_camera(&mut app);
     settle_scene_preview(&mut app, None);
+    // This case compares the complete author envelope, including publication
+    // metadata. Finish the real setup save before its observation window;
+    // zero-delta render frames do not stop the autosave wall clock.
+    let saved = app.project_controller.save_project();
+    settle_scene_preview(&mut app, Some(saved));
     let session = port(&app);
     let revision =
         cell_project::ProjectRevision::new(session.current_explorer_snapshot().unwrap().generation);
@@ -1888,6 +1903,8 @@ fn scene_behavior_preview_freezes_current_scene_keeps_main_and_restores_exclusiv
     .asset;
     assert_eq!(entry, ui);
     let before = author(&session, scene);
+    assert!(!before.document.dirty, "preview setup must be published");
+    assert!(before.saved_revision.is_some());
     let history = session.history_state().unwrap();
     let ready = completion(&mut app);
     app.start_scene_behavior_preview(scene).unwrap();

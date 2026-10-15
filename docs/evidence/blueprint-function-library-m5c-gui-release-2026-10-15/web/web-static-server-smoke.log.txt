@@ -1,0 +1,11 @@
+127.0.0.1 - - [15/Oct/2026 10:56:59] "GET /app-icons/apple-touch-icon.png HTTP/1.1" 200 -
+127.0.0.1 - - [15/Oct/2026 10:56:59] "GET /app-icons/favicon.png HTTP/1.1" 200 -
+127.0.0.1 - - [15/Oct/2026 10:56:59] "GET /app-icons/favicon.svg HTTP/1.1" 200 -
+127.0.0.1 - - [15/Oct/2026 10:56:59] "GET /cell-function-wasm/runner.js HTTP/1.1" 200 -
+127.0.0.1 - - [15/Oct/2026 10:56:59] "GET /cell-function-wasm/worker.js HTTP/1.1" 200 -
+127.0.0.1 - - [15/Oct/2026 10:56:59] "GET /cell_editor-6fc394980251e70.js HTTP/1.1" 200 -
+127.0.0.1 - - [15/Oct/2026 10:56:59] "GET /cell_editor-6fc394980251e70_bg.wasm HTTP/1.1" 200 -
+127.0.0.1 - - [15/Oct/2026 10:56:59] "GET /index.html HTTP/1.1" 200 -
+127.0.0.1 - - [15/Oct/2026 10:56:59] "GET /snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js HTTP/1.1" 200 -
+127.0.0.1 - - [15/Oct/2026 10:56:59] "GET /snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js HTTP/1.1" 200 -
+127.0.0.1 - - [15/Oct/2026 10:56:59] "GET /web-splash-cosmic-ark-v7.png HTTP/1.1" 200 -

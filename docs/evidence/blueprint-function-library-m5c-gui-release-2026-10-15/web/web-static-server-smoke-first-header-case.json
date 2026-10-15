@@ -1,0 +1,223 @@
+{
+  "status": "failed",
+  "scope": "actual launcher process on ephemeral loopback port; HTTP GET every static file; no browser/UI/guest, no external network requests",
+  "launcher": "/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/start-offline.py",
+  "launcher_sha256": "ff9650cf5986284cf94a7069d89274730985db73513a8d7fd7ee78bb532476c7",
+  "startup_output": [
+    "Cell static root: /Volumes/App/codex/cell/blueprint-function-library/m4d/d4c/web-dist",
+    "Open http://127.0.0.1:57745/",
+    "Keep this process running. External Internet is unnecessary for the bundled runtime; loopback HTTP must remain available."
+  ],
+  "requests": [
+    {
+      "path": "app-icons/apple-touch-icon.png",
+      "status": 200,
+      "bytes": 37195,
+      "sha256": "sha256:ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780",
+      "headers": {
+        "Server": "SimpleHTTP/0.6 Python/3.14.6",
+        "Date": "Thu, 15 Oct 2026 02:56:34 GMT",
+        "Content-type": "image/png",
+        "Content-Length": "37195",
+        "Last-Modified": "Sun, 11 Oct 2026 03:16:15 GMT",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "passed": true
+    },
+    {
+      "path": "app-icons/favicon.png",
+      "status": 200,
+      "bytes": 1442,
+      "sha256": "sha256:fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab",
+      "headers": {
+        "Server": "SimpleHTTP/0.6 Python/3.14.6",
+        "Date": "Thu, 15 Oct 2026 02:56:34 GMT",
+        "Content-type": "image/png",
+        "Content-Length": "1442",
+        "Last-Modified": "Sun, 11 Oct 2026 03:16:15 GMT",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "passed": true
+    },
+    {
+      "path": "app-icons/favicon.svg",
+      "status": 200,
+      "bytes": 715,
+      "sha256": "sha256:924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761",
+      "headers": {
+        "Server": "SimpleHTTP/0.6 Python/3.14.6",
+        "Date": "Thu, 15 Oct 2026 02:56:34 GMT",
+        "Content-type": "image/svg+xml",
+        "Content-Length": "715",
+        "Last-Modified": "Sun, 11 Oct 2026 02:17:26 GMT",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "passed": true
+    },
+    {
+      "path": "cell-function-wasm/runner.js",
+      "status": 200,
+      "bytes": 57373,
+      "sha256": "sha256:70a4a4a2c448bdfe56d377cf941a669df40249b190a11fb03ac9fa536b191014",
+      "headers": {
+        "Server": "SimpleHTTP/0.6 Python/3.14.6",
+        "Date": "Thu, 15 Oct 2026 02:56:34 GMT",
+        "Content-type": "text/javascript",
+        "Content-Length": "57373",
+        "Last-Modified": "Thu, 15 Oct 2026 01:59:16 GMT",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "passed": false
+    },
+    {
+      "path": "cell-function-wasm/worker.js",
+      "status": 200,
+      "bytes": 16035,
+      "sha256": "sha256:f69f7c9dbfc45af7ea18db1fcd3673fc661ce1878e81bd8bb125c7ab8017cd09",
+      "headers": {
+        "Server": "SimpleHTTP/0.6 Python/3.14.6",
+        "Date": "Thu, 15 Oct 2026 02:56:34 GMT",
+        "Content-type": "text/javascript",
+        "Content-Length": "16035",
+        "Last-Modified": "Thu, 15 Oct 2026 01:59:16 GMT",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "passed": false
+    },
+    {
+      "path": "cell_editor-6fc394980251e70.js",
+      "status": 200,
+      "bytes": 216385,
+      "sha256": "sha256:744616234b012570e6ad3c3541b9f9328e0337eaaf984d16963e84960d7459b5",
+      "headers": {
+        "Server": "SimpleHTTP/0.6 Python/3.14.6",
+        "Date": "Thu, 15 Oct 2026 02:56:34 GMT",
+        "Content-type": "text/javascript",
+        "Content-Length": "216385",
+        "Last-Modified": "Thu, 15 Oct 2026 02:00:44 GMT",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "passed": false
+    },
+    {
+      "path": "cell_editor-6fc394980251e70_bg.wasm",
+      "status": 200,
+      "bytes": 227885295,
+      "sha256": "sha256:99dff9ce50cc242b711b5686ee30ffd64754b97a71fa8800a600d476ee8d8a4b",
+      "headers": {
+        "Server": "SimpleHTTP/0.6 Python/3.14.6",
+        "Date": "Thu, 15 Oct 2026 02:56:34 GMT",
+        "Content-type": "application/wasm",
+        "Content-Length": "227885295",
+        "Last-Modified": "Thu, 15 Oct 2026 02:00:39 GMT",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "passed": false
+    },
+    {
+      "path": "index.html",
+      "status": 200,
+      "bytes": 12996,
+      "sha256": "sha256:cad3537b1b3c68a54f3e33ce8a270d17f70ee081ba3f1e6ed4768212c74c25b2",
+      "headers": {
+        "Server": "SimpleHTTP/0.6 Python/3.14.6",
+        "Date": "Thu, 15 Oct 2026 02:56:34 GMT",
+        "Content-type": "text/html",
+        "Content-Length": "12996",
+        "Last-Modified": "Thu, 15 Oct 2026 02:00:44 GMT",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "passed": true
+    },
+    {
+      "path": "snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "status": 200,
+      "bytes": 557,
+      "sha256": "sha256:e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59",
+      "headers": {
+        "Server": "SimpleHTTP/0.6 Python/3.14.6",
+        "Date": "Thu, 15 Oct 2026 02:56:34 GMT",
+        "Content-type": "text/javascript",
+        "Content-Length": "557",
+        "Last-Modified": "Thu, 15 Oct 2026 02:00:39 GMT",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "passed": false
+    },
+    {
+      "path": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "status": 200,
+      "bytes": 15853,
+      "sha256": "sha256:ad340b6311d916900f9e812996a7df754021157c7b2126679e23099947ad218a",
+      "headers": {
+        "Server": "SimpleHTTP/0.6 Python/3.14.6",
+        "Date": "Thu, 15 Oct 2026 02:56:34 GMT",
+        "Content-type": "text/javascript",
+        "Content-Length": "15853",
+        "Last-Modified": "Thu, 15 Oct 2026 02:00:39 GMT",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "passed": false
+    },
+    {
+      "path": "web-splash-cosmic-ark-v7.png",
+      "status": 200,
+      "bytes": 2077087,
+      "sha256": "sha256:2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903",
+      "headers": {
+        "Server": "SimpleHTTP/0.6 Python/3.14.6",
+        "Date": "Thu, 15 Oct 2026 02:56:34 GMT",
+        "Content-type": "image/png",
+        "Content-Length": "2077087",
+        "Last-Modified": "Thu, 15 Oct 2026 01:59:16 GMT",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "passed": true
+    }
+  ],
+  "process_cleanup": "terminated and waited in finally"
+}

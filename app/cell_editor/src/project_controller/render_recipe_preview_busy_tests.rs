@@ -120,6 +120,9 @@ impl ProjectSessionExternalPort for WorkerGate {
 fn recipe_worker_pending_baseline32_queries_zero_then_fresh_ready_actual_input() {
     let (_dir, mut controller, asset) =
         super::super::tests::render_recipe_author_tests::fixture("RecipeWorkerBaselineGuard");
+    // Freeze the worker test's setup publication before capturing its baseline.
+    // Independent autosave must not invalidate that baseline during this window.
+    super::super::tests::render_recipe_author_tests::publish_fixture(&mut controller, asset);
     let req = super::super::tests::render_recipe_author_tests::request(&controller, asset, -2.);
     let baseline = controller.recipe_preview_baseline(asset).unwrap();
     let gate = Arc::new(WorkerGate {
@@ -174,15 +177,20 @@ fn recipe_worker_pending_baseline32_queries_zero_then_fresh_ready_actual_input()
     );
     gate.hold.store(false, Ordering::Release);
     let deadline = Instant::now() + Duration::from_secs(15);
+    let mut outcomes = Vec::new();
     loop {
-        controller.poll_async();
+        if let Some(outcome) = controller.poll_async() {
+            outcomes.push(outcome);
+        }
         if controller.recipe_preview_data(asset).is_some() {
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "actual frozen input failed: {:?}",
-            controller.recipe_preview_error(asset)
+            "actual frozen input failed: {:?}; {}; expected_baseline={baseline:?}; fresh_baseline={:?}; outcomes={outcomes:?}",
+            controller.recipe_preview_error(asset),
+            controller.recipe_preview_diagnostic(),
+            controller.recipe_preview_baseline_state(asset),
         );
         std::thread::yield_now();
     }

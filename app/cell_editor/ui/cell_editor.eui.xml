@@ -11,6 +11,10 @@
               <MenuItem key="file.import-project" icon-ref="cell/navigation/folder-open" label="导入项目…"/>
               <MenuItem key="file.import-function-package" icon-ref="cell/actions/add" label="导入函数包…"/>
               <MenuItem key="file.save-project" icon-ref="cell/actions/save" label="保存项目" extra="Ctrl+S"/>
+              <SubMenu key="file.export-saved-run" label="导出已保存运行包">
+                <MenuItem key="file.export-saved-native-run" label="Native…"/>
+                <MenuItem key="file.export-saved-web-run" label="Web…"/>
+              </SubMenu>
               <MenuItem key="file.project-settings" label="项目设置…" icon-ref="cell/editor/settings"/>
               <MenuItem key="file.create-checkpoint" icon-ref="cell/actions/save" label="创建检查点"/>
               <MenuItem key="file.set-main-entrypoint" label="将选中资源设为主入口"/>

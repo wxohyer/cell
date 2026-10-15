@@ -2780,6 +2780,13 @@ impl CellEditor {
         {
             return false;
         }
+        if matches!(
+            command,
+            CellEditorCommand::ExportSavedNativeRun | CellEditorCommand::ExportSavedWebRun
+        ) && self.package_picker.is_pending()
+        {
+            return false;
+        }
         if command == CellEditorCommand::SaveProject && self.settings_tab_active() {
             return self.project_settings.save_available()
                 && self.project_controller.can_modify_project();

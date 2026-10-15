@@ -792,7 +792,42 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .collect::<Vec<_>>(),
         vec!["文件", "编辑", "运行", "视图", "帮助"]
     );
-    assert_eq!(groups[0].items.len(), 25);
+    assert_eq!(groups[0].items.len(), 27);
+    assert_eq!(
+        groups[0].items[3..7]
+            .iter()
+            .map(|item| item.command.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "file.save-project",
+            "file.export-saved-native-run",
+            "file.export-saved-web-run",
+            "file.project-settings",
+        ],
+        "saved Native/Web exports belong after Save and before Project Settings",
+    );
+    for (command, title) in [
+        (
+            "file.export-saved-native-run",
+            "导出已保存运行包（Native）…",
+        ),
+        ("file.export-saved-web-run", "导出已保存运行包（Web）…"),
+    ] {
+        let matching = groups[0]
+            .items
+            .iter()
+            .filter(|item| item.command == command)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            matching.len(),
+            1,
+            "export command must be unique: {command}"
+        );
+        let export = matching[0];
+        assert_eq!(export.title, title);
+        assert!(!export.enabled, "export needs an opened project: {command}");
+        assert_eq!(export.accelerator.as_deref(), None);
+    }
     assert!(
         groups[0]
             .items

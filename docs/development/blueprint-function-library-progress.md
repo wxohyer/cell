@@ -536,3 +536,44 @@ Logic Save 增加真实 publication lane 接纳与作者队列已排空断言，
 的事件消费含义。原失败和 fixture 修正均见
 [专项证据](../evidence/blueprint-function-library-m5-ui-save-2026-10-15/README.md)。
 这不反推历史完整套件的原失败原因；完整 App、实际 GUI 与 M5 总门继续验证。
+
+## M5B App 静态保存发布与正式菜单路由（专项门通过，产品验收未完成）
+
+正式发布器沿 `SavedPublished resolve_main → prepare_run → 同 PR SavedOnly export`，完整核验
+codec 实际输出中的所有确切函数包版本、模块、合同、license 与 retained files。允许原有 dirty
+作者状态且不 Save，不改 PR/history/cursor。静态 publisher 与正式 Task dispatch 共用精确
+`cell.scalar.v1`、`cell.buffer.v1`、`cell.typed.v1` predicate；拒未知 profile，不创建执行授权。
+
+File 菜单 Native/Web 命令已接 Controller；成功回包核 ProjectId 与 Session pointer 后复用既有
+`.cellpack` 保存/下载器。交付沿原 CELLPKB1/schema 1，派生报告 `cell.run_release_report` schema 1
+已登记，采用 4 MiB 无输出分配计数再精确编码。报告当前内部验证，未宣称 GUI 单独下载报告。
+
+Native publisher **7/7**、Controller **3/3**（含 dirty 主入口只读与跨项目/同项目新 Session 拒旧结果）
+通过。首次包环境/Port 委托、compressed magic 断言和未先保存正文的 Controller fixture 失败均保留；
+实际记录、逐份 source/log SHA 与正式路由范围见 [M5B 证据草稿](../evidence/blueprint-function-library-m5b-2026-10-15/README.md)。
+
+先前第四次完整 App **1157 passed / 0 failed / 50 ignored，422.60s，exit0**；前三次完整失败日志、
+四项focused测试修正及来源限制均保留，见M5B四轮报告。没有把原始未复现的错误统一归因autosave，
+也没有把50项ignored记作执行通过。完整App门通过不代表M4总完成或所有GUI/离线门完成。
+
+Root实际FileSetMain/Save后Native/Web导出两包均260601字节，物理SHA `482801de…f71def`；
+独立静态151项审计与后继实际GUI证据见 [M5C](../evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md)。
+Native新项目正式导入先拒无grant、批准后运行；正常退出后新PID78268、无HOME/Cargo/Rustup环境、
+新user-data且PATH无Rust工具链，重新grant后Run65b81171e48e输出成功。此为冷缓存门，未证明OS断网。
+Web已有新项目导入编辑/冷reload再grant/run；CDP全面offline阻断loopback Worker的失败原件保留。
+允许形态为完整本地静态服务；原recipe/inventory与11文件230320933字节库存已补链，45静态检查及
+11文件真实HTTP GET长度/SHA/header/MIME通过。该HTTP门不运行guest，不宣称airplane可reload。
+
+M5C补充浏览器实际落地下载：CUA download事件等待超时、且混有用户Chrome操作，触发者不确定；
+之后实际Downloads条目与Finder路径、Q归档和软链接可证文件已落地。WebBrowserExport.cellpack
+为260429字节、SHA `3ed95b2f…f56cc65`；独立有限解码两资产、已保存Webcaption与9155精确包，
+不与Native导出的260601字节包混同。原receipt/UI摘录与限额核验见M5C。
+constructor摘要限额后续修补由另owner完成；其后full首轮1158/1/50，唯一recipe-worker旧setup未先
+显式publish的测试修正只调用既有publish_fixture并补诊断，原真实gate/32次zero/15秒均保留。
+再full最新 **1159 passed / 0 failed / 50 ignored，367.14s，exit0**。六轮完整原件与源前后SHA见M5B；
+1157只保留历史快照。Root20项最终M5源清单不吸收UI修补；wasm all-targets终态也已由Root收exit0、12.73s；D4F GUI与兼容升级/missing/restore全生命周期
+由各自owner继续收证，M4整体结论待Root确认。
+
+constructor后新Web库存另收11文件230326384字节、65静态检查及11文件HTTP重放通过；旧230320933字节库存、六件旧报告/helper与旧dist归档均保留，M5C清楚分列身份，不代替D4F GUI。
+
+M5当前选定源码新增21项清单（原20项+recipe-worker测试），旧清单保留且不称全source；M5B/M5C补收wasm完整警告原件与Root终态来源，未提前关闭M5整体门。

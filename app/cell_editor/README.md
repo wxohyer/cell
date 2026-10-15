@@ -91,6 +91,29 @@ Logic 左侧的“图目录”列出内嵌定义的全部图与节点/连线数�
 相关入口为 `ui/project_settings.rs`、`ui/run_targets.rs`、`ui/titlebar.rs` 与
 `project_controller/entrypoints.rs`；运行冻结和实际 Host 仍由 `ui/application_run.rs` 组合。
 
+## 导出已保存运行包
+
+“文件 → 导出已保存运行包 → Native… / Web…”通过统一 `CellEditorCommand` 请求当前项目 main。
+导出沿 `SavedPublished` 冻结最后保存正文、正式编译并核完整保存依赖；现有 dirty 作者状态保留，
+不自动 Save，也不改变 PR、历史或作者游标。必须先有可用的已保存入口；缺包、坏包、目标未注册
+profile、来源或修订变化均明确拒绝。
+
+两个目标均只接受当前正式 Task 适配器精确注册的 `cell.scalar.v1`、`cell.buffer.v1`、
+`cell.typed.v1`；静态核验不会运行 guest 或创建执行授权。旧项目或已替换 Session 的迟到结果
+不交给当前项目保存。成功字节复用已有资源包保存器，Native 选择项目外 `.cellpack` 位置，Web
+走浏览器资源包下载。交付包仍是 CELLPKB1/schema 1；`cell.run_release_report` schema 1 是有界
+派生核验报告，当前 GUI 仅交付包字节。
+
+Native 静态 publisher 7 项、真实 Controller 3 项通过；两个 target 在同一 Native 测试进程核验。
+正式菜单路由已接入；后续实际GUI导出两包、Native新项目导入/批准/隔离冷缓存复跑与Web导入编辑/
+冷reload复跑有独立证据。最新constructor修补后完整 App为1159 passed、0 failed、50 ignored，367.14s、exit0；
+先前1157快照、随后recipe-worker fixture失败与修正完整保留；wasm all-targets也exit0、12.73s，
+警告保留。UI修补/D4F GUI及兼容升级、missing/restore生命周期另收证；
+前三轮失败与测试修正保留。Native冷缓存不等于OS断网；Web采用完整本地静态服务形态，
+不宣称禁用loopback或airplane时可reload；constructor新构建完整本地静态库存65项与11文件HTTP重放通过，旧库存保留，recipe另列。
+GUI原件见 [M5C](../../docs/evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md)，
+源码、原始失败与精确范围见 [M5B 证据草稿](../../docs/evidence/blueprint-function-library-m5b-2026-10-15/README.md)。
+
 ## 渲染配方作者编辑
 
 正式 Native 无窗口入口 `cell_render_recipe` 通过只读 Session 冻结已保存配方并检查 CPU 准备与

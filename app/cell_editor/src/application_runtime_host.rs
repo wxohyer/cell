@@ -20,6 +20,15 @@ use std::{
 #[path = "application_runtime_host/blueprint.rs"]
 mod blueprint_children;
 mod function_tasks;
+
+/// Product dispatch registration used by static release checks as well as runs.
+/// This describes the shipped Native/Web adapters, without granting execution.
+pub(crate) fn supports_function_release_profile(
+    target: cell_blueprint_function::LibraryTarget,
+    profile: &str,
+) -> bool {
+    function_tasks::supports_release_profile(target, profile)
+}
 use blueprint_children::{BlueprintInstance, BlueprintPlan, BlueprintPlanKind};
 
 /// Host identity is captured while the owner is alive; `message.source` remains

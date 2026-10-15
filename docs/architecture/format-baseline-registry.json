@@ -1155,6 +1155,22 @@
       ],
       "decode_policy": "compiler_only_fixed_typed_section_CELLBTF1_single_StaticAuthorValue_const_closed_declarations_defaults_full_tuple_budget_primitive_tags_unchanged_local_and_aggregate_allocation_before_copy_actual_library_numeric_normalization_no_guest_execution",
       "version_constant": "RAW_RECORD_VERSION"
+    },
+    {
+      "schema_id": "cell.run_release_report",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/run_release.rs",
+      "type": "RunReleaseReport",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "RELEASE_REPORT_SCHEMA",
+      "version_constant": "RELEASE_REPORT_VERSION",
+      "constant_source": "app/cell_editor/src/run_release.rs",
+      "codec_sources": [
+        "app/cell_editor/src/run_release.rs"
+      ],
+      "decode_policy": "bounded_encode_only_saved_publication_inspection; exact_saved_document_and_blob_closure; no_author_or_execution_authority"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1605,6 +1621,11 @@
       "owner": "blueprint_function/src/typed/raw.rs",
       "format": "cell.blueprint.functions.raw.typed.v1",
       "policy": "compiler_only_fixed_typed_section_CELLBTF1_single_StaticAuthorValue_const_closed_declarations_defaults_full_tuple_budget_primitive_tags_unchanged_local_and_aggregate_allocation_before_copy_actual_library_numeric_normalization_no_guest_execution"
+    },
+    {
+      "owner": "app/cell_editor/src/run_release.rs",
+      "format": "cell.run_release_report",
+      "policy": "bounded_derived_saved_publication_report_encode_only; actual_project_revision_author_cursor_and_saved_versions_verified; carries_no_grants_secrets_engine_or_worker_state; CELLPKB1_is_the_portable_author_package"
     }
   ],
   "serialization_boundary_audit": [
@@ -2341,14 +2362,6 @@
       "families": [
         "cell.scene_display_panel"
       ]
-    },
-    {
-      "owner": "app/cell_editor/src/ui/ui_resource_author.rs",
-      "function": "consume_ui_resource_read",
-      "serde_call": "serde_json::from_value",
-      "count": 2,
-      "review": "nested_dto_or_third_party",
-      "families": []
     },
     {
       "owner": "app/cell_editor/src/ui/ui_resource_author.rs",
@@ -3261,7 +3274,7 @@
       "owner": "editor/ui/src/project_adapter.rs",
       "function": "bound_ui_query_projections",
       "serde_call": "serde_json::to_vec",
-      "count": 1,
+      "count": 2,
       "review": "nested_dto_or_third_party",
       "families": []
     },
@@ -4643,6 +4656,32 @@
       "serde_call": "serde_json::from_slice",
       "count": 1,
       "review": "bounded_readonly_query_metadata; scanner associates calls in bounded_readonly_metadata after the local Write::flush declaration; actual finite writer stops at 16 KiB before publishing whole DTO or Null, no author writes",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/run_release.rs",
+      "function": "json",
+      "serde_call": "serde_json::to_writer_pretty",
+      "count": 2,
+      "review": "owned_envelope_codec; count_into_bounded_allocation_free_writer_before_exact_capacity_encode_of_immutable_verified_release_report; not_an_author_import_or_execution_grant",
+      "families": [
+        "cell.run_release_report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/ui/ui_resource_author.rs",
+      "function": "resource_contract",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/ui/ui_resource_author.rs",
+      "function": "resource_contract",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
       "families": []
     }
   ]

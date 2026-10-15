@@ -47,6 +47,7 @@ pub mod render_recipe_input;
 pub mod run_compile;
 pub mod run_input;
 mod run_output;
+mod run_release;
 mod runtime_camera_input;
 mod runtime_scene_host;
 mod runtime_scene_surface;

@@ -2426,6 +2426,9 @@ fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return(
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
     use cell_semantics::SemanticValue;
     let (_dir, mut controller) = controller_fixture("BlueprintUiScopedDiff");
+    // Observe Accepted edit/Undo isolation without the independent publication
+    // scheduler advancing the frozen PR during this author interaction window.
+    controller.set_author_interaction_active(true);
     let blueprint: AssetId =
         create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
             .parse()
@@ -2524,10 +2527,11 @@ fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return(
         "Undo unrelated Blueprint title",
         CommandCompletionEffects::default(),
     );
+    let undone = drain_scene_tasks(&mut controller, undone);
     assert!(
-        drain_scene_tasks(&mut controller, undone)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        undone.iter().all(|outcome| outcome.error_code.is_none()),
+        "{undone:?}; {}",
+        controller.source_busy_observation_for_test()
     );
     #[cfg(feature = "memory-authoring-test")]
     {
@@ -4420,3 +4424,5 @@ pub(crate) fn install_query_transport_for_ui_test(
     );
     controller.session = Some(transport);
 }
+
+mod run_release_export_tests;

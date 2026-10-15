@@ -25,6 +25,8 @@ pub enum CellEditorCommand {
     ImportProject,
     ImportGlb,
     SaveProject,
+    ExportSavedNativeRun,
+    ExportSavedWebRun,
     ProjectSettings,
     PreviewCurrentResource,
     TestCurrentUi,
@@ -82,6 +84,8 @@ impl CellEditorCommand {
             Self::ImportProject => "file.import-project",
             Self::ImportGlb => "file.import-glb",
             Self::SaveProject => "file.save-project",
+            Self::ExportSavedNativeRun => "file.export-saved-native-run",
+            Self::ExportSavedWebRun => "file.export-saved-web-run",
             Self::ProjectSettings => "file.project-settings",
             Self::PreviewCurrentResource => "run.preview-resource",
             Self::TestCurrentUi => "run.test-ui",
@@ -139,6 +143,8 @@ impl CellEditorCommand {
             Self::ImportProject => "导入项目…",
             Self::ImportGlb => "导入 GLB…",
             Self::SaveProject => "保存项目",
+            Self::ExportSavedNativeRun => "导出已保存运行包（Native）…",
+            Self::ExportSavedWebRun => "导出已保存运行包（Web）…",
             Self::ProjectSettings => "项目设置…",
             Self::PreviewCurrentResource => "预览当前资源",
             Self::TestCurrentUi => "测试当前界面",
@@ -227,6 +233,8 @@ impl CellEditorCommand {
             | Self::RecoverHdrPublicationResetHistory
             | Self::ImportAudio
             | Self::ImportFunctionPackage
+            | Self::ExportSavedNativeRun
+            | Self::ExportSavedWebRun
             | Self::ImportGaussian
             | Self::NewPrefab
             | Self::NewRenderRecipe
@@ -279,6 +287,8 @@ impl CellEditorCommand {
             | Self::RecoverHdrPublicationResetHistory
             | Self::ImportAudio
             | Self::ImportFunctionPackage
+            | Self::ExportSavedNativeRun
+            | Self::ExportSavedWebRun
             | Self::NewPrefab
             | Self::NewRenderRecipe
             | Self::VerifyRenderRecipeWrite
@@ -310,6 +320,8 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::ImportProject,
     CellEditorCommand::ImportGlb,
     CellEditorCommand::SaveProject,
+    CellEditorCommand::ExportSavedNativeRun,
+    CellEditorCommand::ExportSavedWebRun,
     CellEditorCommand::ProjectSettings,
     CellEditorCommand::CreateCheckpoint,
     CellEditorCommand::SetMainEntrypoint,
@@ -506,6 +518,11 @@ impl CellEditorCommandRegistry {
         match command {
             CellEditorCommand::BlueprintMaximize => project.blueprint_snapshot().is_some(),
             CellEditorCommand::ManageFunctionLibraries => project.has_open_project(),
+            CellEditorCommand::ExportSavedNativeRun | CellEditorCommand::ExportSavedWebRun => {
+                project.has_open_project()
+                    && !project.has_pending_operation()
+                    && !project.has_pending_publication()
+            }
             CellEditorCommand::ProjectSettings => {
                 project.has_open_project() && !project.has_pending_operation()
             }
@@ -626,6 +643,12 @@ impl CellEditorCommandRegistry {
                 project.open_project(selection)
             }
             CellEditorCommand::SaveProject => project.save_project(),
+            CellEditorCommand::ExportSavedNativeRun => {
+                project.export_saved_run_package(cell_blueprint_function::LibraryTarget::Native)
+            }
+            CellEditorCommand::ExportSavedWebRun => {
+                project.export_saved_run_package(cell_blueprint_function::LibraryTarget::Web)
+            }
             CellEditorCommand::CreateCheckpoint => project.create_checkpoint(),
             CellEditorCommand::SetMainEntrypoint => {
                 project.set_selected_main_entrypoint(&context.selected_entries)

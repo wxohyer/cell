@@ -1,6 +1,6 @@
 # 蓝图函数库实施里程碑
 
-> 状态：2026-10-14 M0/M1/M1A/M2/M2A 与 M3A/M3B/M3C/M3D 已完成各自门禁；M4/M5 尚未完成。
+> 状态：2026-10-15 M0/M1/M1A/M2/M2A 与 M3A/M3B/M3C/M3D 已完成各自门禁；M4/M5整体结论待Root确认。M5A基础、M5B静态发布与最新App1159/0/50通过，GUI/本地静态发行及兼容升级按各自精选证据核对。
 > 基线：`5730aef29c9054435b6ccadc5e83f4f9f35aa2e6`。
 > 唯一设计入口：[蓝图函数库统一设计](../architecture/blueprint-function-library-design.md)。
 
@@ -146,3 +146,15 @@ WASM digest、配置、命令、结果与未解决问题。本文不预建未执
 实施记录见[阶段进展](blueprint-function-library-progress.md)。本页的验证矩阵描述验收要求，
 实际通过状态以记录中的命令与证据为准。每版完成实现、相关测试、真实运行检查与文档同步，
 再提交可解释的边界。M6 为后续按需求选择的能力，不是本轮 M0 至 M5 的默认范围。
+
+M5B 的 [App 发布证据草稿](../evidence/blueprint-function-library-m5b-2026-10-15/README.md) 已记录
+publisher 7/7 与 Controller 3/3，以及正式菜单到原资源包保存器的接线。精确三 profile 静态校验、
+完整保存包/许可核验和 schema 1 派生报告均有记录；这些没有创建执行授权或完成实际 GUI/offline 验收。
+最新完整 App constructor修补后为1159 passed / 0 failed / 50 ignored，367.14s、exit0；此前各轮完整日志与测试修正均保留。
+[M5C GUI发布/冷缓存证据](../evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md)
+另证实际导出/导入与Native新环境复跑。Web完整本地静态服务recipe/inventory已收45静态检查及11文件HTTP重放通过，不支持将
+CDP全面offline失败写成airplane可reload；F20、M5和M4总完成仍按各自范围核对。
+
+constructor修补后的1158/1/50及recipe-worker仅测试准备修正保留，随后最新1159/0/50已通过；UI修补/D4F GUI与完整M4结论仍由Root整合。
+
+最新App1159/0/50之后wasm all-targets已exit0、12.73s；21项M5选定源码包括recipe-worker测试，非全source。Native missing/restore及阶段整体结论仍待对应owner/Root证据。

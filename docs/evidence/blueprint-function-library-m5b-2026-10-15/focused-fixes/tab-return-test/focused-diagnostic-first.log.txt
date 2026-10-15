@@ -1,0 +1,16 @@
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `cell_editor` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.59s
+     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56)
+
+running 1 test
+fixture_author_image phase=before Blueprint edit project=project:01a13d71-af6e-76e3-a69d-6d30d70a2c60 asset=asset:01a13d71-b0bc-70e1-9731-b5d539c6386d domain=cell.blueprint graph=Some("Definition { definition: DefinitionId(\"bpdefinition:8bab5604-ca91-5b50-afbc-775de9853cb8\"), graph: GraphId(\"bpgraph:85e78960-4fa0-5212-8439-160d2fc1399e\") }") binding_generation=1 published=ProjectRevision(1) cursor=ProjectEditCursor { session: ProjectEditSessionId("projectedit:01a13d71-aff6-7251-a9c3-f61016cb2a2e"), seq: 3 } origin=CoreAuthorImage core_doc_rev=1 snapshot_doc_rev=1 core_dirty=true snapshot_dirty=true source=None
+fixture_author_image phase=after Blueprint edit project=project:01a13d71-af6e-76e3-a69d-6d30d70a2c60 asset=asset:01a13d71-b0bc-70e1-9731-b5d539c6386d domain=cell.blueprint graph=Some("Definition { definition: DefinitionId(\"bpdefinition:8bab5604-ca91-5b50-afbc-775de9853cb8\"), graph: GraphId(\"bpgraph:85e78960-4fa0-5212-8439-160d2fc1399e\") }") binding_generation=1 published=ProjectRevision(1) cursor=ProjectEditCursor { session: ProjectEditSessionId("projectedit:01a13d71-aff6-7251-a9c3-f61016cb2a2e"), seq: 4 } origin=CoreAuthorImage core_doc_rev=2 snapshot_doc_rev=2 core_dirty=true snapshot_dirty=true source=None
+fixture_author_image phase=after Blueprint Undo project=project:01a13d71-af6e-76e3-a69d-6d30d70a2c60 asset=asset:01a13d71-b0bc-70e1-9731-b5d539c6386d domain=cell.blueprint graph=Some("Definition { definition: DefinitionId(\"bpdefinition:8bab5604-ca91-5b50-afbc-775de9853cb8\"), graph: GraphId(\"bpgraph:85e78960-4fa0-5212-8439-160d2fc1399e\") }") binding_generation=1 published=ProjectRevision(1) cursor=ProjectEditCursor { session: ProjectEditSessionId("projectedit:01a13d71-aff6-7251-a9c3-f61016cb2a2e"), seq: 5 } origin=CoreAuthorImage core_doc_rev=1 snapshot_doc_rev=1 core_dirty=true snapshot_dirty=true source=None
+test project_controller::tests::isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1206 filtered out; finished in 0.39s

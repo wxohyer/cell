@@ -1,0 +1,13 @@
+# Application Control close/reopen 调查
+
+源码基线和变更时点见 receipt-before-focused.json。原失败发生在 close_project 的成功断言，尚未进入清退旧 Run、重开同项目与 Session generation 断言。该关闭入口只有一个错误分支：正式根操作或独立发布 lane pending 时返回 Busy。
+
+ui_main 刚接受资源创建和主入口变更，start 只等运行 resolver，并执行一帧；该帧尾 poll_async 可以按真实墙钟派发 setup 自动保存。原日志未打印 outcome，不能确认当次究竟是 root-operation 还是 publication lane，因此此处记录为有直接来源支持的 fixture 时序解释，不将它冒称已复现的生产缺陷。
+
+经 Root 授权，仅在此测试 start 前加入正式 save_project 与既有 settle，先完成 setup 事务发布，再观测关闭/重开。关闭必须一次成功；不接受 Busy，不重试，不改生产。旧 Run 失效、同 ProjectId、新 generation、仍无旧 Run 的断言均保留。关闭错误补打印 outcome 与两个 pending 状态。
+
+改动时 Root 的既有 full App session32997 仍在运行，使用变更前已编译 binary；不能将其后续结果说成验证了本改动。当前只有 rustfmt 和 diff check 通过，等待 Root Cargo 窗口再进行 focused 验证。
+
+## 后续 focused 验证
+
+Root 第二轮 full 已结束后才重新编译：focused-first.log **1 passed、0 failed、0 ignored、1206 filtered out**，运行9.77秒。原关闭必须一次成功、关闭清退旧 Run、重开同项目的新 generation、无旧 Run 的断言均通过。标准 Cargo 环境及原命令见 receipt-final.json；完整 after-source 快照与 SHA 见 source-after-focused.json。没有重跑 full App；窗口已交还 Root 进行第三轮冻结全量。

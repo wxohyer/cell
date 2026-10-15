@@ -1,0 +1,156 @@
+{
+  "status": "draft",
+  "phase_commit": null,
+  "head_verified": false,
+  "captured_at": "2026-10-15T02:25:26.479245+00:00",
+  "observed_head": "6a176cdc10e558e04b018aacc23a8a84ebd76c47",
+  "note": "Selected source identity only; shared dirty workspace. Matching full-run pre-capture ties bytes to that recorded failing full run, not to a passing full gate or GUI acceptance. Existing unchanged support files are listed for route/constant provenance. Initial files array records the first M5B integration capture, not the later test-fixture fixes. Fourth full-app source-before and exact source hashes are separately retained.",
+  "files": [
+    {
+      "path": "app/cell_editor/src/run_release.rs",
+      "sha256": "0e10aac6fa7a832a5c27b9600dd9cae98249b278f10a38b96338fedc6e36f7f7",
+      "role": "SavedPublished静态publisher/完整包校验/有限报告",
+      "publisher_original_sha256": "0e10aac6fa7a832a5c27b9600dd9cae98249b278f10a38b96338fedc6e36f7f7",
+      "parent_controller_receipt_sha256": "0e10aac6fa7a832a5c27b9600dd9cae98249b278f10a38b96338fedc6e36f7f7",
+      "full_app_pre_run_sha256": "0e10aac6fa7a832a5c27b9600dd9cae98249b278f10a38b96338fedc6e36f7f7",
+      "matches_full_app_pre_run": true
+    },
+    {
+      "path": "app/cell_editor/src/run_release_tests.rs",
+      "sha256": "14ecfd0998fa3b63e4196bc7d71229f4a163f2183924ed50bf40d145017d3111",
+      "role": "publisher七项回归",
+      "publisher_original_sha256": "14ecfd0998fa3b63e4196bc7d71229f4a163f2183924ed50bf40d145017d3111",
+      "parent_controller_receipt_sha256": "14ecfd0998fa3b63e4196bc7d71229f4a163f2183924ed50bf40d145017d3111",
+      "full_app_pre_run_sha256": "14ecfd0998fa3b63e4196bc7d71229f4a163f2183924ed50bf40d145017d3111",
+      "matches_full_app_pre_run": true
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/run_release_export.rs",
+      "sha256": "7b8d9f04de2ae1aa994f1d88410f933e45ba06403642f4d940a9ae3b391c8d8b",
+      "role": "Controller正式发布请求",
+      "publisher_original_sha256": null,
+      "parent_controller_receipt_sha256": null,
+      "full_app_pre_run_sha256": "7b8d9f04de2ae1aa994f1d88410f933e45ba06403642f4d940a9ae3b391c8d8b",
+      "matches_full_app_pre_run": true
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/tests/run_release_export_tests.rs",
+      "sha256": "104501c3d2a32e37b58f09926acd6f2d1a327c3c95a4ced9f12881b2f1bdbf94",
+      "role": "Controller三项真实Session回归",
+      "publisher_original_sha256": null,
+      "parent_controller_receipt_sha256": "104501c3d2a32e37b58f09926acd6f2d1a327c3c95a4ced9f12881b2f1bdbf94",
+      "full_app_pre_run_sha256": "104501c3d2a32e37b58f09926acd6f2d1a327c3c95a4ced9f12881b2f1bdbf94",
+      "matches_full_app_pre_run": true
+    },
+    {
+      "path": "app/cell_editor/src/project_controller/tests/mod.rs",
+      "sha256": "2f04f10562ba243e93429720ac2f57062e25a75c9e76958c51bddbacd15796d9",
+      "role": "Controller测试接线（文件其余内容不属于M5B）",
+      "publisher_original_sha256": null,
+      "parent_controller_receipt_sha256": "2f04f10562ba243e93429720ac2f57062e25a75c9e76958c51bddbacd15796d9",
+      "full_app_pre_run_sha256": "2f04f10562ba243e93429720ac2f57062e25a75c9e76958c51bddbacd15796d9",
+      "matches_full_app_pre_run": true
+    },
+    {
+      "path": "app/cell_editor/src/project_controller.rs",
+      "sha256": "f45fd96f4ff5fecb456682bd1d437ef09f50c462ba1a8ee35b627aa02cd620ea",
+      "role": "SavedRunExported事件及project+Session来源消费",
+      "publisher_original_sha256": null,
+      "parent_controller_receipt_sha256": null,
+      "full_app_pre_run_sha256": "f45fd96f4ff5fecb456682bd1d437ef09f50c462ba1a8ee35b627aa02cd620ea",
+      "matches_full_app_pre_run": true
+    },
+    {
+      "path": "app/cell_editor/src/command.rs",
+      "sha256": "24ef86931b9f99039d71999b5a3690726463737eb791f7f6b83855b0f4d2242c",
+      "role": "Native/Web正式命令ID、菜单注册、enable与dispatch",
+      "publisher_original_sha256": null,
+      "parent_controller_receipt_sha256": null,
+      "full_app_pre_run_sha256": "24ef86931b9f99039d71999b5a3690726463737eb791f7f6b83855b0f4d2242c",
+      "matches_full_app_pre_run": true
+    },
+    {
+      "path": "app/cell_editor/src/ui.rs",
+      "sha256": "93fdbf5caba3e87c55c270449a6edbbaf1767785ce0d052234718f5f813589bc",
+      "role": "既有package picker互斥和保存handoff",
+      "publisher_original_sha256": null,
+      "parent_controller_receipt_sha256": null,
+      "full_app_pre_run_sha256": "93fdbf5caba3e87c55c270449a6edbbaf1767785ce0d052234718f5f813589bc",
+      "matches_full_app_pre_run": true
+    },
+    {
+      "path": "app/cell_editor/ui/cell_editor.eui.xml",
+      "sha256": "7b80a25398f8d113eb3231fc08b9186a19a692f32513b1aea84ba928d588f3c9",
+      "role": "File子菜单两个目标入口",
+      "publisher_original_sha256": null,
+      "parent_controller_receipt_sha256": null,
+      "full_app_pre_run_sha256": "7b80a25398f8d113eb3231fc08b9186a19a692f32513b1aea84ba928d588f3c9",
+      "matches_full_app_pre_run": true
+    },
+    {
+      "path": "app/cell_editor/src/lib.rs",
+      "sha256": "44f1051b94954852e5825546817a8e48b4971fb00d7c6a3ef30f622499b2c386",
+      "role": "run_release模块接线",
+      "publisher_original_sha256": null,
+      "parent_controller_receipt_sha256": null,
+      "full_app_pre_run_sha256": "44f1051b94954852e5825546817a8e48b4971fb00d7c6a3ef30f622499b2c386",
+      "matches_full_app_pre_run": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host.rs",
+      "sha256": "52dbd43d9110a87ae6d280caa845e32a0e7e30d4bc7b3275672e245e69bc07fc",
+      "role": "静态检查组合根profile入口",
+      "publisher_original_sha256": null,
+      "parent_controller_receipt_sha256": null,
+      "full_app_pre_run_sha256": "52dbd43d9110a87ae6d280caa845e32a0e7e30d4bc7b3275672e245e69bc07fc",
+      "matches_full_app_pre_run": true
+    },
+    {
+      "path": "app/cell_editor/src/application_runtime_host/function_tasks.rs",
+      "sha256": "cbaf7689adf3e6695616ab4658afb79f55605028d54c65475f47616661a2699a",
+      "role": "静态与实际Task dispatch共用精确profile predicate",
+      "publisher_original_sha256": null,
+      "parent_controller_receipt_sha256": null,
+      "full_app_pre_run_sha256": "cbaf7689adf3e6695616ab4658afb79f55605028d54c65475f47616661a2699a",
+      "matches_full_app_pre_run": true
+    },
+    {
+      "path": "blueprint_function_wasm/src/section.rs",
+      "sha256": "61b38f67fa0c06f618973250e0d3a25038cdf240acfc554b48fc55fd3442a546",
+      "role": "三profile常量别名",
+      "publisher_original_sha256": null,
+      "parent_controller_receipt_sha256": null,
+      "full_app_pre_run_sha256": null,
+      "matches_full_app_pre_run": null
+    },
+    {
+      "path": "blueprint_definition/src/function_library.rs",
+      "sha256": "88dfa3ba23995a331be270dc91ad99f317f6a7cd3c5e334a97f9110d4b87aeab",
+      "role": "三profile字符串权威常量",
+      "publisher_original_sha256": null,
+      "parent_controller_receipt_sha256": null,
+      "full_app_pre_run_sha256": null,
+      "matches_full_app_pre_run": null
+    },
+    {
+      "path": "docs/architecture/format-baseline-registry.json",
+      "sha256": "5b7727b77b3daa2c2b62a9adbf6794fdd4ee2a0d3fa5dc2423cd626961222e57",
+      "role": "报告schema/reader policy/serialization audit登记",
+      "publisher_original_sha256": null,
+      "parent_controller_receipt_sha256": null,
+      "full_app_pre_run_sha256": "5b7727b77b3daa2c2b62a9adbf6794fdd4ee2a0d3fa5dc2423cd626961222e57",
+      "matches_full_app_pre_run": true
+    },
+    {
+      "path": "app/cell_editor/src/resource_package_picker.rs",
+      "sha256": "d31b3518e63305e2173f4200fb3eea3c4644ea0a6486bae39ca0f76c3a5c8146",
+      "role": "既有Native/Web .cellpack存储/下载复用能力（非新增源码）",
+      "publisher_original_sha256": null,
+      "parent_controller_receipt_sha256": null,
+      "full_app_pre_run_sha256": null,
+      "matches_full_app_pre_run": null
+    }
+  ],
+  "latest_full_app_source_before": "full-app/constructor-final-second-source-before.json",
+  "final_M5_selected_source_manifest": "source-final-sha256.json"
+}

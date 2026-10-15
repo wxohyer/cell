@@ -1,0 +1,55 @@
+{
+  "status": "passed",
+  "original_stage": "PR6/doc9 unbound-bare-Begin baseline retained separately",
+  "new_stage": "PR7/doc12 formalHandler clean sourceNone baseline",
+  "project": "project:01a13dbf-0661-7513-9dc9-6cecc9746d69",
+  "asset": "asset:01a13dc0-2052-7d80-aca0-551e609cb816",
+  "project_revision": 7,
+  "document_revision": 12,
+  "dirty": false,
+  "snapshot_next_cursor": null,
+  "node_count": 3,
+  "wire_count": 3,
+  "complete_library_import_and_callables_equal_previous_baseline": true,
+  "LibraryTask_and_Print_complete_node_objects_pins_properties_unchanged": true,
+  "LibraryTask_and_Print_presentation_unchanged": true,
+  "two_typed_override_groups_preserved": true,
+  "package_source": null,
+  "handler": {
+    "id": "bphandler:01a13dd8-1302-7fc0-8d1e-e620ed7372b9",
+    "event": "bpevent:01a13dd8-1302-7fc0-8d1e-e61d057b0391",
+    "graph": "bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd",
+    "entry": "bpnode:01a13dd8-1302-7fc0-8d1e-e637bcf99bb3",
+    "target": null,
+    "host_event": "blueprint.ready"
+  },
+  "event": {
+    "host_event": "blueprint.ready",
+    "entry": "bpnode:01a13dd8-1302-7fc0-8d1e-e637bcf99bb3",
+    "id": "bpevent:01a13dd8-1302-7fc0-8d1e-e61d057b0391",
+    "name": "blueprint.ready",
+    "parameters": []
+  },
+  "old_orphan_event_declarations_retained": true,
+  "old_unbound_Begin_removed": "bpnode:01a13dc7-4ebd-7a70-81dc-e97f9af45cf7",
+  "three_terminal_author_results": [
+    {
+      "label": "07-ensure",
+      "status": "accepted_in_session"
+    },
+    {
+      "label": "10-delete-old",
+      "status": "accepted_in_session"
+    },
+    {
+      "label": "13-connect-entry",
+      "status": "accepted_in_session"
+    }
+  ],
+  "save": "original receipt: actual autosave between15dirty/16clean; no Save prepare/apply",
+  "runtime_missing_cold_reopen_restore_result": "Passed later actual GUI chain, see missing-cold-restore-independent-comparison.json and restored-run-independent-comparison.json; original Mac lock was historical capture timing.",
+  "prior_zero_argument_entry_refusal": "not missing-source refusal",
+  "direct_bind_known_invalid_request": "original rejected receipt retained; applied=false",
+  "Root_before_cold_reopen_complete_result_equals_handler16": true,
+  "Root_before_cold_reopen": "missing-handler-completion/root-before-cold-reopen.json"
+}

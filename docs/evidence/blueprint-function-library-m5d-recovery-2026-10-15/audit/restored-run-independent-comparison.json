@@ -1,0 +1,43 @@
+{
+  "status": "passed",
+  "scope": "M5D postrestore exact-grant/refusal and actual run; not an algorithm upgrade or OS-offline acceptance",
+  "current_refusal_AX": "missing-recovery/native-missing-restored-needs-grant-current.txt",
+  "exact_refused_package": "sha256:af96d558d404572f6436d2ddf169635f629527786170d6bdd30148ba21adc447",
+  "prior_stale_AX_retained": "missing-recovery/native-missing-restored-needs-grant.txt (no current refusal; not counted)",
+  "refusal_screenshot_visually_confirmed": true,
+  "runtime_pending_then_same_operation_completed": true,
+  "operation": "b6fd0423-9ea0-419d-9c3c-847552c3d561",
+  "run": "bprun:01a13de8-3714-7791-a587-7067ccccd553",
+  "runtime_state": "completed",
+  "faulted_instances": 0,
+  "diagnostics": [],
+  "tasks": 0,
+  "waiting": 0,
+  "queued_events": 0,
+  "owner_state": "ready",
+  "source_stale": false,
+  "actual_runtime_source": {
+    "asset": "asset:01a13dc0-2052-7d80-aca0-551e609cb816",
+    "definition": "bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427",
+    "project": "project:01a13dbf-0661-7513-9dc9-6cecc9746d69"
+  },
+  "visible_output": {
+    "image": "missing-recovery/native-missing-restored-run-output.png",
+    "Run_short": "7067ccccd553",
+    "asset_short": "551e609cb816",
+    "caption": "Native typed：复合参数已生效",
+    "rows": [
+      "af96 unapproved refusal",
+      "new Run started",
+      "caption",
+      "new Run stopped"
+    ],
+    "AX_limit": "run-stopped AX counts4rows but does not enumerate body; body text taken from actual screenshot"
+  },
+  "full_author_result_before_equals_after_run": true,
+  "project_revision": 9,
+  "document_revision": 13,
+  "dirty": false,
+  "author_history_changed": false,
+  "no_pending_window_items": true
+}

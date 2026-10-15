@@ -1,0 +1,5 @@
+package sha256:af96d558d404572f6436d2ddf169635f629527786170d6bdd30148ba21adc447
+library test.typed 1.0.0
+functions 2
+files 5
+module code/typed.wasm sha256:5ba35a945ace5290d7451b7ca5b52f42c50d26cab6257c4f33f357b5baacbc22

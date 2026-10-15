@@ -1,0 +1,61 @@
+{
+  "handler": {
+    "id": "bphandler:01a13dd8-1302-7fc0-8d1e-e620ed7372b9",
+    "event": "bpevent:01a13dd8-1302-7fc0-8d1e-e61d057b0391",
+    "graph": "bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd",
+    "entry": "bpnode:01a13dd8-1302-7fc0-8d1e-e637bcf99bb3",
+    "target": null,
+    "host_event": "blueprint.ready"
+  },
+  "event": {
+    "host_event": "blueprint.ready",
+    "entry": "bpnode:01a13dd8-1302-7fc0-8d1e-e637bcf99bb3",
+    "id": "bpevent:01a13dd8-1302-7fc0-8d1e-e61d057b0391",
+    "name": "blueprint.ready",
+    "parameters": []
+  },
+  "new_entry": "bpnode:01a13dd8-1302-7fc0-8d1e-e637bcf99bb3",
+  "from_pin": {
+    "identity": {
+      "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+      "identity": "document_path",
+      "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dd8-1302-7fc0-8d1e-e637bcf99bb3/pin/bppin:97df694f-9748-55f9-b6b9-7f9c8d519a2c"
+    },
+    "kind": "blueprint.pin"
+  },
+  "to_pin": {
+    "identity": {
+      "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+      "identity": "document_path",
+      "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862/pin/bppin:21648e31-fdca-5a2b-bee2-ac5ee28e3ac3"
+    },
+    "kind": "blueprint.pin"
+  },
+  "node_ids": [
+    "bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862",
+    "bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e",
+    "bpnode:01a13dd8-1302-7fc0-8d1e-e637bcf99bb3"
+  ],
+  "connections": [
+    {
+      "from_node": "bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862",
+      "from_pin": "bppin:043d2c7d-96b9-5b5f-bd71-0e5881279c8a",
+      "to_node": "bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e",
+      "to_pin": "bppin:d67feab2-3658-5c03-a840-9c9a929e1333"
+    },
+    {
+      "from_node": "bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862",
+      "from_pin": "bppin:cae8ef41-f0f5-5b70-b822-4c5b9c23a459",
+      "to_node": "bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e",
+      "to_pin": "bppin:e3ebccb7-37d2-597f-be1f-7eeffbb0ad69"
+    },
+    {
+      "from_node": "bpnode:01a13dd8-1302-7fc0-8d1e-e637bcf99bb3",
+      "from_pin": "bppin:97df694f-9748-55f9-b6b9-7f9c8d519a2c",
+      "to_node": "bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862",
+      "to_pin": "bppin:21648e31-fdca-5a2b-bee2-ac5ee28e3ac3"
+    }
+  ],
+  "library_task_and_print_unchanged": true,
+  "library_import_and_typed_overrides_unchanged": true
+}

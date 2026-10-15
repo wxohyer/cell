@@ -2,6 +2,8 @@
 
 > 2026-10-11 开始实施；分支 `codex/blueprint-function-library`，起点 `5730aef2`。
 > 用户已批准按阶段实现、测试、运行、同步文档并提交，全部完成后统一检查。
+> 当前结论（2026-10-15）：M0–M5 批准范围已完成实现与分阶段验收，见文末整合结论。
+> 下方按阶段保留当时的待办/失败状态，后续验收不会改写这些历史记录。
 
 ## 2026-10-13 基线同步
 
@@ -607,3 +609,45 @@ M4D4B 已提交 `412f7b08`：函数 Inspector 的 Record/List/tag Enum 编辑使
 长度阶梯、预算拒绝和热 gzip/gunzip。高频标量每路 100000 次、25 个 batch，百分位属于
 batch 均值，不是逐次尾延迟。Native 与 Chrome 的 backend 时钟口径分别保留，不作不公平
 平台倍数比较；该数据也不代表整个 App/Blueprint VM 的高频吞吐。
+
+## 2026-10-15 M5D 恢复验收与 M0–M5 整合结论
+
+本次没有再改 Rust。最后生产实现仍是已验收并提交的公开构造合同与精确保存发布路径；
+`812f0a15` 同步使用指南。[M5D](../evidence/blueprint-function-library-m5d-recovery-2026-10-15/README.md)
+补齐实际窗口恢复链及完整作者比较：
+
+- 同一模块、同一完整合同的许可修订包使精确 package digest 从 `9155be81…` 变为
+  `af96d558…`；GUI 兼容升级只改变 LibraryImport 的实现摘要与来源，Undo/Redo 完整 snapshot
+  分别等于升级前后。实际输出历史保留 Run `368a0d3fb65e` 的 caption 和停止记录。
+- 独立 Missing QA 通过公开 Command 准备缺来源图，正式补齐零参 `blueprint.ready` Handler。
+  旧 bare Begin 的入口拒绝不计为缺包拒绝；新图实际试跑明确拒绝可信库类型来源不可用。
+- 保存基线 PR7/doc12/clean，正常退出后新 Native PID88892 重开；完整查询 result 与退出前
+  完全相等，含库、参数、Pin、连线、布局与未绑定来源。一次 CUA 退出后读取意外拉起空窗口
+  的采集插曲独立保留，空窗口已正常退出后才显式受控启动原项目。
+- 实际 FileImport af96 后 PR8/doc12，整份作者 snapshot 保持原值，导入没有自动恢复来源。
+  GUI “用此包恢复选中函数库”形成一次正文变更，PR9/doc13/clean；完整作者正文只有
+  `LibraryImport.package_source` 从 None 变为真实项目/资源/保存版本，其他全部相等。
+- 恢复后未授权试跑仍拒绝 af96；GUI 明确授权后 Run `7067ccccd553` 实际打印
+  “Native typed：复合参数已生效”，正式观测 completed、0 fault、无诊断，随后停止。
+  grant/run/stop 前后的完整作者查询 result 完全相等，没有改作品历史。
+
+窗口截图存在延迟一帧的原件，按实际画面归属保存；缺来源错误由实际 AX 原文证明，
+升级输出和恢复输出分别有正确可见历史，不按文件名推断成功。新窗口经一次系统 zoom
+后正确重绘，未为采集问题改生产代码或重发未知写入。
+
+批准范围的 M0–M5 已完成，可供用户最终检查；M6 仍需单独需求和评审。
+当前综合证据分层如下，不把自动化、运行或视觉互相替代：
+
+| 层次 | 最终结论 |
+| --- | --- |
+| 编译与静态门 | 最终 Native/Web 产品构建通过，最新 wasm all-targets exit0；文档、fmt、格式登记与依赖检查通过。 |
+| 测试 | 最新完整 App 1159/0/50；六轮完整历史、fixture 准备修正和警告均保留。各共享包和真实 Chrome 定向门按阶段独立留证。 |
+| 实际运行 | 标量、Bytes 与 typed 的 Native/Web 真实 guest；Native 导入隔离冷缓存复跑、Web 最终构建重载授权复跑，及本轮 Missing exact restore 后运行通过。 |
+| 实际作者与视觉 | Native/Web Blueprint 作者链及重开；Native UI 构造参数五叶/List、Draft/历史/完整保存冷重开通过。Web UI 构造表单整套窗口未复跑，运行属性脱敏不记为逐值 readback。 |
+| 发行生成物 | `.cellfn`、两目标 `.cellpack`、Native 验收应用、Web 完整静态目录与同源 HTTP 配方均保留任务目录，精确身份见 M5C/D。不是独立安装器或 PWA，不宣称 OS 断网或禁用 loopback 后启动。 |
+
+本机最终查看入口：`m4d/d4c/native-app/Cell Editor.app`、
+`m4d/d4c/NativeTypedReleaseQA.cell`、`m5/upgrade/NativeMissingSourceQA.cell`，
+以及 `http://127.0.0.1:18125/`。相对路径均位于
+`/Volumes/App/codex/cell/blueprint-function-library/` 下；Web 分发配方为
+`m4d/d4c/OFFLINE-README.md` 与 `start-offline.py`，完整库存身份见 M5C。

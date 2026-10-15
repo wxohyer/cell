@@ -1,0 +1,50 @@
+{
+  "command": {
+    "command": "apply_semantic_action",
+    "asset": "asset:01a13dc0-2052-7d80-aca0-551e609cb816",
+    "request": {
+      "request_id": "semreq:2dafe0c6-ccf1-42f3-989d-fd036aa9a425",
+      "target": {
+        "identity": {
+          "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+          "identity": "document_path",
+          "path": "behavior"
+        },
+        "kind": "behavior.owner"
+      },
+      "operation": "behavior.event_handler_bind",
+      "arguments": {
+        "behavior.host_event": {
+          "kind": "text",
+          "value": "blueprint.ready"
+        },
+        "behavior.event": {
+          "kind": "reference",
+          "value": {
+            "identity": {
+              "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+              "identity": "document_path",
+              "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/events/bpevent:d6c7d621-d878-5871-a115-20a02c48760e"
+            },
+            "kind": "blueprint.event"
+          }
+        },
+        "behavior.entry": {
+          "kind": "reference",
+          "value": {
+            "identity": {
+              "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+              "identity": "document_path",
+              "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dc7-4ebd-7a70-81dc-e97f9af45cf7"
+            },
+            "kind": "blueprint.node"
+          }
+        }
+      },
+      "expected_revision": 9,
+      "dry_run": false
+    }
+  },
+  "label": "Missing source QA: bind formal blueprint.ready to existing BeginPlay",
+  "expected_revision": 6
+}

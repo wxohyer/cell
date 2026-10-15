@@ -1,0 +1,1297 @@
+{
+  "expires_in_seconds": 300,
+  "prepared": "f1030ef0-68a3-4c0b-b621-a8cd1af449b5",
+  "review": {
+    "affected_assets": [
+      "asset:01a13dc0-2052-7d80-aca0-551e609cb816"
+    ],
+    "asset": null,
+    "authorization_requirements": [
+      {
+        "capability": "asset.view",
+        "scope": "project/project:01a13dbf-0661-7513-9dc9-6cecc9746d69/asset/asset:01a13dc0-2052-7d80-aca0-551e609cb816"
+      },
+      {
+        "capability": "project.domain.edit",
+        "scope": "project/project:01a13dbf-0661-7513-9dc9-6cecc9746d69/asset/asset:01a13dc0-2052-7d80-aca0-551e609cb816"
+      }
+    ],
+    "changes": [
+      {
+        "after_author_revision": 4,
+        "asset": "asset:01a13dc0-2052-7d80-aca0-551e609cb816",
+        "before_author_revision": 3,
+        "change": "semantic",
+        "diff": {
+          "changes": [
+            {
+              "after": {
+                "kind": "text",
+                "value": "{\"slot_id\":\"bpslot:9bbc2aa7-95e5-5a66-949a-43f6da0e7683\",\"source\":{\"kind\":\"inline\",\"definition\":{\"id\":\"bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427\",\"graphs\":[{\"id\":\"bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd\",\"name\":\"main\",\"data\":{\"nodes\":[{\"id\":\"bpnode:01a13dc7-4ebd-7a70-81dc-e97f9af45cf7\",\"template\":\"begin_play\",\"title\":\"Event BeginPlay\",\"enabled\":true,\"property\":{\"kind\":\"none\"},\"format_text_arguments\":1,\"pins\":[\"bppin:1e521f1d-acce-50db-a40c-c8f9720b6ce6\"]},{\"id\":\"bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862\",\"template\":\"library_call\",\"title\":\"Compound author values\",\"enabled\":true,\"property\":{\"kind\":\"library_call\",\"value\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"function_id\":\"author_demo\",\"input_overrides\":{},\"parameter_overrides\":{}}},\"format_text_arguments\":1,\"pins\":[\"bppin:21648e31-fdca-5a2b-bee2-ac5ee28e3ac3\",\"bppin:32010e94-7822-5cb3-9869-076988b71180\",\"bppin:043d2c7d-96b9-5b5f-bd71-0e5881279c8a\",\"bppin:32823163-1f65-5629-b21c-55feab3c724b\",\"bppin:934a368a-2d35-5360-99c2-a2160707fbe6\",\"bppin:835a02a0-42d1-51b7-86a5-e776747bfcaf\",\"bppin:cae8ef41-f0f5-5b70-b822-4c5b9c23a459\"],\"dynamic_pins\":[{\"id\":\"exec\",\"label\":\"执行\",\"data_type\":\"flow\",\"direction\":\"input\"},{\"id\":\"bpport:282c9cb8-e661-50c1-a12a-f966d03071db\",\"label\":\"samples\",\"data_type\":{\"library_type\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"}},\"direction\":\"input\",\"port\":\"bpport:282c9cb8-e661-50c1-a12a-f966d03071db\"},{\"id\":\"completed\",\"label\":\"继续\",\"data_type\":\"flow\",\"direction\":\"output\"},{\"id\":\"bpport:4108d94f-6b24-5122-b221-00409c17983e\",\"label\":\"result\",\"data_type\":{\"library_type\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"}},\"direction\":\"output\",\"port\":\"bpport:4108d94f-6b24-5122-b221-00409c17983e\"},{\"id\":\"bpport:a9702548-ff98-558d-ac3f-e84008c71084\",\"label\":\"state\",\"data_type\":{\"library_type\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"type_id\":\"bptype:17498b8c-ce0f-50d4-97e3-f813fec06719\"}},\"direction\":\"output\",\"port\":\"bpport:a9702548-ff98-558d-ac3f-e84008c71084\"},{\"id\":\"bpport:dea644b4-b1b5-58cd-b2b2-8a3f06f24f30\",\"label\":\"maximum\",\"data_type\":\"integer\",\"direction\":\"output\",\"port\":\"bpport:dea644b4-b1b5-58cd-b2b2-8a3f06f24f30\"},{\"id\":\"bpport:96781fd1-5229-5c39-b64f-f9bf680d05e2\",\"label\":\"caption\",\"data_type\":\"string\",\"direction\":\"output\",\"port\":\"bpport:96781fd1-5229-5c39-b64f-f9bf680d05e2\"}]},{\"id\":\"bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e\",\"template\":\"print_string\",\"title\":\"Print String\",\"enabled\":true,\"property\":{\"kind\":\"print_string\",\"value\":{\"text\":\"Hello Cell\",\"print_to_screen\":true,\"print_to_log\":true,\"color\":\"cyan\",\"duration\":2.0,\"key\":\"\"}},\"format_text_arguments\":1,\"pins\":[\"bppin:d67feab2-3658-5c03-a840-9c9a929e1333\",\"bppin:e3ebccb7-37d2-597f-be1f-7eeffbb0ad69\",\"bppin:0af6c2eb-002c-509d-86cc-db1f05ffd0c8\",\"bppin:fb7baea8-c329-5a6a-bb6f-dbcdd3e50f42\",\"bppin:ffbf8d89-36f0-5b7a-84f8-4e6bb58efb45\",\"bppin:578acc92-96d6-5b06-9206-9c73167b7bb9\",\"bppin:a78aa07e-4c27-5d71-8ebf-e90c0f0cdc8d\",\"bppin:dfb705ca-bee6-560c-8d0c-dc1a0850a300\"]}],\"connections\":[],\"presentation\":{\"nodes\":{\"bpnode:01a13dc7-4ebd-7a70-81dc-e97f9af45cf7\":{\"position\":[40.0,100.0],\"size\":[210.0,112.0]},\"bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862\":{\"position\":[380.0,100.0],\"size\":[240.0,200.0]},\"bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e\":{\"position\":[800.0,100.0],\"size\":[240.0,250.0]}},\"comments\":{},\"groups\":{},\"group_pins\":{},\"routes\":{}}}}],\"main_event_graph\":\"bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd\",\"variables\":[],\"events\":[{\"host_event\":\"blueprint.ready\",\"id\":\"bpevent:d6c7d621-d878-5871-a115-20a02c48760e\",\"name\":\"Blueprint ready\",\"parameters\":[]}],\"interfaces\":[],\"handlers\":[],\"bindings\":[],\"library_imports\":[{\"id\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"library\":{\"schema_id\":\"cell.blueprint_function_library\",\"schema_version\":1,\"id\":\"test.typed\",\"namespace\":\"51419c36-9808-45d2-a76d-83bfda45b3d5\",\"version\":\"1.0.0\",\"name\":\"Typed data conformance\",\"description\":\"\",\"functions\":[{\"id\":\"author_demo\",\"version\":\"1.0.0\",\"name\":\"Compound author values\",\"category\":\"函数库\",\"description\":\"\",\"effect\":\"compute\",\"call_kind\":\"task\",\"determinism\":\"input_deterministic\",\"query_epoch\":\"none\",\"state_model\":\"invocation\",\"inputs\":[{\"key\":\"samples\",\"name\":\"samples\",\"value_type\":{\"kind\":\"named\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"},\"default\":{\"kind\":\"array\",\"value\":{\"ty\":{\"named_type\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"},\"items\":[{\"kind\":\"struct\",\"value\":{\"ty\":{\"named_type\":\"bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8\"},\"fields\":{\"bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95\":{\"kind\":\"integer\",\"value\":\"2\"},\"bpfield:66367c35-4895-5500-8084-6842c68348b4\":{\"kind\":\"vector\",\"value\":[0.0,1.25,-2.0]},\"bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285\":{\"kind\":\"color\",\"value\":[0.2,0.0,1.5,1.0]},\"bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93\":{\"kind\":\"number\",\"value\":0.10000000149011612}}}}]}},\"constraints\":{\"kind\":\"none\"}}],\"parameters\":[{\"key\":\"settings\",\"name\":\"settings\",\"value_type\":{\"kind\":\"named\",\"type_id\":\"bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17\"},\"default\":{\"kind\":\"struct\",\"value\":{\"ty\":{\"named_type\":\"bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17\"},\"fields\":{\"bpfield:145f7f48-2528-5991-b45d-8d7b8ed87266\":{\"kind\":\"number\",\"value\":1.0},\"bpfield:183095bd-f27b-5d08-8f07-a704625e8e52\":{\"kind\":\"color\",\"value\":[0.25,0.0,1.5,1.0]},\"bpfield:23e7f43e-d515-5aa3-a021-5c971e850e00\":{\"kind\":\"enum\",\"value\":{\"ty\":{\"named_type\":\"bptype:17498b8c-ce0f-50d4-97e3-f813fec06719\"},\"variant\":\"bpvariant:04b7b3b6-e77b-5cd9-a034-91ab9257884f\"}},\"bpfield:4a6c65fe-ac81-5787-9edf-a094e41bfeff\":{\"kind\":\"string\",\"value\":\"复合默认值\"},\"bpfield:5fccccfa-1f21-5e38-b48a-4edc8f4f3817\":{\"kind\":\"vector\",\"value\":[0.0,0.5,0.0]}}}},\"constraints\":{\"kind\":\"none\"}}],\"outputs\":[{\"key\":\"result\",\"name\":\"result\",\"value_type\":{\"kind\":\"named\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"},\"constraints\":{\"kind\":\"none\"}},{\"key\":\"state\",\"name\":\"state\",\"value_type\":{\"kind\":\"named\",\"type_id\":\"bptype:17498b8c-ce0f-50d4-97e3-f813fec06719\"},\"constraints\":{\"kind\":\"none\"}},{\"key\":\"maximum\",\"name\":\"maximum\",\"value_type\":\"integer\",\"constraints\":{\"kind\":\"none\"}},{\"key\":\"caption\",\"name\":\"caption\",\"value_type\":\"string\",\"constraints\":{\"kind\":\"none\"}}],\"capabilities\":[],\"errors\":[{\"code\":\"test.typed.range\",\"name\":\"Range\",\"description\":\"Result exceeds the allowed gain range\",\"retryable\":false}]},{\"id\":\"transform\",\"version\":\"1.0.0\",\"name\":\"Transform samples\",\"category\":\"函数库\",\"description\":\"\",\"effect\":\"compute\",\"call_kind\":\"task\",\"determinism\":\"input_deterministic\",\"query_epoch\":\"none\",\"state_model\":\"invocation\",\"inputs\":[{\"key\":\"samples\",\"name\":\"samples\",\"value_type\":{\"kind\":\"named\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"},\"constraints\":{\"kind\":\"none\"}}],\"parameters\":[{\"key\":\"scale\",\"name\":\"scale\",\"value_type\":\"number32\",\"default\":{\"kind\":\"number\",\"value\":1.0},\"constraints\":{\"kind\":\"number\",\"min\":0.0,\"max\":2.0}}],\"outputs\":[{\"key\":\"result\",\"name\":\"result\",\"value_type\":{\"kind\":\"named\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"},\"constraints\":{\"kind\":\"none\"}},{\"key\":\"state\",\"name\":\"state\",\"value_type\":{\"kind\":\"named\",\"type_id\":\"bptype:17498b8c-ce0f-50d4-97e3-f813fec06719\"},\"constraints\":{\"kind\":\"none\"}},{\"key\":\"maximum\",\"name\":\"maximum\",\"value_type\":\"integer\",\"constraints\":{\"kind\":\"none\"}}],\"capabilities\":[],\"errors\":[{\"code\":\"test.typed.range\",\"name\":\"Range\",\"description\":\"Result exceeds the allowed gain range\",\"retryable\":false}]}],\"types\":[{\"id\":\"bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8\",\"name\":\"Sample\",\"body\":{\"kind\":\"struct\",\"fields\":[{\"id\":\"bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95\",\"name\":\"count\",\"data_type\":\"integer\",\"numeric\":{\"value_type\":\"integer\",\"constraints\":{\"kind\":\"integer\",\"min\":\"1\",\"max\":\"255\"}}},{\"id\":\"bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93\",\"name\":\"gain\",\"data_type\":\"number\",\"numeric\":{\"value_type\":\"number32\",\"constraints\":{\"kind\":\"number\",\"min\":0.0,\"max\":2.0}}},{\"id\":\"bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285\",\"name\":\"color\",\"data_type\":\"color\"},{\"id\":\"bpfield:66367c35-4895-5500-8084-6842c68348b4\",\"name\":\"position\",\"data_type\":\"vector\"}]}},{\"id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\",\"name\":\"Samples\",\"body\":{\"kind\":\"array\",\"element\":{\"named_type\":\"bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8\"},\"max_items\":16}},{\"id\":\"bptype:17498b8c-ce0f-50d4-97e3-f813fec06719\",\"name\":\"State\",\"body\":{\"kind\":\"enum\",\"variants\":[{\"id\":\"bpvariant:04b7b3b6-e77b-5cd9-a034-91ab9257884f\",\"name\":\"Ready\"},{\"id\":\"bpvariant:f07abead-fce3-564c-a72a-c616905e7174\",\"name\":\"Done\"}]}},{\"id\":\"bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17\",\"name\":\"Settings\",\"body\":{\"kind\":\"struct\",\"fields\":[{\"id\":\"bpfield:145f7f48-2528-5991-b45d-8d7b8ed87266\",\"name\":\"scale\",\"data_type\":\"number\",\"numeric\":{\"value_type\":\"number32\",\"constraints\":{\"kind\":\"number\",\"min\":0.0,\"max\":2.0}}},{\"id\":\"bpfield:4a6c65fe-ac81-5787-9edf-a094e41bfeff\",\"name\":\"caption\",\"data_type\":\"string\"},{\"id\":\"bpfield:5fccccfa-1f21-5e38-b48a-4edc8f4f3817\",\"name\":\"offset\",\"data_type\":\"vector\"},{\"id\":\"bpfield:183095bd-f27b-5d08-8f07-a704625e8e52\",\"name\":\"accent\",\"data_type\":\"color\"},{\"id\":\"bpfield:23e7f43e-d515-5aa3-a021-5c971e850e00\",\"name\":\"mode\",\"data_type\":{\"named_type\":\"bptype:17498b8c-ce0f-50d4-97e3-f813fec06719\"}}]}}]},\"callables\":[{\"identity\":{\"library\":{\"id\":\"test.typed\",\"namespace\":\"51419c36-9808-45d2-a76d-83bfda45b3d5\",\"version\":\"1.0.0\"},\"function_id\":\"author_demo\",\"contract_version\":\"1.0.0\",\"contract_digest\":\"sha256:155592de12a281c74c43f03e4d8878aca7ad00b978405d33e99ef5cbd35bfabb\"},\"implementation\":{\"kind\":\"wasm\",\"package_digest\":\"sha256:af96d558d404572f6436d2ddf169635f629527786170d6bdd30148ba21adc447\",\"module_digest\":\"sha256:5ba35a945ace5290d7451b7ca5b52f42c50d26cab6257c4f33f357b5baacbc22\",\"entry_key\":1,\"abi_version\":1,\"profile\":\"cell.typed.v1\"}}],\"package_source\":null}]}},\"slot\":{\"initial_values\":{},\"resources\":{},\"targets\":{}}}"
+              },
+              "before": {
+                "kind": "text",
+                "value": "{\"slot_id\":\"bpslot:9bbc2aa7-95e5-5a66-949a-43f6da0e7683\",\"source\":{\"kind\":\"inline\",\"definition\":{\"id\":\"bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427\",\"graphs\":[{\"id\":\"bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd\",\"name\":\"main\",\"data\":{\"nodes\":[{\"id\":\"bpnode:01a13dc7-4ebd-7a70-81dc-e97f9af45cf7\",\"template\":\"begin_play\",\"title\":\"Event BeginPlay\",\"enabled\":true,\"property\":{\"kind\":\"none\"},\"format_text_arguments\":1,\"pins\":[\"bppin:1e521f1d-acce-50db-a40c-c8f9720b6ce6\"]},{\"id\":\"bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862\",\"template\":\"library_call\",\"title\":\"Compound author values\",\"enabled\":true,\"property\":{\"kind\":\"library_call\",\"value\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"function_id\":\"author_demo\",\"input_overrides\":{},\"parameter_overrides\":{}}},\"format_text_arguments\":1,\"pins\":[\"bppin:21648e31-fdca-5a2b-bee2-ac5ee28e3ac3\",\"bppin:32010e94-7822-5cb3-9869-076988b71180\",\"bppin:043d2c7d-96b9-5b5f-bd71-0e5881279c8a\",\"bppin:32823163-1f65-5629-b21c-55feab3c724b\",\"bppin:934a368a-2d35-5360-99c2-a2160707fbe6\",\"bppin:835a02a0-42d1-51b7-86a5-e776747bfcaf\",\"bppin:cae8ef41-f0f5-5b70-b822-4c5b9c23a459\"],\"dynamic_pins\":[{\"id\":\"exec\",\"label\":\"执行\",\"data_type\":\"flow\",\"direction\":\"input\"},{\"id\":\"bpport:282c9cb8-e661-50c1-a12a-f966d03071db\",\"label\":\"samples\",\"data_type\":{\"library_type\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"}},\"direction\":\"input\",\"port\":\"bpport:282c9cb8-e661-50c1-a12a-f966d03071db\"},{\"id\":\"completed\",\"label\":\"继续\",\"data_type\":\"flow\",\"direction\":\"output\"},{\"id\":\"bpport:4108d94f-6b24-5122-b221-00409c17983e\",\"label\":\"result\",\"data_type\":{\"library_type\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"}},\"direction\":\"output\",\"port\":\"bpport:4108d94f-6b24-5122-b221-00409c17983e\"},{\"id\":\"bpport:a9702548-ff98-558d-ac3f-e84008c71084\",\"label\":\"state\",\"data_type\":{\"library_type\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"type_id\":\"bptype:17498b8c-ce0f-50d4-97e3-f813fec06719\"}},\"direction\":\"output\",\"port\":\"bpport:a9702548-ff98-558d-ac3f-e84008c71084\"},{\"id\":\"bpport:dea644b4-b1b5-58cd-b2b2-8a3f06f24f30\",\"label\":\"maximum\",\"data_type\":\"integer\",\"direction\":\"output\",\"port\":\"bpport:dea644b4-b1b5-58cd-b2b2-8a3f06f24f30\"},{\"id\":\"bpport:96781fd1-5229-5c39-b64f-f9bf680d05e2\",\"label\":\"caption\",\"data_type\":\"string\",\"direction\":\"output\",\"port\":\"bpport:96781fd1-5229-5c39-b64f-f9bf680d05e2\"}]}],\"connections\":[],\"presentation\":{\"nodes\":{\"bpnode:01a13dc7-4ebd-7a70-81dc-e97f9af45cf7\":{\"position\":[40.0,100.0],\"size\":[210.0,112.0]},\"bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862\":{\"position\":[380.0,100.0],\"size\":[240.0,200.0]}},\"comments\":{},\"groups\":{},\"group_pins\":{},\"routes\":{}}}}],\"main_event_graph\":\"bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd\",\"variables\":[],\"events\":[{\"host_event\":\"blueprint.ready\",\"id\":\"bpevent:d6c7d621-d878-5871-a115-20a02c48760e\",\"name\":\"Blueprint ready\",\"parameters\":[]}],\"interfaces\":[],\"handlers\":[],\"bindings\":[],\"library_imports\":[{\"id\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"library\":{\"schema_id\":\"cell.blueprint_function_library\",\"schema_version\":1,\"id\":\"test.typed\",\"namespace\":\"51419c36-9808-45d2-a76d-83bfda45b3d5\",\"version\":\"1.0.0\",\"name\":\"Typed data conformance\",\"description\":\"\",\"functions\":[{\"id\":\"author_demo\",\"version\":\"1.0.0\",\"name\":\"Compound author values\",\"category\":\"函数库\",\"description\":\"\",\"effect\":\"compute\",\"call_kind\":\"task\",\"determinism\":\"input_deterministic\",\"query_epoch\":\"none\",\"state_model\":\"invocation\",\"inputs\":[{\"key\":\"samples\",\"name\":\"samples\",\"value_type\":{\"kind\":\"named\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"},\"default\":{\"kind\":\"array\",\"value\":{\"ty\":{\"named_type\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"},\"items\":[{\"kind\":\"struct\",\"value\":{\"ty\":{\"named_type\":\"bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8\"},\"fields\":{\"bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95\":{\"kind\":\"integer\",\"value\":\"2\"},\"bpfield:66367c35-4895-5500-8084-6842c68348b4\":{\"kind\":\"vector\",\"value\":[0.0,1.25,-2.0]},\"bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285\":{\"kind\":\"color\",\"value\":[0.2,0.0,1.5,1.0]},\"bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93\":{\"kind\":\"number\",\"value\":0.10000000149011612}}}}]}},\"constraints\":{\"kind\":\"none\"}}],\"parameters\":[{\"key\":\"settings\",\"name\":\"settings\",\"value_type\":{\"kind\":\"named\",\"type_id\":\"bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17\"},\"default\":{\"kind\":\"struct\",\"value\":{\"ty\":{\"named_type\":\"bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17\"},\"fields\":{\"bpfield:145f7f48-2528-5991-b45d-8d7b8ed87266\":{\"kind\":\"number\",\"value\":1.0},\"bpfield:183095bd-f27b-5d08-8f07-a704625e8e52\":{\"kind\":\"color\",\"value\":[0.25,0.0,1.5,1.0]},\"bpfield:23e7f43e-d515-5aa3-a021-5c971e850e00\":{\"kind\":\"enum\",\"value\":{\"ty\":{\"named_type\":\"bptype:17498b8c-ce0f-50d4-97e3-f813fec06719\"},\"variant\":\"bpvariant:04b7b3b6-e77b-5cd9-a034-91ab9257884f\"}},\"bpfield:4a6c65fe-ac81-5787-9edf-a094e41bfeff\":{\"kind\":\"string\",\"value\":\"复合默认值\"},\"bpfield:5fccccfa-1f21-5e38-b48a-4edc8f4f3817\":{\"kind\":\"vector\",\"value\":[0.0,0.5,0.0]}}}},\"constraints\":{\"kind\":\"none\"}}],\"outputs\":[{\"key\":\"result\",\"name\":\"result\",\"value_type\":{\"kind\":\"named\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"},\"constraints\":{\"kind\":\"none\"}},{\"key\":\"state\",\"name\":\"state\",\"value_type\":{\"kind\":\"named\",\"type_id\":\"bptype:17498b8c-ce0f-50d4-97e3-f813fec06719\"},\"constraints\":{\"kind\":\"none\"}},{\"key\":\"maximum\",\"name\":\"maximum\",\"value_type\":\"integer\",\"constraints\":{\"kind\":\"none\"}},{\"key\":\"caption\",\"name\":\"caption\",\"value_type\":\"string\",\"constraints\":{\"kind\":\"none\"}}],\"capabilities\":[],\"errors\":[{\"code\":\"test.typed.range\",\"name\":\"Range\",\"description\":\"Result exceeds the allowed gain range\",\"retryable\":false}]},{\"id\":\"transform\",\"version\":\"1.0.0\",\"name\":\"Transform samples\",\"category\":\"函数库\",\"description\":\"\",\"effect\":\"compute\",\"call_kind\":\"task\",\"determinism\":\"input_deterministic\",\"query_epoch\":\"none\",\"state_model\":\"invocation\",\"inputs\":[{\"key\":\"samples\",\"name\":\"samples\",\"value_type\":{\"kind\":\"named\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"},\"constraints\":{\"kind\":\"none\"}}],\"parameters\":[{\"key\":\"scale\",\"name\":\"scale\",\"value_type\":\"number32\",\"default\":{\"kind\":\"number\",\"value\":1.0},\"constraints\":{\"kind\":\"number\",\"min\":0.0,\"max\":2.0}}],\"outputs\":[{\"key\":\"result\",\"name\":\"result\",\"value_type\":{\"kind\":\"named\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"},\"constraints\":{\"kind\":\"none\"}},{\"key\":\"state\",\"name\":\"state\",\"value_type\":{\"kind\":\"named\",\"type_id\":\"bptype:17498b8c-ce0f-50d4-97e3-f813fec06719\"},\"constraints\":{\"kind\":\"none\"}},{\"key\":\"maximum\",\"name\":\"maximum\",\"value_type\":\"integer\",\"constraints\":{\"kind\":\"none\"}}],\"capabilities\":[],\"errors\":[{\"code\":\"test.typed.range\",\"name\":\"Range\",\"description\":\"Result exceeds the allowed gain range\",\"retryable\":false}]}],\"types\":[{\"id\":\"bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8\",\"name\":\"Sample\",\"body\":{\"kind\":\"struct\",\"fields\":[{\"id\":\"bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95\",\"name\":\"count\",\"data_type\":\"integer\",\"numeric\":{\"value_type\":\"integer\",\"constraints\":{\"kind\":\"integer\",\"min\":\"1\",\"max\":\"255\"}}},{\"id\":\"bpfield:ede057f0-0dd8-51dd-85f3-a0c3c9facf93\",\"name\":\"gain\",\"data_type\":\"number\",\"numeric\":{\"value_type\":\"number32\",\"constraints\":{\"kind\":\"number\",\"min\":0.0,\"max\":2.0}}},{\"id\":\"bpfield:d95f3b7f-47ad-5652-92a2-f29f70905285\",\"name\":\"color\",\"data_type\":\"color\"},{\"id\":\"bpfield:66367c35-4895-5500-8084-6842c68348b4\",\"name\":\"position\",\"data_type\":\"vector\"}]}},{\"id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\",\"name\":\"Samples\",\"body\":{\"kind\":\"array\",\"element\":{\"named_type\":\"bptype:dc6563ad-7b45-5e79-bf52-42c3ebec89c8\"},\"max_items\":16}},{\"id\":\"bptype:17498b8c-ce0f-50d4-97e3-f813fec06719\",\"name\":\"State\",\"body\":{\"kind\":\"enum\",\"variants\":[{\"id\":\"bpvariant:04b7b3b6-e77b-5cd9-a034-91ab9257884f\",\"name\":\"Ready\"},{\"id\":\"bpvariant:f07abead-fce3-564c-a72a-c616905e7174\",\"name\":\"Done\"}]}},{\"id\":\"bptype:f771ac94-f2b5-5bde-b5fa-5cdebfcc9e17\",\"name\":\"Settings\",\"body\":{\"kind\":\"struct\",\"fields\":[{\"id\":\"bpfield:145f7f48-2528-5991-b45d-8d7b8ed87266\",\"name\":\"scale\",\"data_type\":\"number\",\"numeric\":{\"value_type\":\"number32\",\"constraints\":{\"kind\":\"number\",\"min\":0.0,\"max\":2.0}}},{\"id\":\"bpfield:4a6c65fe-ac81-5787-9edf-a094e41bfeff\",\"name\":\"caption\",\"data_type\":\"string\"},{\"id\":\"bpfield:5fccccfa-1f21-5e38-b48a-4edc8f4f3817\",\"name\":\"offset\",\"data_type\":\"vector\"},{\"id\":\"bpfield:183095bd-f27b-5d08-8f07-a704625e8e52\",\"name\":\"accent\",\"data_type\":\"color\"},{\"id\":\"bpfield:23e7f43e-d515-5aa3-a021-5c971e850e00\",\"name\":\"mode\",\"data_type\":{\"named_type\":\"bptype:17498b8c-ce0f-50d4-97e3-f813fec06719\"}}]}}]},\"callables\":[{\"identity\":{\"library\":{\"id\":\"test.typed\",\"namespace\":\"51419c36-9808-45d2-a76d-83bfda45b3d5\",\"version\":\"1.0.0\"},\"function_id\":\"author_demo\",\"contract_version\":\"1.0.0\",\"contract_digest\":\"sha256:155592de12a281c74c43f03e4d8878aca7ad00b978405d33e99ef5cbd35bfabb\"},\"implementation\":{\"kind\":\"wasm\",\"package_digest\":\"sha256:af96d558d404572f6436d2ddf169635f629527786170d6bdd30148ba21adc447\",\"module_digest\":\"sha256:5ba35a945ace5290d7451b7ca5b52f42c50d26cab6257c4f33f357b5baacbc22\",\"entry_key\":1,\"abi_version\":1,\"profile\":\"cell.typed.v1\"}}],\"package_source\":null}]}},\"slot\":{\"initial_values\":{},\"resources\":{},\"targets\":{}}}"
+              },
+              "change": "property_changed",
+              "property": "behavior.attachment_record",
+              "target": {
+                "identity": {
+                  "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                  "identity": "document_path",
+                  "path": "behavior/bpslot:9bbc2aa7-95e5-5a66-949a-43f6da0e7683"
+                },
+                "kind": "behavior.attachment"
+              }
+            },
+            {
+              "after": {
+                "kind": "text",
+                "value": "{\"nodes\":[{\"id\":\"bpnode:01a13dc7-4ebd-7a70-81dc-e97f9af45cf7\",\"template\":\"begin_play\",\"title\":\"Event BeginPlay\",\"enabled\":true,\"property\":{\"kind\":\"none\"},\"format_text_arguments\":1,\"pins\":[\"bppin:1e521f1d-acce-50db-a40c-c8f9720b6ce6\"]},{\"id\":\"bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862\",\"template\":\"library_call\",\"title\":\"Compound author values\",\"enabled\":true,\"property\":{\"kind\":\"library_call\",\"value\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"function_id\":\"author_demo\",\"input_overrides\":{},\"parameter_overrides\":{}}},\"format_text_arguments\":1,\"pins\":[\"bppin:21648e31-fdca-5a2b-bee2-ac5ee28e3ac3\",\"bppin:32010e94-7822-5cb3-9869-076988b71180\",\"bppin:043d2c7d-96b9-5b5f-bd71-0e5881279c8a\",\"bppin:32823163-1f65-5629-b21c-55feab3c724b\",\"bppin:934a368a-2d35-5360-99c2-a2160707fbe6\",\"bppin:835a02a0-42d1-51b7-86a5-e776747bfcaf\",\"bppin:cae8ef41-f0f5-5b70-b822-4c5b9c23a459\"],\"dynamic_pins\":[{\"id\":\"exec\",\"label\":\"执行\",\"data_type\":\"flow\",\"direction\":\"input\"},{\"id\":\"bpport:282c9cb8-e661-50c1-a12a-f966d03071db\",\"label\":\"samples\",\"data_type\":{\"library_type\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"}},\"direction\":\"input\",\"port\":\"bpport:282c9cb8-e661-50c1-a12a-f966d03071db\"},{\"id\":\"completed\",\"label\":\"继续\",\"data_type\":\"flow\",\"direction\":\"output\"},{\"id\":\"bpport:4108d94f-6b24-5122-b221-00409c17983e\",\"label\":\"result\",\"data_type\":{\"library_type\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"}},\"direction\":\"output\",\"port\":\"bpport:4108d94f-6b24-5122-b221-00409c17983e\"},{\"id\":\"bpport:a9702548-ff98-558d-ac3f-e84008c71084\",\"label\":\"state\",\"data_type\":{\"library_type\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"type_id\":\"bptype:17498b8c-ce0f-50d4-97e3-f813fec06719\"}},\"direction\":\"output\",\"port\":\"bpport:a9702548-ff98-558d-ac3f-e84008c71084\"},{\"id\":\"bpport:dea644b4-b1b5-58cd-b2b2-8a3f06f24f30\",\"label\":\"maximum\",\"data_type\":\"integer\",\"direction\":\"output\",\"port\":\"bpport:dea644b4-b1b5-58cd-b2b2-8a3f06f24f30\"},{\"id\":\"bpport:96781fd1-5229-5c39-b64f-f9bf680d05e2\",\"label\":\"caption\",\"data_type\":\"string\",\"direction\":\"output\",\"port\":\"bpport:96781fd1-5229-5c39-b64f-f9bf680d05e2\"}]},{\"id\":\"bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e\",\"template\":\"print_string\",\"title\":\"Print String\",\"enabled\":true,\"property\":{\"kind\":\"print_string\",\"value\":{\"text\":\"Hello Cell\",\"print_to_screen\":true,\"print_to_log\":true,\"color\":\"cyan\",\"duration\":2.0,\"key\":\"\"}},\"format_text_arguments\":1,\"pins\":[\"bppin:d67feab2-3658-5c03-a840-9c9a929e1333\",\"bppin:e3ebccb7-37d2-597f-be1f-7eeffbb0ad69\",\"bppin:0af6c2eb-002c-509d-86cc-db1f05ffd0c8\",\"bppin:fb7baea8-c329-5a6a-bb6f-dbcdd3e50f42\",\"bppin:ffbf8d89-36f0-5b7a-84f8-4e6bb58efb45\",\"bppin:578acc92-96d6-5b06-9206-9c73167b7bb9\",\"bppin:a78aa07e-4c27-5d71-8ebf-e90c0f0cdc8d\",\"bppin:dfb705ca-bee6-560c-8d0c-dc1a0850a300\"]}],\"connections\":[],\"presentation\":{\"nodes\":{\"bpnode:01a13dc7-4ebd-7a70-81dc-e97f9af45cf7\":{\"position\":[40.0,100.0],\"size\":[210.0,112.0]},\"bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862\":{\"position\":[380.0,100.0],\"size\":[240.0,200.0]},\"bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e\":{\"position\":[800.0,100.0],\"size\":[240.0,250.0]}},\"comments\":{},\"groups\":{},\"group_pins\":{},\"routes\":{}}}"
+              },
+              "before": {
+                "kind": "text",
+                "value": "{\"nodes\":[{\"id\":\"bpnode:01a13dc7-4ebd-7a70-81dc-e97f9af45cf7\",\"template\":\"begin_play\",\"title\":\"Event BeginPlay\",\"enabled\":true,\"property\":{\"kind\":\"none\"},\"format_text_arguments\":1,\"pins\":[\"bppin:1e521f1d-acce-50db-a40c-c8f9720b6ce6\"]},{\"id\":\"bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862\",\"template\":\"library_call\",\"title\":\"Compound author values\",\"enabled\":true,\"property\":{\"kind\":\"library_call\",\"value\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"function_id\":\"author_demo\",\"input_overrides\":{},\"parameter_overrides\":{}}},\"format_text_arguments\":1,\"pins\":[\"bppin:21648e31-fdca-5a2b-bee2-ac5ee28e3ac3\",\"bppin:32010e94-7822-5cb3-9869-076988b71180\",\"bppin:043d2c7d-96b9-5b5f-bd71-0e5881279c8a\",\"bppin:32823163-1f65-5629-b21c-55feab3c724b\",\"bppin:934a368a-2d35-5360-99c2-a2160707fbe6\",\"bppin:835a02a0-42d1-51b7-86a5-e776747bfcaf\",\"bppin:cae8ef41-f0f5-5b70-b822-4c5b9c23a459\"],\"dynamic_pins\":[{\"id\":\"exec\",\"label\":\"执行\",\"data_type\":\"flow\",\"direction\":\"input\"},{\"id\":\"bpport:282c9cb8-e661-50c1-a12a-f966d03071db\",\"label\":\"samples\",\"data_type\":{\"library_type\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"}},\"direction\":\"input\",\"port\":\"bpport:282c9cb8-e661-50c1-a12a-f966d03071db\"},{\"id\":\"completed\",\"label\":\"继续\",\"data_type\":\"flow\",\"direction\":\"output\"},{\"id\":\"bpport:4108d94f-6b24-5122-b221-00409c17983e\",\"label\":\"result\",\"data_type\":{\"library_type\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"type_id\":\"bptype:6cd873a5-557c-58b4-a8f6-4ac6f44e65e8\"}},\"direction\":\"output\",\"port\":\"bpport:4108d94f-6b24-5122-b221-00409c17983e\"},{\"id\":\"bpport:a9702548-ff98-558d-ac3f-e84008c71084\",\"label\":\"state\",\"data_type\":{\"library_type\":{\"import\":\"bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e\",\"type_id\":\"bptype:17498b8c-ce0f-50d4-97e3-f813fec06719\"}},\"direction\":\"output\",\"port\":\"bpport:a9702548-ff98-558d-ac3f-e84008c71084\"},{\"id\":\"bpport:dea644b4-b1b5-58cd-b2b2-8a3f06f24f30\",\"label\":\"maximum\",\"data_type\":\"integer\",\"direction\":\"output\",\"port\":\"bpport:dea644b4-b1b5-58cd-b2b2-8a3f06f24f30\"},{\"id\":\"bpport:96781fd1-5229-5c39-b64f-f9bf680d05e2\",\"label\":\"caption\",\"data_type\":\"string\",\"direction\":\"output\",\"port\":\"bpport:96781fd1-5229-5c39-b64f-f9bf680d05e2\"}]}],\"connections\":[],\"presentation\":{\"nodes\":{\"bpnode:01a13dc7-4ebd-7a70-81dc-e97f9af45cf7\":{\"position\":[40.0,100.0],\"size\":[210.0,112.0]},\"bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862\":{\"position\":[380.0,100.0],\"size\":[240.0,200.0]}},\"comments\":{},\"groups\":{},\"group_pins\":{},\"routes\":{}}}"
+              },
+              "change": "property_changed",
+              "property": "behavior.graph_record",
+              "target": {
+                "identity": {
+                  "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                  "identity": "document_path",
+                  "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd"
+                },
+                "kind": "blueprint.graph"
+              }
+            },
+            {
+              "after": {
+                "kind": "list",
+                "value": [
+                  {
+                    "kind": "text",
+                    "value": "bpnode:01a13dc7-4ebd-7a70-81dc-e97f9af45cf7"
+                  },
+                  {
+                    "kind": "text",
+                    "value": "bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862"
+                  },
+                  {
+                    "kind": "text",
+                    "value": "bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e"
+                  }
+                ]
+              },
+              "before": {
+                "kind": "list",
+                "value": [
+                  {
+                    "kind": "text",
+                    "value": "bpnode:01a13dc7-4ebd-7a70-81dc-e97f9af45cf7"
+                  },
+                  {
+                    "kind": "text",
+                    "value": "bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862"
+                  }
+                ]
+              },
+              "change": "property_changed",
+              "property": "behavior.node_order",
+              "target": {
+                "identity": {
+                  "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                  "identity": "document_path",
+                  "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd"
+                },
+                "kind": "blueprint.graph"
+              }
+            },
+            {
+              "after": {
+                "kind": "integer",
+                "value": 3
+              },
+              "before": {
+                "kind": "integer",
+                "value": 2
+              },
+              "change": "property_changed",
+              "property": "blueprint.node_count",
+              "target": {
+                "identity": {
+                  "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                  "identity": "document_path",
+                  "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd"
+                },
+                "kind": "blueprint.graph"
+              }
+            },
+            {
+              "change": "node_added",
+              "node": {
+                "affordances": [
+                  {
+                    "description": "Current document references are required; node/port existence, template property types and graph validity are checked during preparation.",
+                    "label": "复制节点",
+                    "operation": "blueprint.node_clone",
+                    "parameters": [
+                      {
+                        "description": null,
+                        "label": "X",
+                        "name": "blueprint.position_x",
+                        "schema": {
+                          "allowed": [],
+                          "item": null,
+                          "kind": "number",
+                          "maximum": null,
+                          "minimum": null,
+                          "required": true
+                        }
+                      },
+                      {
+                        "description": null,
+                        "label": "Y",
+                        "name": "blueprint.position_y",
+                        "schema": {
+                          "allowed": [],
+                          "item": null,
+                          "kind": "number",
+                          "maximum": null,
+                          "minimum": null,
+                          "required": true
+                        }
+                      }
+                    ],
+                    "permission": "project.domain.edit",
+                    "reversible": true,
+                    "risk": "reversible"
+                  },
+                  {
+                    "description": "Current document references are required; node/port existence, template property types and graph validity are checked during preparation.",
+                    "label": "删除节点",
+                    "operation": "blueprint.node_delete",
+                    "parameters": [],
+                    "permission": "project.domain.edit",
+                    "reversible": true,
+                    "risk": "reversible"
+                  },
+                  {
+                    "description": "Current document references are required; node/port existence, template property types and graph validity are checked during preparation.",
+                    "label": "移动节点",
+                    "operation": "blueprint.node_move",
+                    "parameters": [
+                      {
+                        "description": null,
+                        "label": "X",
+                        "name": "blueprint.position_x",
+                        "schema": {
+                          "allowed": [],
+                          "item": null,
+                          "kind": "number",
+                          "maximum": null,
+                          "minimum": null,
+                          "required": true
+                        }
+                      },
+                      {
+                        "description": null,
+                        "label": "Y",
+                        "name": "blueprint.position_y",
+                        "schema": {
+                          "allowed": [],
+                          "item": null,
+                          "kind": "number",
+                          "maximum": null,
+                          "minimum": null,
+                          "required": true
+                        }
+                      }
+                    ],
+                    "permission": "project.domain.edit",
+                    "reversible": true,
+                    "risk": "reversible"
+                  },
+                  {
+                    "description": "Current document references are required; node/port existence, template property types and graph validity are checked during preparation.",
+                    "label": "修改属性",
+                    "operation": "blueprint.property_set",
+                    "parameters": [
+                      {
+                        "description": null,
+                        "label": "属性",
+                        "name": "blueprint.property_name",
+                        "schema": {
+                          "allowed": [
+                            {
+                              "kind": "text",
+                              "value": "blueprint.title"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.enabled"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.value"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.text"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.print_to_screen"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.print_to_log"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.duration"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.text_color"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.key"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.arguments"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.symbol"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.host_signature"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.conversion_type"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.comparison"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.receiver_event"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.collection_type"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.collection_field"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.collection_variant"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.collection_body"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.collection_count"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.library_input"
+                            },
+                            {
+                              "kind": "text",
+                              "value": "blueprint.library_parameter"
+                            }
+                          ],
+                          "item": null,
+                          "kind": "text",
+                          "maximum": null,
+                          "minimum": null,
+                          "required": true
+                        }
+                      },
+                      {
+                        "description": "For blueprint.library_input/library_parameter use exactly {library.field: typed PortId/FieldId text, library.value: exact scalar, typed behavior AuthorValue object, or Null to reset}. Field identity must belong to this function.",
+                        "label": "值",
+                        "name": "blueprint.property_value",
+                        "schema": {
+                          "allowed": [],
+                          "item": null,
+                          "kind": null,
+                          "maximum": null,
+                          "minimum": null,
+                          "required": true
+                        }
+                      }
+                    ],
+                    "permission": "project.domain.edit",
+                    "reversible": true,
+                    "risk": "reversible"
+                  }
+                ],
+                "description": "向屏幕和运行日志输出调试字符串",
+                "kind": "blueprint.output.print_string",
+                "label": "Print String",
+                "origin": {
+                  "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                  "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e",
+                  "source_kind": "editor.blueprint_node",
+                  "span": null
+                },
+                "properties": {
+                  "blueprint.category": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "工具"
+                    }
+                  },
+                  "blueprint.duration": {
+                    "mutable": true,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "number",
+                      "value": 2.0
+                    }
+                  },
+                  "blueprint.enabled": {
+                    "mutable": true,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "bool",
+                      "value": true
+                    }
+                  },
+                  "blueprint.height": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "number",
+                      "value": 250.0
+                    }
+                  },
+                  "blueprint.intent": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "blueprint.intent.communicate"
+                    }
+                  },
+                  "blueprint.key": {
+                    "mutable": true,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": ""
+                    }
+                  },
+                  "blueprint.position_x": {
+                    "mutable": true,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "number",
+                      "value": 800.0
+                    }
+                  },
+                  "blueprint.position_y": {
+                    "mutable": true,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "number",
+                      "value": 100.0
+                    }
+                  },
+                  "blueprint.print_to_log": {
+                    "mutable": true,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "bool",
+                      "value": true
+                    }
+                  },
+                  "blueprint.print_to_screen": {
+                    "mutable": true,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "bool",
+                      "value": true
+                    }
+                  },
+                  "blueprint.requires_definition_context": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "bool",
+                      "value": false
+                    }
+                  },
+                  "blueprint.text": {
+                    "mutable": true,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "Hello Cell"
+                    }
+                  },
+                  "blueprint.text_color": {
+                    "mutable": true,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "cyan"
+                    }
+                  },
+                  "blueprint.title": {
+                    "mutable": true,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "Print String"
+                    }
+                  },
+                  "blueprint.value": {
+                    "mutable": true,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "object",
+                      "value": {
+                        "blueprint.duration": {
+                          "kind": "number",
+                          "value": 2.0
+                        },
+                        "blueprint.key": {
+                          "kind": "text",
+                          "value": ""
+                        },
+                        "blueprint.print_to_log": {
+                          "kind": "bool",
+                          "value": true
+                        },
+                        "blueprint.print_to_screen": {
+                          "kind": "bool",
+                          "value": true
+                        },
+                        "blueprint.text": {
+                          "kind": "text",
+                          "value": "Hello Cell"
+                        },
+                        "blueprint.text_color": {
+                          "kind": "text",
+                          "value": "cyan"
+                        }
+                      }
+                    }
+                  },
+                  "blueprint.width": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "number",
+                      "value": 240.0
+                    }
+                  }
+                },
+                "reference": {
+                  "identity": {
+                    "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                    "identity": "document_path",
+                    "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e"
+                  },
+                  "kind": "blueprint.node"
+                },
+                "relations": [
+                  {
+                    "kind": "semantic.contained_by",
+                    "label": null,
+                    "source": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e"
+                      },
+                      "kind": "blueprint.node"
+                    },
+                    "target": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd"
+                      },
+                      "kind": "blueprint.graph"
+                    }
+                  }
+                ],
+                "state": {
+                  "enabled": true,
+                  "expanded": null,
+                  "focused": false,
+                  "read_only": false,
+                  "selected": false,
+                  "status": null
+                }
+              }
+            },
+            {
+              "change": "node_added",
+              "node": {
+                "affordances": [
+                  {
+                    "description": "Current document references are required; node/port existence, template property types and graph validity are checked during preparation.",
+                    "label": "断开全部连接",
+                    "operation": "blueprint.pin_disconnect",
+                    "parameters": [],
+                    "permission": "project.domain.edit",
+                    "reversible": true,
+                    "risk": "reversible"
+                  }
+                ],
+                "description": "布尔 输入 Pin",
+                "kind": "blueprint.pin.boolean",
+                "label": "Print to Screen",
+                "origin": {
+                  "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                  "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:0af6c2eb-002c-509d-86cc-db1f05ffd0c8",
+                  "source_kind": "editor.blueprint_pin",
+                  "span": null
+                },
+                "properties": {
+                  "blueprint.port_direction": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "input"
+                    }
+                  },
+                  "blueprint.port_key": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "print_to_screen"
+                    }
+                  },
+                  "blueprint.port_type": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "布尔"
+                    }
+                  }
+                },
+                "reference": {
+                  "identity": {
+                    "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                    "identity": "document_path",
+                    "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:0af6c2eb-002c-509d-86cc-db1f05ffd0c8"
+                  },
+                  "kind": "blueprint.pin"
+                },
+                "relations": [
+                  {
+                    "kind": "semantic.contained_by",
+                    "label": null,
+                    "source": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:0af6c2eb-002c-509d-86cc-db1f05ffd0c8"
+                      },
+                      "kind": "blueprint.pin"
+                    },
+                    "target": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e"
+                      },
+                      "kind": "blueprint.node"
+                    }
+                  }
+                ],
+                "state": {
+                  "enabled": true,
+                  "expanded": null,
+                  "focused": false,
+                  "read_only": false,
+                  "selected": false,
+                  "status": null
+                }
+              }
+            },
+            {
+              "change": "node_added",
+              "node": {
+                "affordances": [
+                  {
+                    "description": "Current document references are required; node/port existence, template property types and graph validity are checked during preparation.",
+                    "label": "断开全部连接",
+                    "operation": "blueprint.pin_disconnect",
+                    "parameters": [],
+                    "permission": "project.domain.edit",
+                    "reversible": true,
+                    "risk": "reversible"
+                  }
+                ],
+                "description": "浮点 输入 Pin",
+                "kind": "blueprint.pin.number",
+                "label": "Duration",
+                "origin": {
+                  "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                  "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:578acc92-96d6-5b06-9206-9c73167b7bb9",
+                  "source_kind": "editor.blueprint_pin",
+                  "span": null
+                },
+                "properties": {
+                  "blueprint.port_direction": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "input"
+                    }
+                  },
+                  "blueprint.port_key": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "duration"
+                    }
+                  },
+                  "blueprint.port_type": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "浮点"
+                    }
+                  }
+                },
+                "reference": {
+                  "identity": {
+                    "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                    "identity": "document_path",
+                    "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:578acc92-96d6-5b06-9206-9c73167b7bb9"
+                  },
+                  "kind": "blueprint.pin"
+                },
+                "relations": [
+                  {
+                    "kind": "semantic.contained_by",
+                    "label": null,
+                    "source": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:578acc92-96d6-5b06-9206-9c73167b7bb9"
+                      },
+                      "kind": "blueprint.pin"
+                    },
+                    "target": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e"
+                      },
+                      "kind": "blueprint.node"
+                    }
+                  }
+                ],
+                "state": {
+                  "enabled": true,
+                  "expanded": null,
+                  "focused": false,
+                  "read_only": false,
+                  "selected": false,
+                  "status": null
+                }
+              }
+            },
+            {
+              "change": "node_added",
+              "node": {
+                "affordances": [
+                  {
+                    "description": "Current document references are required; node/port existence, template property types and graph validity are checked during preparation.",
+                    "label": "断开全部连接",
+                    "operation": "blueprint.pin_disconnect",
+                    "parameters": [],
+                    "permission": "project.domain.edit",
+                    "reversible": true,
+                    "risk": "reversible"
+                  }
+                ],
+                "description": "名称 输入 Pin",
+                "kind": "blueprint.pin.name",
+                "label": "Key",
+                "origin": {
+                  "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                  "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:a78aa07e-4c27-5d71-8ebf-e90c0f0cdc8d",
+                  "source_kind": "editor.blueprint_pin",
+                  "span": null
+                },
+                "properties": {
+                  "blueprint.port_direction": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "input"
+                    }
+                  },
+                  "blueprint.port_key": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "key"
+                    }
+                  },
+                  "blueprint.port_type": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "名称"
+                    }
+                  }
+                },
+                "reference": {
+                  "identity": {
+                    "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                    "identity": "document_path",
+                    "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:a78aa07e-4c27-5d71-8ebf-e90c0f0cdc8d"
+                  },
+                  "kind": "blueprint.pin"
+                },
+                "relations": [
+                  {
+                    "kind": "semantic.contained_by",
+                    "label": null,
+                    "source": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:a78aa07e-4c27-5d71-8ebf-e90c0f0cdc8d"
+                      },
+                      "kind": "blueprint.pin"
+                    },
+                    "target": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e"
+                      },
+                      "kind": "blueprint.node"
+                    }
+                  }
+                ],
+                "state": {
+                  "enabled": true,
+                  "expanded": null,
+                  "focused": false,
+                  "read_only": false,
+                  "selected": false,
+                  "status": null
+                }
+              }
+            },
+            {
+              "change": "node_added",
+              "node": {
+                "affordances": [
+                  {
+                    "description": "Current document references are required; node/port existence, template property types and graph validity are checked during preparation.",
+                    "label": "断开全部连接",
+                    "operation": "blueprint.pin_disconnect",
+                    "parameters": [],
+                    "permission": "project.domain.edit",
+                    "reversible": true,
+                    "risk": "reversible"
+                  }
+                ],
+                "description": "执行 输入 Pin",
+                "kind": "blueprint.pin.flow",
+                "label": "exec",
+                "origin": {
+                  "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                  "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:d67feab2-3658-5c03-a840-9c9a929e1333",
+                  "source_kind": "editor.blueprint_pin",
+                  "span": null
+                },
+                "properties": {
+                  "blueprint.port_direction": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "input"
+                    }
+                  },
+                  "blueprint.port_key": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "exec"
+                    }
+                  },
+                  "blueprint.port_type": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "执行"
+                    }
+                  }
+                },
+                "reference": {
+                  "identity": {
+                    "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                    "identity": "document_path",
+                    "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:d67feab2-3658-5c03-a840-9c9a929e1333"
+                  },
+                  "kind": "blueprint.pin"
+                },
+                "relations": [
+                  {
+                    "kind": "semantic.contained_by",
+                    "label": null,
+                    "source": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:d67feab2-3658-5c03-a840-9c9a929e1333"
+                      },
+                      "kind": "blueprint.pin"
+                    },
+                    "target": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e"
+                      },
+                      "kind": "blueprint.node"
+                    }
+                  }
+                ],
+                "state": {
+                  "enabled": true,
+                  "expanded": null,
+                  "focused": false,
+                  "read_only": false,
+                  "selected": false,
+                  "status": null
+                }
+              }
+            },
+            {
+              "change": "node_added",
+              "node": {
+                "affordances": [
+                  {
+                    "description": "Exec/Flow inputs accept multiple incoming wires. Each Exec/Flow output has one continuation: reconnecting replaces only that output's old wire. Data inputs accept one value: reconnecting replaces only that input's old wire; data outputs may fan out. Duplicate wires are idempotent. No implicit parallel fork or barrier/join is created.",
+                    "label": "连接到输入",
+                    "operation": "blueprint.pin_connect",
+                    "parameters": [
+                      {
+                        "description": null,
+                        "label": "目标 Pin",
+                        "name": "blueprint.target_pin",
+                        "schema": {
+                          "allowed": [],
+                          "item": null,
+                          "kind": "reference",
+                          "maximum": null,
+                          "minimum": null,
+                          "required": true
+                        }
+                      }
+                    ],
+                    "permission": "project.domain.edit",
+                    "reversible": true,
+                    "risk": "reversible"
+                  },
+                  {
+                    "description": "Current document references are required; node/port existence, template property types and graph validity are checked during preparation.",
+                    "label": "断开全部连接",
+                    "operation": "blueprint.pin_disconnect",
+                    "parameters": [],
+                    "permission": "project.domain.edit",
+                    "reversible": true,
+                    "risk": "reversible"
+                  }
+                ],
+                "description": "执行 输出 Pin",
+                "kind": "blueprint.pin.flow",
+                "label": "then",
+                "origin": {
+                  "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                  "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:dfb705ca-bee6-560c-8d0c-dc1a0850a300",
+                  "source_kind": "editor.blueprint_pin",
+                  "span": null
+                },
+                "properties": {
+                  "blueprint.port_direction": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "output"
+                    }
+                  },
+                  "blueprint.port_key": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "then"
+                    }
+                  },
+                  "blueprint.port_type": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "执行"
+                    }
+                  }
+                },
+                "reference": {
+                  "identity": {
+                    "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                    "identity": "document_path",
+                    "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:dfb705ca-bee6-560c-8d0c-dc1a0850a300"
+                  },
+                  "kind": "blueprint.pin"
+                },
+                "relations": [
+                  {
+                    "kind": "semantic.contained_by",
+                    "label": null,
+                    "source": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:dfb705ca-bee6-560c-8d0c-dc1a0850a300"
+                      },
+                      "kind": "blueprint.pin"
+                    },
+                    "target": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e"
+                      },
+                      "kind": "blueprint.node"
+                    }
+                  }
+                ],
+                "state": {
+                  "enabled": true,
+                  "expanded": null,
+                  "focused": false,
+                  "read_only": false,
+                  "selected": false,
+                  "status": null
+                }
+              }
+            },
+            {
+              "change": "node_added",
+              "node": {
+                "affordances": [
+                  {
+                    "description": "Current document references are required; node/port existence, template property types and graph validity are checked during preparation.",
+                    "label": "断开全部连接",
+                    "operation": "blueprint.pin_disconnect",
+                    "parameters": [],
+                    "permission": "project.domain.edit",
+                    "reversible": true,
+                    "risk": "reversible"
+                  }
+                ],
+                "description": "字符串 输入 Pin",
+                "kind": "blueprint.pin.string",
+                "label": "In String",
+                "origin": {
+                  "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                  "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:e3ebccb7-37d2-597f-be1f-7eeffbb0ad69",
+                  "source_kind": "editor.blueprint_pin",
+                  "span": null
+                },
+                "properties": {
+                  "blueprint.port_direction": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "input"
+                    }
+                  },
+                  "blueprint.port_key": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "value"
+                    }
+                  },
+                  "blueprint.port_type": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "字符串"
+                    }
+                  }
+                },
+                "reference": {
+                  "identity": {
+                    "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                    "identity": "document_path",
+                    "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:e3ebccb7-37d2-597f-be1f-7eeffbb0ad69"
+                  },
+                  "kind": "blueprint.pin"
+                },
+                "relations": [
+                  {
+                    "kind": "semantic.contained_by",
+                    "label": null,
+                    "source": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:e3ebccb7-37d2-597f-be1f-7eeffbb0ad69"
+                      },
+                      "kind": "blueprint.pin"
+                    },
+                    "target": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e"
+                      },
+                      "kind": "blueprint.node"
+                    }
+                  }
+                ],
+                "state": {
+                  "enabled": true,
+                  "expanded": null,
+                  "focused": false,
+                  "read_only": false,
+                  "selected": false,
+                  "status": null
+                }
+              }
+            },
+            {
+              "change": "node_added",
+              "node": {
+                "affordances": [
+                  {
+                    "description": "Current document references are required; node/port existence, template property types and graph validity are checked during preparation.",
+                    "label": "断开全部连接",
+                    "operation": "blueprint.pin_disconnect",
+                    "parameters": [],
+                    "permission": "project.domain.edit",
+                    "reversible": true,
+                    "risk": "reversible"
+                  }
+                ],
+                "description": "布尔 输入 Pin",
+                "kind": "blueprint.pin.boolean",
+                "label": "Print to Log",
+                "origin": {
+                  "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                  "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:fb7baea8-c329-5a6a-bb6f-dbcdd3e50f42",
+                  "source_kind": "editor.blueprint_pin",
+                  "span": null
+                },
+                "properties": {
+                  "blueprint.port_direction": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "input"
+                    }
+                  },
+                  "blueprint.port_key": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "print_to_log"
+                    }
+                  },
+                  "blueprint.port_type": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "布尔"
+                    }
+                  }
+                },
+                "reference": {
+                  "identity": {
+                    "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                    "identity": "document_path",
+                    "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:fb7baea8-c329-5a6a-bb6f-dbcdd3e50f42"
+                  },
+                  "kind": "blueprint.pin"
+                },
+                "relations": [
+                  {
+                    "kind": "semantic.contained_by",
+                    "label": null,
+                    "source": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:fb7baea8-c329-5a6a-bb6f-dbcdd3e50f42"
+                      },
+                      "kind": "blueprint.pin"
+                    },
+                    "target": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e"
+                      },
+                      "kind": "blueprint.node"
+                    }
+                  }
+                ],
+                "state": {
+                  "enabled": true,
+                  "expanded": null,
+                  "focused": false,
+                  "read_only": false,
+                  "selected": false,
+                  "status": null
+                }
+              }
+            },
+            {
+              "change": "node_added",
+              "node": {
+                "affordances": [
+                  {
+                    "description": "Current document references are required; node/port existence, template property types and graph validity are checked during preparation.",
+                    "label": "断开全部连接",
+                    "operation": "blueprint.pin_disconnect",
+                    "parameters": [],
+                    "permission": "project.domain.edit",
+                    "reversible": true,
+                    "risk": "reversible"
+                  }
+                ],
+                "description": "颜色 输入 Pin",
+                "kind": "blueprint.pin.color",
+                "label": "Text Color",
+                "origin": {
+                  "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                  "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:ffbf8d89-36f0-5b7a-84f8-4e6bb58efb45",
+                  "source_kind": "editor.blueprint_pin",
+                  "span": null
+                },
+                "properties": {
+                  "blueprint.port_direction": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "input"
+                    }
+                  },
+                  "blueprint.port_key": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "text_color"
+                    }
+                  },
+                  "blueprint.port_type": {
+                    "mutable": false,
+                    "sensitive": false,
+                    "value": {
+                      "kind": "text",
+                      "value": "颜色"
+                    }
+                  }
+                },
+                "reference": {
+                  "identity": {
+                    "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                    "identity": "document_path",
+                    "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:ffbf8d89-36f0-5b7a-84f8-4e6bb58efb45"
+                  },
+                  "kind": "blueprint.pin"
+                },
+                "relations": [
+                  {
+                    "kind": "semantic.contained_by",
+                    "label": null,
+                    "source": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e/pin/bppin:ffbf8d89-36f0-5b7a-84f8-4e6bb58efb45"
+                      },
+                      "kind": "blueprint.pin"
+                    },
+                    "target": {
+                      "identity": {
+                        "document": "01a13dc0-2052-7d80-aca0-551e609cb816",
+                        "identity": "document_path",
+                        "path": "behavior/bpdefinition:6661710c-7660-5eea-b75e-c0bb6cfe1427/graphs/bpgraph:63163bd3-2286-5ecd-8e67-dfa1ad2cf5fd/nodes/bpnode:01a13dcb-5992-7032-bf5c-69b74cfaed6e"
+                      },
+                      "kind": "blueprint.node"
+                    }
+                  }
+                ],
+                "state": {
+                  "enabled": true,
+                  "expanded": null,
+                  "focused": false,
+                  "read_only": false,
+                  "selected": false,
+                  "status": null
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "asset": "asset:01a13dc0-2052-7d80-aca0-551e609cb816",
+        "change": "working_copy_changed",
+        "dirty": true
+      }
+    ],
+    "command_id": "projectcmd:01a13dcb-5987-78c2-ba51-a1300d374961",
+    "expected_edit": {
+      "seq": 4,
+      "session": "projectedit:01a13dbf-06de-7c71-a84f-87129bda6190"
+    },
+    "expected_revision": 4,
+    "is_reconciliation": false,
+    "project": "project:01a13dbf-0661-7513-9dc9-6cecc9746d69"
+  }
+}

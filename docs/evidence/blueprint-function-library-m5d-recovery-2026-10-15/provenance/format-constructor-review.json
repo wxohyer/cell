@@ -1,0 +1,10 @@
+{
+  "registry_sha256": "a833558b186a1b6190403d998a98df8f88d65c9b06a365b94eaa03d7b10601c6",
+  "reviewed_changes": [
+    "resource_contract strict nested DTO decode/budget size check",
+    "consume_ui_resource_read delegates previous two decodes",
+    "bound_ui_query_projections preserves full2MiB operational contracts and old16KiB display summary"
+  ],
+  "changes_author_format": false,
+  "only_registry_metadata_after_last_Rust_full_gate": true
+}

@@ -110,8 +110,11 @@ Native 静态 publisher 7 项、真实 Controller 3 项通过；两个 target �
 正式菜单路由已接入；后续实际GUI导出两包、Native新项目导入/批准/隔离冷缓存复跑与Web导入编辑/
 冷reload复跑有独立证据。最新constructor修补后完整 App为1159 passed、0 failed、50 ignored，367.14s、exit0；
 先前1157快照、随后recipe-worker fixture失败与修正完整保留；wasm all-targets也exit0、12.73s，
-警告保留。UI修补/D4F GUI及兼容升级、missing/restore生命周期另收证；
-前三轮失败与测试修正保留。Native冷缓存不等于OS断网；Web采用完整本地静态服务形态，
+警告保留。UI构造参数的实际Native表单与完整保存冷重开见
+[D4F](../../docs/evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/README.md)；
+兼容重绑定的完整Undo/Redo、缺来源拒绝、冷重开和GUI精确恢复后授权运行见
+[M5D](../../docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/README.md)。
+各轮失败与测试修正保留。Native冷缓存不等于OS断网；Web采用完整本地静态服务形态，
 不宣称禁用loopback或airplane时可reload；constructor新构建完整本地静态库存65项与11文件HTTP重放通过，旧库存保留，recipe另列。
 GUI原件见 [M5C](../../docs/evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md)，
 源码、原始失败与精确范围见 [M5B 证据草稿](../../docs/evidence/blueprint-function-library-m5b-2026-10-15/README.md)。

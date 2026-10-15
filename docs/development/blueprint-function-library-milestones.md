@@ -1,6 +1,6 @@
 # 蓝图函数库实施里程碑
 
-> 状态：2026-10-15 M0/M1/M1A/M2/M2A 与 M3A/M3B/M3C/M3D 已完成各自门禁；M4/M5整体结论待Root确认。M5A基础、M5B静态发布与最新App1159/0/50通过，GUI/本地静态发行及兼容升级按各自精选证据核对。
+> 状态：2026-10-15，批准的 M0–M5 范围已完成实现与分阶段验收，可供用户最终检查。M4/M5 平台覆盖和发行形态的具体限制见下方当前交付状态；M6 不在本轮范围。
 > 基线：`5730aef29c9054435b6ccadc5e83f4f9f35aa2e6`。
 > 唯一设计入口：[蓝图函数库统一设计](../architecture/blueprint-function-library-design.md)。
 
@@ -147,14 +147,18 @@ WASM digest、配置、命令、结果与未解决问题。本文不预建未执
 实际通过状态以记录中的命令与证据为准。每版完成实现、相关测试、真实运行检查与文档同步，
 再提交可解释的边界。M6 为后续按需求选择的能力，不是本轮 M0 至 M5 的默认范围。
 
-M5B 的 [App 发布证据草稿](../evidence/blueprint-function-library-m5b-2026-10-15/README.md) 已记录
-publisher 7/7 与 Controller 3/3，以及正式菜单到原资源包保存器的接线。精确三 profile 静态校验、
-完整保存包/许可核验和 schema 1 派生报告均有记录；这些没有创建执行授权或完成实际 GUI/offline 验收。
-最新完整 App constructor修补后为1159 passed / 0 failed / 50 ignored，367.14s、exit0；此前各轮完整日志与测试修正均保留。
-[M5C GUI发布/冷缓存证据](../evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md)
-另证实际导出/导入与Native新环境复跑。Web完整本地静态服务recipe/inventory已收45静态检查及11文件HTTP重放通过，不支持将
-CDP全面offline失败写成airplane可reload；F20、M5和M4总完成仍按各自范围核对。
+| 范围 | 当前结果与证据 |
+| --- | --- |
+| M0–M3 | 契约、内置/外部标量、Bytes 所有权与真实压缩算法、双端作者运行及保存重开均完成各阶段门，详见进展中的原始阶段记录。 |
+| M4 | 复合类型、来源与 SDK/guest、参数编译及正式作者 Command 已完成；[D4D](../evidence/blueprint-function-library-m4d4d-gui-2026-10-15/README.md) 证明 Native/Web 函数 GUI 链，[D4E](../evidence/blueprint-function-library-m4d4e-constructor-query-2026-10-15/README.md) 证明共享构造合同 Native/Chrome 回归，[D4F](../evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/README.md) 证明 Native UI 构造表单、历史与完整保存冷重开。 |
+| M5 发布 | [M5B](../evidence/blueprint-function-library-m5b-2026-10-15/README.md) publisher 7/7、Controller 3/3，实际精确保存闭包及许可核验；[M5C](../evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md) 证明实际双目标导出、Native 导入/隔离冷缓存新进程复跑、Web 导入编辑/重载/下载及完整本地静态分发。 |
+| M5 恢复与回退 | [M5D](../evidence/blueprint-function-library-m5d-recovery-2026-10-15/README.md) 证明兼容发行重绑定及 Undo/Redo、缺来源实际拒绝与新进程完整作者比较、GUI exact restore、未授权拒绝及批准后的真实运行。许可修订保持同模块与合同，不称算法升级。 |
+| M5 性能 | [F22](../evidence/blueprint-function-library-m5-f22-2026-10-15/README.md) 记录真实 release SDK 分解与 Native/Chrome buffer 任务阶梯/热调用/预算边界；不推称 App/VM 高频吞吐。 |
+| 最终构建与测试 | 最新完整 App 1159 passed / 0 failed / 50 ignored，367.14s、exit0；其后 wasm all-targets exit0、12.73s。历史失败、仅测试准备修正和警告保留；50 ignored 不计为执行通过。 |
 
-constructor修补后的1158/1/50及recipe-worker仅测试准备修正保留，随后最新1159/0/50已通过；UI修补/D4F GUI与完整M4结论仍由Root整合。
-
-最新App1159/0/50之后wasm all-targets已exit0、12.73s；21项M5选定源码包括recipe-worker测试，非全source。Native missing/restore及阶段整体结论仍待对应owner/Root证据。
+当前覆盖限制：Web UI constructor 全套产品表单未做窗口复跑，已有共享 Chrome 回归；
+Web 保存重开没有完整作者 JSON 比较，Native 则有完整查询及保存字节比较。运行公开属性
+脱敏，不宣称构造值的逐值 runtime readback。发行是 `.cellpack` 配合现有 Native 应用，
+以及 Web 完整同源 HTTP 静态目录；不包含独立安装器、PWA、`file://` 或禁用 loopback 后重载。
+Native 冷缓存不等于 OS 断网。最新静态库存为 11 文件、65 项检查和 11 文件 HTTP 重放通过，
+旧库存与全面 offline 阻断 Worker 的失败原件保留。

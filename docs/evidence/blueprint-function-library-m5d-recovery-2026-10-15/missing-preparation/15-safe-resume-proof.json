@@ -1,0 +1,13 @@
+{
+  "query_project_revision": 4,
+  "query_document_revision": 3,
+  "clean": true,
+  "accepted_two_nodes_present": {
+    "bpnode:01a13dc7-4ebd-7a70-81dc-e97f9af45cf7": "blueprint.event.begin_play",
+    "bpnode:01a13dc8-36d7-7801-84c5-5bc24769e862": "blueprint.library.call"
+  },
+  "package_source": null,
+  "import_id": "bplibraryimport:01a13dc8-36d7-7801-84c5-5bb388fb033e",
+  "prior_print_prepare": "known failed busy; no apply request issued",
+  "prior_read_error": "preserved terminal rejection; fresh read now succeeds, no writer recovery or reopen performed"
+}

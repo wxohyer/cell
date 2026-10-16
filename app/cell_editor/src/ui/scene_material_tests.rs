@@ -754,6 +754,14 @@ fn material_inspector_real_down_keys_and_enter_publish_highlighted_material() {
 #[test]
 fn material_inspector_rejects_invalidated_pointer_release_then_accepts_fresh_keyboard() {
     let mut fixture = fixture("MaterialInspectorGestureEnds");
+    // Selection invalidation is the source transition under test. Independent
+    // autosave can also replace the material options/lease during a slow suite.
+    #[cfg(feature = "memory-authoring-test")]
+    fixture
+        .app
+        .project_controller
+        .hold_background_publication_for_test(true);
+    settle(&mut fixture.app, None);
     assert_current_material_format(&fixture.app);
     let material = fixture
         .app
@@ -818,6 +826,23 @@ fn material_inspector_rejects_invalidated_pointer_release_then_accepts_fresh_key
     assert_eq!(
         fixture.app.declarative.runtime().scene().focused_widget(),
         Some(next_select_id)
+    );
+    assert_eq!(
+        fixture.app.project_controller.scene_selected_entity(),
+        Some(fixture.second)
+    );
+    assert!(fixture.app.project_controller.scene_edit_ready());
+    assert!(!fixture.app.project_controller.has_pending_publication());
+    assert_eq!(material_controls_enabled(&fixture.app), (true, true, false));
+    assert_eq!(
+        read_material_select(&fixture.app, |select| {
+            select
+                .options()
+                .iter()
+                .position(|option| option.value().ends_with(&material.to_string()))
+        }),
+        Some(index),
+        "fresh keyboard navigation must use the current entity's material options"
     );
 
     // No fresh pointer press occurs from here. Space opens the still-focused control;

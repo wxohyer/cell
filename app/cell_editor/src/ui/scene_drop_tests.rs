@@ -525,6 +525,13 @@ fn assert_capture_released(app: &mut CellEditor) {
 
 fn assert_success(mode: ProjectBrowserViewMode) {
     let mut fixture = Fixture::new("ScenePointerDrop", mode);
+    // Gesture/Undo assertions compare the complete author mark; publication is
+    // independent of those edits and is exercised by explicit Save below.
+    #[cfg(feature = "memory-authoring-test")]
+    fixture
+        .app
+        .project_controller
+        .hold_background_publication_for_test(true);
     let settled_target = settle_drop_source(&mut fixture.app);
     let before = author_mark(&fixture.app);
     let paths = resource_paths(&fixture.app);
@@ -756,6 +763,14 @@ fn list_pointer_drop_places_dragged_prefab_with_one_undo_and_survives_reopen() {
 #[test]
 fn prefab_drop_on_any_floating_or_anchored_tool_region_does_not_create_an_instance() {
     let mut fixture = Fixture::new("SceneToolRegionDrop", ProjectBrowserViewMode::Tiles);
+    // Isolate the no-author-edit contract from a background publication whose
+    // wall-clock deadline can fall inside these real pointer gestures.
+    #[cfg(feature = "memory-authoring-test")]
+    fixture
+        .app
+        .project_controller
+        .hold_background_publication_for_test(true);
+    settle(&mut fixture.app, None);
     let ids = fixture.app.editor_documents.active_scene_ids().unwrap();
     let regions = fixture
         .app

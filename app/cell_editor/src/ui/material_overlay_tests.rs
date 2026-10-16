@@ -336,6 +336,11 @@ fn material_overlay_draft_source_label_updates_immediately_and_stays_correct_in_
         );
     let mut app = CellEditor::new();
     app.project_controller = controller;
+    // This case holds one author source stable while checking disposable Draft
+    // labels. An independent autosave may legitimately replace that source.
+    #[cfg(feature = "memory-authoring-test")]
+    app.project_controller
+        .hold_background_publication_for_test(true);
     app.inspector_owner = InspectorOwner::Editor;
     app.apply_project_outcome(crate::scene_ui::status("打开材质"));
     frames(&mut app, asset, Kind::Author);

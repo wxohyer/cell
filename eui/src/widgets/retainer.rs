@@ -230,7 +230,7 @@ impl Widget for RetainerPanel {
     }
 
     fn is_dirty(&self) -> bool {
-        self.dirty || self.content.is_dirty() || self.cache_invalidated.get()
+        self.dirty || self.content.is_dirty()
     }
 
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
@@ -238,7 +238,6 @@ impl Widget for RetainerPanel {
             crate::widgets::widget::WidgetInvalidation::Layout
         } else if self.dirty
             || self.manual_invalidation.get()
-            || self.cache_invalidated.get()
             || matches!(
                 self.update_mode,
                 RetainerUpdateMode::Always | RetainerUpdateMode::Interval(_)
@@ -256,6 +255,8 @@ impl Widget for RetainerPanel {
         {
             // Hidden/culled content was not painted in this pass. Keep its
             // derived cache invalid without keeping any visible frame demand.
+            // This debt is checked when render exposes the content again; it
+            // must not dirty unrelated pointer frames while the row is culled.
             self.cache_invalidated.set(true);
             self.cached_preferred_size.set(Vec2::ZERO);
         }
@@ -399,7 +400,7 @@ mod tests {
         scene.update(size, crate::UiInput::default());
         assert_eq!(
             scene.with_widget(retainer_id, Widget::invalidation),
-            Some(crate::WidgetInvalidation::Paint)
+            Some(crate::WidgetInvalidation::Clean)
         );
         assert_eq!(
             scene.with_widget(retainer_id, Widget::needs_frame),
@@ -411,6 +412,44 @@ mod tests {
             assert!(!idle.animations_active);
             assert_eq!(idle.timings.layout_passes, 0);
             assert!(!idle.mesh.glyphs.iter().any(|glyph| glyph.color == color));
+        }
+        // Entering the ScrollView legitimately fades its scrollbar in. Settle
+        // that visible feedback before measuring otherwise inert pointer moves.
+        for _ in 0..20 {
+            scene.update(
+                size,
+                crate::UiInput {
+                    pointer: Some(crate::PointerState {
+                        position: Vec2::new(10., 20.),
+                        pressed: false,
+                        released: false,
+                    }),
+                    delta_seconds: 1. / 60.,
+                    ..Default::default()
+                },
+            );
+        }
+        for step in 0..8 {
+            let frame = scene.update(
+                size,
+                crate::UiInput {
+                    pointer: Some(crate::PointerState {
+                        position: Vec2::new(10. + step as f32, 20.),
+                        pressed: false,
+                        released: false,
+                    }),
+                    ..Default::default()
+                },
+            );
+            eprintln!(
+                "EUI_AUDIT culled_retainer_pointer_step={step} base_reused={} mesh_changed={}",
+                frame.timings.base_mesh_reused, frame.mesh_changed
+            );
+            assert!(
+                frame.timings.base_mesh_reused,
+                "an offscreen cache debt must not rebuild visible content"
+            );
+            assert_eq!(frame.timings.layout_passes, 0);
         }
         scene.with_widget_mut_preserving_structure(scroll_id, |widget| {
             widget

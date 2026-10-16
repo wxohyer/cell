@@ -354,7 +354,7 @@ pub(super) fn dispatch_capture_phase(
     ctx.set_overlay_keyboard_target(frame.overlay_keyboard_target == Some(widget.id()));
     widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output);
+    merge_event_output(frame, output, widget.id());
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Capture,
@@ -422,7 +422,7 @@ pub(super) fn dispatch_target_phase(
     ctx.set_overlay_keyboard_target(frame.overlay_keyboard_target == Some(widget.id()));
     widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output);
+    merge_event_output(frame, output, widget.id());
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Target,
@@ -478,7 +478,7 @@ pub(super) fn dispatch_bubble_phase(
     ctx.set_overlay_keyboard_target(frame.overlay_keyboard_target == Some(widget.id()));
     widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output);
+    merge_event_output(frame, output, widget.id());
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Bubble,
@@ -508,7 +508,7 @@ pub(super) fn event_with_translation(event: &UiEvent, translation: Vec2) -> UiEv
     local
 }
 
-pub(super) fn merge_event_output(frame: &mut UiFrame, output: EventOutput) {
+pub(super) fn merge_event_output(frame: &mut UiFrame, output: EventOutput, owner: WidgetId) {
     frame.clipboard_intents.extend(output.clipboard_intents);
     frame.actions.extend(output.actions);
     if let Some(requested) = output.focus_request {
@@ -519,7 +519,10 @@ pub(super) fn merge_event_output(frame: &mut UiFrame, output: EventOutput) {
     }
     match output.invalidation {
         WidgetInvalidation::Clean => {}
-        WidgetInvalidation::Paint => frame.event_paint_requested = true,
+        WidgetInvalidation::Paint => {
+            frame.event_paint_requested = true;
+            frame.event_paint_owners.insert(owner);
+        }
         WidgetInvalidation::Layout => frame.post_interaction_layout = true,
     }
     if let Some(cursor_icon) = output.cursor_icon {

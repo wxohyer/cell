@@ -45,6 +45,7 @@ struct ViewOrigin {
     asset: db::AssetId,
     kind: EditorKind,
     ui_views: Option<crate::ui_author_view::UiAuthorViews>,
+    scene_surface: Option<Rc<Cell<crate::spatial_author_document::SceneAuthorSurface>>>,
     document_root: WidgetId,
     grid: WidgetId,
     key: String,
@@ -65,6 +66,11 @@ impl ViewOrigin {
             views.surface() != ui_editor_frontend::author_view::UiAuthorSurface::Logic
         }) {
             return Err(error("stale_observation", "UI 作者表面已离开 Logic"));
+        }
+        if self.scene_surface.as_ref().is_some_and(|surface| {
+            surface.get() != crate::spatial_author_document::SceneAuthorSurface::Logic
+        }) {
+            return Err(error("stale_observation", "Scene 作者表面已离开 Logic"));
         }
         scene
             .with_widget_bounded(self.grid, SemanticsLimits::default(), |widget| {
@@ -201,10 +207,16 @@ fn map_guard(error: BridgeError) -> SemanticsRejection {
 
 impl CellEditor {
     /// Source kind comes from the actual owning document and active author surface.
-    /// Scene Logic and UI Layout are deliberately outside this Inspector lane.
+    /// Scene Logic uses the same original source/view guard; Prefab and Layout are excluded.
     fn editor_ui_document_kind(&self) -> Option<EditorKind> {
         match self.project_controller.active_document()?.1 {
             EditorKind::Blueprint => Some(EditorKind::Blueprint),
+            EditorKind::Scene
+                if self.editor_documents.spatial_author_surface()
+                    == Some(crate::spatial_author_document::SceneAuthorSurface::Logic) =>
+            {
+                Some(EditorKind::Scene)
+            }
             EditorKind::Ui
                 if self.ui_author_surface()
                     == Some(ui_editor_frontend::author_view::UiAuthorSurface::Logic) =>
@@ -262,7 +274,12 @@ impl CellEditor {
         let (project, asset, kind, document_root, grid, key) = self
             .editor_documents
             .active_blueprint_inspector_view_identity()
-            .ok_or_else(|| error("unsupported", "当前不是独立 Blueprint 或 UI Logic 文档"))?;
+            .ok_or_else(|| {
+                error(
+                    "unsupported",
+                    "当前不是独立 Blueprint、UI Logic 或 Scene Logic 文档",
+                )
+            })?;
         if key.len() > SemanticsLimits::default().string_bytes {
             return Err(error("budget_exceeded", "文档身份超过语义预算"));
         }
@@ -272,6 +289,9 @@ impl CellEditor {
             kind,
             ui_views: (kind == EditorKind::Ui)
                 .then(|| self.editor_documents.active_ui_views())
+                .flatten(),
+            scene_surface: (kind == EditorKind::Scene)
+                .then(|| self.editor_documents.active_scene_logic_surface_identity())
                 .flatten(),
             document_root,
             grid,
@@ -910,7 +930,26 @@ fn validate_select(
             .map(EditorUiContext::from)
             .as_ref()
             != Some(context)
-        || app.project_controller.has_pending_operation()
+        || !app
+            .project_controller
+            .blueprint_snapshot()
+            .is_some_and(|snapshot| {
+                snapshot.document.node(node).is_some_and(|node| {
+                    matches!(
+                        node.property,
+                        blueprint_editor::NodeProperty::LibraryCall(_)
+                    )
+                })
+            })
+    {
+        return Err(error(
+            "invalid_target",
+            "节点不属于当前已加载的函数库图来源",
+        ));
+    }
+    // Source validation and transient interaction admission are distinct. This
+    // reports only a fixed busy category, never author data or draft contents.
+    if app.project_controller.has_pending_operation()
         || app.blueprint_views.semantics_interaction_blocked(
             app.declarative.runtime().scene(),
             SemanticsLimits::default(),
@@ -929,22 +968,8 @@ fn validate_select(
             .overlay_manager()
             .entries()
             .is_empty()
-        || !app
-            .project_controller
-            .blueprint_snapshot()
-            .is_some_and(|snapshot| {
-                snapshot.document.node(node).is_some_and(|node| {
-                    matches!(
-                        node.property,
-                        blueprint_editor::NodeProperty::LibraryCall(_)
-                    )
-                })
-            })
     {
-        return Err(error(
-            "invalid_target",
-            "节点不属于当前已加载图，或存在未完成的交互",
-        ));
+        return Err(error("busy", "当前图仍有未完成的作者操作、交互或浮层"));
     }
     Ok(())
 }

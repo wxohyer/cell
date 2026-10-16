@@ -596,6 +596,30 @@ pub struct InspectorContext {
     pub graph: crate::GraphTarget,
     pub definition: std::sync::Arc<crate::BlueprintDefinition>,
     pub host_specs: Vec<blueprint::HostOperationSpec>,
+    /// Validated owning-host binding categories; absent metadata cannot grant Animator choices.
+    pub library_bindings: Option<LibraryBindingContext>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryBindingContext {
+    pub host_kind: blueprint_definition::LibraryHostKind,
+    pub bindings: std::collections::BTreeMap<crate::BindingId, blueprint_definition::ObjectKind>,
+}
+impl LibraryBindingContext {
+    pub fn validate(&self, definition: &crate::BlueprintDefinition) -> Result<(), String> {
+        let declared = definition
+            .bindings
+            .iter()
+            .filter(|binding| binding.kind == crate::BindingKind::LocalTarget)
+            .map(|binding| binding.id)
+            .collect::<std::collections::BTreeSet<_>>();
+        if self.bindings.len() > crate::DefinitionLimits::default().declarations
+            || self.bindings.keys().any(|id| !declared.contains(id))
+        {
+            return Err("对象绑定类别投影不属于当前定义".into());
+        }
+        Ok(())
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReferenceChoice {
@@ -1171,6 +1195,7 @@ mod bytes_field_tests {
                 graph,
                 definition: std::sync::Arc::new(body.definition),
                 host_specs: vec![],
+                library_bindings: None,
             },
         )
     }
@@ -1359,7 +1384,27 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
     match field {
         Field::LibraryContext => {
             if library_context(node, ctx).is_ok_and(|(_, _, spec, _)| spec.host_context.is_some()) {
-                result.extend(library_context_choices(&d.bindings));
+                let (_, _, spec, _) =
+                    library_context(node, ctx).expect("validated library context");
+                let expected = spec.host_context.expect("context callable").object_kind();
+                let supported = expected != blueprint_definition::ObjectKind::Animator
+                    || ctx.library_bindings.as_ref().is_some_and(|source| {
+                        source.host_kind == blueprint_definition::LibraryHostKind::Scene
+                    });
+                let eligible = d
+                    .bindings
+                    .iter()
+                    .filter(|binding| {
+                        binding.kind == crate::BindingKind::LocalTarget
+                            && supported
+                            && ctx.library_bindings.as_ref().map_or(
+                                expected == blueprint_definition::ObjectKind::UiWidget,
+                                |source| source.bindings.get(&binding.id) == Some(&expected),
+                            )
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                result.extend(library_context_choices(&eligible));
             }
         }
         Field::LibraryErrorMode => {

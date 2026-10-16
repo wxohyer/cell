@@ -1157,9 +1157,16 @@ impl Automation {
         );
         std::thread::spawn(move || {
             let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                pollster::block_on(session.read_asset_metadata(project, asset, revision))
-                    .map(|_| ())
-                    .map_err(Into::into)
+                // Retry only this immutable authorization read at its original
+                // revision. The original operation stays pending; dispatching
+                // the View intent still happens once after final Host checks.
+                let context = cell_storage::OperationContext::default()
+                    .with_priority(cell_storage::OperationPriority::High);
+                pollster::block_on(crate::run_input::read_with_backoff(&context, || {
+                    session.read_asset_metadata(project, asset, revision)
+                }))
+                .map(|_| ())
+                .map_err(Into::into)
             }))
             .unwrap_or_else(|_| {
                 Err(BridgeError::new(

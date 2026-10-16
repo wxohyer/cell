@@ -187,6 +187,12 @@ pub enum RuntimeIntent {
         run: blueprint::RunId,
         expected_grant_generation: u64,
     },
+    #[serde(rename = "scene_animator_revoke")]
+    RevokeSceneAnimator {
+        run: blueprint::RunId,
+        expected_grant_generation: u64,
+        access: crate::application_runtime_host::SceneAnimatorAccess,
+    },
     Observe {
         #[serde(deserialize_with = "required_optional_run")]
         run: Option<blueprint::RunId>,
@@ -221,6 +227,7 @@ impl RuntimeIntent {
             Self::Stop { .. } => "run.stop",
             Self::RevokeDiagnostics { .. } => "run.diagnostics.revoke",
             Self::RevokeUiValue { .. } => "run.ui_value.revoke",
+            Self::RevokeSceneAnimator { .. } => "run.scene_animator.revoke",
             Self::Observe { .. } => "run.observe",
             Self::UiObserve { .. } => "run.ui.observe",
             Self::UiPerform { .. } => "run.ui.perform",
@@ -241,7 +248,8 @@ impl RuntimeIntent {
             | Self::Resume { run }
             | Self::Stop { run }
             | Self::RevokeDiagnostics { run, .. }
-            | Self::RevokeUiValue { run, .. } => Some(*run),
+            | Self::RevokeUiValue { run, .. }
+            | Self::RevokeSceneAnimator { run, .. } => Some(*run),
             Self::Observe { run } => *run,
             Self::UiObserve { owner } | Self::UiPerform { owner, .. } => Some(owner.run),
             Self::Interfaces { instance } => Some(instance.owner.run),
@@ -257,6 +265,10 @@ impl RuntimeIntent {
                 ..
             }
             | Self::RevokeUiValue {
+                expected_grant_generation,
+                ..
+            }
+            | Self::RevokeSceneAnimator {
                 expected_grant_generation,
                 ..
             } => *expected_grant_generation == 0,
@@ -424,6 +436,38 @@ mod tests {
             assert!(
                 serde_json::from_value::<RuntimeIntent>(serde_json::json!({"intent":tag})).is_err()
             );
+        }
+    }
+
+    #[test]
+    fn animator_revocation_retains_exact_run_generation_and_closed_access_selection() {
+        let run = SystemIdGenerator.generate::<blueprint::RunId>();
+        for access in ["read", "seek"] {
+            let request = tool_request(
+                "run.scene_animator.revoke",
+                serde_json::json!({
+                    "run":run,"expected_grant_generation":3,"access":access,
+                }),
+            )
+            .unwrap();
+            let super::super::Request::Runtime { intent } = request else {
+                panic!("runtime request required")
+            };
+            assert_eq!(intent.run(), Some(run));
+            assert_eq!(intent.operation(), "run.scene_animator.revoke");
+            assert!(!intent.is_read_only());
+            let wire = serde_json::to_value(intent).unwrap();
+            assert_eq!(wire["expected_grant_generation"], 3);
+            assert_eq!(wire["access"], access);
+        }
+        for arguments in [
+            serde_json::json!({"run":run,"expected_grant_generation":0,"access":"read"}),
+            serde_json::json!({"run":run,"expected_grant_generation":3,"access":"write"}),
+            serde_json::json!({"run":run,"expected_grant_generation":3,"access":"all"}),
+            serde_json::json!({"run":run,"expected_grant_generation":3}),
+            serde_json::json!({"expected_grant_generation":3,"access":"read"}),
+        ] {
+            assert!(tool_request("run.scene_animator.revoke", arguments).is_err());
         }
     }
 }

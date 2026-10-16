@@ -463,7 +463,7 @@ impl CellEditor {
                 "reserved":region.reserved.map(RuntimeOwnerRef::from),
             })).collect::<Vec<_>>();
         Ok(
-            json!({"run":observation.run,"state":format!("{:?}",observation.state).to_lowercase(),"source_stale":observation.source_stale,"active_seconds":observation.active_time.as_secs_f64(),"owners":owners,"instances":instances,"ui":ui,"regions":regions,"audio":live.host.scene_host.observe_audio(),"ui_value_access":live.host.ui_value_snapshot(observation.run, observation.state).map(|snapshot| json!({"run":snapshot.run,"grant_generation":snapshot.generation,"enabled":snapshot.enabled})),"library_diagnostics":{"grant_generation":live.host.diagnostic_grant_generation(),"enabled":live.host.diagnostic_enabled() && matches!(observation.state,cell_runtime::RunState::Running | cell_runtime::RunState::Paused)},"tasks":observation.tasks,"waiting":observation.waiting,"service_waits":observation.service_waits,"queued_events":observation.queued_events,"faulted_instances":observation.faulted_instances,"diagnostics":observation.diagnostics.iter().map(|e|json!({"kind":format!("{:?}",e.kind).to_lowercase(),"message_redacted":true})).collect::<Vec<_>>(),"author_history_changed":false}),
+            json!({"run":observation.run,"state":format!("{:?}",observation.state).to_lowercase(),"source_stale":observation.source_stale,"active_seconds":observation.active_time.as_secs_f64(),"owners":owners,"instances":instances,"ui":ui,"regions":regions,"audio":live.host.scene_host.observe_audio(),"scene_animator_access":live.host.scene_animator_snapshot(observation.run, observation.state).map(|s| json!({"run":s.run,"grant_generation":s.generation,"read_enabled":s.read_enabled,"seek_enabled":s.seek_enabled})),"ui_value_access":live.host.ui_value_snapshot(observation.run, observation.state).map(|snapshot| json!({"run":snapshot.run,"grant_generation":snapshot.generation,"enabled":snapshot.enabled})),"library_diagnostics":{"grant_generation":live.host.diagnostic_grant_generation(),"enabled":live.host.diagnostic_enabled() && matches!(observation.state,cell_runtime::RunState::Running | cell_runtime::RunState::Paused)},"tasks":observation.tasks,"waiting":observation.waiting,"service_waits":observation.service_waits,"queued_events":observation.queued_events,"faulted_instances":observation.faulted_instances,"diagnostics":observation.diagnostics.iter().map(|e|json!({"kind":format!("{:?}",e.kind).to_lowercase(),"message_redacted":true})).collect::<Vec<_>>(),"author_history_changed":false}),
         )
     }
     pub(super) fn automation_runtime_poll(&self, sequence: u64) -> Reply {
@@ -609,6 +609,15 @@ impl CellEditor {
                 expected_grant_generation,
             } => {
                 self.revoke_application_ui_value(run, expected_grant_generation)
+                    .map_err(runtime_error)?;
+                self.runtime_observation()
+            }
+            RuntimeIntent::RevokeSceneAnimator {
+                run,
+                expected_grant_generation,
+                access,
+            } => {
+                self.revoke_application_scene_animator(run, expected_grant_generation, access)
                     .map_err(runtime_error)?;
                 self.runtime_observation()
             }

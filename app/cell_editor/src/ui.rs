@@ -88,6 +88,8 @@ mod hierarchy_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/library_diagnostic_tests.rs"]
 mod library_diagnostic_tests;
+#[cfg(all(test, unix, not(target_arch = "wasm32")))]
+mod library_scene_animator_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod library_ui_value_tests;
 #[path = "ui/material_author.rs"]
@@ -4164,6 +4166,16 @@ impl EuiApplication for CellEditor {
                             |error| error,
                             |_| "此运行的控件函数读写权限已撤销".to_owned(),
                         );
+                    self.with_workbench_mut(|workbench| {
+                        workbench.chrome_mut().status_left = status
+                    });
+                }
+                while let Some((run, generation, access)) =
+                    self.run_output.take_library_animator_revoke()
+                {
+                    let status = self
+                        .revoke_application_scene_animator(run, generation, access)
+                        .map_or_else(|error| error, |_| "此运行的动画函数权限已撤销".to_owned());
                     self.with_workbench_mut(|workbench| {
                         workbench.chrome_mut().status_left = status
                     });

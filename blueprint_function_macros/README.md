@@ -54,7 +54,8 @@ compound derive/typed raw/Wire 待 M4C；本阶段不把 Struct/Enum/Vec 自动�
 
 ## 显式绑定对象 Context
 
-`host_context="ui_widget"` 只声明唯一 Definition `HostContextSpec::BoundObject` / `UiWidget`。
+`host_context="ui_widget"` 或 `host_context="animator"` 显式生成唯一 Definition
+`HostContextSpec::BoundObject` 的 `UiWidget` / `Animator` 类别。
 标签要求 Number Query/Write Function、reads=host 和原首借用 Context；Compute、Task、
 observations、typed、buffer 与 guest 导出拒绝此能力。静态与 Native 描述生成相同元数据，
 没有从 capability 字符串猜对象类型，也不把 Context 增加为输入/参数或允许 Handle 标量。
@@ -157,3 +158,8 @@ guest raw与Native metadata都用Definition的稳定ID helper，动态SDK仍核�
 真实consumer的SDK改名、Prelude/assert遮蔽及默认路径保持卫生性；旧scalar/buffer raw tags
 没有因为StaticScalar成为同一描述的alias而变化。示例见
 [typed函数](../examples/blueprint/typed_functions/README.md)。
+
+B2b Animator 使用同一 Number-only Context 路径，种类来自标签而非 capability 字符串。
+真实消费方编译用例同时覆盖 Animator 别名成功及 bool/f32、Task、buffer、typed、
+observations、Context 业务 Pin 与 guest 的拒绝；该新增源码仍待主测试中心执行。
+Scene-only Owner/endpoint 与精确发行授权由 Runtime/App 核验，不在宏层假造。

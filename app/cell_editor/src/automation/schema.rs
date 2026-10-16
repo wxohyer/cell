@@ -55,6 +55,16 @@ pub fn prepare_tags() -> &'static [&'static str] {
         "save_all",
     ]
 }
+/// The same strict view-intent shape is published through capabilities and MCP.
+pub fn view_intent() -> Value {
+    let asset = typed_id::<db::AssetId>();
+    json!({"oneOf":[
+        variant("intent", "activate_document", json!({"asset":asset}), &["asset"]),
+        variant("intent", "set_mode", json!({"asset":asset,"mode":{"enum":["design","preview","logic"]}}), &["asset","mode"]),
+        variant("intent", "fit", json!({"asset":asset}), &["asset"]),
+        variant("intent", "set_zoom", json!({"asset":asset,"factor":{"type":"number","minimum":0.1,"maximum":8}}), &["asset","factor"])
+    ]})
+}
 fn defs() -> Map<String, Value> {
     let mut d = Map::new();
     d.insert("AssetId".into(), typed_id::<db::AssetId>());
@@ -483,6 +493,7 @@ fn program_inventory() -> Value {
 pub fn bundle() -> Value {
     let limits = blueprint_editor::DefinitionLimits::default();
     let mut bundle = json!({"$defs":defs(),"supported_prepare_commands":prepare_tags(),"semantic_schema_version":cell_semantics::SEMANTIC_SCHEMA_VERSION,"asset_query_schema_version":cell_project::ASSET_QUERY_SCHEMA_VERSION,"slot_argument_definition":"SlotValueStoredSlot","typed_id_prefixes":{"project":db::ProjectId::PREFIX,"asset":db::AssetId::PREFIX,"asset_revision":db::AssetRevisionId::PREFIX,"ui_node":ui_editor::UiNodeId::PREFIX,"blueprint_node":blueprint_editor::BlueprintNodeId::PREFIX,"blueprint_pin":blueprint_editor::BlueprintPinId::PREFIX,"blueprint_definition":blueprint_editor::DefinitionId::PREFIX,"blueprint_graph":blueprint_editor::GraphId::PREFIX,"blueprint_binding":blueprint_editor::BindingId::PREFIX,"blueprint_variable":blueprint_editor::VariableId::PREFIX,"blueprint_event":blueprint_editor::EventId::PREFIX,"blueprint_export":blueprint_editor::ExportId::PREFIX,"blueprint_port":blueprint_editor::PortId::PREFIX,"blueprint_handler":blueprint_editor::HandlerId::PREFIX,"semantic_request":cell_semantics::SemanticRequestId::PREFIX,"semantic_session":cell_semantics::SemanticSessionId::PREFIX,"checkpoint":db::ProjectCheckpointId::PREFIX},"author_semantic_request":{"expected_revision":"required exact document revision, not null","dry_run":false},"slot_rules":{"units":"pixels use logical pixels; percent/fraction/anchor/pivot values are normalized 0..1","margin_order":["left","top","right","bottom"],"array_limits":"min/max are width,height pairs; null means no maximum","cross_fields":"max >= min; stretched anchor min < max and corresponding item length Auto; Dock Center uses pixels 0, min 0, max null, resizable false; Slot kind must match parent child policy"},"behavior_argument_definitions":{"behavior.value":"BehaviorAuthorValueArgument","behavior.inputs":"BehaviorPortArguments","behavior.outputs":"BehaviorPortArguments","behavior.resource":"BehaviorResourceArgument"},"behavior_budget":{"graphs":limits.graphs,"nodes":limits.nodes,"connections":limits.connections,"text_bytes":limits.text_bytes,"declarations":limits.declarations,"ports":limits.ports},"validation":"Wire shapes do not replace domain validation, authorization, policy, revision or layout compatibility."});
+    bundle["view_intent"] = view_intent();
     bundle["function_packages"] = json!({"tools":super::import_protocol::inputs().into_iter().filter(|(name, ..)| !name.starts_with("resource.import3d.")).map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
     bundle["import3d"] = json!({"tools":super::import_protocol::inputs().into_iter().filter(|(name, ..)| name.starts_with("resource.import3d.")).map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
     bundle["editor_ui"] = json!({"tools":super::editor_ui_protocol::inputs().into_iter().map(|(name,description,schema,_)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>(),"limits":super::editor_ui_protocol::limits()});

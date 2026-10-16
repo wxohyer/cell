@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 
 #[derive(Default)]
 pub(super) struct LibraryUiAccessView {
+    labels: Option<(&'static str, &'static str)>,
     shown: Option<UiValueAccessSnapshot>,
     last: Option<UiValueAccessSnapshot>,
     button: Option<(WidgetId, RunId, u64)>,
@@ -16,6 +17,12 @@ pub(super) struct LibraryUiAccessView {
     dirty: bool,
 }
 impl LibraryUiAccessView {
+    pub(super) fn with_labels(enabled: &'static str, retired: &'static str) -> Self {
+        Self {
+            labels: Some((enabled, retired)),
+            ..Default::default()
+        }
+    }
     pub(super) fn set(&mut self, mut snapshot: Option<UiValueAccessSnapshot>) {
         if let (Some(previous), Some(next)) = (self.last, snapshot.as_mut()) {
             if previous.run == next.run {
@@ -87,12 +94,11 @@ impl LibraryUiAccessView {
                             .clone()
                     })
                     .unwrap();
-                let mut button = Button::new(if enabled {
-                    "撤销对象函数权限"
-                } else {
-                    "对象函数权限已结束"
-                })
-                .with_style(style);
+                let labels = self
+                    .labels
+                    .unwrap_or(("撤销对象函数权限", "对象函数权限已结束"));
+                let mut button =
+                    Button::new(if enabled { labels.0 } else { labels.1 }).with_style(style);
                 button.set_enabled(enabled);
                 button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
                 self.button = Some((button.id(), run, grant));

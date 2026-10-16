@@ -316,12 +316,12 @@ fn descriptor_is_real(){let l=blueprint_library("bound-1",vec![renamed_sdk::Libr
         (
             "bound_context_boolean_alias",
             bound_good.replace("type Number=f64", "type Number=bool"),
-            "bound UI Host context requires Number",
+            "bound object Host context requires Number",
         ),
         (
             "bound_context_number32_alias",
             bound_good.replace("type Number=f64", "type Number=f32"),
-            "bound UI Host context requires Number",
+            "bound object Host context requires Number",
         ),
         (
             "bound_context_unknown",
@@ -398,6 +398,97 @@ fn descriptor_is_real(){let l=blueprint_library("bound-1",vec![renamed_sdk::Libr
                 r#"struct Handle;#[renamed_sdk::blueprint_function(id="c",version="1.0.0",pure,call="function",deterministic,inputs(value(id="value")))]fn c(value:Handle){}"#,
             ),
             "BlueprintScalar",
+        ),
+    ] {
+        let output = compile(&directory, &dependencies, &sdk, name, &source);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{name} unexpectedly compiled");
+        assert!(errors.contains(expected), "{name}: {errors}");
+        fs::write(directory.join(format!("{name}.stderr.log")), &output.stderr).unwrap();
+    }
+
+    let animator_good = bound_good
+        .replace("ui_widget", "animator")
+        .replace(
+            "HostContextObjectKind::UiWidget",
+            "HostContextObjectKind::Animator",
+        )
+        .replace("ui.get_value", "animator.get_phase")
+        .replace("ui.set_value", "animator.seek");
+    let output = compile(
+        &directory,
+        &dependencies,
+        &sdk,
+        "animator_context_alias_outputs",
+        &animator_good,
+    );
+    assert!(
+        output.status.success(),
+        "Animator consumer: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for (name, source, expected) in [
+        (
+            "animator_boolean_alias",
+            animator_good.replace("type Number=f64", "type Number=bool"),
+            "bound object Host context requires Number",
+        ),
+        (
+            "animator_number32_alias",
+            animator_good.replace("type Number=f64", "type Number=f32"),
+            "bound object Host context requires Number",
+        ),
+        (
+            "animator_task",
+            animator_good.replace("call=\"function\"", "call=\"task\""),
+            "Task",
+        ),
+        (
+            "animator_buffer",
+            animator_good.replace(
+                "host_context=\"animator\"",
+                "host_context=\"animator\",buffer=true",
+            ),
+            "host_context requires",
+        ),
+        (
+            "animator_typed",
+            animator_good.replace(
+                "host_context=\"animator\"",
+                "host_context=\"animator\",typed=true",
+            ),
+            "host_context requires",
+        ),
+        (
+            "animator_observations",
+            animator_good.replace(
+                "host_context=\"animator\"",
+                "host_context=\"animator\",observations=true",
+            ),
+            "host_context requires",
+        ),
+        (
+            "animator_guest",
+            animator_good.replace(
+                "version:\"1.0.0\",functions",
+                "version:\"1.0.0\",guest:true,functions",
+            ),
+            "guest",
+        ),
+        (
+            "animator_context_not_pin",
+            animator_good.replace(
+                "outputs(value(id=\"value\"))",
+                "inputs(ctx(id=\"context\")),outputs(value(id=\"value\"))",
+            ),
+            "unknown business parameter",
+        ),
+        (
+            "animator_compute",
+            String::from(
+                r#"#[renamed_sdk::blueprint_function(id="c",version="1.0.0",pure,call="function",deterministic,host_context="animator")]fn c(){}"#,
+            ),
+            "host_context requires",
         ),
     ] {
         let output = compile(&directory, &dependencies, &sdk, name, &source);

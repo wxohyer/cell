@@ -3642,6 +3642,18 @@ impl ProjectController {
         self.current_catalog()
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_pending_recovery_for_test(&self) -> bool {
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            self.session_recovery.has_work()
+        }
+        #[cfg(not(feature = "memory-authoring-test"))]
+        {
+            false
+        }
+    }
+
     #[cfg(all(test, feature = "memory-authoring-test"))]
     pub(crate) fn hold_background_publication_for_test(&mut self, hold: bool) {
         self.session_recovery

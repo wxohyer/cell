@@ -39,6 +39,11 @@ scene pause freezes all simulation clocks while runtime setters can still
 resample a paused frame. Declared scene-clock FX use scene time; Animator-bound FX
 use only their own instance phase/cycles. Runtime Once FX do not silently repeat.
 
+`animator_seek_checked` exposes the same seek and atomic sampling transaction with
+typed unavailable, AssetError, sample-epoch budget and opaque sampling failures.
+The original `animator_seek` remains its String-error adapter; callers never need
+to infer error kinds from Display text. Both preserve the old candidate on failure.
+
 Runtime Prefab children retain `ProjectedEntityId::Prefab { instance, entity }`
 and component equivalents. No internal entity is added to author
 `local_to_entity`. Dynamic Prefab owners use their own frozen driver; mounting,

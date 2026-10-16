@@ -7,81 +7,8 @@ use cell_runtime::LibraryObjectContext;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct UiValueAccessSnapshot {
-    pub run: RunId,
-    pub generation: u64,
-    pub enabled: bool,
-}
-#[derive(Default)]
-pub(super) struct UiValueAccess {
-    run: Option<RunId>,
-    generation: u64,
-    read: bool,
-    write: bool,
-    available: bool,
-}
-impl UiValueAccess {
-    pub(super) fn for_input(input: &PreparedRunInput) -> Self {
-        Self {
-            available: input.programs.values().any(|program| {
-                program
-                    .required_library_calls
-                    .iter()
-                    .any(|call| call.spec().host_context.is_some())
-            }),
-            ..Default::default()
-        }
-    }
-    // The application composition root explicitly approves this fixed release's
-    // two distinct capabilities. No descriptor or external grant calls this.
-    pub(super) fn bind_run(&mut self, run: RunId) -> Result<(), String> {
-        match self.run {
-            Some(current) if current != run => Err("对象函数授权属于另一运行".into()),
-            Some(_) => Ok(()),
-            None => {
-                self.run = Some(run);
-                self.generation = 1;
-                self.read = true;
-                self.write = true;
-                Ok(())
-            }
-        }
-    }
-    fn authorize(&self, run: RunId, capability: &str) -> Result<(), LibraryCallError> {
-        let allowed = match capability {
-            crate::builtin_function_libraries::ui_value::READ => self.read,
-            crate::builtin_function_libraries::ui_value::WRITE => self.write,
-            _ => false,
-        };
-        if self.run != Some(run) || !allowed {
-            return Err(revoked());
-        }
-        Ok(())
-    }
-    fn revoke(&mut self, run: RunId, expected: u64) -> Result<(), LibraryCallError> {
-        if self.run != Some(run) || self.generation != expected || (!self.read && !self.write) {
-            return Err(LibraryCallError::new(
-                LibraryCallErrorKind::Permission,
-                "cell.library.ui_grant_stale",
-                "the original UI object grant has retired",
-            ));
-        }
-        // Fail closed even on generation exhaustion; this Run cannot re-enable.
-        self.read = false;
-        self.write = false;
-        self.generation = self.generation.checked_add(1).ok_or_else(revoked)?;
-        Ok(())
-    }
-    fn snapshot(&self, run: RunId, state: RunState) -> Option<UiValueAccessSnapshot> {
-        (self.available && self.run == Some(run)).then_some(UiValueAccessSnapshot {
-            run,
-            generation: self.generation,
-            enabled: (self.read || self.write)
-                && matches!(state, RunState::Running | RunState::Paused),
-        })
-    }
-}
+use super::library_object_access::{BoundLibraryKind, ObjectLibraryAccess};
+
 fn revoked() -> LibraryCallError {
     LibraryCallError::new(
         LibraryCallErrorKind::Permission,
@@ -99,7 +26,7 @@ fn capability(binding: &CompiledLibraryCall) -> Result<&'static str, LibraryCall
 
 struct UiNumberAdapter<'a, 'proof> {
     ui: &'a mut RuntimeUiHost,
-    access: &'a UiValueAccess,
+    access: &'a ObjectLibraryAccess,
     context: &'a LibraryObjectContext<'proof>,
     first_fault: RefCell<Option<LibraryCallError>>,
 }
@@ -119,7 +46,11 @@ impl UiNumberAdapter<'_, '_> {
                 "previous bound UI operation failed",
             ));
         }
-        self.map_fault(self.access.authorize(self.context.scope().run, capability))
+        self.map_fault(self.access.authorize(
+            BoundLibraryKind::UiValue,
+            self.context.scope().run,
+            capability,
+        ))
     }
 }
 impl BoundScalarQuery for UiNumberAdapter<'_, '_> {
@@ -163,22 +94,22 @@ impl ApplicationRuntimeHost {
             &self.input.library_catalog,
             binding,
         )?;
-        self.ui_value_access
-            .authorize(scope.run, capability(binding)?)
+        self.object_access
+            .authorize(BoundLibraryKind::UiValue, scope.run, capability(binding)?)
     }
     pub(crate) fn ui_value_snapshot(
         &self,
         run: RunId,
         state: RunState,
     ) -> Option<UiValueAccessSnapshot> {
-        self.ui_value_access.snapshot(run, state)
+        self.object_access.ui_snapshot(run, state)
     }
     pub(crate) fn revoke_ui_value(
         &mut self,
         run: RunId,
         expected: u64,
     ) -> Result<(), LibraryCallError> {
-        self.ui_value_access.revoke(run, expected)
+        self.object_access.revoke_ui(run, expected)
     }
     pub(super) fn invoke_ui_value(
         &mut self,
@@ -205,7 +136,7 @@ impl ApplicationRuntimeHost {
         // Split the actual fields; the adapter never owns or copies RunSession.
         let mut adapter = UiNumberAdapter {
             ui: &mut self.ui,
-            access: &self.ui_value_access,
+            access: &self.object_access,
             context,
             first_fault: RefCell::new(None),
         };
@@ -238,72 +169,8 @@ impl ApplicationRuntimeHost {
         if let Some(fault) = fault {
             return Err(fault);
         }
-        self.ui_value_access
-            .authorize(scope.run, capability(binding)?)?;
+        self.object_access
+            .authorize(BoundLibraryKind::UiValue, scope.run, capability(binding)?)?;
         result
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-    #[test]
-    fn read_permission_never_grants_write_and_old_revoke_cannot_retarget_a_new_run() {
-        let mut ids = SequenceIdGenerator::new(94_120_000);
-        let a = ids.generate();
-        let b = ids.generate();
-        let mut grant = UiValueAccess::default();
-        assert!(
-            grant
-                .authorize(a, crate::builtin_function_libraries::ui_value::READ)
-                .is_err()
-        );
-        grant.bind_run(a).unwrap();
-        grant.write = false;
-        assert!(
-            grant
-                .authorize(a, crate::builtin_function_libraries::ui_value::READ)
-                .is_ok()
-        );
-        assert!(
-            grant
-                .authorize(a, crate::builtin_function_libraries::ui_value::WRITE)
-                .is_err()
-        );
-        assert!(grant.bind_run(b).is_err());
-        assert!(grant.revoke(b, 1).is_err());
-        grant.revoke(a, 1).unwrap();
-        assert_eq!(grant.generation, 2);
-        assert!(grant.revoke(a, 1).is_err());
-        assert!(
-            grant
-                .authorize(a, crate::builtin_function_libraries::ui_value::READ)
-                .is_err()
-        );
-        grant.bind_run(a).unwrap();
-        assert!(!grant.read && !grant.write);
-
-        // Even an exhausted generation closes access. The App can distinguish
-        // this actual revocation from an unchanged stale-generation rejection.
-        grant.available = true;
-        grant.generation = u64::MAX;
-        grant.read = true;
-        grant.write = true;
-        let before = grant.snapshot(a, RunState::Running).unwrap();
-        assert!(grant.revoke(a, u64::MAX).is_err());
-        let after = grant.snapshot(a, RunState::Running).unwrap();
-        assert_ne!(before, after);
-        assert!(!after.enabled);
-        assert!(
-            grant
-                .authorize(a, crate::builtin_function_libraries::ui_value::READ)
-                .is_err()
-        );
-        assert!(
-            grant
-                .authorize(a, crate::builtin_function_libraries::ui_value::WRITE)
-                .is_err()
-        );
     }
 }

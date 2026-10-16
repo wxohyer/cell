@@ -559,3 +559,34 @@ Owner退休遇epoch耗尽只诊断/故障并继续清理，不把组合预算失
 1项及Runtime 2项既有dead_code warning，不宣称无警告。完整计划见
 [M6B2](../docs/development/blueprint-function-library-m6b2-plan.md)，实际应用数值来源、敏感值、
 中央grant、作者Command与双端保存重开仍由应用整合阶段单独验收。
+
+
+## Animator 同步对象 proof（M6B2b，待主测试中心集成验收）
+
+`LibraryObjectContext` 沿用 B2a 的全部 getter、私有构造和同一 callback 的短借用。新的
+`HostContextObjectKind::Animator` 只接纳 Ready Scene Owner、Scene endpoint 及精确
+`ObjectKind::Animator` Local binding。Prefab Owner 或 Prefab endpoint 明确拒绝，普通
+Component/Entity/UiWidget 不通过类型匹配；原 Ui Owner / Ui endpoint / UiWidget 分支保持。
+Core 的 bound call 构造仍限 Builtin 标量 Query/Write Function，完整 Program 与 capture 图
+都按正式 metadata 的精确 object kind 检查 required binding，不把所有 Local target 放行。
+
+proof 仍来自实际 VM task/inflight scope、当前冻结 call、真实 InstanceBindingPlan 和完整
+registry handle/run/generation/source。跨 Owner、缺失或替换 binding、错误 slot/code/endpoint、
+Closing/cleanup、裸 Paused 和退休均拒绝；既有 exact selected debug stepping scope 保留。
+checked combined epoch、write 效果前预约及失败后仍失效的原语义保留。Animator 库 Write 与
+既有 typed Animator Play/Pause/Resume/Stop/Seek/SetSpeed/SetLoop 在原 Host 边界额外推进全局
+query epoch，以使同 Owner 不同实例共享的实际 Animator 查询同时失效；不解析 capability 字符串，
+不泛化无关 Host/UI 效果。预检同时覆盖 caller state 与全局 query 两个递增后的组合，Host 返回后
+且 proof 借用结束才提交。库失败写仍递增 caller state；普通 Host command 保留成功后递增 caller
+state 的原规则，但可能已改模型的失败也全局失效。外部 Scene 推进需 App
+在下一 VM slice 前调用 `notify_library_query_changed`，耗尽时由 App failclosed 停止原 Run。
+
+`src/library_object_context_tests.rs` 新增 `animator_context_` 回归：真实 Scene plan/VM 读0.25、
+写0.5及第二目标隔离，plan/registry/Owner/代际反例，真实 Prefab plan 和独立 endpoint 拒绝，
+暂停/退休、真实 selected debug、epoch耗尽/失败写、外部失效后的双依赖重算、同 Scene Owner
+两实例（不同 slot、同作者 Animator）中 cached Query 持有同步段时拒绝另一实例 debug seek
+且零效果，reader 正常结束后再执行合法 debug seek、核对全局 epoch 与后继 Query 实际值、
+7类原 typed mutation 的全局失效/组合预算效果前拒绝，以及精确 Core
+binding-kind 校验。Host 是受控标量 test double；这些测试不代替真实 AnimatorPlayback/clip、
+Scene Host、App grant 或 Native/Web 作者作品验收。此次开发 worktree 未运行 Cargo，所有
+编译/测试由主调度测试中心统一执行；下游需要先整合新增 Animator metadata/helper。

@@ -221,3 +221,16 @@ Bytes 仍只接受运行时连线。前端表单、Command、编译及真实应�
 Library 文档的 UiWidget requirements 同时用于完整和稀疏路径验证。嵌入 UI 的固定 shell
 只允许经内层 Working 完整核准的 LibraryCall 属性变化，不能修改外层 Widget/slot/targets。
 本层正式作者/编译回归、App 运行和双端窗口验收按阶段分别记录，不以编译替代产品出口。
+
+## Scene Animator 函数对象上下文（B2b，待集成验收）
+
+Editor 按 `HostContextSpec::object_kind()` 的确切类别核验 LibraryCall 绑定；Animator 只接受
+Scene 编译端点，Prefab、UI、standalone/utility 不代替 Scene。Library 的抽象 Local requirement
+同样必须是 Animator 且 host 为 Scene；具体 Scene slot 从完整 entity/component 引用核验真实组件类别。
+完整 reducer 与稀疏 action/delta、同选 no-op 继续复用原 Project 路径，不建立新的写入或历史。
+
+Inspector 的可选只读 `LibraryBindingContext` 跟随完整作者 EditContext，携带 owning host kind 和
+经领域校验的 BindingId→ObjectKind。Animator 缺少该来源时仅显示未配置项；仅真实 Scene 的 Animator
+类别可选择，不按名字、普通 Component 或 Entity 猜目标。原 UiWidget 无新投影时保留既有行为。
+类别投影参与原 metadata epoch，换来源后旧 opaque key 失效；显示名消歧不改变真实 BindingId 或选项顺序。
+本分支仅完成实现和静态检查，Cargo、正式 App/Native/Web 验收由集成测试中心执行。

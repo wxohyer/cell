@@ -317,6 +317,83 @@ fn select(app: &mut CellEditor, node: blueprint_editor::NodeId) {
     assert_eq!(authority(app), before);
 }
 
+#[test]
+fn scene_logic_bridge_select_and_observe_use_bounded_formal_owner_canvas() {
+    if isolated("scene_logic_bridge_select_and_observe_use_bounded_formal_owner_canvas") {
+        return;
+    }
+    let (_directory, mut app, asset, node) =
+        super::super::library_scene_animator_tests::fixture(false);
+    frame(&mut app);
+    app.automation = Some(Automation::start(Arc::new(|| {})).unwrap());
+    let before = authority(&app);
+    assert!(!app.blueprint_views.semantics_interaction_blocked(
+        app.declarative.runtime().scene(),
+        SemanticsLimits::default(),
+    ));
+    let geometry = app.blueprint_views.canvas_geometry().unwrap();
+    assert!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget_bounded(
+                geometry.widget,
+                SemanticsLimits {
+                    scanned_children: 0,
+                    ..SemanticsLimits::default()
+                },
+                |_| (),
+            )
+            .is_err(),
+        "Scene traversal must retain the original structural budget"
+    );
+    select(&mut app, node);
+    let observation = observe(&mut app);
+    assert_eq!(
+        observation["context"]["asset"],
+        serde_json::to_value(asset).unwrap()
+    );
+    assert_eq!(authority(&app), before);
+    let context = app
+        .project_controller
+        .blueprint_edit_context()
+        .unwrap()
+        .into();
+    let mut foreign = selection_request(&app, node);
+    if let Request::EditorUiSelectNode { target, .. } = &mut foreign {
+        use cell_id::{IdGeneratorExt, SystemIdGenerator};
+        *target = blueprint_editor::node_semantic_ref(
+            SystemIdGenerator.generate::<db::AssetId>().into_raw(),
+            app.project_controller
+                .blueprint_edit_context()
+                .unwrap()
+                .graph,
+            node,
+        );
+    }
+    assert_eq!(
+        exchange(&mut app, foreign).unwrap_err().code,
+        "invalid_target"
+    );
+    let started = exchange(
+        &mut app,
+        Request::View {
+            intent: crate::automation::ViewIntent::SetMode {
+                asset,
+                mode: crate::automation::EditorMode::Design,
+            },
+        },
+    )
+    .unwrap();
+    finish(&mut app, started["operation"].as_str().unwrap()).unwrap();
+    frame(&mut app);
+    assert!(
+        app.editor_ui_scope(&context).is_err(),
+        "leaving Logic retires Inspector access"
+    );
+    assert_eq!(authority(&app), before);
+}
+
 fn perform_request(
     observation: &serde_json::Value,
     target: WidgetId,

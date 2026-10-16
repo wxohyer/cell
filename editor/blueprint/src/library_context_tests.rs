@@ -480,6 +480,15 @@ fn compile(
     catalog: &[LibraryCatalogEntry],
     bindings: &BTreeMap<BindingId, blueprint::CompiledBindingRequirement>,
 ) -> Result<blueprint::CompiledProgram, ProgramCompileError> {
+    compile_module(f, document, catalog, bindings, CompileModuleKind::Ui)
+}
+fn compile_module(
+    f: &Fixture,
+    document: &library_document::LibraryDocument,
+    catalog: &[LibraryCatalogEntry],
+    bindings: &BTreeMap<BindingId, blueprint::CompiledBindingRequirement>,
+    module: CompileModuleKind,
+) -> Result<blueprint::CompiledProgram, ProgramCompileError> {
     let owner = blueprint::SourceOwner {
         project: cell_id::SystemIdGenerator.next_raw(),
         resource: f.asset.into_raw(),
@@ -505,7 +514,7 @@ fn compile(
         required_bindings: bindings,
         imports: &BTreeMap::new(),
         host_specs: &[],
-        module: CompileModuleKind::Ui,
+        module,
     })
 }
 #[test]
@@ -973,4 +982,178 @@ mod session {
             );
         });
     }
+}
+
+fn animator_fixture() -> Fixture {
+    let mut f = fixture();
+    let mut library = (*f.entry.library).clone();
+    library.functions[0].host_context = Some(HostContextSpec::BoundObject {
+        object_kind: HostContextObjectKind::Animator,
+    });
+    library.functions[0].capabilities = vec!["animator.seek".into()];
+    f.entry.reference.identity.contract_digest =
+        cell_blueprint_function::contract_digest(&library, "write_test_number").unwrap();
+    f.entry.library = Arc::new(library.clone());
+    let import = &mut f.document.definition.library_imports[0];
+    import.library = library;
+    import.callables = vec![f.entry.reference.clone()];
+    f.document.requirements.host_kind = LibraryHostKind::Scene;
+    for id in [f.first, f.second] {
+        f.document.requirements.bindings.insert(
+            id,
+            BindingRequirement::Local {
+                object_kind: ObjectKind::Animator,
+            },
+        );
+    }
+    f.document.requirements.bindings.insert(
+        f.instance,
+        BindingRequirement::Local {
+            object_kind: ObjectKind::Entity,
+        },
+    );
+    f.document.validate(Default::default()).unwrap();
+    f
+}
+#[test]
+fn animator_library_context_is_typed_scene_only_in_compile_and_inspector() {
+    let f = animator_fixture();
+    let mut document = f.document.clone();
+    set_target(&mut document, f.node, Some(f.first));
+    let bindings = document
+        .requirements
+        .bindings
+        .iter()
+        .map(|(id, kind)| {
+            (
+                *id,
+                match kind {
+                    BindingRequirement::Local { object_kind } => {
+                        blueprint::CompiledBindingRequirement::Local {
+                            object_kind: *object_kind,
+                        }
+                    }
+                    BindingRequirement::Resource { resource_kind, .. } => {
+                        blueprint::CompiledBindingRequirement::Resource {
+                            resource_kind: *resource_kind,
+                        }
+                    }
+                },
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert!(
+        compile_module(
+            &f,
+            &document,
+            &[f.entry.clone()],
+            &bindings,
+            CompileModuleKind::Scene
+        )
+        .is_ok()
+    );
+    for module in [
+        CompileModuleKind::Ui,
+        CompileModuleKind::Prefab,
+        CompileModuleKind::Utility,
+    ] {
+        assert!(compile_module(&f, &document, &[f.entry.clone()], &bindings, module).is_err());
+    }
+    let mut wrong = bindings.clone();
+    wrong.insert(
+        f.first,
+        blueprint::CompiledBindingRequirement::Local {
+            object_kind: ObjectKind::Entity,
+        },
+    );
+    assert!(
+        compile_module(
+            &f,
+            &document,
+            &[f.entry.clone()],
+            &wrong,
+            CompileModuleKind::Scene
+        )
+        .is_err()
+    );
+    let mut context = inspector_schema::InspectorContext {
+        document: f.asset.into_raw(),
+        graph: GraphTarget::Definition {
+            definition: document.definition.id,
+            graph: document.definition.graphs[0].id,
+        },
+        definition: Arc::new(document.definition.clone()),
+        host_specs: vec![],
+        library_bindings: Some(inspector_schema::LibraryBindingContext {
+            host_kind: LibraryHostKind::Scene,
+            bindings: BTreeMap::from([
+                (f.first, ObjectKind::Animator),
+                (f.second, ObjectKind::Animator),
+                (f.instance, ObjectKind::Entity),
+            ]),
+        }),
+    };
+    let stale_editor =
+        BlueprintEditor::from_graph_data(&f.document.definition.graphs[0].data).unwrap();
+    assert!(
+        inspector_schema::choices(
+            stale_editor.node(f.node).unwrap(),
+            inspector_schema::Field::LibraryContext,
+            &context,
+        )
+        .is_empty(),
+        "the unbound projection must not supply choices for the newly bound author node"
+    );
+    let editor = BlueprintEditor::from_graph_data(&document.definition.graphs[0].data).unwrap();
+    let author = editor.node(f.node).unwrap();
+    let choices =
+        inspector_schema::choices(author, inspector_schema::Field::LibraryContext, &context);
+    assert_eq!(
+        choices
+            .iter()
+            .map(|choice| choice.value.clone())
+            .collect::<Vec<_>>(),
+        vec![
+            SemanticValue::Null,
+            context_value(f.first),
+            context_value(f.second)
+        ]
+    );
+    context.library_bindings.as_mut().unwrap().host_kind = LibraryHostKind::Prefab;
+    assert_eq!(
+        inspector_schema::choices(author, inspector_schema::Field::LibraryContext, &context).len(),
+        1
+    );
+    context.library_bindings = None;
+    assert_eq!(
+        inspector_schema::choices(author, inspector_schema::Field::LibraryContext, &context).len(),
+        1
+    );
+}
+#[test]
+fn animator_abstract_context_full_sparse_cancel_noop_and_inverse_preserve_exact_document() {
+    let f = animator_fixture();
+    let (bytes, state) = working(&f);
+    let action = request(&f, 0, context_value(f.first));
+    let prepared = state.prepare_action(f.asset, 0, &action).unwrap().unwrap();
+    assert_eq!(
+        state.encode(),
+        bytes,
+        "preparing then discarding a choice cannot change authority"
+    );
+    let applied = state.transition(&prepared.delta, false).unwrap();
+    let full = BlueprintLibraryProjectAdapter::new()
+        .apply_action(f.asset, &bytes, 0, &action)
+        .unwrap();
+    assert_eq!(applied.encode(), full.bytes);
+    assert_eq!(
+        applied.transition(&prepared.delta, true).unwrap().encode(),
+        bytes
+    );
+    let same = request(&f, 1, context_value(f.first));
+    let no_op = applied.prepare_action(f.asset, 1, &same).unwrap().unwrap();
+    assert!(applied.is_noop_action(f.asset, 1, &same, &no_op).unwrap());
+    let bad = request(&f, 0, context_value(f.instance));
+    assert!(state.prepare_action(f.asset, 0, &bad).is_err());
+    assert_eq!(state.encode(), bytes);
 }

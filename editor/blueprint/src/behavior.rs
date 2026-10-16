@@ -21,6 +21,11 @@ pub trait BehaviorHost<R, L> {
         Ok(None)
     }
 
+    /// Owning endpoint policy for contextual library calls, independent of ordinary Host nodes.
+    fn library_host_kind(&self) -> Option<blueprint_definition::LibraryHostKind> {
+        None
+    }
+
     fn host_operation_specs(&self) -> Vec<blueprint::HostOperationSpec> {
         blueprint::builtin_operation_specs()
     }
@@ -125,6 +130,42 @@ pub fn validate_behavior_parts<R, L>(
         .map_err(|e| failure(e.to_string()))?;
     for graph in &definition.graphs {
         for node in &graph.data.nodes {
+            if let NodeProperty::LibraryCall(call) = &node.property
+                && !call.is_unselected()
+            {
+                let (_, spec, _) = definition
+                    .library_callable(call)
+                    .map_err(definition_error)?;
+                if let Some(context) = spec.host_context {
+                    let expected = context.object_kind();
+                    if expected == ObjectKind::Animator
+                        && host.library_host_kind()
+                            != Some(blueprint_definition::LibraryHostKind::Scene)
+                    {
+                        return Err(failure(
+                            "Animator library context requires a Scene endpoint",
+                        ));
+                    }
+                    if let Some(blueprint_definition::LibraryContextTarget::Binding { binding }) =
+                        call.context_target
+                    {
+                        let abstract_target = host.abstract_local(binding)?;
+                        match slot.targets.get(&binding).or(abstract_target.as_ref()) {
+                            Some(target) if host.local_object_kind(target)? != expected => {
+                                return Err(failure(
+                                    "library context target category differs from callable contract",
+                                ));
+                            }
+                            None if expected == ObjectKind::Animator => {
+                                return Err(failure(
+                                    "Animator library context requires a bound owner-local Animator",
+                                ));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
             if matches!(node.property, NodeProperty::HostCall(_)) {
                 let signature =
                     blueprint_definition::node_signature(definition, graph.id, node, &specs)

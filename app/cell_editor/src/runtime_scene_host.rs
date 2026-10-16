@@ -25,6 +25,7 @@ use std::{
 };
 #[path = "runtime_scene_host/audio.rs"]
 mod audio;
+mod library_animator;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RuntimeSceneHostError {
@@ -238,6 +239,7 @@ pub(crate) struct RuntimeSceneHost {
     closing_prefabs: VecDeque<RuntimePrefabClosePlan>,
     next_sequence: u64,
     paused: bool,
+    library_closing: bool,
     pub(crate) gate_effect_presentation: bool,
     debug_scope: Option<InvocationScope>,
     candidate: bool,
@@ -261,6 +263,7 @@ impl RuntimeSceneHost {
             closing_prefabs: VecDeque::new(),
             next_sequence: 0,
             paused: false,
+            library_closing: false,
             gate_effect_presentation: false,
             debug_scope: None,
             candidate: false,
@@ -764,8 +767,20 @@ impl RuntimeSceneHost {
         owner: OwnerHandle,
         operation: impl FnOnce(&mut RuntimeSceneState) -> std::result::Result<bool, String>,
     ) -> Result<()> {
-        let mut candidate = self.state(owner)?.clone();
-        if !operation(&mut candidate).map_err(preparation)? {
+        self.mutate_state_with_error(
+            owner,
+            |state| operation(state).map_err(preparation),
+            |error| error,
+        )
+    }
+    fn mutate_state_with_error<E>(
+        &mut self,
+        owner: OwnerHandle,
+        operation: impl FnOnce(&mut RuntimeSceneState) -> std::result::Result<bool, E>,
+        host_error: impl Fn(RuntimeSceneHostError) -> E,
+    ) -> std::result::Result<(), E> {
+        let mut candidate = self.state(owner).map_err(&host_error)?.clone();
+        if !operation(&mut candidate)? {
             return Ok(());
         }
         let previous = self
@@ -776,7 +791,7 @@ impl RuntimeSceneHost {
             .replace(candidate);
         if let Err(error) = self.refresh_projection() {
             self.records.get_mut(&owner).unwrap().state = previous;
-            return Err(error);
+            return Err(host_error(error));
         }
         Ok(())
     }
@@ -1253,7 +1268,12 @@ impl RuntimeSceneHost {
         Ok(())
     }
     pub(crate) fn advance(&mut self, session: &RunSession, dt: f64) -> Result<bool> {
-        let active = session.observe().state == RunState::Running;
+        let run_state = session.observe().state;
+        self.library_closing = matches!(
+            run_state,
+            RunState::Stopped | RunState::Faulted | RunState::Completed
+        );
+        let active = run_state == RunState::Running;
         self.paused = !active;
         if !active {
             for record in self.records.values_mut() {
@@ -2158,6 +2178,10 @@ impl RuntimeSceneHost {
         self.candidate = value;
     }
     pub(crate) fn synchronize_gate(&mut self, state: RunState) {
+        self.library_closing = matches!(
+            state,
+            RunState::Stopped | RunState::Faulted | RunState::Completed
+        );
         self.paused = state != RunState::Running;
         if let Some(engine) = self.audio.device.borrow_mut().existing() {
             engine.set_run_paused(self.paused);

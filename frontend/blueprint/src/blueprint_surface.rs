@@ -928,6 +928,7 @@ impl BlueprintViews {
                 old.context == new.context
                     && Arc::ptr_eq(&old.definition, &new.definition)
                     && old.host_specs == new.host_specs
+                    && old.library_bindings == new.library_bindings
             }
             (None, None) => true,
             _ => false,
@@ -940,7 +941,8 @@ impl BlueprintViews {
                     metadata.context,
                     metadata.definition,
                     metadata.host_specs,
-                )
+                )?
+                .with_library_bindings(metadata.library_bindings)
             })
             .transpose()?;
         if match (&state.inspector_metadata, &metadata) {
@@ -948,6 +950,7 @@ impl BlueprintViews {
                 old.context == new.context
                     && old.definition == new.definition
                     && old.host_specs == new.host_specs
+                    && old.library_bindings == new.library_bindings
             }
             _ => false,
         } {

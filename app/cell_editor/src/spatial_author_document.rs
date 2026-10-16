@@ -125,6 +125,19 @@ impl Widget for SurfaceLayer {
     fn visit_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
         visit(self.child.as_mut());
     }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(1)
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        (index == 0).then_some(self.child.as_ref())
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if index == 0 {
+            Some(self.child.as_mut())
+        } else {
+            None
+        }
+    }
     fn hit_test_behavior(&self) -> eui::HitTestBehavior {
         eui::HitTestBehavior::ChildrenOnly
     }
@@ -188,6 +201,19 @@ impl Widget for AuthorSurfaces {
         for child in &mut self.children {
             visit(child);
         }
+    }
+    // Keep the legacy retained slots, including the collapsed surface. EUI
+    // checks visibility on the exact indexed path before accepting input.
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(self.children.len())
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        self.children.get(index).map(|child| child as &dyn Widget)
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        self.children
+            .get_mut(index)
+            .map(|child| child as &mut dyn Widget)
     }
     fn hit_test_behavior(&self) -> eui::HitTestBehavior {
         eui::HitTestBehavior::ChildrenOnly
@@ -340,6 +366,33 @@ impl Widget for LocalReferenceForm {
         f(&mut self.operation_add);
         f(&mut self.transform_component);
         f(self.canvas.as_mut());
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(7)
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        match index {
+            0 => Some(&self.label),
+            1 => Some(&self.choice),
+            2 => Some(&self.add),
+            3 => Some(&self.operation),
+            4 => Some(&self.operation_add),
+            5 => Some(&self.transform_component),
+            6 => Some(self.canvas.as_ref()),
+            _ => None,
+        }
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        match index {
+            0 => Some(&mut self.label),
+            1 => Some(&mut self.choice),
+            2 => Some(&mut self.add),
+            3 => Some(&mut self.operation),
+            4 => Some(&mut self.operation_add),
+            5 => Some(&mut self.transform_component),
+            6 => Some(self.canvas.as_mut()),
+            _ => None,
+        }
     }
     fn hit_test_behavior(&self) -> eui::HitTestBehavior {
         eui::HitTestBehavior::ChildrenOnly
@@ -553,6 +606,47 @@ impl SpatialAuthorView {
 #[cfg(test)]
 mod local_reference_form_layout_tests {
     use super::*;
+    #[test]
+    fn spatial_surface_bounded_slots_match_retained_order_in_both_faces() {
+        fn check(widget: &mut dyn Widget) {
+            let Some(count) = widget.bounded_semantics_child_count() else {
+                return;
+            };
+            let mut legacy = Vec::new();
+            widget.visit_children(&mut |child| legacy.push(child.id()));
+            assert_eq!(count, legacy.len());
+            for (index, id) in legacy.into_iter().enumerate() {
+                assert_eq!(widget.bounded_semantics_child(index).unwrap().id(), id);
+                let child = widget.bounded_semantics_child_mut(index).unwrap();
+                assert_eq!(child.id(), id);
+                check(child);
+            }
+            assert!(widget.bounded_semantics_child(count).is_none());
+            assert!(widget.bounded_semantics_child_mut(count).is_none());
+        }
+        let (mut root, view) =
+            SpatialAuthorView::wrap(Box::new(eui::Label::new("layout")), &eui::Theme::default());
+        for surface in [SceneAuthorSurface::Layout, SceneAuthorSurface::Logic] {
+            view.surface.set(surface);
+            check(root.as_mut());
+            assert_eq!(
+                root.bounded_semantics_child(0).unwrap().visibility(),
+                if surface == SceneAuthorSurface::Layout {
+                    WidgetVisibility::Visible
+                } else {
+                    WidgetVisibility::Collapsed
+                }
+            );
+            assert_eq!(
+                root.bounded_semantics_child(1).unwrap().visibility(),
+                if surface == SceneAuthorSurface::Logic {
+                    WidgetVisibility::Visible
+                } else {
+                    WidgetVisibility::Collapsed
+                }
+            );
+        }
+    }
     #[test]
     fn tiny_host_reference_slots_keep_canvas_rect_ordered() {
         let mut form = LocalReferenceForm::new(Box::new(eui::Label::new("canvas")));

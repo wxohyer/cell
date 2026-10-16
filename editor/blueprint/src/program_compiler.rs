@@ -889,6 +889,19 @@ pub fn compile_definition_with_types(
                 }
             }
             let library_call = if node.template == NodeTemplate::LibraryCall {
+                if let NodeProperty::LibraryCall(property) = &node.property
+                    && let Ok((_, spec, _)) = definition.library_callable(property)
+                    && spec.host_context.is_some_and(|context| {
+                        context.object_kind() == blueprint::ObjectKind::Animator
+                    })
+                    && !matches!(module, CompileModuleKind::Scene)
+                {
+                    return Err(ProgramCompileError {
+                        graph: Some(graph.id),
+                        node: Some(node.id),
+                        message: "Animator 函数对象上下文首版仅支持 Scene 端点".into(),
+                    });
+                }
                 Some(
                     crate::function_library::resolve_call(
                         definition,
@@ -906,16 +919,18 @@ pub fn compile_definition_with_types(
                 None
             };
             let kind = if let Some(call) = &library_call {
-                if let Some(binding) = call.context_target() {
-                    if program.required_bindings.get(&binding)
-                        != Some(&blueprint::CompiledBindingRequirement::Local {
-                            object_kind: blueprint::ObjectKind::UiWidget,
-                        })
+                if let Some(context) = call.spec().host_context {
+                    let expected = context.object_kind();
+                    if let Some(binding) = call.context_target()
+                        && program.required_bindings.get(&binding)
+                            != Some(&blueprint::CompiledBindingRequirement::Local {
+                                object_kind: expected,
+                            })
                     {
                         return Err(ProgramCompileError {
                             graph: Some(graph.id),
                             node: Some(node.id),
-                            message: "函数对象绑定需要当前实例的 UiWidget LocalTarget".into(),
+                            message: format!("函数对象绑定需要当前实例的 {expected:?} LocalTarget"),
                         });
                     }
                 }

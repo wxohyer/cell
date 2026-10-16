@@ -56,7 +56,7 @@ Unix peer 的有效 UID。实例包含随机启动 ID、PID、启动时间、可
 | `entrypoint` | `project.entrypoint` | `query: { project, expected_revision, role }`，当前状态与授权类型政策 |
 | `saveall` / `save` | `project.save_all` / `document.save` | 原 `expected_revision`，单文档另带 `asset` |
 | `undo` / `redo` | `history.undo` / `history.redo` | 原 `expected_revision`，完整项目写 grant |
-| `view` | `editor.view_intent` | 明确 asset 的激活、设计/预览、fit、实际倍率 |
+| `view` | `editor.view_intent` | 明确 asset 的激活、Layout/Logic 导航、UI 布局预览、fit、实际倍率 |
 | `observe` | `preview.observe` | 可选 `expected_generation`；运行态敏感内容脱敏 |
 | `perform` | `preview.perform` | 固定 `asset, expected_generation, target, action`；Focus / Activate / SetValue / UTF-8 selection / scroll |
 | `run-diagnostics-revoke` | `run.diagnostics.revoke` | `run, expected_grant_generation`，撤销确切当前运行的诊断能力；需要写 grant，不改作者历史 |
@@ -105,6 +105,34 @@ affordance 的 Frame 等内容容器，参数仅为 `ui.widget_kind` 和可选 `
 视图与预览请求也先返回 operation ID：后台经正式 `read_asset_metadata` 校验 `asset.view`
 与确切项目版本，回到 GUI 安全点复核实例/项目 generation、Busy、版本和目标后才调用意图钩子；
 不会以内部 Catalog 或缓存 Snapshot 代替权限。预览观察还固定原活动 asset，切页后的旧观察拒绝。
+
+`view` 的 `set_mode` 接受 `design | preview | logic`，要求 `asset` 就是当前活动文档；
+不自动打开资源或切换文档。UI、Scene、Prefab 的 `logic` 使用工具栏同一作者表面切换入口，
+仅导航，不创建 attachment、事件或图；需要创建逻辑时另走已发现的正式 Command。
+`design` 在 Logic 中对应原工具栏“布局／场景／预览”按钮，返回 Layout；UI 保留进入 Logic
+前的布局 Design/Preview 状态。在 UI Layout 中 `design` 切换为 Design。`preview` 只适用于
+UI，复用“布局预览”的运行／草稿／未决回执门禁；Scene/Prefab 的运行预演仍使用独立运行入口。
+UI 测试中的 Layout/Logic 导航保留原 Run/Owner，不停止或重启运行，外部弹层仍阻止切换。
+
+CLI `cell_editor_bridge --instance <startup-id> view` 的 stdin 示例：
+
+```json
+{"intent":{"intent":"set_mode","asset":"<当前 AssetId>","mode":"logic"}}
+```
+
+随后可用 `{"intent":{"intent":"fit","asset":"<当前 AssetId>"}}` 或
+`{"intent":{"intent":"set_zoom","asset":"<当前 AssetId>","factor":1.5}}` 调整当前画布。
+Blueprint 及 UI/Scene/Prefab Logic 共用真实蓝图画布；UI Layout 使用原布局画布。
+Scene/Prefab Layout 不接收这两个蓝图画布意图，错误 asset、其它文档种类或越界倍率明确拒绝。
+严格 schema 在 `schemas.view_intent` 与 MCP `editor.view_intent.inputSchema` 同源发布；
+模式、倍率必填且不能附带其它 variant 字段。成功仍须消费原 operation 的终态回执。
+`editor.state.active_view.surface` 返回 `Layout | Logic`；UI 原 `mode` 继续表示布局
+`Design | Preview`，`zoom_factor` 指向当前实际画布。导航不改变作者正文、Revision、历史或游标。
+
+Scene Logic Inspector 的有界遍历沿实际 owning 文档、表面和固定容器子节点索引访问画布，
+不会退回全树搜索或放宽预算。`editor.ui.select_node` 仍只接受当前完整函数库节点引用；
+来源或节点无效返回 `invalid_target`，合法来源仍有未完成操作、Draft 或浮层时返回 `busy`。
+回执只公开固定错误类别，不携带作者内容、草稿值或未授权身份。
 
 每条作者操作的顺序为：查询 → prepare → wait → 审阅完整 Diff → apply → wait → 根据实际结果
 读取新基线。Prepared 是实例和会话内不可编辑的原始对象；网络 JSON 只返回 review material。

@@ -1130,21 +1130,40 @@ impl CellEditor {
                     );
                     live.run.stop(&mut live.host);
                 }
-                if presentation
-                    && live.run.observe().state == RunState::Running
-                    && let Err(error) = live
+                if presentation && live.run.observe().state == RunState::Running {
+                    match live
                         .host
                         .scene_host
                         .advance(live.run.session(), f64::from(delta.max(0.)))
-                {
-                    retain_application_failure(
-                        &mut self.run_output,
-                        &mut visible_diagnostic,
-                        Some(live.run.observe().run),
-                        "场景采样失败",
-                        error,
-                    );
-                    let _ = live.run.pause();
+                    {
+                        Ok(true) => {
+                            // Real Scene sampling committed a new model. Invalidate
+                            // pending HostEpoch demands before the next VM slice.
+                            if let Err(error) =
+                                live.run.session_mut().notify_library_query_changed()
+                            {
+                                retain_application_failure(
+                                    &mut self.run_output,
+                                    &mut visible_diagnostic,
+                                    Some(live.run.observe().run),
+                                    "场景查询缓存失效失败，运行已终止",
+                                    error.to_string(),
+                                );
+                                live.run.stop(&mut live.host);
+                            }
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            retain_application_failure(
+                                &mut self.run_output,
+                                &mut visible_diagnostic,
+                                Some(live.run.observe().run),
+                                "场景采样失败，运行已终止",
+                                error,
+                            );
+                            live.run.stop(&mut live.host);
+                        }
+                    }
                 }
                 let dt = Duration::try_from_secs_f32(delta.max(0.)).unwrap_or(Duration::ZERO);
                 if live.run.observe().state == RunState::Running {
@@ -1243,6 +1262,20 @@ impl CellEditor {
                 show_diagnostic_console = true;
             }
             self.run_output.set_library_ui_access(ui_access);
+            let animator_access = live
+                .authorized
+                .then(|| {
+                    live.host
+                        .scene_animator_snapshot(observation.run, observation.state)
+                })
+                .flatten();
+            if animator_access.is_some()
+                && self.application_run_ui.diagnostic_output_run != Some(observation.run)
+            {
+                self.application_run_ui.diagnostic_output_run = Some(observation.run);
+                show_diagnostic_console = true;
+            }
+            self.run_output.set_library_animator_access(animator_access);
             append_run_diagnostics(
                 &mut self.run_output,
                 &observation,
@@ -1936,6 +1969,22 @@ impl CellEditor {
         run: ::blueprint::RunId,
         expected: u64,
     ) -> Result<(), String> {
+        self.revoke_application_object_access(run, expected, None)
+    }
+    pub(super) fn revoke_application_scene_animator(
+        &mut self,
+        run: ::blueprint::RunId,
+        expected: u64,
+        access: crate::application_runtime_host::SceneAnimatorAccess,
+    ) -> Result<(), String> {
+        self.revoke_application_object_access(run, expected, Some(access))
+    }
+    fn revoke_application_object_access(
+        &mut self,
+        run: ::blueprint::RunId,
+        expected: u64,
+        animator: Option<crate::application_runtime_host::SceneAnimatorAccess>,
+    ) -> Result<(), String> {
         let mut shared = self.application_run_ui.shared.borrow_mut();
         let live = shared.as_mut().ok_or("对象函数运行已结束")?;
         let observation = live.run.observe();
@@ -1944,16 +1993,30 @@ impl CellEditor {
         {
             return Err("对象函数运行身份已改变".into());
         }
-        let before = live.host.ui_value_snapshot(run, observation.state);
-        let revoked = live.host.revoke_ui_value(run, expected);
-        let after = live.host.ui_value_snapshot(run, observation.state);
+        let (revoked, changed) = if let Some(access) = animator {
+            let before = live.host.scene_animator_snapshot(run, observation.state);
+            let revoked = live.host.revoke_scene_animator(run, expected, access);
+            let after = live.host.scene_animator_snapshot(run, observation.state);
+            let changed = revoked.is_ok() || before != after;
+            if changed {
+                self.run_output.set_library_animator_access(after);
+            }
+            (revoked, changed)
+        } else {
+            let before = live.host.ui_value_snapshot(run, observation.state);
+            let revoked = live.host.revoke_ui_value(run, expected);
+            let after = live.host.ui_value_snapshot(run, observation.state);
+            let changed = revoked.is_ok() || before != after;
+            if changed {
+                self.run_output.set_library_ui_access(after);
+            }
+            (revoked, changed)
+        };
         // A pending data demand may already contain an authorized Query result.
         // Recheck that demand on its next slice, without erasing committed values.
         // Generation exhaustion also closes the grant before returning an error.
-        let changed = revoked.is_ok() || before != after;
         let invalidated = changed.then(|| live.run.session_mut().notify_library_query_changed());
         if changed {
-            self.run_output.set_library_ui_access(after);
             self.application_run_ui.request_runtime_progress();
         }
         drop(shared);

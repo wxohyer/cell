@@ -265,3 +265,17 @@ DataLimits 的单值 1 MiB、总量 16 MiB、深度 32、节点 16384。JSON 树
 Native 累计 staging 64 MiB且随不可拆出的 NativeTypedOutput 保留；Web 同步复制/验证/接纳后
 归还此 transient 费用，Promise 后的值仍需拥有者 Runtime 另行计费。限制只可收紧，编码后的
 消息也经过同样的 JSON 门，不能生成同限 decoder 拒绝的消息。
+
+## B2b Animator 标签（实现待集成验收）
+
+`host_context="animator"` 生成原 `HostContextSpec::BoundObject` 的 Animator 类别。
+Number-only 的 sealed 参数/返回别名、`QueryContext` / `EffectContext`、
+`BoundScalarQuery` / `BoundScalarEffect` 和 `NativeCallContext` 全部复用原 API。
+SDK 不解析 Scene Binding、Prefab、clip 或 Owner，不凭 `animator.get_phase` /
+`animator.seek` 名称构造 proof，也不授予 Scene 执行权限。
+
+新 kind 进入 canonical 合同；旧 None 与 UiWidget 投影/raw 黄金不变。Native 静态
+描述可以声明 Animator，旧 raw 编码与 scalar/buffer/typed/owned Task 入口仍拒绝
+Some，guest 无新 imports。SDK trait Host 回归仅证明原调用边界，不能替代真实
+Animator phase/seek、Scene Owner/endpoint、撤权及 Native/Web 作品验收。
+新增测试和宏 consumer 尚待主测试中心在整合源码上运行。

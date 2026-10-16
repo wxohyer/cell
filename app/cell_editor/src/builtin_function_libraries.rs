@@ -8,6 +8,7 @@ use std::{
 
 pub(crate) mod diagnostic;
 mod numeric;
+pub(crate) mod scene_animator;
 pub(crate) mod ui_value;
 
 #[blueprint_function(
@@ -174,6 +175,7 @@ pub(crate) fn catalog() -> &'static [blueprint_editor::LibraryCatalogEntry] {
             numeric::registered(),
             diagnostic::registered(),
             ui_value::registered(),
+            scene_animator::registered(),
         ]
         .into_iter()
         .flat_map(|registered| {
@@ -208,6 +210,7 @@ fn registered_for(
         numeric::registered(),
         diagnostic::registered(),
         ui_value::registered(),
+        scene_animator::registered(),
     ]
     .into_iter()
     .find(|library| library.spec().identity() == binding.reference().identity.library)
@@ -221,7 +224,15 @@ pub(crate) fn authorize(
         return diagnostic::authorize(frozen, binding);
     }
     if binding.spec().host_context.is_some() {
-        return ui_value::authorize(frozen, binding);
+        return match binding.spec().host_context {
+            Some(HostContextSpec::BoundObject {
+                object_kind: HostContextObjectKind::UiWidget,
+            }) => ui_value::authorize(frozen, binding),
+            Some(HostContextSpec::BoundObject {
+                object_kind: HostContextObjectKind::Animator,
+            }) => scene_animator::authorize(frozen, binding),
+            None => unreachable!(),
+        };
     }
     if binding.spec().effect != CallableEffect::Compute
         || binding.is_task()
@@ -433,6 +444,7 @@ mod tests {
             6 + numeric::registered().spec().functions.len()
                 + diagnostic::registered().spec().functions.len()
                 + ui_value::registered().spec().functions.len()
+                + scene_animator::registered().spec().functions.len()
         );
         assert_eq!(
             run(

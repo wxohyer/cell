@@ -69,7 +69,7 @@ fn completion(app: &mut CellEditor) -> mpsc::Receiver<()> {
         })));
     receiver
 }
-fn start(app: &mut CellEditor) {
+pub(super) fn start(app: &mut CellEditor) {
     let ready = completion(app);
     app.start_application_run().unwrap();
     ready
@@ -1625,7 +1625,9 @@ fn application_control_runtime_input_scope_never_falls_back_to_project_undo_or_r
     app.stop_application_run();
 }
 
-fn install_scene_preview_camera(app: &mut CellEditor) -> cell_3d::document::SceneEntityId {
+pub(super) fn install_scene_preview_camera(
+    app: &mut CellEditor,
+) -> cell_3d::document::SceneEntityId {
     let outcome = app.project_controller.scene_submit_edit(
         scene_editor::SceneEditRequest::CreateCamera {
             parent: None,

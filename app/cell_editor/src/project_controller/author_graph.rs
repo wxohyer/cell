@@ -8,6 +8,8 @@ pub(super) struct AuthorGraphProjection {
     pub editor: BlueprintEditor,
     pub definition: Option<Arc<BlueprintDefinition>>,
     pub attachment_slot: Option<blueprint_editor::BehaviorSlotId>,
+    /// Readonly object categories from this exact complete owning author body.
+    pub library_bindings: Option<blueprint_editor::inspector_schema::LibraryBindingContext>,
 }
 
 fn error(code: ProjectSessionErrorCode, message: impl Into<String>) -> ProjectSessionPortError {
@@ -97,6 +99,8 @@ pub(super) fn decode_owner_graph(
             });
             let mut projection = project_definition(definition, requested)?;
             projection.attachment_slot = document.attachment.as_ref().map(|a| a.slot_id);
+            projection.library_bindings =
+                Some(scene_editor::library_binding_context(&document, false).map_err(invalid)?);
             Ok(projection)
         }
         "cell.prefab" => {
@@ -132,6 +136,9 @@ pub(super) fn decode_owner_graph(
             });
             let mut projection = project_definition(definition, requested)?;
             projection.attachment_slot = document.scene.attachment.as_ref().map(|a| a.slot_id);
+            projection.library_bindings = Some(
+                scene_editor::library_binding_context(&document.scene, true).map_err(invalid)?,
+            );
             Ok(projection)
         }
         _ => Err(error(
@@ -179,6 +186,7 @@ fn project_definition(
         editor,
         definition: Some(Arc::new(definition.clone())),
         attachment_slot: None,
+        library_bindings: None,
     })
 }
 

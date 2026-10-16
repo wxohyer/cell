@@ -993,7 +993,8 @@ pub(crate) fn validate_context_edit_target(
         .validate_library_context_target(call)
         .map_err(|error| fail(error.to_string()))
 }
-pub(crate) fn parse_context_target(
+/// Decode only the existing author BindingId value; callers still validate owner and category.
+pub fn parse_context_target(
     value: &SemanticValue,
 ) -> Result<Option<blueprint_definition::LibraryContextTarget>, ProjectCommandError> {
     use blueprint_definition::LibraryContextTarget;

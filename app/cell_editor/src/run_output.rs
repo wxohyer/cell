@@ -46,6 +46,8 @@ pub(crate) struct RunOutputPanel {
     last_at_tail: bool,
     library_progress: LibraryTaskProgressView,
     ui_access: LibraryUiAccessView,
+    animator_read_access: LibraryUiAccessView,
+    animator_seek_access: LibraryUiAccessView,
     diagnostics_button: Option<(WidgetId, RunId, u64)>,
     diagnostics_button_enabled: bool,
     retired_diagnostics_buttons: VecDeque<(WidgetId, RunId, u64)>,
@@ -96,6 +98,14 @@ impl RunOutputPanel {
                 last_at_tail: true,
                 library_progress: Default::default(),
                 ui_access: Default::default(),
+                animator_read_access: LibraryUiAccessView::with_labels(
+                    "撤销动画读取权限",
+                    "动画读取权限已结束",
+                ),
+                animator_seek_access: LibraryUiAccessView::with_labels(
+                    "撤销动画定位权限",
+                    "动画定位权限已结束",
+                ),
                 diagnostics_button: None,
                 diagnostics_button_enabled: false,
                 retired_diagnostics_buttons: VecDeque::new(),
@@ -141,6 +151,8 @@ impl RunOutputPanel {
             || self.follow_requested
             || self.library_progress.needs_frame()
             || self.ui_access.needs_frame()
+            || self.animator_read_access.needs_frame()
+            || self.animator_seek_access.needs_frame()
     }
     pub(crate) fn log_source(&self) -> WidgetId {
         self.template.id("run-output-log").unwrap()
@@ -156,6 +168,8 @@ impl RunOutputPanel {
     /// Ordinary queued Console records retain their existing collection path.
     pub(crate) fn library_ui_access_frame_due(&self) -> bool {
         self.ui_access.needs_frame()
+            || self.animator_read_access.needs_frame()
+            || self.animator_seek_access.needs_frame()
     }
     pub(crate) fn library_progress_frame_due(&self) -> bool {
         self.library_progress.frame_due(web_time::Instant::now())
@@ -166,6 +180,42 @@ impl RunOutputPanel {
         snapshot: Option<crate::application_runtime_host::UiValueAccessSnapshot>,
     ) {
         self.ui_access.set(snapshot);
+    }
+    pub(crate) fn set_library_animator_access(
+        &mut self,
+        snapshot: Option<crate::application_runtime_host::SceneAnimatorAccessSnapshot>,
+    ) {
+        self.animator_read_access.set(snapshot.map(|s| {
+            crate::application_runtime_host::UiValueAccessSnapshot {
+                run: s.run,
+                generation: s.generation,
+                enabled: s.read_enabled,
+            }
+        }));
+        self.animator_seek_access.set(snapshot.map(|s| {
+            crate::application_runtime_host::UiValueAccessSnapshot {
+                run: s.run,
+                generation: s.generation,
+                enabled: s.seek_enabled,
+            }
+        }));
+    }
+    pub(crate) fn take_library_animator_revoke(
+        &mut self,
+    ) -> Option<(
+        RunId,
+        u64,
+        crate::application_runtime_host::SceneAnimatorAccess,
+    )> {
+        use crate::application_runtime_host::SceneAnimatorAccess;
+        self.animator_read_access
+            .take()
+            .map(|(run, generation)| (run, generation, SceneAnimatorAccess::Read))
+            .or_else(|| {
+                self.animator_seek_access
+                    .take()
+                    .map(|(run, generation)| (run, generation, SceneAnimatorAccess::Seek))
+            })
     }
     pub(crate) fn take_library_ui_revoke(&mut self) -> Option<(RunId, u64)> {
         self.ui_access.take()
@@ -241,6 +291,8 @@ impl RunOutputPanel {
     pub(crate) fn stop(&mut self) {
         self.library_progress.stop();
         self.ui_access.set(None);
+        self.animator_read_access.set(None);
+        self.animator_seek_access.set(None);
         if let Some(run) = self.active_run.take() {
             self.publish(
                 RunOutputKind::Session,
@@ -335,7 +387,10 @@ impl RunOutputPanel {
         self.last_tail_sequence = 0;
     }
     pub(crate) fn handle_action(&mut self, action: &UiAction) -> bool {
-        if self.ui_access.handle(action) {
+        if self.ui_access.handle(action)
+            || self.animator_read_access.handle(action)
+            || self.animator_seek_access.handle(action)
+        {
             return true;
         }
         if action.kind != UiActionKind::Activated {
@@ -386,6 +441,16 @@ impl RunOutputPanel {
         let access_slot = self.template.id("run-output-ui-access-slot").unwrap();
         let style_source = self.clear_source();
         self.ui_access.sync(ui, access_slot, style_source);
+        self.animator_read_access.sync(
+            ui,
+            self.template.id("run-output-animator-read-slot").unwrap(),
+            style_source,
+        );
+        self.animator_seek_access.sync(
+            ui,
+            self.template.id("run-output-animator-seek-slot").unwrap(),
+            style_source,
+        );
         let log_id = self.log_source();
         let scene = ui.runtime_mut().scene_mut();
         if scene.with_widget(self.root, |_| ()).is_none() {

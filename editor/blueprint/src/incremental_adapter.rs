@@ -61,20 +61,30 @@ impl Document {
         self.definition()
             .validate_library_context_target(call)
             .map_err(|error| invalid(error.to_string()))?;
-        if let (
-            Self::Library(document),
-            Some(blueprint_definition::LibraryContextTarget::Binding { binding }),
-        ) = (self, call.context_target)
-        {
-            if !matches!(
-                document.requirements.bindings.get(&binding),
-                Some(blueprint_definition::BindingRequirement::Local {
-                    object_kind: blueprint_definition::ObjectKind::UiWidget,
-                })
-            ) {
-                return Err(invalid(
-                    "library object context requires an abstract UiWidget target",
-                ));
+        if let Self::Library(document) = self {
+            let (_, spec, _) = self
+                .definition()
+                .library_callable(call)
+                .map_err(|error| invalid(error.to_string()))?;
+            if let Some(context) = spec.host_context {
+                let expected = context.object_kind();
+                if expected == blueprint_definition::ObjectKind::Animator
+                    && document.requirements.host_kind
+                        != blueprint_definition::LibraryHostKind::Scene
+                {
+                    return Err(invalid("Animator library context requires a Scene host"));
+                }
+                if let Some(blueprint_definition::LibraryContextTarget::Binding { binding }) =
+                    call.context_target
+                    && document.requirements.bindings.get(&binding)
+                        != Some(&blueprint_definition::BindingRequirement::Local {
+                            object_kind: expected,
+                        })
+                {
+                    return Err(invalid(
+                        "library object context requires the exact abstract target category",
+                    ));
+                }
             }
         }
         Ok(())

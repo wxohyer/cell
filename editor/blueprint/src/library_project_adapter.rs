@@ -18,6 +18,18 @@ struct LibraryHost<'a> {
     library: &'a library_document::LibraryDocument,
 }
 impl BehaviorHost<cell_project::ProjectDomainAssetReference, BindingId> for LibraryHost<'_> {
+    fn library_host_kind(&self) -> Option<blueprint_definition::LibraryHostKind> {
+        Some(self.library.requirements.host_kind)
+    }
+    fn local_object_kind(
+        &self,
+        binding: &BindingId,
+    ) -> Result<blueprint_definition::ObjectKind, ProjectCommandError> {
+        match self.library.requirements.bindings.get(binding) {
+            Some(BindingRequirement::Local { object_kind }) => Ok(*object_kind),
+            _ => Err(error("Library target requires its declared local category")),
+        }
+    }
     fn abstract_local(&self, binding: BindingId) -> Result<Option<BindingId>, ProjectCommandError> {
         Ok(matches!(
             self.library.requirements.bindings.get(&binding),

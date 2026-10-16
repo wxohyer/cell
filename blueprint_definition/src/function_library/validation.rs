@@ -271,7 +271,7 @@ impl CallableSpec {
         ] {
             budget.text(text, &path)?;
         }
-        if self.host_context.is_some() {
+        if let Some(HostContextSpec::BoundObject { object_kind }) = self.host_context {
             if self.call_kind != CallableKind::Function
                 || !matches!(self.effect, CallableEffect::Query | CallableEffect::Write)
                 || self.state_model != CallableStateModel::Invocation
@@ -292,7 +292,7 @@ impl CallableSpec {
                 ));
             }
             budget.text("bound_object", &path)?;
-            budget.text("ui_widget", &path)?;
+            budget.text(object_kind.wire_name(), &path)?;
         }
         let query_function =
             self.effect == CallableEffect::Query && self.call_kind == CallableKind::Function;

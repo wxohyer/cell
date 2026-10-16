@@ -6,7 +6,7 @@
 > 逐版验收；用户已批准方案，从 M6A 开始实施，整份路线图未完成。
 > M6A compute Task 捕获、Inspector Bridge 和 M6B1 受控诊断 Task 已完成双端验收；
 > M6B2a 已完成同Owner UI数值绑定、正式授权与双端实际验收；最终全量原红和修后模块结果分列；
-> B2b、B2c、C1/C2、D1已在独立工作区并行开发或交付待测，M6整体保持开放。
+> B2b 已完成分层回归、Native/Web v3 实际运行与保存冷重开；B2c、M6C–M6E 正并行开发与集中验收，M6整体保持开放。
 > 下方按阶段保留当时的待办/失败状态，后续验收不会改写这些历史记录。
 
 ## 2026-10-13 基线同步
@@ -806,3 +806,13 @@ feature-off test/check的cfg编译限制、App通知耗尽Stop分支仅源码复
 
 中心继续集成独立B2b实现并测试/实际运行；C1/C2子进程和D1循环计费探针已交开发提交，均尚未
 中心验收，不能算作M6C/M6D完成。B2c统一PublicEndpoint context与真实Write Task正在并行实现。
+
+## 2026-10-16 M6B2b Scene Animator 与 Bridge 双端收口
+
+已实现可信Scene Animator read_seconds/seek_seconds、完整Binding/组件来源、真实场景推进与Query epoch，以及独立read/seek授权。Native/Web v3已实际运行、保存冷重开；证据见[本版验收](../evidence/blueprint-scene-animator-2026-10-16/README.md)。本版实现与精选证据同次提交，静态门由中心完成；不据源码候选关闭B2c或M6C–M6E。
+
+Core212+integration13、Definition128、SDK119/macros9通过；同一复合命令Runtime原249/1使整体exit101，修正测试调度后Runtime独立250/0。Editor93、Frontend268/0/2ignored、SceneEditor82、SceneView82/0/3ignored，以及Scene正式作者2/0。App Scene专题8/0后增冷导航，最终绑定专题3/0；Bridge owner2/0、原UI值4/0等分层门通过。所有专项重叠、不相加；未重跑当前完整App，零测试命中过滤器不计覆盖。
+
+Nativev3实际打印0.25/0→3.4413818679749966/3.1913818679749966；read授权1→2，旧代次seek拒绝、当前代次seek→3。Stop前后完整Query相等。绑定A→B为D47→48；Undo/Redo/Undo+Save后P6/D47，全节点回初始。Model/Prefab实际预览再回Logic三选项/A；新进程冷开完整Query相等、SaveValidated与popup取消零改变。Webv3实际打印0.25/0→2.2516699796542525/2.0016699796542525；保存冷开显示9nodes/10wires/A、Delay2、Scene三实体clean。Web截图不扩称完整Session历史相等。
+
+v1→v2有17路径变化，v2→v3有生产editor_documents.rs与绑定回归两文件变化，最终按v3复验。Web build仅监399个App文件，Native/Bridge监8626；重叠hash相等，不扩大Web监视范围。构建后仅格式registry新增两处登记，Rust未变，但该清单include_str进入产品，故v3产品与新登记静态门分列。原unsupported/stale观察失败和后续fresh成功均保留，不作无证事后归因。

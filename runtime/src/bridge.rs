@@ -376,14 +376,33 @@ impl Host for RuntimeHost<'_> {
         };
         // Reserve a representable invalidation before any effect, including a
         // Host that fails after changing its runtime model.
-        let next_epoch = if binding.is_write() {
-            Some(
-                self.session
-                    .next_host_epoch(scope.instance)
-                    .map_err(|_| crate::library_object_context::context_budget())?,
+        let shared_animator = binding.is_write()
+            && matches!(
+                binding.spec().host_context,
+                Some(
+                    blueprint_definition::function_library::HostContextSpec::BoundObject {
+                        object_kind:
+                            blueprint_definition::function_library::HostContextObjectKind::Animator
+                    }
+                )
+            );
+        let (next_epoch, next_query_epoch) = if shared_animator {
+            let (state, query) = self
+                .session
+                .next_shared_host_epochs(scope.instance)
+                .map_err(|_| crate::library_object_context::context_budget())?;
+            (Some(state), Some(query))
+        } else if binding.is_write() {
+            (
+                Some(
+                    self.session
+                        .next_host_epoch(scope.instance)
+                        .map_err(|_| crate::library_object_context::context_budget())?,
+                ),
+                None,
             )
         } else {
-            None
+            (None, None)
         };
         let result = if binding.context_target().is_some() {
             let RuntimeHost {
@@ -403,6 +422,9 @@ impl Host for RuntimeHost<'_> {
                 .get_mut(&scope.instance.instance)
                 .expect("validated instance")
                 .state_epoch = epoch;
+        }
+        if let Some(epoch) = next_query_epoch {
+            self.session.query_epoch = epoch;
         }
         let result = result?;
         let _output_normalization_credit = self
@@ -616,11 +638,37 @@ impl Host for RuntimeHost<'_> {
             .map_err(|error| error.to_string())?;
         self.values(scope, &args)?;
         self.private_targets(scope, &args)?;
-        let epoch = self
-            .session
-            .next_host_epoch(scope.instance)
-            .map_err(|error| error.to_string())?;
-        let output = self.dispatcher.command(scope, call, op, args)?;
+        let shared_animator = matches!(
+            op,
+            HostOperation::AnimatorPlay
+                | HostOperation::AnimatorPause
+                | HostOperation::AnimatorResume
+                | HostOperation::AnimatorStop
+                | HostOperation::AnimatorSeek
+                | HostOperation::AnimatorSetSpeed
+                | HostOperation::AnimatorSetLoop
+        );
+        let (epoch, query_epoch) = if shared_animator {
+            let (state, query) = self
+                .session
+                .next_shared_host_epochs(scope.instance)
+                .map_err(|error| error.to_string())?;
+            (state, Some(query))
+        } else {
+            (
+                self.session
+                    .next_host_epoch(scope.instance)
+                    .map_err(|error| error.to_string())?,
+                None,
+            )
+        };
+        let result = self.dispatcher.command(scope, call, op, args);
+        // A typed Animator effect can alter another instance's cached query,
+        // including a Host that reports failure after touching its model.
+        if let Some(epoch) = query_epoch {
+            self.session.query_epoch = epoch;
+        }
+        let output = result?;
         self.parameters(scope, &output, &spec.outputs)?;
         let output = self
             .session

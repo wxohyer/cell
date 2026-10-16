@@ -46,8 +46,13 @@ pub(crate) fn function_with_sdk(
     let observations = args.observations;
     let host_context_flag = generated_ident(name, "__cell_blueprint_host_context_");
     let has_host_context = args.host_context.is_some();
-    let host_context = if has_host_context {
-        quote!(::std::option::Option::Some(#sdk::HostContextSpec::BoundObject{object_kind:#sdk::HostContextObjectKind::UiWidget}))
+    let host_context = if let Some(kind) = &args.host_context {
+        let kind = match kind.value().as_str() {
+            "ui_widget" => quote!(#sdk::HostContextObjectKind::UiWidget),
+            "animator" => quote!(#sdk::HostContextObjectKind::Animator),
+            _ => return Err(syn::Error::new_spanned(kind, "unknown bound Host context")),
+        };
+        quote!(::std::option::Option::Some(#sdk::HostContextSpec::BoundObject{object_kind:#kind}))
     } else {
         quote!(::std::option::Option::None)
     };
@@ -103,13 +108,13 @@ pub(crate) fn function_with_sdk(
         for (_, ty) in &shape.parameters {
             assertions.push(quote!(::std::assert!(
                 ::std::matches!(<#ty as #sdk::BlueprintScalar>::TYPE,#sdk::ScalarType::Number),
-                "bound UI Host context requires Number business fields"
+                "bound object Host context requires Number business fields"
             );));
         }
         assertions.push(quote! {
             let mut __cell_bound_output_i=0;
             while __cell_bound_output_i < <#output_type as #outputs_trait>::TYPES.len() {
-                ::std::assert!(::std::matches!(<#output_type as #outputs_trait>::TYPES[__cell_bound_output_i],#sdk::ScalarType::Number),"bound UI Host context requires Number business fields");
+                ::std::assert!(::std::matches!(<#output_type as #outputs_trait>::TYPES[__cell_bound_output_i],#sdk::ScalarType::Number),"bound object Host context requires Number business fields");
                 __cell_bound_output_i+=1;
             }
         });

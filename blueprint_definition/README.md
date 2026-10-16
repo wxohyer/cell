@@ -151,3 +151,19 @@ validate_author_value 校验候选；normalize_author_value 先校验完整候�
 的数值成员。Integer checked 范围；f32 有限→binary32舍入→有限→正零→原范围。
 suggested_value 有界选择合法建议值；无法表示的 f32 区间明确失败，不把非法0作为默认值。
 这部分是数值合同基础，typed derive/raw/Wire 与 GUI 产品验收仍在后续阶段。
+
+## B2b Animator 绑定合同（实现待集成验收）
+
+`HostContextObjectKind::Animator` 的严格 wire 名称是 `animator`，由原
+`HostContextSpec::BoundObject` 承载；`object_kind()` 返回正式 `ObjectKind::Animator`，
+`wire_name()` 供预算使用。UiWidget 和缺省 None 的原字节不变，不增加字段或格式版本。
+
+LibraryCall 的作者目标仍是本 Definition 的 LocalTarget BindingId。抽象
+`LibraryRequirements` 按实际函数 context 比较精确 Local 对象类别；本版 Animator
+只允许 Scene host，Prefab 即使保留未配置目标的节点也不能通过该库要求校验。
+此纯定义层没有实际 Owner、端点或 grant；Scene endpoint、真实 Animator 组件、
+精确实现引用和当前权限由 Editor/Runtime/App 继续核验。Query/Write Function 仍只允许
+Number 字段，三 guest profile 拒绝所有 Some 上下文，累计预算按实际 kind 名称计费。
+
+此实现切片的 Cargo、共享 wasm、正式作品与双端产品门由主测试中心统一运行；
+不能把本层新增枚举或测试源码视为 B2b 已验收。

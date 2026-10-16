@@ -2139,6 +2139,14 @@
     },
     {
       "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "library_binding_graph_diff_proof",
+      "serde_call": "serde_json::from_str",
+      "count": 2,
+      "review": "nested_dto_or_third_party; decodes before/after LibraryCall NodeProperty from a confirmed bounded semantic receipt after exact owner/graph/node checks; only unchanged import/function retains the same owning Scene/Prefab binding projection, otherwise full author read",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
       "function": "project_moved_blueprint",
       "serde_call": "serde_json::from_str",
       "count": 1,

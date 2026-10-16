@@ -159,13 +159,28 @@ impl<R> LibraryRequirements<R> {
             }
         }
         for node in definition.graphs.iter().flat_map(|graph| &graph.data.nodes) {
-            if let NodeProperty::LibraryCall(property) = &node.property
-                && let Some(LibraryContextTarget::Binding { binding }) = property.context_target
+            let NodeProperty::LibraryCall(property) = &node.property else {
+                continue;
+            };
+            if property.is_unselected() {
+                continue;
+            }
+            let (_, function, _) = definition.library_callable(property)?;
+            let Some(context) = function.host_context else {
+                continue;
+            };
+            // B2b opens only a Scene receiver. A Prefab's ordinary Animator
+            // requirements do not make its bound library contexts executable.
+            if context.object_kind() == ObjectKind::Animator
+                && self.host_kind != LibraryHostKind::Scene
+            {
+                return Err(DefinitionError::InvalidBinding);
+            }
+            if let Some(LibraryContextTarget::Binding { binding }) = property.context_target
                 && !matches!(
                     self.bindings.get(&binding),
-                    Some(BindingRequirement::Local {
-                        object_kind: ObjectKind::UiWidget
-                    })
+                    Some(BindingRequirement::Local { object_kind })
+                        if *object_kind == context.object_kind()
                 )
             {
                 return Err(DefinitionError::InvalidBinding);

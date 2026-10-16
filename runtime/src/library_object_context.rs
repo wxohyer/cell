@@ -107,8 +107,19 @@ impl RunSession {
             .owners
             .get(self.run, scope.owner)
             .map_err(|_| protocol("bound object Owner is stale"))?;
-        if owner.state != OwnerState::Ready || owner.kind != OwnerKind::Ui {
-            return Err(protocol("bound object requires a Ready UI Owner"));
+        let (owner_kind, endpoint_kind, object_kind) = match binding.spec().host_context {
+            Some(HostContextSpec::BoundObject {
+                object_kind: HostContextObjectKind::UiWidget,
+            }) => (OwnerKind::Ui, ResourceKind::Ui, ObjectKind::UiWidget),
+            Some(HostContextSpec::BoundObject {
+                object_kind: HostContextObjectKind::Animator,
+            }) => (OwnerKind::Scene, ResourceKind::Scene, ObjectKind::Animator),
+            None => return Err(protocol("bound object context is missing")),
+        };
+        // First Animator slice is Scene-only. A Prefab can contain Animator
+        // bindings, but neither its Owner nor its endpoint is admitted here.
+        if owner.state != OwnerState::Ready || owner.kind != owner_kind {
+            return Err(protocol("bound object requires its exact Ready host Owner"));
         }
         let instance = self
             .instance(scope.instance)
@@ -118,12 +129,6 @@ impl RunSession {
             .required_library_calls
             .iter()
             .any(|frozen| frozen.as_ref() == binding)
-            || !matches!(
-                binding.spec().host_context,
-                Some(HostContextSpec::BoundObject {
-                    object_kind: HostContextObjectKind::UiWidget
-                })
-            )
         {
             return Err(protocol(
                 "bound object differs from the frozen library call",
@@ -133,12 +138,10 @@ impl RunSession {
             .context_target()
             .ok_or_else(|| protocol("bound object target is missing"))?;
         if instance.program.required_bindings.get(&id)
-            != Some(&CompiledBindingRequirement::Local {
-                object_kind: ObjectKind::UiWidget,
-            })
+            != Some(&CompiledBindingRequirement::Local { object_kind })
         {
             return Err(protocol(
-                "bound object requirement is not a local UI widget",
+                "bound object requirement differs from the exact local context kind",
             ));
         }
         let plan = instance
@@ -149,8 +152,8 @@ impl RunSession {
             return Err(protocol("bound object binding is not local"));
         };
         if source.owner != plan.binding_owner
-            || source.kind != ObjectKind::UiWidget
-            || plan.endpoint_source.kind != ResourceKind::Ui
+            || source.kind != object_kind
+            || plan.endpoint_source.kind != endpoint_kind
             || plan.binding_owner.project != plan.endpoint_source.project
             || plan.binding_owner.asset != plan.endpoint_source.resource
             || instance.source_resource != Some(plan.endpoint_source)
@@ -178,7 +181,7 @@ impl RunSession {
         };
         self.validate_handle(RuntimeHandle::Object(*handle))
             .map_err(|_| protocol("bound object handle is stale"))?;
-        if handle.owner != scope.owner || handle.kind != ObjectKind::UiWidget {
+        if handle.owner != scope.owner || handle.kind != object_kind {
             return Err(protocol("bound object owner or kind differs"));
         }
         let object = self
@@ -216,6 +219,20 @@ impl RunSession {
             ));
         }
         Ok(next)
+    }
+    // Animator models can be shared by several behavior instances. Reserve both
+    // the existing caller-state increment and global invalidation atomically,
+    // including their combined stamp before entering any Host effect.
+    pub(crate) fn next_shared_host_epochs(
+        &self,
+        instance: InstanceHandle,
+    ) -> RuntimeResult<(u64, u64)> {
+        let state = self.next_host_epoch(instance)?;
+        let query = self.next_query_epoch()?;
+        query.checked_add(state).ok_or_else(|| {
+            RuntimeError::new(RuntimeErrorKind::Budget, "combined Host epoch exhausted")
+        })?;
+        Ok((state, query))
     }
     pub(crate) fn checked_host_epoch(&self, instance: InstanceHandle) -> RuntimeResult<u64> {
         self.query_epoch

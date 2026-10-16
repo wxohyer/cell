@@ -300,8 +300,8 @@ impl LibraryImport {
         .fold(0usize, |n, s| n.saturating_add(s.len()));
         bytes = bytes.saturating_add(type_bytes);
         for function in &library.functions {
-            if function.host_context.is_some() {
-                bytes = bytes.saturating_add("bound_object".len() + "ui_widget".len());
+            if let Some(HostContextSpec::BoundObject { object_kind }) = function.host_context {
+                bytes = bytes.saturating_add("bound_object".len() + object_kind.wire_name().len());
             }
             for text in [
                 &function.id,

@@ -1,6 +1,7 @@
 //! Project adapters and semantic editing for Cell 3D documents.
 
 mod attachment;
+pub use attachment::library_binding_context;
 mod audio_editing;
 mod behavior;
 pub mod blueprint_incremental;

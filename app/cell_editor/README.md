@@ -58,8 +58,16 @@ M6B2a 在组合根接入 `org.cell.ui_value` / `cell-ui-value-1` 的“读取控
 停止或新 Run 不继承旧授权状态，运行值不写入作品或 Undo。该版已完成Native/Web v2实际验收；完整App原红与修后模块结果、feature-off限制见
 [本版证据](../../docs/evidence/blueprint-ui-value-2026-10-16/README.md)。范围、字段映射及后继对象能力见[M6B2 方案](../../docs/development/blueprint-function-library-m6b2-plan.md)。
 
-蓝图 Self 仍是行为 Instance handle；UI 上下文目标要求真实 UiWidget，不按名字、整数或 Self
-推断对象。Scene 与公开属性保留既有类型化 Host 节点，后继 B2 切片逐版接入函数库。
+M6B2b 组合根接入 `org.cell.scene_animator` / `cell-scene-animator-1` 的“读取动画秒数”与
+“定位动画秒数”。首版只批准 Scene Owner 的 Scene endpoint，Inspector 从同一作者版本的
+真实 Animator LocalTarget 中选目标；Prefab endpoint 明确拒绝。函数值是当前 Clip 的局部秒数，
+读写均使用原 Scene 动画驱动，普通帧采样提交后在下一 VM slice 前使全局 Query 缓存失效。
+输出面板分别提供动画读取与定位撤权按钮，Bridge `run.scene_animator.revoke` 使用同一
+当前 Run/授权代次 helper，`access` 必须为 `read` 或 `seek`。App 正式来源回归与可选 QA 项目导出
+配方见[Scene Animator 对象函数](docs/scene-animator-library.md)；编译、测试与双端实际验收待中心集成记录。
+
+蓝图 Self 仍是行为 Instance handle；对象上下文要求真实 UiWidget 或 Animator，不按名字、整数
+或 Self 推断对象。公开属性保留既有类型化 Host 节点，后继 B2 切片逐版接入函数库。
 项目外部函数包已支持 scalar、buffer、
 typed 三种正式 Task profile，导入、精确来源、复合参数编辑与执行授权见
 [项目函数库](docs/function-libraries.md)。

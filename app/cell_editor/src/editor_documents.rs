@@ -660,7 +660,11 @@ impl EditorDocuments {
                             controller.blueprint_status(),
                         );
                         if record.blueprint_metadata_context != Some(context) {
-                            let metadata=snapshot.author_definition.clone().map(|definition|blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata{context,definition,host_specs:blueprint::builtin_operation_specs()});
+                            let metadata = snapshot.author_definition.clone().and_then(|definition| {
+                                blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata::new(
+                                    context, definition, blueprint::builtin_operation_specs(),
+                                ).map_err(|error| log::warn!("UI 逻辑声明上下文拒绝: {error}")).ok()
+                            });
                             match logic.set_author_metadata(metadata) {
                                 Ok(true) => record.blueprint_metadata_context = Some(context),
                                 Ok(false) => {}
@@ -740,8 +744,11 @@ impl EditorDocuments {
                             document_revision: snapshot.document_revision,
                         };
                         if record.blueprint_metadata_context != Some(context) {
-                            let metadata=snapshot.author_definition.clone().map(|definition|
-                                blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata{context,definition,host_specs:blueprint::builtin_operation_specs()});
+                            let metadata = snapshot.author_definition.clone().and_then(|definition| {
+                                blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata::new(
+                                    context, definition, blueprint::builtin_operation_specs(),
+                                ).map_err(|error| log::warn!("蓝图声明上下文拒绝: {error}")).ok()
+                            });
                             match views.set_author_metadata(metadata) {
                                 Ok(true) => record.blueprint_metadata_context = Some(context),
                                 Ok(false) => {}
@@ -758,6 +765,12 @@ impl EditorDocuments {
             }
             if let Some(spatial) = &mut record.spatial {
                 let active = logic_active && Some(key) == active_key.as_ref();
+                // set_edit_context(None) below retires the view's declaration
+                // lease. Retire the Host's installation marker at the same
+                // boundary so the same author revision is reinstalled on return.
+                if !active || controller.blueprint_edit_context().is_none() {
+                    record.blueprint_metadata_context = None;
+                }
                 let snapshot = controller
                     .blueprint_snapshot()
                     .filter(|s| active && s.project == project && s.asset == record.asset);
@@ -799,12 +812,23 @@ impl EditorDocuments {
                         controller.blueprint_status(),
                     );
                     if record.blueprint_metadata_context != Some(context) {
-                        let metadata = snapshot.author_definition.clone().map(|definition| blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata {
-                            context, definition, host_specs: blueprint::builtin_operation_specs(),
+                        // Definitions and object categories share this exact
+                        // authorized owner read/receipt. Rendering's independent
+                        // Scene resource snapshot may still be on an older author.
+                        let library_bindings = snapshot.library_bindings.clone();
+                        let bindings_ready = library_bindings.is_some();
+                        let metadata = snapshot.author_definition.clone().and_then(|definition| {
+                            blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata::new(
+                                context, definition, blueprint::builtin_operation_specs(),
+                            ).and_then(|metadata| metadata.with_library_bindings(library_bindings))
+                                .map_err(|error| log::warn!("场景逻辑声明上下文拒绝: {error}")).ok()
                         });
-                        if matches!(views.set_author_metadata(metadata), Ok(true)) {
+                        if matches!(views.set_author_metadata(metadata), Ok(true)) && bindings_ready
+                        {
                             record.blueprint_metadata_context = Some(context);
                         }
+                        // An unavailable owner projection must not become a ready
+                        // metadata lease or borrow categories from a stale preview.
                     }
                     views.set_selections(
                         &controller.blueprint_selected_nodes(),
@@ -881,7 +905,7 @@ impl EditorDocuments {
     /// Read only the currently mounted standalone Blueprint record identity.
     /// No Widget lookup, author payload or Workbench snapshot is constructed.
     /// Exact author surface for the bounded LibraryCall Inspector adapter.
-    /// UI Layout and spatial Logic are deliberately outside this capability.
+    /// UI Layout and Prefab Logic are deliberately outside this capability.
     pub(crate) fn active_blueprint_inspector_view_identity(
         &self,
     ) -> Option<(ProjectId, AssetId, EditorKind, WidgetId, WidgetId, &str)> {
@@ -889,6 +913,14 @@ impl EditorDocuments {
         let record = self.records.get(active)?;
         let kind = match &record.surface {
             Surface::Blueprint(_) => EditorKind::Blueprint,
+            Surface::Scene(_)
+                if record.spatial.as_ref().is_some_and(|spatial| {
+                    spatial.surface.get()
+                        == crate::spatial_author_document::SceneAuthorSurface::Logic
+                }) =>
+            {
+                EditorKind::Scene
+            }
             Surface::Ui(document)
                 if document.views.surface()
                     == ui_editor_frontend::author_view::UiAuthorSurface::Logic =>
@@ -905,6 +937,19 @@ impl EditorDocuments {
             self.tabs,
             active,
         ))
+    }
+
+    pub(crate) fn active_scene_logic_surface_identity(
+        &self,
+    ) -> Option<std::rc::Rc<std::cell::Cell<crate::spatial_author_document::SceneAuthorSurface>>>
+    {
+        let record = self.records.get(self.active.as_ref()?)?;
+        if !matches!(record.surface, Surface::Scene(_)) {
+            return None;
+        }
+        let spatial = record.spatial.as_ref()?;
+        (spatial.surface.get() == crate::spatial_author_document::SceneAuthorSurface::Logic)
+            .then(|| spatial.surface.clone())
     }
 
     pub(crate) fn active_titlebar_document(

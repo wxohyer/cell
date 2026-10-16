@@ -1,0 +1,49 @@
+{
+  "label": "b2b-wasm-check",
+  "cwd": "/Volumes/App/worktrees/09ff/Cell",
+  "argv": [
+    "cargo",
+    "check",
+    "--locked",
+    "--offline",
+    "-p",
+    "cell_editor",
+    "--target",
+    "wasm32-unknown-unknown"
+  ],
+  "head": "30b274d9b7a679e1333d6a7b0c7a9530832579d5",
+  "start_utc": "2026-10-16T12:48:28.413299+00:00",
+  "elapsed_seconds": 381.4441752499988,
+  "exit": 0,
+  "source_equal": true,
+  "log_sha256": "851eb2145fdfc46e6e0bcbdb95cf3b36ae99069274fb67382cd6542031ac4e56",
+  "original_meta_sha256": "dfd0e3656c80c6453ea786a556aa765aef7671f7b7a4778742e3f780a5863e22",
+  "source_hashes": {
+    "watch_count": 8625,
+    "before_manifest_sha256": "3186bfdda0c07968bbb9bb65fb260012f8fe796f478bac2348657451e60810f6",
+    "after_manifest_sha256": "3186bfdda0c07968bbb9bb65fb260012f8fe796f478bac2348657451e60810f6",
+    "selected_sources_before": {
+      "Cargo.lock": "17b9dc17dc96191d2e530725ece521db1a6254df1ef6945ce1b032207ae1add5",
+      "app/cell_editor/src/application_runtime_host/library_scene_animator.rs": "ee2b00c26d8cbd244e0cf0ea2f78fc3c8d27d6ca321979e62f60378390a154ce",
+      "app/cell_editor/src/automation/engine.rs": "4b922dee6f61edb45d3c76a89af2d0bcfbb4d1200e058f7fc6c45f6dfbb00dbc",
+      "app/cell_editor/src/automation/mcp.rs": "a7c42c254264a6b4409100cc848037e1fd1d4c22f654b657ae21abbc2cee7b8b",
+      "app/cell_editor/src/automation/protocol.rs": "e552d6f0b8ee7eaca33d54d0f70ea901378b355dc7c0ba3b3a627a21655198bc",
+      "app/cell_editor/src/automation/schema.rs": "95b7b128e975040315983d82a415857cc2088896db3dec9296a9392be3eb183a",
+      "app/cell_editor/src/builtin_function_libraries/scene_animator.rs": "1233ccfb179a21606632479c1538a9fe82662c0104a109530bc3c0abad402e50",
+      "app/cell_editor/src/editor_documents.rs": "44c993dde8811dad7d3023fe6a89a35780bea6e5a818a7824a53baaf0e662e20",
+      "app/cell_editor/src/project_controller/author_graph.rs": "cdf2876d0d397cedf048fec7e372734b3cf7b46a1e97c7e88fd8d2023bf42600",
+      "app/cell_editor/src/project_controller/blueprint_author.rs": "d66db98cee7137d61adac2f708bf81a6c5f56756eefdcbdaa479886e79d73b3c",
+      "app/cell_editor/src/runtime_scene_host/library_animator.rs": "4dd8ea11d255911cbce9c929c44ef3ac8667ce304d54d4148522e99da2d3b05a",
+      "app/cell_editor/src/runtime_scene_host/library_animator/tests.rs": "f5fb32bb65b13a538a1571134ae653c60b841752db886f090dc8e8cc5713f023",
+      "app/cell_editor/src/spatial_author_document.rs": "c811e77f05c4961118b94dabb47597878b553dc3adfd89dee5fa5ba2c75c4cef",
+      "app/cell_editor/src/ui/library_scene_animator_tests.rs": "b973fa7bc3ca1982ae1b144ce1528762bd589cac3b63555c396ef5528a9a7b91",
+      "docs/architecture/format-baseline-registry.json": "a3c1cb15305dd4a589767e3259c70fca633fa3073b41c7f855ae76bb0b6e67de",
+      "docs/evidence/blueprint-function-library-m5-ui-save-2026-10-15/source/final-blueprint_author.rs.txt": "d66db98cee7137d61adac2f708bf81a6c5f56756eefdcbdaa479886e79d73b3c",
+      "frontend/scene_view/src/runtime_overrides/library_animator_tests.rs": "59ea30ebb88fbe3b8c032993ebbebcaacee73c38fa8e4f80122b75f947602a7e",
+      "runtime/src/library_object_context.rs": "6bf42193bea5d8b445f3eb818a30f07896d07a9bb37a26c292f12979d599dded",
+      "runtime/src/library_object_context_tests.rs": "491771e323325b97ae962589f02095dc21ff6224c64d406b4ce6b7ca99a396ff",
+      "scripts/workspace-policy.json": "f13dc9f2b221af4e10a9375bda0ebc2e5d10d0ece3d58474c84ec5486bb38a1a"
+    },
+    "changed_during_gate": []
+  }
+}

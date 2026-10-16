@@ -342,6 +342,13 @@
       "kind": "dev",
       "target": null,
       "reason": "Static WASM and package adversarial test fixtures use stable typed identity constructors; production WASM execution consumes only the shared definition and SDK contract."
+    },
+    {
+      "source": "scene_editor",
+      "destination": "cell_blueprint_function",
+      "kind": "dev",
+      "target": null,
+      "reason": "Scene binding Project Command tests compute exact callable contract digests with the canonical SDK; test-only edge avoids a parallel hash implementation and does not add a Scene editor production SDK dependency."
     }
   ],
   "edge_reasons": {

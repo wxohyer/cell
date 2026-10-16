@@ -162,7 +162,8 @@ impl CellEditor {
                     "project":project,"asset":asset,"editor_kind":format!("{kind:?}"),
                     "view_root":root,"group":group,
                     "mode":if kind == EditorKind::Ui { self.editor_documents.active_ui_views().map(|views| format!("{:?}",views.mode())) } else { None },
-                    "zoom_factor":match kind { EditorKind::Ui => self.editor_documents.active_ui_views().map(|views|views.zoom_factor()), EditorKind::Blueprint => Some(self.blueprint_views.zoom_factor()), _ => None },
+                    "surface":match kind { EditorKind::Ui => self.ui_author_surface().map(|surface|format!("{surface:?}")), EditorKind::Scene | EditorKind::Prefab => self.editor_documents.spatial_author_surface().map(|surface|format!("{surface:?}")), _ => None },
+                    "zoom_factor":if self.author_surface_is_blueprint() { Some(self.blueprint_views.zoom_factor()) } else if kind == EditorKind::Ui { self.editor_documents.active_ui_views().map(|views|views.zoom_factor()) } else { None },
                 })
             });
         serde_json::json!({
@@ -351,15 +352,28 @@ impl CellEditor {
             _ => {}
         }
         let unsupported = || BridgeError::unsupported("当前编辑器不支持该视图意图");
-        if !matches!(intent, ViewIntent::PreviewObserve { .. })
-            && !self
-                .declarative
-                .runtime()
-                .scene()
-                .overlay_manager()
-                .entries()
-                .is_empty()
-        {
+        let surface_navigation = matches!(
+            intent,
+            ViewIntent::SetMode {
+                mode: EditorMode::Design | EditorMode::Logic,
+                ..
+            }
+        );
+        let overlays = self.declarative.runtime().scene().overlay_manager();
+        let overlay_blocked = if surface_navigation {
+            // Match the existing face navigation helpers: the active UI test
+            // window keeps running while its author moves between Layout/Logic.
+            overlays.focus_scopes().any(|owner| {
+                self.project_controller
+                    .active_document()
+                    .map(|(_, kind)| kind)
+                    != Some(EditorKind::Ui)
+                    || owner != self.ids.ui_test_layer
+            })
+        } else {
+            !overlays.entries().is_empty()
+        };
+        if !matches!(intent, ViewIntent::PreviewObserve { .. }) && overlay_blocked {
             return Err(BridgeError::new(
                 "view_blocked",
                 "工作台浮层正在接收输入，请关闭后再操作预览",
@@ -390,20 +404,50 @@ impl CellEditor {
                 self.apply_project_outcome(outcome);
             }
             ViewIntent::SetMode { asset, mode } => {
-                if self.project_controller.active_document() != Some((asset, EditorKind::Ui)) {
+                let Some((current, kind)) = self.project_controller.active_document() else {
+                    return Err(unsupported());
+                };
+                if current != asset {
                     return Err(unsupported());
                 }
-                let views = self
-                    .editor_documents
-                    .active_ui_views()
-                    .ok_or_else(unsupported)?;
-                views.activate_titlebar_mode(match mode {
-                    EditorMode::Design => ui_editor_frontend::author_view::UiAuthorMode::Design,
-                    EditorMode::Preview => ui_editor_frontend::author_view::UiAuthorMode::Preview,
-                });
-                views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+                use crate::spatial_author_document::SceneAuthorSurface;
+                use ui_editor_frontend::author_view::{UiAuthorMode, UiAuthorSurface};
+                let result = match (kind, mode) {
+                    (EditorKind::Ui, EditorMode::Logic) => {
+                        self.set_ui_author_surface(UiAuthorSurface::Logic)
+                    }
+                    (EditorKind::Ui, EditorMode::Design) => {
+                        if self.ui_author_surface() == Some(UiAuthorSurface::Logic) {
+                            self.set_ui_author_surface(UiAuthorSurface::Layout)
+                        } else {
+                            let views = self
+                                .editor_documents
+                                .active_ui_views()
+                                .ok_or_else(unsupported)?;
+                            views.activate_titlebar_mode(UiAuthorMode::Design);
+                            views.invalidate_changed_views(
+                                self.declarative.runtime_mut().scene_mut(),
+                            );
+                            Ok(())
+                        }
+                    }
+                    (EditorKind::Ui, EditorMode::Preview) => self.preview_current_resource(),
+                    (EditorKind::Scene | EditorKind::Prefab, EditorMode::Logic) => {
+                        self.set_spatial_author_surface(SceneAuthorSurface::Logic)
+                    }
+                    (EditorKind::Scene | EditorKind::Prefab, EditorMode::Design) => {
+                        self.set_spatial_author_surface(SceneAuthorSurface::Layout)
+                    }
+                    _ => return Err(unsupported()),
+                };
+                result.map_err(|message| BridgeError::new("view_blocked", message))?;
+                self.sync_editor_titlebar();
             }
             ViewIntent::Fit { asset } => match self.project_controller.active_document() {
+                Some((current, _)) if current == asset && self.author_surface_is_blueprint() => {
+                    self.blueprint_views
+                        .fit_canvas(self.declarative.runtime_mut().scene_mut());
+                }
                 Some((current, EditorKind::Ui)) if current == asset => {
                     let views = self
                         .editor_documents
@@ -412,10 +456,6 @@ impl CellEditor {
                     views.fit_canvas();
                     views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
                 }
-                Some((current, EditorKind::Blueprint)) if current == asset => {
-                    self.blueprint_views
-                        .fit_canvas(self.declarative.runtime_mut().scene_mut());
-                }
                 _ => return Err(unsupported()),
             },
             ViewIntent::SetZoom { asset, factor } => {
@@ -423,6 +463,13 @@ impl CellEditor {
                     return Err(BridgeError::new("invalid_parameter", "缩放范围为10%–800%"));
                 }
                 match self.project_controller.active_document() {
+                    Some((current, _))
+                        if current == asset && self.author_surface_is_blueprint() =>
+                    {
+                        self.blueprint_views.set_zoom_factor(factor);
+                        self.blueprint_views
+                            .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+                    }
                     Some((current, EditorKind::Ui)) if current == asset => {
                         let views = self
                             .editor_documents
@@ -430,11 +477,6 @@ impl CellEditor {
                             .ok_or_else(unsupported)?;
                         views.set_zoom_factor(factor);
                         views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
-                    }
-                    Some((current, EditorKind::Blueprint)) if current == asset => {
-                        self.blueprint_views.set_zoom_factor(factor);
-                        self.blueprint_views
-                            .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
                     }
                     _ => return Err(unsupported()),
                 }
@@ -622,6 +664,8 @@ fn authorize_delegation(
                 | "run.resume"
                 | "run.stop"
                 | "run.diagnostics.revoke"
+                | "run.ui_value.revoke"
+                | "run.scene_animator.revoke"
                 | "run.cancel_start"
                 | "run.ui.perform"
                 | "resource.function_package.prepare"
@@ -668,6 +712,75 @@ mod delegation_tests {
         AuthorizationRequirement {
             capability: capability.parse().unwrap(),
             scope: scope.parse().unwrap(),
+        }
+    }
+
+    #[test]
+    fn object_function_revocation_is_delegated_only_to_current_write_enabled_project() {
+        let scope: ScopePath = "project/p1".parse().unwrap();
+        let view = [requirement("asset.view", "project/p1/asset/scene")];
+        for operation in ["run.ui_value.revoke", "run.scene_animator.revoke"] {
+            assert!(
+                crate::automation::runtime_schema::inputs()
+                    .iter()
+                    .any(|(name, _, _, readonly)| *name == operation && !readonly),
+                "revocation must remain an explicit runtime write operation"
+            );
+            for (writes_granted, project_writable) in
+                [(false, false), (false, true), (true, false), (true, true)]
+            {
+                let expected = writes_granted && project_writable;
+                // The attach capability projection asks with empty requirements;
+                // original runtime preflight repeats the current Host policy.
+                for requirements in [&[][..], view.as_slice()] {
+                    assert_eq!(
+                        authorize_host_operation(
+                            operation,
+                            requirements,
+                            Some(&scope),
+                            writes_granted,
+                            project_writable
+                        ),
+                        expected,
+                        "{operation}: writes={writes_granted}, writer={project_writable}"
+                    );
+                }
+                assert!(!authorize_host_operation(
+                    operation,
+                    &[],
+                    None,
+                    writes_granted,
+                    project_writable
+                ));
+                assert!(!authorize_host_operation(
+                    operation,
+                    &[requirement("asset.view", "project/p2/asset/other")],
+                    Some(&scope),
+                    writes_granted,
+                    project_writable
+                ));
+                assert!(!authorize_host_operation(
+                    operation,
+                    &[requirement("policy.write", "project/p1")],
+                    Some(&scope),
+                    writes_granted,
+                    project_writable
+                ));
+            }
+        }
+        for unknown in [
+            "run.scene_animator.grant",
+            "run.scene_animator.seek",
+            "run.ui_value.grant",
+            "run.object.revoke",
+        ] {
+            assert!(!authorize_host_operation(
+                unknown,
+                &[],
+                Some(&scope),
+                true,
+                true
+            ));
         }
     }
 

@@ -207,6 +207,7 @@ pub fn apply_typed_node_property(
         },
         definition: std::sync::Arc::new(definition.clone()),
         host_specs: specs.to_vec(),
+        library_bindings: None,
     };
     if field != Field::CollectionCount
         && !choices(&editor.nodes[0], field, &ctx)

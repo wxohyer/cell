@@ -4307,6 +4307,7 @@ dependencies = [
  "blueprint_editor",
  "cell_3d",
  "cell_3d_tools",
+ "cell_blueprint_function",
  "cell_id",
  "cell_permission",
  "cell_project",

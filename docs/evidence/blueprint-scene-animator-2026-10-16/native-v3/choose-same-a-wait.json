@@ -1,0 +1,17 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "cea18cff-982e-43cb-a505-f7133bb708e6",
+    "receipt": {
+      "error": {
+        "code": "stale_observation",
+        "message": "editor UI observation is no longer valid",
+        "operation": "cea18cff-982e-43cb-a505-f7133bb708e6"
+      },
+      "state": "failed"
+    },
+    "retry_safe": false,
+    "session_generation": 1
+  }
+}

@@ -628,11 +628,15 @@ impl CompiledProgram {
             if let Some(target) = call.context_target() {
                 if self.required_bindings.get(&target)
                     != Some(&crate::CompiledBindingRequirement::Local {
-                        object_kind: crate::ObjectKind::UiWidget,
+                        object_kind: call
+                            .spec()
+                            .host_context
+                            .ok_or("bound library context metadata is missing")?
+                            .object_kind(),
                     })
                 {
                     return Err(
-                        "bound library context differs from required local UI binding".into(),
+                        "bound library context differs from required local object kind".into(),
                     );
                 }
             }
@@ -1440,11 +1444,15 @@ fn validate_library_error_graph<'a>(
                 if let Some(target) = call.context_target() {
                     if program.required_bindings.get(&target)
                         != Some(&crate::CompiledBindingRequirement::Local {
-                            object_kind: crate::ObjectKind::UiWidget,
+                            object_kind: call
+                                .spec()
+                                .host_context
+                                .ok_or("bound library context metadata is missing")?
+                                .object_kind(),
                         })
                     {
                         return Err(
-                            "bound library context differs from required local UI binding".into(),
+                            "bound library context differs from required local object kind".into(),
                         );
                     }
                 }

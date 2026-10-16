@@ -1377,6 +1377,7 @@ fn current_program_and_fragment_reject_incomplete_symbol_transfer() {
         },
         definition: Arc::new(def),
         host_specs: vec![],
+        library_bindings: None,
     };
     let choice = inspector_schema::choices(&editor.nodes[0], inspector_schema::Field::Symbol, &ctx)
         .pop()

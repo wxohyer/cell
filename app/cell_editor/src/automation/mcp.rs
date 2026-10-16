@@ -163,8 +163,8 @@ pub fn tools() -> Value {
         ),
         tool(
             "editor.view_intent",
-            "Send a typed, document-bound view intent. Does not modify author state or business bindings.",
-            json!({"intent":{"type":"object","properties":{"intent":{"enum":["activate_document","set_mode","fit","set_zoom"]},"asset":asset,"mode":{"enum":["design","preview"]},"factor":{"type":"number","minimum":0.1,"maximum":8}},"required":["intent","asset"],"additionalProperties":false}}),
+            "Send a typed, document-bound view intent. UI/Scene/Prefab support logic and design surface navigation; preview is UI-only. Fit and zoom use the current layout or Logic canvas. Does not modify author state or business bindings.",
+            json!({"intent":super::schema::view_intent()}),
             &["intent"],
             true
         ),

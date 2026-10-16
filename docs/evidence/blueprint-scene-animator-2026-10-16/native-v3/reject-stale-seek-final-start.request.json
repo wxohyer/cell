@@ -1,0 +1,9 @@
+{
+  "instance": "2c156ff7-5cb2-4873-8b25-1798baacd3f1",
+  "method": "run-scene-animator-revoke",
+  "body": {
+    "run": "bprun:01a14540-baa7-7950-b48b-aa2563f85f8a",
+    "expected_grant_generation": 1,
+    "access": "seek"
+  }
+}

@@ -274,10 +274,10 @@ impl Parse for FunctionArgs {
                 }
                 "host_context" => {
                     let value = string(&meta)?;
-                    if value.value() != "ui_widget" {
+                    if !matches!(value.value().as_str(), "ui_widget" | "animator") {
                         return Err(syn::Error::new_spanned(
                             value,
-                            "host_context must be the explicit ui_widget context",
+                            "host_context must be the explicit ui_widget or animator context",
                         ));
                     }
                     host_context = Some(value);

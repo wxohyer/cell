@@ -13,6 +13,9 @@ struct BoundHost {
     fail_write: bool,
     deny: bool,
     plain: usize,
+    aliases: BTreeMap<RuntimeObjectHandle, RuntimeObjectHandle>,
+    commands: Vec<HostOperation>,
+    fail_command: bool,
 }
 impl HostDispatcher for BoundHost {
     fn authorize_library_call(
@@ -28,6 +31,30 @@ impl HostDispatcher for BoundHost {
             ))
         } else {
             Ok(())
+        }
+    }
+    fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
+        builtin_operation_specs()
+            .into_iter()
+            .find(|spec| spec.operation == operation)
+    }
+    fn command(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        operation: HostOperation,
+        args: HostValues,
+    ) -> Result<HostValues, String> {
+        let Value::Handle(RuntimeHandle::Object(handle)) = args["target"] else {
+            panic!("expected typed Animator target")
+        };
+        let actual = self.aliases.get(&handle).copied().unwrap_or(handle);
+        self.commands.push(operation);
+        *self.values.get_mut(&actual).unwrap() = 0.5;
+        if self.fail_command {
+            Err("model changed before failure".into())
+        } else {
+            Ok(Default::default())
         }
     }
     fn library_function(
@@ -55,15 +82,38 @@ impl HostDispatcher for BoundHost {
         assert_eq!(context.binding(), binding);
         assert_eq!(context.binding_id(), binding.context_target().unwrap());
         assert_eq!(context.source().owner, context.binding_owner());
+        assert_eq!(context.object().owner, scope.owner);
+        assert_eq!(
+            context.object().kind,
+            binding.spec().host_context.unwrap().object_kind()
+        );
+        assert_eq!(context.source().kind, context.object().kind);
+        assert_eq!(
+            context.endpoint_source().project,
+            context.binding_owner().project
+        );
+        assert_eq!(
+            context.endpoint_source().resource,
+            context.binding_owner().asset
+        );
+        assert_eq!(
+            context.definition_source().resource.project,
+            context.binding_owner().project
+        );
         self.seen.push((
             context.object(),
             context.source(),
             context.state_epoch(),
             call.clone(),
         ));
+        let actual = self
+            .aliases
+            .get(&context.object())
+            .copied()
+            .unwrap_or(context.object());
         let value = self
             .values
-            .get_mut(&context.object())
+            .get_mut(&actual)
             .expect("proof selects the exact registered scalar model");
         if binding.is_write() {
             let Value::Float(number) = args.values().next().unwrap() else {
@@ -91,6 +141,7 @@ struct Fixture {
     session: RunSession,
     host: BoundHost,
     instance: InstanceHandle,
+    peer: Option<InstanceHandle>,
     binding: BindingId,
     target: RuntimeObjectHandle,
     other: RuntimeObjectHandle,
@@ -114,10 +165,51 @@ fn fixture() -> Fixture {
     fixture_with_sum(false)
 }
 fn fixture_with_sum(sum: bool) -> Fixture {
+    fixture_for_context(
+        sum,
+        HostContextObjectKind::UiWidget,
+        OwnerKind::Ui,
+        ResourceKind::Ui,
+    )
+}
+fn animator_fixture(sum: bool) -> Fixture {
+    fixture_for_context(
+        sum,
+        HostContextObjectKind::Animator,
+        OwnerKind::Scene,
+        ResourceKind::Scene,
+    )
+}
+fn fixture_for_context(
+    sum: bool,
+    context_kind: HostContextObjectKind,
+    owner_kind: OwnerKind,
+    endpoint_kind: ResourceKind,
+) -> Fixture {
+    fixture_model(sum, context_kind, owner_kind, endpoint_kind, None, false)
+}
+fn animator_command_fixture(operation: HostOperation) -> Fixture {
+    fixture_model(
+        false,
+        HostContextObjectKind::Animator,
+        OwnerKind::Scene,
+        ResourceKind::Scene,
+        Some(operation),
+        true,
+    )
+}
+fn fixture_model(
+    sum: bool,
+    context_kind: HostContextObjectKind,
+    owner_kind: OwnerKind,
+    endpoint_kind: ResourceKind,
+    command: Option<HostOperation>,
+    shared: bool,
+) -> Fixture {
     let mut ids = SystemIdGenerator;
     let project = ids.next_raw();
     let code = resource(project, ResourceKind::BlueprintLibrary);
-    let endpoint = resource(project, ResourceKind::Ui);
+    let endpoint = resource(project, endpoint_kind);
     let definition_source = DefinitionSourceKey {
         resource: code,
         definition: ids.generate(),
@@ -151,7 +243,7 @@ fn fixture_with_sum(sum: bool) -> Fixture {
         },
         state_model: CallableStateModel::Invocation,
         host_context: Some(HostContextSpec::BoundObject {
-            object_kind: HostContextObjectKind::UiWidget,
+            object_kind: context_kind,
         }),
         inputs: if effect == CallableEffect::Write {
             vec![field("value")]
@@ -165,10 +257,11 @@ fn fixture_with_sum(sum: bool) -> Fixture {
         },
         parameters: vec![],
         capabilities: vec![
-            if effect == CallableEffect::Query {
-                "ui.get_value"
-            } else {
-                "ui.set_value"
+            match (context_kind, effect) {
+                (HostContextObjectKind::UiWidget, CallableEffect::Query) => "ui.get_value",
+                (HostContextObjectKind::UiWidget, _) => "ui.set_value",
+                (HostContextObjectKind::Animator, CallableEffect::Query) => "animator.get_phase",
+                (HostContextObjectKind::Animator, _) => "animator.seek",
             }
             .into(),
         ],
@@ -177,10 +270,18 @@ fn fixture_with_sum(sum: bool) -> Fixture {
     let library = LibrarySpec {
         schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
         schema_version: 1,
-        id: "test.bound_ui".into(),
+        id: if context_kind == HostContextObjectKind::Animator {
+            "test.bound_animator".into()
+        } else {
+            "test.bound_ui".into()
+        },
         namespace: ids.next_raw(),
         version: "1.0.0".into(),
-        name: "Bound UI".into(),
+        name: if context_kind == HostContextObjectKind::Animator {
+            "Bound Animator".into()
+        } else {
+            "Bound UI".into()
+        },
         description: String::new(),
         types: vec![],
         functions: vec![
@@ -219,7 +320,7 @@ fn fixture_with_sum(sum: bool) -> Fixture {
     program.required_bindings.insert(
         binding,
         CompiledBindingRequirement::Local {
-            object_kind: ObjectKind::UiWidget,
+            object_kind: context_kind.object_kind(),
         },
     );
     program.required_library_calls = vec![read.clone(), write.clone()];
@@ -270,7 +371,11 @@ fn fixture_with_sum(sum: bool) -> Fixture {
     graph.add_node(Node::new(
         "input",
         NodeKind::Const {
-            value: Value::Float(19.),
+            value: Value::Float(if context_kind == HostContextObjectKind::Animator {
+                0.5
+            } else {
+                19.
+            }),
         },
     ));
     graph.add_node(Node::new(
@@ -293,6 +398,50 @@ fn fixture_with_sum(sum: bool) -> Fixture {
             &write.inputs().keys().next().unwrap().to_string(),
         )
         .unwrap();
+    if let Some(operation) = command {
+        let spec = builtin_operation_specs()
+            .into_iter()
+            .find(|spec| spec.operation == operation)
+            .unwrap();
+        let mut node = Node::new(
+            "write",
+            NodeKind::HostCommand {
+                operation,
+                inputs: spec
+                    .inputs
+                    .iter()
+                    .map(|port| (port.name.clone(), port.ty.clone()))
+                    .collect(),
+                outputs: Default::default(),
+            },
+        );
+        node.execution_outputs
+            .insert("then".into(), "return_write".into());
+        graph.nodes.insert("write".into(), node);
+        graph.add_node(Node::new(
+            "animator",
+            NodeKind::GetBinding {
+                binding,
+                ty: ValueType::Handle,
+            },
+        ));
+        graph.connect("animator", "out", "write", "target").unwrap();
+        for port in &spec.inputs {
+            if port.name == "target" {
+                continue;
+            }
+            let value = match port.ty {
+                ValueType::Float => Value::Float(0.5),
+                ValueType::Bool => Value::Bool(false),
+                ValueType::Name => Value::Name("clip".into()),
+                _ => panic!("unexpected Animator command field"),
+            };
+            let name = format!("command_{}", port.name);
+            graph.add_node(Node::new(name.clone(), NodeKind::Const { value }));
+            graph.connect(&name, "out", "write", &port.name).unwrap();
+        }
+        program.required_specs.push(spec);
+    }
     for node in ["read", "write"] {
         program.sources.nodes.insert(
             (graph_id, node.into()),
@@ -330,7 +479,7 @@ fn fixture_with_sum(sum: bool) -> Fixture {
     );
     let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
     session.freeze_resources(vec![code, endpoint]).unwrap();
-    let owner = session.create_owner(OwnerKind::Ui, None).unwrap();
+    let owner = session.create_owner(owner_kind, None).unwrap();
     let site = BindingOwner {
         project,
         asset: endpoint.resource,
@@ -338,7 +487,7 @@ fn fixture_with_sum(sum: bool) -> Fixture {
     };
     let source = OwnerLocalSource {
         owner: site,
-        kind: ObjectKind::UiWidget,
+        kind: context_kind.object_kind(),
         object: ids.next_raw(),
     };
     let other_source = OwnerLocalSource {
@@ -359,18 +508,50 @@ fn fixture_with_sum(sum: bool) -> Fixture {
         imports: Default::default(),
     };
     let mut host = BoundHost {
-        values: BTreeMap::from([(target, 4.), (other, 88.)]),
+        values: BTreeMap::from([
+            (
+                target,
+                if context_kind == HostContextObjectKind::Animator {
+                    0.25
+                } else {
+                    4.
+                },
+            ),
+            (other, 88.),
+        ]),
         ..Default::default()
     };
     let instance = session
         .register_instance_plan(owner, Arc::new(program), plan, &host)
         .unwrap();
+    let peer = if shared {
+        let record = session.instance(instance).unwrap();
+        let program = record.program.clone();
+        let mut plan = record.binding_plan.clone().unwrap();
+        plan.binding_owner.slot = ids.generate();
+        let peer_source = OwnerLocalSource {
+            owner: plan.binding_owner,
+            ..source
+        };
+        plan.bindings
+            .insert(binding, ResolvedBinding::Local(peer_source));
+        let peer_target = session.register_binding_object(owner, peer_source).unwrap();
+        host.aliases.insert(peer_target, target);
+        Some(
+            session
+                .register_instance_plan(owner, program, plan, &host)
+                .unwrap(),
+        )
+    } else {
+        None
+    };
     session.mount_owner(owner, &mut host).unwrap();
     Fixture {
         library,
         session,
         host,
         instance,
+        peer,
         binding,
         target,
         other,
@@ -923,5 +1104,665 @@ fn bound_object_cross_slice_real_model_change_invalidates_cached_query_epoch() {
     assert_eq!(
         f.session.take_completed()[0].values[&f.result],
         Value::Float(24.)
+    );
+}
+
+#[test]
+fn animator_context_real_scene_vm_reads_seeks_and_preserves_second_target() {
+    let mut f = animator_fixture(false);
+    assert_eq!(f.target.kind, ObjectKind::Animator);
+    f.start(f.query);
+    f.drain();
+    assert_eq!(
+        f.session.take_completed()[0].values[&f.result],
+        Value::Float(0.25)
+    );
+    assert_eq!(f.host.seen[0].0, f.target);
+    assert_eq!(f.host.seen[0].1, f.source);
+    assert_eq!(f.host.plain, 0);
+    f.start(f.effect);
+    f.drain();
+    assert_eq!(f.host.values[&f.target], 0.5);
+    assert_eq!(f.host.values[&f.other], 88.);
+    assert_eq!(f.session.instance(f.instance).unwrap().state_epoch, 1);
+    f.start(f.query);
+    f.drain();
+    assert_eq!(
+        f.session.take_completed().last().unwrap().values[&f.result],
+        Value::Float(0.5)
+    );
+    assert_eq!(f.host.seen.last().unwrap().2, 2);
+}
+
+#[test]
+fn animator_context_scene_vm_rejects_plan_registry_owner_and_generation_substitution() {
+    for case in 0..14 {
+        let mut f = animator_fixture(false);
+        f.start(f.query);
+        match case {
+            0 => {
+                f.session
+                    .objects
+                    .get_mut(&f.target.object)
+                    .unwrap()
+                    .handle
+                    .generation += 1
+            }
+            1 => {
+                f.session
+                    .objects
+                    .get_mut(&f.target.object)
+                    .unwrap()
+                    .binding_source = Some(OwnerLocalSource {
+                    object: SystemIdGenerator.next_raw(),
+                    ..f.source
+                })
+            }
+            2 => {
+                f.session
+                    .instances
+                    .get_mut(&f.instance.instance)
+                    .unwrap()
+                    .binding_plan
+                    .as_mut()
+                    .unwrap()
+                    .binding_owner
+                    .slot = SystemIdGenerator.generate()
+            }
+            3 => {
+                f.session
+                    .instances
+                    .get_mut(&f.instance.instance)
+                    .unwrap()
+                    .binding_plan
+                    .as_mut()
+                    .unwrap()
+                    .endpoint_source
+                    .version = ResourceVersion::Published {
+                    revision: SystemIdGenerator.next_raw(),
+                }
+            }
+            4 => {
+                f.session
+                    .instances
+                    .get_mut(&f.instance.instance)
+                    .unwrap()
+                    .bindings
+                    .insert(f.binding, Value::Handle(RuntimeHandle::Object(f.other)));
+            }
+            5 => {
+                f.session
+                    .instances
+                    .get_mut(&f.instance.instance)
+                    .unwrap()
+                    .bindings
+                    .remove(&f.binding);
+            }
+            6 => {
+                f.session
+                    .instances
+                    .get_mut(&f.instance.instance)
+                    .unwrap()
+                    .binding_plan = None
+            }
+            7 => {
+                f.session
+                    .objects
+                    .get_mut(&f.target.object)
+                    .unwrap()
+                    .handle
+                    .kind = ObjectKind::Component
+            }
+            8 => {
+                let owner = f.session.create_owner(OwnerKind::Scene, None).unwrap();
+                let foreign = f.session.register_binding_object(owner, f.source).unwrap();
+                f.session.mount_owner(owner, &mut f.host).unwrap();
+                f.session
+                    .instances
+                    .get_mut(&f.instance.instance)
+                    .unwrap()
+                    .bindings
+                    .insert(f.binding, Value::Handle(RuntimeHandle::Object(foreign)));
+            }
+            9 => {
+                f.session
+                    .instances
+                    .get_mut(&f.instance.instance)
+                    .unwrap()
+                    .binding_plan
+                    .as_mut()
+                    .unwrap()
+                    .bindings
+                    .remove(&f.binding);
+            }
+            10 => {
+                f.session
+                    .instances
+                    .get_mut(&f.instance.instance)
+                    .unwrap()
+                    .binding_plan
+                    .as_mut()
+                    .unwrap()
+                    .definition_source
+                    .resource
+                    .version = ResourceVersion::Published {
+                    revision: SystemIdGenerator.next_raw(),
+                }
+            }
+            11 => {
+                f.session
+                    .instances
+                    .get_mut(&f.instance.instance)
+                    .unwrap()
+                    .bindings
+                    .insert(
+                        f.binding,
+                        Value::Handle(RuntimeHandle::Owner(f.instance.owner)),
+                    );
+            }
+            12 => {
+                f.session
+                    .owners
+                    .records
+                    .get_mut(&f.instance.owner.owner)
+                    .unwrap()
+                    .kind = OwnerKind::Ui
+            }
+            13 => {
+                let record = f.session.instances.get_mut(&f.instance.instance).unwrap();
+                Arc::make_mut(&mut record.program).required_bindings.insert(
+                    f.binding,
+                    CompiledBindingRequirement::Local {
+                        object_kind: ObjectKind::Component,
+                    },
+                );
+            }
+            _ => unreachable!(),
+        }
+        f.drain();
+        assert!(f.host.seen.is_empty(), "case {case}");
+        assert_eq!(f.host.plain, 0, "case {case}");
+        assert_eq!(f.host.values[&f.target], 0.25, "case {case}");
+        assert_eq!(
+            f.session
+                .observe()
+                .diagnostics
+                .last()
+                .unwrap()
+                .library_error
+                .as_ref()
+                .unwrap()
+                .kind,
+            LibraryCallErrorKind::Protocol,
+            "case {case}"
+        );
+    }
+}
+
+#[test]
+fn animator_context_prefab_owner_or_endpoint_is_explicitly_closed() {
+    // This is a real, mounted Prefab plan with Animator bindings. Its general
+    // binding validity does not authorize the first Scene-only library slice.
+    let mut prefab = fixture_for_context(
+        false,
+        HostContextObjectKind::Animator,
+        OwnerKind::Prefab,
+        ResourceKind::Prefab,
+    );
+    prefab.start(prefab.query);
+    prefab.drain();
+    assert!(prefab.host.seen.is_empty());
+    assert_eq!(prefab.host.plain, 0);
+    assert_eq!(
+        prefab
+            .session
+            .observe()
+            .diagnostics
+            .last()
+            .unwrap()
+            .library_error
+            .as_ref()
+            .unwrap()
+            .kind,
+        LibraryCallErrorKind::Protocol
+    );
+    // Independently test endpoint identity, with an otherwise Ready Scene Owner
+    // and a frozen Prefab endpoint, so neither stale-resource nor Owner rejection
+    // can stand in for the exact endpoint-kind check.
+    let mut f = animator_fixture(false);
+    f.start(f.query);
+    let record = f.session.instances.get_mut(&f.instance.instance).unwrap();
+    let mut endpoint = record.binding_plan.as_ref().unwrap().endpoint_source;
+    endpoint.kind = ResourceKind::Prefab;
+    record.binding_plan.as_mut().unwrap().endpoint_source = endpoint;
+    record.source_resource = Some(endpoint);
+    f.session.resources.insert(endpoint);
+    f.drain();
+    assert!(f.host.seen.is_empty());
+    assert_eq!(f.host.values[&f.target], 0.25);
+}
+
+#[test]
+fn animator_context_plain_pause_never_dispatches_and_retired_scopes_cannot_return() {
+    for stop in [false, true] {
+        let mut f = animator_fixture(false);
+        let task = f.start(f.query);
+        let scope = f.scope(task);
+        f.session.pause().unwrap();
+        for _ in 0..3 {
+            f.session.tick(Duration::ZERO, &mut f.host).unwrap();
+        }
+        assert!(f.host.seen.is_empty());
+        assert_eq!(f.session.observe().tasks, 1);
+        assert!(f.manual(scope, f.read.clone()).is_err());
+        if stop {
+            f.session.stop(&mut f.host);
+        } else {
+            f.session
+                .destroy_owner(f.instance.owner, &mut f.host)
+                .unwrap();
+        }
+        assert!(f.manual(scope, f.read.clone()).is_err());
+        assert!(f.host.seen.is_empty());
+        assert_eq!(f.host.values[&f.target], 0.25);
+    }
+}
+
+#[test]
+fn animator_context_selected_debug_vm_is_the_only_paused_exception() {
+    let mut f = animator_fixture(false);
+    let selected = f.start(f.query);
+    let other = f.start(f.query);
+    let other_scope = f.scope(other);
+    let target = f
+        .session
+        .debug_targets(16)
+        .unwrap()
+        .into_iter()
+        .find(|target| target.scope.task == selected)
+        .unwrap();
+    let mut lease = f.session.debug_pause(target.task, 0).unwrap();
+    assert!(f.manual(other_scope, f.read.clone()).is_err());
+    let mut completed = false;
+    for _ in 0..64 {
+        let report = if lease.core_pause_generation.is_some() {
+            f.session
+                .debug_control(&lease, DebugCommand::StepInto, &mut f.host)
+        } else {
+            f.session.debug_advance(&lease, &mut f.host)
+        }
+        .unwrap();
+        if matches!(report.state, DebugTargetState::Completed) {
+            completed = true;
+            break;
+        }
+        lease = report.lease.expect("nonterminal Animator debug lease");
+    }
+    assert!(completed);
+    assert_eq!(f.host.seen.len(), 1);
+    assert_eq!(f.host.seen[0].0, f.target);
+    assert_eq!(f.session.observe().tasks, 1);
+    assert!(f.manual(other_scope, f.read.clone()).is_err());
+}
+
+#[test]
+fn animator_context_combined_epoch_refusal_precedes_seek_and_close_still_retires() {
+    let mut f = animator_fixture(false);
+    f.session.query_epoch = u64::MAX - 1;
+    f.session
+        .instances
+        .get_mut(&f.instance.instance)
+        .unwrap()
+        .state_epoch = 1;
+    f.start(f.effect);
+    f.drain();
+    assert_eq!(f.host.values[&f.target], 0.25);
+    assert!(f.host.seen.is_empty());
+    assert_eq!(
+        f.session
+            .observe()
+            .diagnostics
+            .last()
+            .unwrap()
+            .library_error
+            .as_ref()
+            .unwrap()
+            .kind,
+        LibraryCallErrorKind::Budget
+    );
+    f.session
+        .close_owner(f.instance.owner, &mut f.host)
+        .unwrap();
+    assert!(f.session.owners.records.is_empty());
+    assert!(f.session.instances.is_empty());
+    assert!(f.session.objects.is_empty());
+}
+
+#[test]
+fn animator_context_cross_slice_external_invalidation_recomputes_both_operands() {
+    let mut f = animator_fixture(true);
+    f.session.limits.frame_steps = 1;
+    f.session.limits.owner_slice_steps = 1;
+    f.start(f.query);
+    for _ in 0..32 {
+        f.session.tick(Duration::ZERO, &mut f.host).unwrap();
+        if !f.host.seen.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(f.host.seen.len(), 1);
+    assert!(f.session.observe().tasks > 0);
+    assert_eq!(f.host.seen[0].2, 0);
+    f.host.values.insert(f.target, 0.5);
+    f.session.notify_library_query_changed().unwrap();
+    f.drain();
+    assert!(f.host.seen.len() >= 2);
+    assert_eq!(f.host.seen.last().unwrap().2, 1);
+    assert_eq!(
+        f.session.take_completed()[0].values[&f.result],
+        Value::Float(1.0)
+    );
+}
+
+#[test]
+fn animator_context_constructor_and_program_require_exact_local_kind() {
+    let f = animator_fixture(false);
+    assert!(
+        CompiledLibraryCall::new(
+            f.read.reference().clone(),
+            &f.library,
+            &f.read.reference().identity.contract_digest,
+            Default::default()
+        )
+        .is_err()
+    );
+    let mut program = (*f.session.instance(f.instance).unwrap().program).clone();
+    program.validate().unwrap();
+    program.required_bindings.insert(
+        f.binding,
+        CompiledBindingRequirement::Local {
+            object_kind: ObjectKind::UiWidget,
+        },
+    );
+    assert!(
+        program
+            .validate()
+            .unwrap_err()
+            .contains("required local object kind")
+    );
+    program.required_bindings.insert(
+        f.binding,
+        CompiledBindingRequirement::Local {
+            object_kind: ObjectKind::Component,
+        },
+    );
+    assert!(program.validate().is_err());
+}
+
+#[test]
+fn animator_context_scope_cleanup_and_current_authorization_cannot_be_forged() {
+    for case in 0..8 {
+        let mut f = animator_fixture(false);
+        let task = f.start(f.query);
+        let mut scope = f.scope(task);
+        match case {
+            0 => scope.run = SystemIdGenerator.generate(),
+            1 => scope.owner.generation += 1,
+            2 => scope.instance.generation += 1,
+            3 => scope.invocation = SystemIdGenerator.generate(),
+            4 => scope.task = SystemIdGenerator.generate(),
+            5 => f.session.cleanup_owner = Some(scope.owner),
+            6 => {
+                f.session
+                    .owners
+                    .records
+                    .get_mut(&scope.owner.owner)
+                    .unwrap()
+                    .state = OwnerState::Closing
+            }
+            7 => f.host.deny = true,
+            _ => unreachable!(),
+        }
+        assert!(f.manual(scope, f.read.clone()).is_err(), "case {case}");
+        assert!(f.host.seen.is_empty(), "case {case}");
+        assert_eq!(f.host.values[&f.target], 0.25);
+    }
+    // The Runtime bridge's default bound-function hook remains deny-by-default
+    // even for a real Animator plan that passed exact library authorization.
+    struct DefaultDeny;
+    impl HostDispatcher for DefaultDeny {
+        fn authorize_library_call(
+            &self,
+            _: &InvocationScope,
+            _: &CompiledLibraryCall,
+        ) -> Result<(), LibraryCallError> {
+            Ok(())
+        }
+    }
+    let mut f = animator_fixture(false);
+    f.start(f.query);
+    for _ in 0..32 {
+        f.session.tick(Duration::ZERO, &mut DefaultDeny).unwrap();
+        if f.session.observe().tasks == 0 {
+            break;
+        }
+    }
+    assert_eq!(
+        f.session
+            .observe()
+            .diagnostics
+            .last()
+            .unwrap()
+            .library_error
+            .as_ref()
+            .unwrap()
+            .kind,
+        LibraryCallErrorKind::Permission
+    );
+}
+
+#[test]
+fn animator_context_failed_write_keeps_checked_epoch_invalidation() {
+    let mut f = animator_fixture(false);
+    f.host.fail_write = true;
+    f.start(f.effect);
+    f.drain();
+    assert_eq!(f.host.values[&f.target], 0.5);
+    assert_eq!(f.host.values[&f.other], 88.);
+    assert_eq!(f.session.instance(f.instance).unwrap().state_epoch, 1);
+    assert_eq!(
+        f.session
+            .observe()
+            .diagnostics
+            .last()
+            .unwrap()
+            .library_error
+            .as_ref()
+            .unwrap()
+            .kind,
+        LibraryCallErrorKind::Budget
+    );
+}
+
+fn animator_peer(f: &Fixture) -> InstanceHandle {
+    f.peer.expect("peer installed before Scene Owner mount")
+}
+
+fn debug_finish_selected(f: &mut Fixture, task: TaskId) {
+    let target = f
+        .session
+        .debug_targets(16)
+        .unwrap()
+        .into_iter()
+        .find(|target| target.scope.task == task)
+        .unwrap();
+    let mut lease = f.session.debug_pause(target.task, 0).unwrap();
+    for _ in 0..64 {
+        let report = if lease.core_pause_generation.is_some() {
+            f.session
+                .debug_control(&lease, DebugCommand::StepInto, &mut f.host)
+        } else {
+            f.session.debug_advance(&lease, &mut f.host)
+        }
+        .unwrap();
+        if matches!(report.state, DebugTargetState::Completed) {
+            return;
+        }
+        lease = report.lease.expect("nonterminal shared Animator lease");
+    }
+    panic!("selected shared Animator writer did not complete");
+}
+
+#[test]
+fn animator_context_same_owner_reader_blocks_debug_seek_until_sync_segment_completes() {
+    let mut f = fixture_model(
+        true,
+        HostContextObjectKind::Animator,
+        OwnerKind::Scene,
+        ResourceKind::Scene,
+        None,
+        true,
+    );
+    let peer = animator_peer(&mut f);
+    f.session.limits.frame_steps = 1;
+    f.session.limits.owner_slice_steps = 1;
+    let reader = f.session.start(peer, f.query, Default::default()).unwrap();
+    for _ in 0..32 {
+        f.session.tick(Duration::ZERO, &mut f.host).unwrap();
+        if !f.host.seen.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(f.host.seen.len(), 1);
+    assert!(f.session.scheduler.tasks.contains_key(&reader));
+    let writer = f.start(f.effect);
+    let writer_target = f
+        .session
+        .debug_targets(16)
+        .unwrap()
+        .into_iter()
+        .find(|target| target.scope.task == writer)
+        .unwrap();
+    // CPU Yield preserves this reader's synchronous demand and cached query.
+    // Debug selection cannot insert another invocation, even when its distinct
+    // instance aliases the same Animator model under this Scene Owner.
+    let error = f.session.debug_pause(writer_target.task, 0).unwrap_err();
+    assert_eq!(error.kind, RuntimeErrorKind::NotReady);
+    assert!(error.message.contains("active synchronous segment"));
+    assert_eq!(f.session.observe().state, RunState::Running);
+    assert_eq!(
+        f.session.scheduler.active.get(&peer.owner.owner),
+        Some(&reader)
+    );
+    assert_eq!(f.host.seen.len(), 1);
+    assert!(f.host.commands.is_empty());
+    assert_eq!(f.host.values[&f.target], 0.25);
+    assert_eq!(f.session.query_epoch, 0);
+    assert_eq!(f.session.instance(f.instance).unwrap().state_epoch, 0);
+    assert_eq!(f.session.instance(peer).unwrap().state_epoch, 0);
+
+    // Complete the active reader through the ordinary scheduler. With one step
+    // per tick, the queued writer cannot execute in the reader's final tick.
+    for _ in 0..32 {
+        f.session.tick(Duration::ZERO, &mut f.host).unwrap();
+        if !f.session.scheduler.tasks.contains_key(&reader) {
+            break;
+        }
+    }
+    let completed = f.session.take_completed();
+    assert_eq!(completed.len(), 1);
+    assert_eq!(completed[0].scope.task, reader);
+    assert_eq!(completed[0].values[&f.result], Value::Float(0.5));
+    assert!(f.session.scheduler.tasks.contains_key(&writer));
+    assert_eq!(f.host.seen.len(), 1);
+    assert_eq!(f.host.values[&f.target], 0.25);
+    assert_eq!(f.session.query_epoch, 0);
+
+    // Once the synchronous segment has ended, selecting the FIFO writer is a
+    // legal real-VM debug flow. Its mutation invalidates the peer's host stamp.
+    debug_finish_selected(&mut f, writer);
+    assert_eq!(f.host.values[&f.target], 0.5);
+    assert_eq!(f.session.query_epoch, 1);
+    assert_eq!(f.session.instance(f.instance).unwrap().state_epoch, 1);
+    assert_eq!(f.session.instance(peer).unwrap().state_epoch, 0);
+    assert_eq!(f.session.checked_host_epoch(peer).unwrap(), 1);
+    assert_eq!(f.host.seen.len(), 2);
+    f.session.resume().unwrap();
+    let successor = f.session.start(peer, f.query, Default::default()).unwrap();
+    f.drain();
+    let completed = f.session.take_completed();
+    assert_eq!(
+        completed
+            .iter()
+            .find(|done| done.scope.task == successor)
+            .unwrap()
+            .values[&f.result],
+        Value::Float(1.0)
+    );
+    assert_eq!(f.host.seen.len(), 3);
+    assert_eq!(f.host.seen.last().unwrap().2, 1);
+    assert!(f.session.observe().diagnostics.is_empty());
+}
+
+#[test]
+fn animator_context_all_original_mutations_invalidate_globally_and_precheck_combined_stamp() {
+    for operation in [
+        HostOperation::AnimatorPlay,
+        HostOperation::AnimatorPause,
+        HostOperation::AnimatorResume,
+        HostOperation::AnimatorStop,
+        HostOperation::AnimatorSeek,
+        HostOperation::AnimatorSetSpeed,
+        HostOperation::AnimatorSetLoop,
+    ] {
+        let mut f = animator_command_fixture(operation);
+        let peer = animator_peer(&mut f);
+        f.start(f.effect);
+        f.drain();
+        assert_eq!(f.host.commands, vec![operation]);
+        assert_eq!(f.session.query_epoch, 1);
+        assert_eq!(f.session.instance(f.instance).unwrap().state_epoch, 1);
+        assert_eq!(f.session.checked_host_epoch(peer).unwrap(), 1);
+        assert!(f.session.observe().diagnostics.is_empty());
+        let mut f = animator_command_fixture(operation);
+        // Either increment separately fits, their resulting combined stamp does
+        // not. Refusal must precede the actual Host/model effect.
+        f.session.query_epoch = u64::MAX - 1;
+        f.start(f.effect);
+        f.drain();
+        assert!(f.host.commands.is_empty(), "{operation:?}");
+        assert_eq!(f.host.values[&f.target], 0.25);
+        assert_eq!(f.session.query_epoch, u64::MAX - 1);
+    }
+    let mut f = animator_command_fixture(HostOperation::AnimatorSeek);
+    f.host.fail_command = true;
+    f.start(f.effect);
+    f.drain();
+    assert_eq!(f.host.values[&f.target], 0.5);
+    assert_eq!(f.session.query_epoch, 1);
+    assert_eq!(f.session.instance(f.instance).unwrap().state_epoch, 0);
+}
+
+#[test]
+fn animator_context_shared_bound_stamp_is_reserved_as_a_combined_pair() {
+    let mut f = animator_fixture(false);
+    f.session.query_epoch = u64::MAX - 1;
+    f.start(f.effect);
+    f.drain();
+    assert!(f.host.seen.is_empty());
+    assert_eq!(f.host.values[&f.target], 0.25);
+    assert_eq!(f.session.query_epoch, u64::MAX - 1);
+    assert_eq!(f.session.instance(f.instance).unwrap().state_epoch, 0);
+    assert_eq!(
+        f.session
+            .observe()
+            .diagnostics
+            .last()
+            .unwrap()
+            .library_error
+            .as_ref()
+            .unwrap()
+            .kind,
+        LibraryCallErrorKind::Budget
     );
 }

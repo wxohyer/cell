@@ -1,0 +1,72 @@
+Window: "Cell Editor", App: Cell Editor.
+0 standard window Cell Editor, Secondary Actions: Raise
+	1 container
+		2 tab group (settable) Activity Bar, Value: blueprint-hierarchy-view
+		3 tab group (settable) Blueprint Hierarchy
+			4 text (settable) 图目录 · 0 张图
+			5 text (settable) 从图目录选择要查看的逻辑。
+			6 outline
+				7 row (selectable) scene.ready, Secondary Actions: Pick
+				8 row (selectable) 定位动画秒数, Secondary Actions: Pick
+				9 row (selectable) 读取动画秒数, Secondary Actions: Pick
+				10 row (selectable) 读取动画秒数, Secondary Actions: Pick
+				11 row (selectable) Print String, Secondary Actions: Pick
+				12 row (selectable) Print String, Secondary Actions: Pick
+				13 row (selectable) 延迟, Secondary Actions: Pick
+				14 row (selectable) Print String, Secondary Actions: Pick
+				15 row (selectable) Print String, Secondary Actions: Pick
+			16 text field (settable) 搜索节点…
+			17 container
+				18 button 添加 Event BeginPlay
+				19 button 添加 分支
+				20 button 添加 延迟
+				21 button 添加 Print String
+				22 button 添加 布尔常量
+				23 button 添加 Format Text
+		24 tab group (settable) Imported Model · 预览
+			25 tab (settable, boolean) New Scene.scene, Value: off
+			26 tab (settable, boolean) Imported Model · 预览, Value: on
+			27 text (settable) Mesh · 6 材质 · 1 动画 · 原始材质 · 曝光 +0.0 EV · 拖动旋转 / 右键平移 / 滚轮缩放
+			28 button 适应
+			29 button 复位
+			30 button 曝光 −
+			31 button 曝光 +
+			32 button 旋转环境
+			33 button 重试
+			34 pop up button (settable) 灯光 · 标准
+			35 pop up button (settable) 环境 · 1×
+			36 checkbox (settable, boolean) 地面, Value: on
+			37 checkbox (settable, boolean) 环境背景, Value: on
+			38 pop up button (settable) Cycle_720
+			39 button 播放
+			40 checkbox (settable, boolean) 循环, Value: on
+			41 pop up button (settable) 1×
+			42 slider (settable) 0
+			43 text (settable) 0.00 / 8.00 s
+		44 tab group (settable) 属性
+			45 tab (settable, boolean) 函数, Value: off
+			46 tab (settable, boolean) 变量, Value: off
+			47 tab (settable, boolean) 属性, Value: on
+			48 tab (settable, boolean) 调试, Value: off
+			49 tab group (settable) 资源属性
+				50 text (settable) 模型预览器 · PBR 模型、动画与 3D Gaussian 预览
+		51 tab group (settable) 输出
+			52 tab (settable, boolean) PROJECT, Value: off
+			53 tab (settable, boolean) 输出, Value: on
+			54 text (settable) 项目运行已终止
+			55 button (disabled) 跟随最新
+			56 button (disabled) 复制原文
+			57 button 清空记录
+			58 text (settable) 6 条 · 待入库 0 · 淘汰 0 · 丢弃 0 · 截断 0
+			59 text (settable)
+			60 list Log output, 6 visible rows
+	61 close button
+	62 full screen button Help: this button also has an action to zoom the window, Secondary Actions: zoom the window
+	63 minimize button
+64 menu bar
+	65 Cell Editor
+	66 文件
+	67 编辑
+	68 运行
+	69 视图
+	70 帮助

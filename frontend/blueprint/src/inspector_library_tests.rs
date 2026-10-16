@@ -512,3 +512,173 @@ fn connected_input_displays_its_fallback_without_changing_the_connection_or_pin_
     assert_eq!(f.views.take_edit_actions().len(), 1);
     assert_eq!(f.definition.graphs[0].data, original);
 }
+
+#[test]
+fn animator_reference_choices_retire_changed_host_metadata_and_emit_one_real_select_intent() {
+    use blueprint_editor::inspector_schema::LibraryBindingContext;
+    use blueprint_editor::{BindingDeclaration, BindingKind};
+    use cell_id::IdGeneratorExt;
+    use std::collections::BTreeMap;
+    let mut f = Fixture::new();
+    let graph = match f.context.graph {
+        GraphTarget::Definition { graph, .. } => graph,
+    };
+    let mut library = f.definition.library_imports[0].library.clone();
+    let callable = &mut library.functions[0];
+    callable.effect = CallableEffect::Write;
+    callable.determinism = CallableDeterminism::Unspecified;
+    callable.host_context = Some(HostContextSpec::BoundObject {
+        object_kind: HostContextObjectKind::Animator,
+    });
+    callable.capabilities = vec!["animator.seek".into()];
+    callable
+        .inputs
+        .retain(|input| input.value_type == ScalarType::Number);
+    callable.outputs.clear();
+    callable.parameters.clear();
+    let reference = ExactCallableRef {
+        identity: CallableIdentity {
+            library: library.identity(),
+            function_id: "sample".into(),
+            contract_version: "1.0.0".into(),
+            contract_digest: format!("sha256:{}", "a".repeat(64)),
+        },
+        implementation: ImplementationRef::Builtin {
+            implementation_release: "test-v1".into(),
+            targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+        },
+    };
+    f.definition.library_imports.clear();
+    f.definition
+        .graphs
+        .iter_mut()
+        .find(|value| value.id == graph)
+        .unwrap()
+        .data = GraphData::default();
+    let first = SystemIdGenerator.generate();
+    let second = SystemIdGenerator.generate();
+    let entity = SystemIdGenerator.generate();
+    f.definition.bindings = vec![
+        (first, "First Animator"),
+        (second, "Second Animator"),
+        (entity, "Entity"),
+    ]
+    .into_iter()
+    .map(|(id, name)| BindingDeclaration {
+        id,
+        name: name.into(),
+        kind: BindingKind::LocalTarget,
+    })
+    .collect();
+    f.node = blueprint_editor::function_library::create_call(
+        &mut f.definition,
+        graph,
+        LibraryCatalogEntry {
+            library: Arc::new(library),
+            reference,
+            package_source: None,
+        },
+        [10., 10.],
+    )
+    .unwrap();
+    f.refresh(false);
+    let before = f.definition.clone();
+    let metadata = |bindings| {
+        crate::inspector_metadata::BlueprintInspectorMetadata::new(
+            f.context,
+            Arc::new(before.clone()),
+            vec![],
+        )
+        .unwrap()
+        .with_library_bindings(Some(LibraryBindingContext {
+            host_kind: blueprint_editor::LibraryHostKind::Scene,
+            bindings,
+        }))
+        .unwrap()
+    };
+    let actor = blueprint::ObjectKind::Animator;
+    let kinds = BTreeMap::from([
+        (first, actor),
+        (second, actor),
+        (entity, blueprint::ObjectKind::Entity),
+    ]);
+    f.views
+        .set_author_metadata(Some(metadata(kinds.clone())))
+        .unwrap();
+    f.rows.sync(&mut f.ui, &f.views).unwrap();
+    f.ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(400., 600.), Default::default());
+    let choices = |views: &BlueprintViews| {
+        views
+            .inspector_snapshot()
+            .unwrap()
+            .choices
+            .into_iter()
+            .find(|(field, _)| *field == Field::LibraryContext)
+            .unwrap()
+            .1
+    };
+    let original = choices(&f.views);
+    assert_eq!(
+        original.len(),
+        3,
+        "only Null and the two actual Animator categories"
+    );
+    let old = original
+        .iter()
+        .find(|choice| choice.value == blueprint_editor::function_library::context_value(first))
+        .unwrap()
+        .key
+        .clone();
+    let mut changed = kinds.clone();
+    changed.insert(first, blueprint::ObjectKind::Entity);
+    f.views
+        .set_author_metadata(Some(metadata(changed)))
+        .unwrap();
+    assert!(
+        !f.views
+            .submit_inspector_choice(f.context, f.node, Field::LibraryContext, old)
+            .unwrap()
+    );
+    assert!(f.views.take_edit_actions().is_empty());
+    assert_eq!(f.definition, before);
+    f.views.set_author_metadata(Some(metadata(kinds))).unwrap();
+    f.rows.sync(&mut f.ui, &f.views).unwrap();
+    f.ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(400., 600.), Default::default());
+    let fresh = choices(&f.views)
+        .into_iter()
+        .find(|choice| choice.value == blueprint_editor::function_library::context_value(second))
+        .unwrap();
+    let target = control(
+        &mut f.rows,
+        &Field::LibraryContext.key(),
+        "blueprint-row-choice",
+    );
+    f.ui.runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target,
+            action: eui::SemanticsAction::SetValue(fresh.key),
+        });
+    let frame = f.ui.runtime_mut().update(Vec2::new(400., 600.));
+    for action in frame.actions {
+        f.rows.handle_action(&action, &f.views, &mut f.ui);
+    }
+    let actions = f.views.take_edit_actions();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].context, f.context);
+    assert_eq!(
+        actions[0].kind,
+        BlueprintEditKind::SetProperty {
+            node: f.node,
+            name: "blueprint.library_context".into(),
+            value: blueprint_editor::function_library::context_value(second)
+        }
+    );
+    assert_eq!(
+        f.definition, before,
+        "Frontend emits the original command intent, never owns accepted author state"
+    );
+}

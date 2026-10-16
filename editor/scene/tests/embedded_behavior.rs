@@ -997,3 +997,407 @@ fn current_reuse_extraction_query_copy_and_reopen_preserve_real_sources() {
         }
     });
 }
+
+fn animator_library_entry() -> blueprint_editor::LibraryCatalogEntry {
+    use blueprint_editor::function_library::*;
+    let mut library: LibrarySpec = serde_json::from_str(include_str!(
+        "../../../blueprint_definition/fixtures/function_library/scalar-library.json"
+    ))
+    .unwrap();
+    let mut callable = library.functions.remove(0);
+    callable.id = "seek_author_seconds".into();
+    callable.name = "Seek author seconds".into();
+    callable.effect = CallableEffect::Write;
+    callable.call_kind = CallableKind::Function;
+    callable.determinism = CallableDeterminism::Unspecified;
+    callable.query_epoch = QueryEpoch::None;
+    callable.host_context = Some(HostContextSpec::BoundObject {
+        object_kind: HostContextObjectKind::Animator,
+    });
+    callable.capabilities = vec!["animator.seek".into()];
+    callable.parameters.clear();
+    callable.outputs.clear();
+    callable.errors.clear();
+    callable.inputs = vec![CallablePortSpec {
+        key: "seconds".into(),
+        name: "Seconds".into(),
+        value_type: ScalarType::Number,
+        default: Some(blueprint_definition::AuthorValue::Number(0.)),
+        constraints: ScalarConstraints::None,
+    }];
+    library.functions = vec![callable];
+    blueprint_editor::LibraryCatalogEntry {
+        reference: ExactCallableRef {
+            identity: CallableIdentity {
+                library: library.identity(),
+                function_id: "seek_author_seconds".into(),
+                contract_version: "1.0.0".into(),
+                contract_digest: cell_blueprint_function::contract_digest(
+                    &library,
+                    "seek_author_seconds",
+                )
+                .unwrap(),
+            },
+            implementation: ImplementationRef::Builtin {
+                implementation_release: "scene-author-context-test-1".into(),
+                targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+            },
+        },
+        library: Arc::new(library),
+        package_source: None,
+    }
+}
+async fn formal_animator_author_fixture() -> (
+    Fixture,
+    blueprint_definition::BindingId,
+    blueprint_definition::BindingId,
+    blueprint_editor::NodeId,
+) {
+    let mut f = Fixture::new(false).await;
+    let request = f.action(
+        behavior_owner_ref(f.asset.into_raw()),
+        "behavior.event_handler_ensure",
+        BTreeMap::from([(
+            "behavior.host_event".parse().unwrap(),
+            SemanticValue::Text("scene.ready".into()),
+        )]),
+    );
+    assert_eq!(
+        f.execute(request).await.status,
+        ProjectCommandStatus::Applied
+    );
+    let request = f.action(
+        scene_editor::entity_ref(f.asset, f.entity),
+        "scene.component_add",
+        BTreeMap::from([(
+            "scene.component_kind".parse().unwrap(),
+            SemanticValue::Text("animator".into()),
+        )]),
+    );
+    assert_eq!(
+        f.execute(request).await.status,
+        ProjectCommandStatus::Applied
+    );
+    let scene = f.scene();
+    let animator = scene
+        .components
+        .values()
+        .find(|c| matches!(c.kind, SceneComponentKind::Animator { .. }))
+        .unwrap()
+        .id;
+    let transform = scene.entities[&f.entity]
+        .components
+        .iter()
+        .find(|id| matches!(scene.components[id].kind, SceneComponentKind::Transform(_)))
+        .copied()
+        .unwrap();
+    let mut bindings = Vec::new();
+    for (label, component) in [
+        ("Actual Animator", animator),
+        ("Ordinary component", transform),
+    ] {
+        let scene = f.scene();
+        let definition = scene
+            .attachment
+            .as_ref()
+            .unwrap()
+            .inline_definition()
+            .unwrap();
+        let request = f.action(
+            blueprint_editor::behavior::definition_ref(f.asset.into_raw(), definition.id),
+            "behavior.binding_create",
+            BTreeMap::from([
+                (
+                    "behavior.kind".parse().unwrap(),
+                    SemanticValue::Text("local_target".into()),
+                ),
+                (
+                    "behavior.name".parse().unwrap(),
+                    SemanticValue::Text(label.into()),
+                ),
+            ]),
+        );
+        assert_eq!(
+            f.execute(request).await.status,
+            ProjectCommandStatus::Applied
+        );
+        let scene = f.scene();
+        let definition = scene
+            .attachment
+            .as_ref()
+            .unwrap()
+            .inline_definition()
+            .unwrap();
+        let binding = definition
+            .bindings
+            .iter()
+            .find(|b| b.name == label)
+            .unwrap()
+            .id;
+        let request = f.action(
+            blueprint_editor::behavior::member_ref(
+                f.asset.into_raw(),
+                definition.id,
+                "bindings",
+                binding,
+            ),
+            "behavior.local_bind",
+            BTreeMap::from([(
+                "behavior.target".parse().unwrap(),
+                SemanticValue::Reference(Box::new(scene_editor::component_ref(
+                    f.asset, f.entity, component,
+                ))),
+            )]),
+        );
+        assert_eq!(
+            f.execute(request).await.status,
+            ProjectCommandStatus::Applied
+        );
+        bindings.push(binding);
+    }
+    let scene = f.scene();
+    let definition = scene
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap();
+    let graph = definition.graphs[0].id;
+    let entry = animator_library_entry();
+    let request = f.action(
+        blueprint_editor::graph_semantic_ref(
+            f.asset.into_raw(),
+            blueprint_editor::GraphTarget::Definition {
+                definition: definition.id,
+                graph,
+            },
+        ),
+        "blueprint.library_call_create",
+        BTreeMap::from([
+            (
+                "blueprint.library_spec".parse().unwrap(),
+                SemanticValue::Text(serde_json::to_string(entry.library.as_ref()).unwrap()),
+            ),
+            (
+                "blueprint.callable_ref".parse().unwrap(),
+                SemanticValue::Text(serde_json::to_string(&entry.reference).unwrap()),
+            ),
+            (
+                "blueprint.position_x".parse().unwrap(),
+                SemanticValue::Number(120.),
+            ),
+            (
+                "blueprint.position_y".parse().unwrap(),
+                SemanticValue::Number(80.),
+            ),
+        ]),
+    );
+    assert_eq!(
+        f.execute(request).await.status,
+        ProjectCommandStatus::Applied
+    );
+    let scene = f.scene();
+    let definition = scene
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap();
+    let node = definition.graphs[0]
+        .data
+        .nodes
+        .iter()
+        .find(|node| {
+            matches!(
+                node.property,
+                blueprint_definition::NodeProperty::LibraryCall(_)
+            )
+        })
+        .unwrap()
+        .id;
+    (f, bindings[0], bindings[1], node)
+}
+fn animator_context_request(
+    f: &mut Fixture,
+    node: blueprint_editor::NodeId,
+    binding: blueprint_definition::BindingId,
+) -> ProjectCommandRequest {
+    let scene = f.scene();
+    let definition = scene
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap();
+    f.action(
+        blueprint_editor::node_semantic_ref(
+            f.asset.into_raw(),
+            blueprint_editor::GraphTarget::Definition {
+                definition: definition.id,
+                graph: definition.graphs[0].id,
+            },
+            node,
+        ),
+        "blueprint.property_set",
+        BTreeMap::from([
+            (
+                "blueprint.property_name".parse().unwrap(),
+                SemanticValue::Text("blueprint.library_context".into()),
+            ),
+            (
+                "blueprint.property_value".parse().unwrap(),
+                blueprint_editor::function_library::context_value(binding),
+            ),
+        ]),
+    )
+}
+#[test]
+fn animator_context_formal_scene_binding_command_noop_undo_save_reopen() {
+    pollster::block_on(async {
+        let (mut f, animator, ordinary, node) = formal_animator_author_fixture().await;
+        let before = f.scene();
+        let before_revision = f.session.state().working_copies[&f.asset].revision;
+        let history = f.session.history_state();
+        let rejected = animator_context_request(&mut f, node, ordinary);
+        assert_ne!(
+            f.execute(rejected).await.status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(f.scene(), before);
+        assert_eq!(f.session.history_state(), history);
+        let request = animator_context_request(&mut f, node, animator);
+        let prepared = f.session.prepare(&request).await.unwrap();
+        assert_eq!(
+            f.scene(),
+            before,
+            "prepared choice is not an accepted author edit"
+        );
+        drop(prepared);
+        assert_eq!(
+            f.scene(),
+            before,
+            "cancel before apply keeps complete author body"
+        );
+        let request = animator_context_request(&mut f, node, animator);
+        assert_eq!(
+            f.execute(request).await.status,
+            ProjectCommandStatus::Applied
+        );
+        let accepted = f.scene();
+        assert_eq!(
+            f.session.state().working_copies[&f.asset].revision,
+            before_revision + 1
+        );
+        assert_eq!(f.session.history_state().undo_len, history.undo_len + 1);
+        let same = animator_context_request(&mut f, node, animator);
+        assert_eq!(
+            f.execute(same).await.status,
+            ProjectCommandStatus::Validated
+        );
+        assert_eq!(f.scene(), accepted);
+        assert_eq!(f.session.history_state().undo_len, history.undo_len + 1);
+        let undo = f.command(ProjectCommand::Undo);
+        assert_eq!(f.execute(undo).await.status, ProjectCommandStatus::Applied);
+        assert_eq!(f.scene(), before);
+        let redo = f.command(ProjectCommand::Redo);
+        assert_eq!(f.execute(redo).await.status, ProjectCommandStatus::Applied);
+        assert_eq!(f.scene(), accepted);
+        let save = f.command(ProjectCommand::CommitWorkingCopy {
+            asset: f.asset,
+            message: "保存Animator对象绑定".into(),
+        });
+        assert_eq!(f.execute(save).await.status, ProjectCommandStatus::Applied);
+        let storage = f.session.into_storage();
+        let mut reopened = Session::open(
+            storage,
+            ProjectAccessMode::ReadOnly,
+            f.ids,
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(SceneProjectAdapter::new()))
+            .unwrap();
+        let loaded = reopened
+            .read_domain_document(&f.principal, f.asset)
+            .await
+            .unwrap();
+        assert!(!loaded.dirty);
+        assert_eq!(
+            SceneProjectAdapter::new().decode(&loaded.bytes).unwrap(),
+            accepted
+        );
+    });
+}
+#[test]
+fn animator_context_scene_metadata_uses_actual_component_identity_and_prefab_rejects_placeholder() {
+    pollster::block_on(async {
+        let (f, animator, ordinary, _) = formal_animator_author_fixture().await;
+        let scene = f.scene();
+        let context = scene_editor::library_binding_context(&scene, false).unwrap();
+        assert_eq!(
+            context.bindings[&animator],
+            blueprint_definition::ObjectKind::Animator
+        );
+        assert_eq!(
+            context.bindings[&ordinary],
+            blueprint_definition::ObjectKind::Component
+        );
+        let mut prefab = Fixture::new(true).await;
+        let ensure = prefab.action(
+            behavior_owner_ref(prefab.asset.into_raw()),
+            "behavior.event_handler_ensure",
+            BTreeMap::from([(
+                "behavior.host_event".parse().unwrap(),
+                SemanticValue::Text("prefab.ready".into()),
+            )]),
+        );
+        assert_eq!(
+            prefab.execute(ensure).await.status,
+            ProjectCommandStatus::Applied
+        );
+        let before = prefab.scene();
+        let history = prefab.session.history_state();
+        let definition = before
+            .attachment
+            .as_ref()
+            .unwrap()
+            .inline_definition()
+            .unwrap();
+        let graph = blueprint_editor::GraphTarget::Definition {
+            definition: definition.id,
+            graph: definition.graphs[0].id,
+        };
+        let entry = animator_library_entry();
+        let create = prefab.action(
+            blueprint_editor::graph_semantic_ref(prefab.asset.into_raw(), graph),
+            "blueprint.library_call_create",
+            BTreeMap::from([
+                (
+                    "blueprint.library_spec".parse().unwrap(),
+                    SemanticValue::Text(serde_json::to_string(entry.library.as_ref()).unwrap()),
+                ),
+                (
+                    "blueprint.callable_ref".parse().unwrap(),
+                    SemanticValue::Text(serde_json::to_string(&entry.reference).unwrap()),
+                ),
+                (
+                    "blueprint.position_x".parse().unwrap(),
+                    SemanticValue::Number(0.),
+                ),
+                (
+                    "blueprint.position_y".parse().unwrap(),
+                    SemanticValue::Number(0.),
+                ),
+            ]),
+        );
+        assert_ne!(
+            prefab.execute(create).await.status,
+            ProjectCommandStatus::Applied,
+            "even an unconfigured Animator LibraryCall cannot claim a Prefab endpoint"
+        );
+        assert_eq!(prefab.scene(), before);
+        assert_eq!(prefab.session.history_state(), history);
+    });
+}

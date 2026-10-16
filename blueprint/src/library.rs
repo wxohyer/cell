@@ -192,7 +192,7 @@ impl CompiledLibraryCall {
             (None, None) => {}
             (
                 Some(HostContextSpec::BoundObject {
-                    object_kind: HostContextObjectKind::UiWidget,
+                    object_kind: HostContextObjectKind::UiWidget | HostContextObjectKind::Animator,
                 }),
                 Some(_),
             ) if type_source.is_none()

@@ -11,11 +11,17 @@ use cell_semantics::SemanticValue;
 use ui_editor_frontend::author_view::UiAuthorSurface;
 
 fn create_call(app: &mut CellEditor, id: &str, binding: blueprint_editor::BindingId) -> NodeId {
+    create_bound_call(app, "org.cell.ui_value", id, binding)
+}
+pub(super) fn create_bound_call(
+    app: &mut CellEditor,
+    library: &str,
+    id: &str,
+    binding: blueprint_editor::BindingId,
+) -> NodeId {
     let entry = crate::builtin_function_libraries::catalog()
         .iter()
-        .find(|entry| {
-            entry.library.id == "org.cell.ui_value" && entry.reference.identity.function_id == id
-        })
+        .find(|entry| entry.library.id == library && entry.reference.identity.function_id == id)
         .unwrap()
         .clone();
     let before = app
@@ -54,7 +60,7 @@ fn create_call(app: &mut CellEditor, id: &str, binding: blueprint_editor::Bindin
     );
     node
 }
-fn create_print(app: &mut CellEditor) -> NodeId {
+pub(super) fn create_print(app: &mut CellEditor) -> NodeId {
     let old = app
         .project_controller
         .blueprint_snapshot()
@@ -81,7 +87,7 @@ fn create_print(app: &mut CellEditor) -> NodeId {
         .unwrap()
         .id
 }
-fn pin(app: &CellEditor, node: NodeId, key: &str) -> blueprint_editor::BlueprintPinId {
+pub(super) fn pin(app: &CellEditor, node: NodeId, key: &str) -> blueprint_editor::BlueprintPinId {
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
     let node = snapshot.document.node(node).unwrap();
     (0..node.pin_count())
@@ -89,7 +95,7 @@ fn pin(app: &CellEditor, node: NodeId, key: &str) -> blueprint_editor::Blueprint
         .and_then(|i| node.pin_id(i))
         .unwrap_or_else(|| panic!("missing {key}"))
 }
-fn connect(app: &mut CellEditor, from: NodeId, out: &str, to: NodeId, input: &str) {
+pub(super) fn connect(app: &mut CellEditor, from: NodeId, out: &str, to: NodeId, input: &str) {
     let from_pin = pin(app, from, out);
     let to_pin = pin(app, to, input);
     ui_test::edit(

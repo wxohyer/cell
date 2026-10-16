@@ -98,6 +98,13 @@ fn invalid(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidTarget, message)
 }
 impl BehaviorHost<SceneBehaviorResource, SceneBehaviorTarget> for SceneBehaviorHost<'_> {
+    fn library_host_kind(&self) -> Option<blueprint_definition::LibraryHostKind> {
+        Some(if self.is_prefab {
+            blueprint_definition::LibraryHostKind::Prefab
+        } else {
+            blueprint_definition::LibraryHostKind::Scene
+        })
+    }
     fn local_object_kind(
         &self,
         target: &SceneBehaviorTarget,

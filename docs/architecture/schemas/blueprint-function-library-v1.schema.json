@@ -936,7 +936,10 @@
           "const": "bound_object"
         },
         "object_kind": {
-          "const": "ui_widget"
+          "enum": [
+            "ui_widget",
+            "animator"
+          ]
         }
       },
       "required": [

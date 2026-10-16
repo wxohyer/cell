@@ -10,6 +10,7 @@ pub struct BlueprintInspectorMetadata {
     pub context: BlueprintEditContext,
     pub definition: Arc<BlueprintDefinition>,
     pub host_specs: Vec<HostOperationSpec>,
+    pub library_bindings: Option<blueprint_editor::inspector_schema::LibraryBindingContext>,
 }
 
 impl BlueprintInspectorMetadata {
@@ -21,7 +22,19 @@ impl BlueprintInspectorMetadata {
             graph: self.context.graph,
             definition: self.definition.clone(),
             host_specs: self.host_specs.clone(),
+            library_bindings: self.library_bindings.clone(),
         }
+    }
+
+    pub fn with_library_bindings(
+        mut self,
+        bindings: Option<blueprint_editor::inspector_schema::LibraryBindingContext>,
+    ) -> Result<Self, String> {
+        if let Some(bindings) = &bindings {
+            bindings.validate(&self.definition)?;
+        }
+        self.library_bindings = bindings;
+        Ok(self)
     }
 
     /// The Host must obtain this definition through the authorized owner read
@@ -57,6 +70,7 @@ impl BlueprintInspectorMetadata {
             context,
             definition,
             host_specs,
+            library_bindings: None,
         })
     }
 }
@@ -325,6 +339,7 @@ mod choice_tests {
             context,
             definition: definition.clone(),
             host_specs: vec![],
+            library_bindings: None,
         };
         assert!(views.set_author_metadata(Some(metadata.clone())).unwrap());
         let first = views
@@ -360,7 +375,8 @@ mod choice_tests {
                 .set_author_metadata(Some(BlueprintInspectorMetadata {
                     context,
                     definition: Arc::new(invalid),
-                    host_specs: vec![]
+                    host_specs: vec![],
+                    library_bindings: None,
                 }))
                 .is_err()
         );

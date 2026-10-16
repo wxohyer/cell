@@ -80,7 +80,26 @@ strict_string_enum! {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum HostContextObjectKind {
     UiWidget => "ui_widget",
+    Animator => "animator",
 }
+}
+
+impl HostContextObjectKind {
+    /// Exact author/runtime category; never inferred from a capability or label.
+    pub const fn object_kind(self) -> crate::ObjectKind {
+        match self {
+            Self::UiWidget => crate::ObjectKind::UiWidget,
+            Self::Animator => crate::ObjectKind::Animator,
+        }
+    }
+
+    /// The strict wire spelling, also used by cumulative descriptor budgets.
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::UiWidget => "ui_widget",
+            Self::Animator => "animator",
+        }
+    }
 }
 
 strict_tagged_enum! {
@@ -89,6 +108,14 @@ strict_tagged_enum! {
 pub enum HostContextSpec {
     BoundObject => "bound_object" { object_kind: HostContextObjectKind },
 }
+}
+
+impl HostContextSpec {
+    pub const fn object_kind(self) -> crate::ObjectKind {
+        match self {
+            Self::BoundObject { object_kind } => object_kind.object_kind(),
+        }
+    }
 }
 
 strict_string_enum! {

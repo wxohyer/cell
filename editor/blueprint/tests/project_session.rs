@@ -1550,6 +1550,7 @@ fn program_symbol_selection_uses_one_project_transaction_and_preserves_diff_hist
             graph,
             definition: Arc::new(def.behavior.definition),
             host_specs: blueprint::builtin_operation_specs(),
+            library_bindings: None,
         };
         let choice = inspector_schema::choices(node, inspector_schema::Field::Symbol, &ctx)
             .pop()

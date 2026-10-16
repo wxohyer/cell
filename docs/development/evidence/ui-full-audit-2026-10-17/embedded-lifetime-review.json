@@ -1,0 +1,54 @@
+{
+  "kind": "read-only integration review; no source changes",
+  "conclusion": "UI, Scene and Prefab embedded logic all create BlueprintDocument and therefore use the same explicit final-canvas retirement. Closing a grid view drops the entire owning Box Widget subtree, including collapsed logic, so retained Shell/sidebar Rc handles no longer retain this document State graph or inspector metadata.",
+  "paths": [
+    {
+      "path": "app/cell_editor/src/ui_editor_document.rs:32",
+      "evidence": "UiEditorDocument::new_with_theme creates BlueprintDocument::new_with_theme and puts logic_root in AuthorSurfaces.children[1].child Box"
+    },
+    {
+      "path": "app/cell_editor/src/spatial_author_document.rs:29",
+      "evidence": "SpatialAuthorView::wrap creates BlueprintDocument and wraps logic_root in LocalReferenceForm.canvas, then SurfaceLayer.child Box; used for Scene/Prefab in editor_documents.rs351"
+    },
+    {
+      "path": "frontend/blueprint/src/document.rs:27",
+      "evidence": "bind_document_lifetime before any Canvas factory instantiation"
+    },
+    {
+      "path": "app/cell_editor/src/editor_documents.rs:2908",
+      "evidence": "CloseRequested always calls grid.close_view before records.remove; then controller.close_document"
+    },
+    {
+      "path": "eui_components/src/view_grid.rs:1253",
+      "evidence": "close_view uses detach_view(...).is_some(); detached WorkbenchView owns content, drops at statement end"
+    },
+    {
+      "path": "eui/src/widgets/tab.rs:530",
+      "evidence": "take_page removes actual TabPage from pages, returning its owned content; no retained cloned Widget owner"
+    },
+    {
+      "path": "frontend/blueprint/src/blueprint_surface.rs:2299",
+      "evidence": "View Drop unregisters id and retires all pure State fields on final document canvas, preserving only Sidebar ids and monotonic epoch"
+    },
+    {
+      "path": "app/cell_editor/src/editor_documents.rs:1053",
+      "evidence": "active_blueprint_views returns cloned embedded logic.views; these are Rc<State> handles, and retirement mutates that same shared State"
+    },
+    {
+      "path": "app/cell_editor/src/ui.rs:1706",
+      "evidence": "Shell blueprint_views and rebound sidebar observers may survive but refer to the reset State; no need for Rc count reaching zero"
+    }
+  ],
+  "remaining_independent_retention": {
+    "kind": "bounded one-slot Host snapshot cache; separate policy, not Sidebar leakage",
+    "path": "app/cell_editor/src/project_controller.rs:1165",
+    "evidence": "close_document invalidates blueprint work and active_document but does not clear BlueprintControllerState.snapshot; public blueprint_snapshot filters inactive key. start_blueprint_refresh returns at key None. snapshot remains available to try_rebase_retained_blueprint on reopening and is cleared on project reset or replaced by another snapshot.",
+    "callers": [
+      "app/cell_editor/src/project_controller/blueprint_author.rs:1011",
+      "app/cell_editor/src/project_controller.rs:3207",
+      "app/cell_editor/src/project_controller.rs:2107"
+    ],
+    "limitation": "No new runtime Weak fixture or RSS measurement for this Host cache in this review; exact retention follows field ownership/control-flow. Parent decides whether to change this separate cache policy."
+  },
+  "validated_previous_regressions": "4 frontend lifecycle tests cover actual BlueprintDocument root, moved-out Views, shared multiple Canvas, independent embedded State, sidebar-only generic API, and fresh source after retirement. No new Native actions or tests run in this read-only review."
+}

@@ -4652,6 +4652,7 @@ dependencies = [
  "eui_winit",
  "input",
  "math",
+ "serde_json",
  "wasm-bindgen",
 ]
 

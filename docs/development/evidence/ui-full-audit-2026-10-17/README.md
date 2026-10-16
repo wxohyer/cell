@@ -1,0 +1,105 @@
+# UI 全链路走查与分阶段修复（2026-10-17）
+
+基线为 `c4a89552` 加上一轮已验证、待 Native 验收的工作树补修。此次修复独立分阶段提交，
+前次补修仍保留在工作树；不把它们混为已经完成 Native 验收的交付。
+原始生成物位于 `/Volumes/App/codex/cell-ui-full-audit-2026-10-17`，
+原始日志/测量数据的大小与 SHA-256 见 [artifact-hashes.json](artifact-hashes.json)。
+
+## 范围与证据标准
+
+- EUI Scene 更新、布局、浮层、Retainer、最终/base mesh 缓存资格。
+- 组合控件同值更新、Paint/Layout 分级、活动/完整子树、控制台、日志与视图生命周期。
+- Editor 声明页/属性/资源预览、隐藏页投影、文档关闭与共享所有权。
+- CPU prepared image、geometry delta、GPU 上传/预算/恢复、macOS AX 身份映射与图标缓存。
+- 组件实验室全部13页，两轮路由；观察空帧、无命中指针移动、活动/保留节点与实际 mesh。
+
+只把可复现失败或明确源码生命周期链列为已确认。正常动画、共享图集追赶、在途 pins、
+必要比较副本与有预算缓存不因名字中带 cache 就删除。性能计数与耗时区分；CPU 路径、
+GPU 像素回读、Native 窗口及 Web 浏览器分别报告。本轮不是完整安全审计，不能推导不存在其他缺陷。
+作品正文、Draft/Command、权限、Revision、保存及 Undo 权威不变。
+
+## 已实现的阶段
+
+| 提交 | 已确认问题及修正 |
+| --- | --- |
+| `743cc6cf` | 完全 clip 外图片仍保留来源、占用4096槽并触发准备；先按旋转后保守 AABB 剔除。空→相同非空 mesh 恢复时补回 active counts/painter plan；相同 buffer delta 不再整段复制。 |
+| `7b376326` | macOS AX 身份映射只增不删；按完整当前语义树清退退休节点、阈值收缩容量、NodeId 单调不复用。屏外可访问节点保留。 |
+| `d058e244` | 微小图标未超像素预算却积累大量元数据；现有 LRU 同时受4096条目及原字节预算约束，保留失败原子性和调用方持有的旧 Arc。 |
+| `0f0f4921` | 每次布局重复准备浮层、快照布局后缓存资格过期、Tab 视觉变化升 Layout、屏外 Retainer 债引起无视觉重绘；修正失效分级及资格。稳定最终组合复用同一 Arc，显式事件 Paint 仍按真实所有者生效。 |
+| `e9da64cf` | 组合控件同值/纯视觉更新升 Layout、隐藏分栏推进帧、重复 pin 改顺序、隐藏 sash 留拖动状态、历史缩容后游标越界、日志重复过滤排字、Explorer 滚动条误触资源拖动及遗留 Layout；逐项窄修正。 |
+| `2bc40987` | 稳定授权图片投影重复进入 mutable 路径；特效相同完整时间样本重复求值。只在来源/元数据/时间样本实际变化时更新，权限退役与错误路径继续生效。 |
+| `ca1023cc` | 关闭真实蓝图文档后 sidebar 共享句柄仍保留展示快照；真实 Document 显式采用最后 Canvas 生命周期。通用 sidebar-only Views、多 Canvas、独立嵌入视图原契约保留。 |
+| `d6da244f` | 声明/嵌套属性/行为复用库同值重复投影与定义深拷贝；readonly 比较后才更新，隐藏页延后展示但继续消费回执，使用有资格的共享 Arc。禁用/越界 Select 值先规范化再比较。 |
+
+诊断与详细资格见 [EUI 核心](eui-core-report.json)、[最终组合](eui-composition-report.json)、
+[组合控件](components-report.json)及 [Host/Frontend](host-report.json)。这些分工报告保留创建时的局部状态；
+最终门禁以本页为准。
+
+## 同输入对比
+
+| 测量 | 修复前 | 修复后 | 范围 |
+| --- | ---: | ---: | --- |
+| 13页×2轮×8次无命中指针移动，输出内容相同但 mesh_changed | 208/208 | 0/208 | 实际 UiShowcase update + process_frame，消费方持有上一帧 Arc |
+| 上述移动复用同一最终 mesh Arc | 0/208 | 208/208 | 完整几何、绘制顺序、图集映射及图片来源比较在计时外完成 |
+| 上述移动 Layout 次数 | 0 | 0 | 修复针对重复 mesh，不虚报原来存在 Layout |
+| 各路由8空帧的 mesh_changed / Layout | 0 / 0 | 0 / 0 | 活动动画另记；两轮保留 Widget 数均1155，无路由累积增长 |
+| 5000次完全 clip 外图像消耗图片槽 | 4096并耗尽 | 0 | 另有2张部分/旋转可见图仍输出2图片、8顶点、12索引 |
+| 空 mesh 后恢复相同 geometry | 空白，active counts 为0 | 恢复可见红块 | Apple M4/Metal 实际像素回读，mesh buffer 上传0字节 |
+| 131072个合法微小图标键的净 Rust heap 增量 | 42205192B | 2031624B | 固定4096个合法来源、1×1至1×32，调用结果 Arc 立即释放 |
+| 上述缓存驻留条目 | 131072 | 4096 | 来源未超原预算；像素与元数据区别见图标报告 |
+| 同完整时间样本重复1000次的特效 evaluate 总次数 | 1001 | 1 | 小型 Debug CPU fixture；不是 Native 帧耗时 |
+
+[完整计数和耗时](showcase-comparison.json)、[图标内存方法与权衡](icon-memory-audit.md)。
+图标数字是当前尚未释放的 Rust 分配请求差值，不是 RSS，也不含进程全部内存。
+屏外图片的 Arc strong count 4097 表示共享引用，不是4096份像素复制。
+
+本轮 Debug CPU 指针样本 p50 为3.648→4.515ms，p95 为7.416→19.963ms，采样期间存在并行构建和测试。
+原始耗时确实增大，应保留而不能选择性省略；当前只能确认无效工作数量减少，不能证明端到端延迟改善。
+后续需在安静机器上完成成对 Release 测量及实际窗口滚动验收，检查是否仍有真实回退。
+
+## 已通过的验证
+
+| 门禁 | 实际结果 |
+| --- | --- |
+| 环境/LFS | check_environment 通过 |
+| EUI 完整库测试 | 649通过、0失败、1既有忽略 |
+| eui_components 完整库测试 | 313通过；最终 Explorer 补修后定向17通过（不是声称重新跑完整314项） |
+| Blueprint Frontend 完整库测试 | 237通过、0失败、2既有忽略 |
+| Asset Preview 完整库测试 | 182通过、0失败、11既有忽略 |
+| graphics / Native Host CPU | 53 + 49通过；5个既有显式 GPU 入口默认忽略 |
+| render image_raster 实际 GPU | 5通过；Metal 像素回读、屏外图片不增加上传、RGBA/SVG预算与在用保活 |
+| icons builtin/test-fixtures | 44通过、0失败 |
+| Editor 集成定向 | 21通过；隐藏声明/复用库、保留表面、真实 Scene 滚动输入和缩略图兴趣等 |
+| 表单规范化补修 | author_members/slot_inspector/form_projection 17通过；修复前同输入回归失败 |
+| UiShowcase 常规 | 37通过、1显式全页走查忽略；显式全页走查单独执行1通过 |
+| 共享/Web 编译 | cell_editor + ui_showcase 的 wasm32-unknown-unknown 检查通过；不是浏览器验收 |
+| Pathtrace feature | cell_editor --features pathtrace 检查通过；不是光追窗口验收 |
+| Release 验收包 | 构建完成；codesign --verify --deep --strict 通过 |
+| 静态门禁 | check_docs、workspace_dependencies --check、cargo fmt --all -- --check、diff --check 通过 |
+
+未把忽略测试计为通过。此次没有重复运行整个 workspace/all-targets，也没有实际 Web 浏览器交互。
+完整已通过门禁不因收尾文档更新重复扩大；最终文档/格式检查再执行。
+
+## Native 验收和保留边界
+
+最终包：`/Volumes/App/codex/cell-ui-full-audit-2026-10-17/accepted-apps/Cell Editor.app`，
+独立 bundle ID 为 `dev.cell.ui-full-audit-1a7f`。启动指向独立可写 QA 副本 `UIAuditQA.cell` 和专用用户数据目录，
+不会覆盖原 QA 项目。二进制 SHA-256/环境见 [包记录](native-bundle-provenance.json)，
+工作树源码哈希见 [source-hashes.json](source-hashes.json)。该包包含明确记录的前次未提交补修，不能按纯 HEAD 包解释。
+
+最终签名后重新调用电脑控制工具，仍返回 `The Mac is locked and automatic unlock could not unlock it.`。
+因此实际 Project Browser/属性面板滚动、材质切换、页签关闭重开、焦点和浮层视觉验收尚未完成；
+不能宣称“实际交互不卡顿”。已请用户手动解锁；前次待 Native 验收的补修继续保留未提交状态。
+
+解锁后的验收顺序：同一 QA 项目打开材质并滚动属性，切换材质；Project Browser 大目录图块/列表与滚动条；
+蓝图函数/变量/行为复用页隐藏恢复与 Draft；UI/Scene 本地 Logic 切换及取消；页签关闭重开、控制台历史/日志和浮层；
+记录空闲窗口刷新及同输入 Release 帧时间。通过后再提交前次补修和实际运行证据。
+
+审阅后保留的明确边界：
+
+- AX 全树转换仍可能有 O(N) 成本。后续应以语义 generation 产生精确变更信号，不能裁掉辅助技术需要的屏外节点。
+- 图标4096条目限制是内存与冷工作集重新光栅化之间的权衡；本次冷准备耗时没有改善。
+- GPU 预算缓存、在途 pins、必要 CPU 比较副本和共享图集版本追赶均保留原职责。
+- ProjectController 有意保留最后一个 Blueprint 快照以便快速重开，是有界单槽缓存。
+  本轮释放的是 View/Sidebar 的额外引用，不能据此声称进程所有 graph Arc 或 RSS 已归零。
+  UI、Scene、Prefab 嵌入 Document 的实际所有权复核见 [生命周期审阅](embedded-lifetime-review.json)。

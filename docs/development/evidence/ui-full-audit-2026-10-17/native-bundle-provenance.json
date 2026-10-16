@@ -1,0 +1,20 @@
+{
+  "app": "/Volumes/App/codex/cell-ui-full-audit-2026-10-17/accepted-apps/Cell Editor.app",
+  "bundle_identifier": "dev.cell.ui-full-audit-1a7f",
+  "display_name": "Cell UI Audit QA",
+  "profile": "release",
+  "build_log": "/Volumes/App/codex/cell-ui-full-audit-2026-10-17/native-release-build.log",
+  "source_head": "d6da244f0ab6d326e0647620452e833eac25e3a3",
+  "source_dirty": true,
+  "note": "Built after production fixes were frozen; prior UI supplementary changes intentionally remain in worktree pending Native acceptance. New diagnostic/documentation commit does not change production binary. No GUI acceptance claimed.",
+  "binary_sha256": "15a5f0321a1a7f7735606315152b83fe2793c4a136ef5a6f0d377b5c5feae44c",
+  "environment": {
+    "CELL_EDITOR_AUTOMATION_WRITE": "1",
+    "CELL_PROJECT_ACCESS": "writable",
+    "CELL_PROJECT_PATH": "/Volumes/App/codex/cell-ui-full-audit-2026-10-17/UIAuditQA.cell",
+    "CELL_USER_DATA_PATH": "/Volumes/App/codex/cell-ui-full-audit-2026-10-17/native-user-state",
+    "RUST_LOG": "cell_host_trace=debug",
+    "TMPDIR": "/Volumes/App/codex/cell-ui-full-audit-2026-10-17/native-tmp/"
+  },
+  "signature_verify": "codesign --verify --deep --strict passed"
+}

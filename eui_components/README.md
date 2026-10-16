@@ -188,7 +188,7 @@ Project Browser 默认由应用放入 Bottom Panel。最大化属于 `WorkbenchL
 状态，不拥有 Panel 高度或权威布局，也不能复制 ProjectSession、Selection 或 History。
 
 Asset View 当前会输出选择、激活和上下文请求；Browser 已实现受 capabilities 约束的重命名输入、
-F2/菜单聚焦、取消与成功收起、两阶段删除确认和实际右键菜单，也提供复制、程序化
+F2/菜单聚焦、取消与成功收起、一次触发的删除和实际右键菜单，也提供复制、程序化
 `begin_drag/drop_on` 和导入 Action 辅助方法。Tiles、List 与隐藏 Asset View 后的资源 Tree 已接入
 真实指针拖放；Browser 与旧 Explorer 共用 6 logical px 阈值、捕获接管、取消和完成意图队列。
 可写项目的文件夹右键菜单还输出携带原文件夹身份的“导入 3D 资源”意图；资源叶子和只读来源不显示该项。

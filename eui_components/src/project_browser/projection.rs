@@ -196,13 +196,6 @@ impl ProjectBrowser {
             self.finish_rename();
         }
         if self
-            .pending_delete
-            .as_ref()
-            .is_some_and(|entry| !self.entry_can_mutate(entry, |item| item.capabilities.delete))
-        {
-            self.pending_delete = None;
-        }
-        if self
             .drag
             .entries
             .iter()
@@ -266,13 +259,6 @@ impl ProjectBrowser {
     }
 
     pub(super) fn reconcile_transient_targets_with_selection(&mut self) {
-        if self
-            .pending_delete
-            .as_ref()
-            .is_some_and(|entry| !self.state.selected_entries.contains(entry))
-        {
-            self.pending_delete = None;
-        }
         if self
             .rename_target
             .as_ref()

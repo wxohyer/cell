@@ -79,7 +79,20 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
         || app.project_controller.has_pending_author_operation()
     {
         if let Some(outcome) = app.project_controller.poll_async_without_publication() {
-            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            // ProjectOpened may expose transient Busy while the existing authoring
+            // activation retry drains a retained reader. Consume that receipt and
+            // keep polling; never resubmit the project creation or edit command.
+            let activation_pending = outcome.error_code
+                == Some(
+                    crate::project_controller::ProjectControllerErrorCode::Session(
+                        cell_project::ProjectSessionErrorCode::Busy,
+                    ),
+                )
+                && app.project_controller.has_pending_author_operation();
+            assert!(
+                outcome.error_code.is_none() || activation_pending,
+                "{outcome:?}"
+            );
             app.apply_project_outcome(outcome);
         }
         assert!(
@@ -1794,5 +1807,118 @@ fn image_and_asset_thumbnail_interest_tracks_the_actual_project_tool_surface() {
         fixture.app.inspector_owner,
         InspectorOwner::Editor,
         "thumbnail reads do not require the Project inspector owner"
+    );
+}
+
+/// Use the production context-menu intent route, including the Browser's target lookup.
+fn browser_delete_menu(app: &mut CellEditor, asset: db::AssetId) {
+    let project = app.project_controller.current_project_id().unwrap();
+    let actions =
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(app.ids.project_browser, |w| {
+                let browser = w.as_any_mut().downcast_mut::<ProjectBrowser>().unwrap();
+                browser.navigate_to(eui_components::ProjectBrowserLocation {
+                    source_id: "project".into(),
+                    entry_key: project.to_string(),
+                });
+                browser.actions_from_ui(
+                    &UiAction::new(browser.asset_view_id(), UiActionKind::ContextRequested)
+                        .with_value(eui::UiActionValue::Selection {
+                            index: 0,
+                            key: Some(eui::UiSelectionKey::Text(asset.to_string())),
+                        }),
+                );
+                let mut choice = None;
+                browser.visit_children(&mut |child| {
+                    if let Some(menu) = child.as_any().downcast_ref::<eui::ContextMenu>() {
+                        let item = menu
+                            .items()
+                            .iter()
+                            .find(|item| item.label == "删除")
+                            .unwrap();
+                        assert!(item.enabled);
+                        choice = Some((menu.id(), item.id));
+                    }
+                });
+                let (menu, item) = choice.unwrap();
+                browser.actions_from_ui(
+                    &UiAction::new(menu, UiActionKind::SelectionChanged).with_value(
+                        eui::UiActionValue::Selection {
+                            index: 0,
+                            key: Some(eui::UiSelectionKey::StableId(item)),
+                        },
+                    ),
+                )
+            })
+            .unwrap();
+    assert_eq!(
+        actions
+            .iter()
+            .filter(|action| matches!(
+                action,
+                ProjectBrowserAction::Explorer {
+                    action: ProjectExplorerAction::DeleteConfirmed { .. },
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+    for action in actions {
+        app.handle_browser_action(action);
+    }
+    settle(app, None);
+}
+
+#[test]
+fn browser_delete_menu_once_undo_redo_and_saved_reopen() {
+    let mut fixture = Fixture::new();
+    let (asset, _) = fixture.document(EditorKind::Scene);
+    let has_asset = |app: &CellEditor| {
+        app.project_controller
+            .document_catalog()
+            .unwrap()
+            .iter()
+            .any(|(id, _, _)| *id == asset)
+    };
+    browser_delete_menu(&mut fixture.app, asset);
+    assert!(
+        !has_asset(&fixture.app),
+        "one menu click must delete immediately"
+    );
+    fixture
+        .app
+        .handle_explorer_action("project", ProjectExplorerAction::Undo);
+    settle(&mut fixture.app, None);
+    assert!(
+        has_asset(&fixture.app),
+        "one undo restores the same resource identity"
+    );
+    fixture
+        .app
+        .handle_explorer_action("project", ProjectExplorerAction::Redo);
+    settle(&mut fixture.app, None);
+    assert!(!has_asset(&fixture.app));
+    let outcome = fixture.app.project_controller.save_project();
+    settle(&mut fixture.app, Some(outcome));
+    // A fresh read-only session checks publication independently of retained UI readers.
+    use cell_project::ProjectStoreProvider;
+    let provider = cell_project::DesktopProjectStoreProvider::with_user_state_root(
+        fixture.temporary.path().join("reopen-state"),
+    );
+    let reopened = pollster::block_on(provider.open_project(
+        cell_project::ProjectLocator::DesktopPath(fixture.temporary.path().join("documents.cell")),
+        cell_project::ProjectAccessMode::ReadOnly,
+    ))
+    .unwrap();
+    let snapshot = reopened.current_explorer_snapshot().unwrap();
+    assert!(
+        !snapshot
+            .entries
+            .iter()
+            .any(|entry| entry.key == cell_project::ProjectEntryRef::Asset { id: asset }),
+        "saved deletion must survive reopening"
     );
 }

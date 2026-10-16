@@ -44,6 +44,9 @@ Blueprint Program/Library、UI、Scene/Prefab 使用当前完整作者模型，�
 远程协议未接入时明确报告不支持。查询按设置、授权分页和 Revision 复核推进，临时 Busy 仅重试当前阶段。
 持久边界与当前格式约定见[项目设置协议](../../project/docs/project-settings.md)。
 
+Project Browser 右键“删除”与删除快捷键均一次执行，无确认框；通过正式
+`ProjectCommand::DeleteEntries` 删除，可通过项目撤销／重做恢复或再次删除。
+
 Project Browser 右键菜单的“创建”子菜单提供“创建蓝图”“创建 UI”“创建场景”和
 “创建预构建”。在目录上右键使用该目录，在资源上右键使用其父目录，资源区空白处使用
 当前目录；只读来源禁用创建。四个入口复用正式 `ProjectCommand::CreateAsset`，按现有
@@ -682,7 +685,7 @@ EUI Widget Tree 或 OverlayManager；首个可见 EUI Frame 提交后淡出并�
 Project Browser 的 Source Tree 和 Asset View 共用项目投影。单击 Blueprint/UI/Scene 即由
 EditorRegistry 打开对应文档，双击或 Enter 也复用同一入口；图片单击打开临时图片页签，其他通用资源
 单击更新资源 Inspector。`cell_editor` 已
-接通 Browser 内重命名输入、F2/菜单聚焦、取消与成功收起、两阶段删除确认和实际右键菜单；Duplicate
+接通 Browser 内重命名输入、F2/菜单聚焦、取消与成功收起、一次触发的删除和实际右键菜单；Duplicate
 以及程序化 Drop/Import Action 也可路由到 Controller。Tiles/List 与资源树的内部指针拖放、全局
 DragPreview 和 Prefab 拖入 Scene 沿用现有入口；外部操作系统文件拖入尚未接通，图片使用“导入图片”
 文件选择器。所有作品修改仍转换为 ProjectSession 命令。

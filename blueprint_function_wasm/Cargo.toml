@@ -10,6 +10,8 @@ crate-type = ["rlib", "cdylib"]
 default = ["native-backend", "web-backend"]
 native-backend = ["dep:wasmtime"]
 web-backend = ["dep:wasm-bindgen", "dep:js-sys"]
+native-process = ["dep:libc"]
+process-fault-peer = ["native-process"]
 
 [dependencies]
 blueprint_definition = { workspace = true }
@@ -25,6 +27,9 @@ flate2 = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 wasmtime = { workspace = true, optional = true }
+
+[target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
+libc = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true, optional = true }
@@ -48,3 +53,8 @@ required-features = ["native-backend"]
 [[example]]
 name = "native_buffer_vector_probe"
 required-features = ["native-backend"]
+
+[[bin]]
+name = "cell-function-fault-peer"
+path = "src/bin/cell-function-fault-peer.rs"
+required-features = ["process-fault-peer"]

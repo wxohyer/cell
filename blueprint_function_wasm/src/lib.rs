@@ -18,3 +18,8 @@ pub mod native;
 
 #[cfg(all(target_arch = "wasm32", feature = "web-backend"))]
 pub mod web;
+
+#[cfg(all(unix, not(target_arch = "wasm32"), feature = "native-process"))]
+pub mod process;
+/// C1 framing is shared and carries no execution/authorization authority.
+pub mod process_protocol;

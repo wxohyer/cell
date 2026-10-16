@@ -161,3 +161,11 @@ M6A 的错误模式沿现有 Blueprint/UI/Scene/Prefab 内嵌作者信封及片�
 LibrarySpec；封包比较完整类型表，最终 section 与精确调用引用复用 Definition 的 profile 门。
 标量、buffer 与 typed 的消息和编译记录互不回退解析。项目资源继续使用既有 descriptor 与
 LibraryImport，typed 消息不形成新的作者正文或持久来源。
+
+## Native 进程 C1 临时传输
+
+可选父监督使用 `CELLIPC1` 帧 version1、policy1：32 字节固定头与 143 字节冻结 Job，
+profile/entry/原模块及包摘要/不透明来源逐字节绑定。共享协议不形成项目正文或新的授权权威。
+Control 与候选每帧 64 KiB；typed/buffer 使用显式有界 chunk，稀疏 slot 身份不重编号。
+status1 独立 kind 保留完整原 Wire，Business 仍须由父层按原合同裁决。详情见
+[Native 进程监督 C1](../../blueprint_function_wasm/docs/native-process-c1.md)。协议与故障监督已由中心验证，范围见模块验收记录；不代表 App 产品或 OS 沙箱已验收。

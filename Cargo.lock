@@ -710,6 +710,7 @@ dependencies = [
  "cell_id",
  "flate2",
  "js-sys",
+ "libc",
  "serde",
  "serde_json",
  "serde_json_canonicalizer",

@@ -1171,6 +1171,23 @@
         "app/cell_editor/src/run_release.rs"
       ],
       "decode_policy": "bounded_encode_only_saved_publication_inspection; exact_saved_document_and_blob_closure; no_author_or_execution_authority"
+    },
+    {
+      "schema_id": "cell.function_process",
+      "schema_version": 1,
+      "owner": "blueprint_function_wasm/src/process_protocol.rs",
+      "type": null,
+      "version_field": "version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_constant": "VERSION",
+      "version_constant_type": "u16",
+      "wire_encoding": "binary_little_endian",
+      "codec_sources": [
+        "blueprint_function_wasm/src/process_protocol.rs",
+        "blueprint_function_wasm/src/process/mod.rs"
+      ],
+      "decode_policy": "CELLIPC1_exact_magic_version_nonce_kind_state_bounded_32_byte_header_143_byte_job_policy1_ready_echo_sparse_slots_full_exit_before_untrusted_candidate"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1626,6 +1643,11 @@
       "owner": "app/cell_editor/src/run_release.rs",
       "format": "cell.run_release_report",
       "policy": "bounded_derived_saved_publication_report_encode_only; actual_project_revision_author_cursor_and_saved_versions_verified; carries_no_grants_secrets_engine_or_worker_state; CELLPKB1_is_the_portable_author_package"
+    },
+    {
+      "owner": "blueprint_function_wasm/src/process_protocol.rs",
+      "format": "cell.function_process",
+      "policy": "binary_fixed_role_decode_header_before_body_reservation_strict_nonce_kind_state_job_policy_echo_no_json_no_execution_authority"
     }
   ],
   "serialization_boundary_audit": [

@@ -834,3 +834,13 @@ Native已实测同选/取消零作者变化、清空import与Undo/Redo/Undo+Save
 Web Save后reload并选择确切Project，冷开13nodes/18wires，新Run再实际42.5/0，
 本版双端功能运行/保存冷开通过。Web同选/UndoRedo未做、无完整作者Query，Native及共享
 自动化作者证据分列；M6整体仍开放。证据：[B2c](../evidence/blueprint-ui-public-number-2026-10-17/README.md)。
+
+## 2026-10-17 M6C1 进程协议与父监督阶段收口
+
+独立候选基于正式 B2b `e14b555e`；主树在 B2c `4605c93c` 上整合可选父监督与 bounded IPC，
+中心补测协议 5/0、父监督 fault6/0、shared/Web wasm library 编译通过，三个原始门均
+exit0/source_equal=true。[范围与证据](../evidence/blueprint-native-process-c1-2026-10-16/README.md)
+分别保留原开发树首次编译红/修复后结果及本次实际主树收据。故障 peer 真实覆盖 OS 子进程
+生命周期但不执行 Wasmtime；原独立整合只静态验证的记录仍属历史，不代替本次实跑。
+未切换 App backend，未验收产品发行、GUI、Linux 或完整 OS sandbox；C1 切片完成不等于
+整个 M6C 完成。完整 docs/依赖/格式静态门另按最终提交源记录，不由这三个门推断。

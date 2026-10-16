@@ -37,6 +37,15 @@ WASM 函数库的静态包校验、打包工具与有界 Native/Web 执行器。
 应用按目标显式选择后端。`native_backend` 回归与 Native probe examples 同样受 feature 守卫，
 静态使用方不链接 Native 执行器。
 
+## 可选 Native 进程监督
+
+`native-process` 在 Unix 非 wasm32 目标提供父端有界 IPC 与一次退出回执；组合根显式注入
+受控 helper 的绝对路径与 SHA-256。C1 保留候选及 credit 到实际 wait/reap，完整候选仍由父
+profile 层重验。`process-fault-peer` 提供独立故障驱动；正式 B2c 基线的中心协议 5/0、
+父监督 6/0 与 shared/Web wasm library 编译已通过。阶段证据不包含 App 后端切换或完整
+OS sandbox。协议、截止、复制预算、回收限制与中心命令见
+[Native 进程监督 C1](docs/native-process-c1.md)。
+
 ## 执行与所有权
 
 Native 使用锁定的 Wasmtime 49.0.2 与 Cranelift，禁用 WASI、组件、线程与全局磁盘缓存。

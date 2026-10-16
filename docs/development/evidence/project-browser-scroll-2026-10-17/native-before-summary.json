@@ -1,0 +1,32 @@
+{
+  "before-wheel": {
+    "frames": 12,
+    "ui_ms_all_p50": 12.861,
+    "ui_ms_all_max": 29.593,
+    "changed_frames": 7,
+    "changed_ui_ms_p50": 14.791,
+    "changed_ui_ms_max": 29.593,
+    "layout_passes": 7,
+    "sha256": "568a435492c69fb6bddf93b4fb1780b5b27d39aa1cac76dd31ee503b511a6bd1"
+  },
+  "before-drag": {
+    "frames": 3,
+    "ui_ms_all_p50": 17.34,
+    "ui_ms_all_max": 21.603,
+    "changed_frames": 3,
+    "changed_ui_ms_p50": 17.34,
+    "changed_ui_ms_max": 21.603,
+    "layout_passes": 3,
+    "sha256": "6fd197ae71f4b0c0da70eb69823fcd1b86bdc14f123577ab5412373ebf3b7354"
+  },
+  "panel-release-material-scroll": {
+    "frames": 12,
+    "ui_ms_all_p50": 8.362,
+    "ui_ms_all_max": 86.21,
+    "changed_frames": 7,
+    "changed_ui_ms_p50": 9.252,
+    "changed_ui_ms_max": 86.21,
+    "layout_passes": 0,
+    "sha256": "7cbd1e609ec0d1d16876f37b6c2e30214084fbe8ffbb10fa1d3a8380f5f7b53b"
+  }
+}

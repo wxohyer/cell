@@ -1,0 +1,18 @@
+{
+  "wheel": {
+    "frames": 12,
+    "changed_frames": 7,
+    "changed_ui_ms_p50": 5.375,
+    "changed_ui_ms_max": 7.066,
+    "layout_passes": 7,
+    "sha256": "25530ec55c41559d3ac44ead7f17a7bf623ba3ccd561310f64711c844b2bd79b"
+  },
+  "drag": {
+    "frames": 9,
+    "changed_frames": 9,
+    "changed_ui_ms_p50": 4.114,
+    "changed_ui_ms_max": 17.911,
+    "layout_passes": 9,
+    "sha256": "85bfa206a69b391fc606c8b164159441564ea169730cc6ea3b77700bf54044f3"
+  }
+}

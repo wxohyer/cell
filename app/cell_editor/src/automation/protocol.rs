@@ -96,6 +96,21 @@ pub enum Request {
     Runtime {
         intent: super::RuntimeIntent,
     },
+    EditorUiObserve {
+        context: super::editor_ui_protocol::EditorUiContext,
+        expected_generation: Option<String>,
+    },
+    EditorUiPerform {
+        context: super::editor_ui_protocol::EditorUiContext,
+        expected_generation: String,
+        target: uuid::Uuid,
+        action: super::editor_ui_protocol::EditorUiAction,
+    },
+    EditorUiSelectNode {
+        context: super::editor_ui_protocol::EditorUiContext,
+        #[serde(deserialize_with = "super::editor_ui_protocol::strict_node_ref")]
+        target: cell_semantics::SemanticRef,
+    },
     Attach,
     State,
     Capabilities,
@@ -152,6 +167,30 @@ pub enum Request {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "intent", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ViewIntent {
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[serde(skip)]
+    EditorUi {
+        operation: String,
+        source: super::editor_ui_protocol::FrozenEditorUiSource,
+        intent: super::editor_ui_protocol::EditorUiHostIntent,
+    },
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[serde(skip)]
+    EditorUiPoll {
+        operation: String,
+        sequence: u64,
+    },
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[serde(skip)]
+    EditorUiRetire {
+        operation: String,
+        sequence: u64,
+    },
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[serde(skip)]
+    EditorUiReadback {
+        expected_generation: String,
+    },
     /// Internal verified delivery only; the wire decoder cannot construct a proof.
     #[serde(skip)]
     VerifiedFunctionPackageExecution {
@@ -378,6 +417,9 @@ pub enum OperationState {
 pub fn capabilities() -> Value {
     let mut value = serde_json::json!({"schema_id":"cell.automation_capabilities","protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["resource.function_package.prepare","resource.function_package.cancel","function_package.execution.grant","function_package.execution.revoke","function_package.catalog","editor.state","editor.capabilities","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","operation.ack","project.entrypoint","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform","resource.import3d.prepare","resource.import3d.cancel","project.create","project.open","run.start","run.test_ui","run.cancel_start","run.pause","run.resume","run.stop","run.observe","run.ui.observe","run.ui.perform","run.interfaces"],"limits":{"function_package_archive_bytes":16_u64*1024*1024,"function_package_catalog_libraries":32,"function_package_catalog_descriptor_bytes":16_u64*1024*1024,"import_staging_jobs":2,"import_staging_output_bytes":512_u64*1024*1024,"import3d_root_bytes":64_u64*1024*1024,"import3d_input_bytes":128_u64*1024*1024,"import3d_standard_output_bytes":128_u64*1024*1024,"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"tombstones":MAX_TOMBSTONES,"tombstone_ttl_seconds":TOMBSTONE_TTL_SECONDS,"tombstone_summary_bytes":MAX_TOMBSTONE_SUMMARY_BYTES,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":true,"binding_operations_scope":"formal typed behavior commands; free author binding attributes are unavailable","typed_behavior_operations":"declared by the owner domain adapter; free behavior attributes remain unavailable"});
     if let Some(features) = value["features"].as_array_mut() {
+        for (name, ..) in super::editor_ui_protocol::inputs() {
+            features.push(serde_json::json!(name));
+        }
         for (name, ..) in super::breakpoint_protocol::inputs() {
             features.push(serde_json::json!(name));
         }
@@ -385,6 +427,7 @@ pub fn capabilities() -> Value {
             features.push(serde_json::json!(name));
         }
     }
+    value["limits"]["editor_ui"] = super::editor_ui_protocol::limits();
     value["limits"]["debug_inspection"] =
         super::schema::debug_inspection_bundle()["limits"].clone();
     value

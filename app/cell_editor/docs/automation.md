@@ -135,6 +135,81 @@ CLI 查询 Failed/Unknown 或 rejected/conflict/unsupported 结果时返回非�
 同 startup 的旧 ID 在保留期内仍不能重提交，跨 generation 不披露原 payload。
 期满后的 Unknown 不表示之前未执行，不能据此重放。
 
+## Blueprint Inspector 的正式输入
+
+`editor.ui.observe`、`editor.ui.perform` 与 `editor.ui.select_node` 是独立的编辑器输入通道。
+首个范围仅为当前已加载、同图的独立 Blueprint 中 LibraryCall 节点的实际 Inspector；
+不打开资产、不切换图、不定位未加载文档，也不借 `editor.view_intent`、预览或 Run 权限写入。
+普通 view 通道不接受这些内部 Host 意图。
+
+| CLI | MCP | 必需输入 |
+| --- | --- | --- |
+| `editor-ui-observe` | `editor.ui.observe` | `context`；可选原 `expected_generation` |
+| `editor-ui-perform` | `editor.ui.perform` | `context, expected_generation, target, action` |
+| `editor-ui-select-node` | `editor.ui.select_node` | `context, target`，其中 target 是完整 Node SemanticRef |
+
+`context` 完整携带 `project, asset, graph, project_revision, document_revision`。
+`graph` 使用正式 `{"Definition":{"definition":"<DefinitionId>","graph":"<GraphId>"}}` 编码。
+Node 目标取自 `document.query` 的完整引用，保留 asset 所有者、Definition、graph、node 身份；
+不能用 `nodes/<id>`、裸 UUID 或名称代替。精确 schema 由 `capabilities.schemas.editor_ui`
+和 MCP 工具目录共用发布。
+
+先选择当前同图的实际节点，再 observe，使用返回的 opaque generation 与实际 widget target。
+控件动作仅 `{"action":"focus"}`、`{"action":"activate"}`、
+`{"action":"set_value","value":"<实际控件选项 key 或文本>"}`。
+Select 的 key 来自真实 options；Select 打开时 option target 才存在，不猜 UIAction、标签、
+领域参数或 Command 名称。关闭 Select 可直接使用实际 key 的 SetValue。
+SetValue 最多 4096 UTF-8 字节，值不回显。敏感控件的值与选项都省略。
+
+observe 的请求可等待正常帧完成有界语义采集；等待期限从 Engine 接收起最多 30 秒。
+新观察入队会请求一次正常 Host 帧，不能仅依赖窗口之后的系统重绘。
+Host 通过已有帧需求进入正常 EUI 输入／布局帧，RPC 和后台通知不直接调用
+`update` 或 `advance_frame`；该正常帧仍遵守原应用的时钟与运行规则。观察不派发控件输入。
+成功采集后 Host 观察租约从采集时起最多 30 秒，
+每个 perform 消费原观察一次。新 perform 另取当前写授权，
+不刷新旧来源、作者游标、Inspector 范围或树；同源比较允许观察与执行的权限种类不同。
+输入提交到真正控件消费的期限为 5 秒，包含异步授权时间。消费前再次验证实际 Session、
+完整来源、作者游标、当前选择/视图、原语义树、正式 asset.view 和写权限。
+执行需要 Host write grant、可写项目以及原 Project Command 的最终授权。
+来源、授权、视图、控件状态变化或真实设备/其它输入冲突均拒绝，不自动重新观察、重排或重放。
+同帧已有设备、命令或辅助技术输入时，Host 立即结束原请求并保留原输入批次；
+不会持续请求重绘来等待手动输入消失。调用者须在之后取得新观察，再明确发起新操作。
+Pending 的读取仅在当前来源、版本及正式 `asset.view` 授权下交付最小状态，
+不另起持有 Session 资源锁的 metadata I/O，以免轮询阻挡原输入消费。
+观察内容和其它终态仍执行完整的私有回执交付检查。读取 Busy 只影响这次读取，
+应继续读取原 operation；不能将它当作原输入未执行而重新提交。
+
+每次输入先返回 operation ID；`pending` 只说明排队，不能声称已派发。
+只有原 EUI 控件在正常帧中消费后，operation 才可返回：
+
+```json
+{"status":"ui_consumed","dispatched":true,"author_acceptance":"not_reported","retry_safe":false}
+```
+
+该回执只证明输入路由，不等于作品接受、保存或业务成功。SetValue 仍更新 retained Draft，
+必须经实际确认控件才进入原 Project Command；取消走实际取消控件。
+确认后重新 Query 检查正文、Revision、Diff 与错误状态。确认推进作者游标不会抹掉已消费事实；
+读取终态仍需当前原 Session 的授权。失去权限时保留 operation 身份但不交付私有 payload。
+权限拒绝不证明输入没有执行；错误保留原 operation，并明确只重读原回执、不重放。
+节点选择经原 Controller 更新视图后，在同一个正常 `process_frame` 的既有渲染完成处
+复核原来源、完整上下文及实际 Inspector，再完成选择回执，不依赖第二次系统重绘。
+渲染期间来源退休、超过输入期限或 Inspector 切换仍拒绝交付成功；已发生的视图选择
+不会被补偿或重放。短暂资源锁竞争保留 `busy`，不误报为权限撤销，也不改写原终态回执。
+Observe receipt 的 ACK 仅释放响应正文，不撤销 Host 尚持有的观察租约。
+输入 lane 与作者 Busy 锁分离，原 Command 仍正常复核。取消已排队输入后，必须等实际队列
+消费或丢弃该票据才能释放单输入 lane；窗口无帧时不反复取消重排。Unknown 始终禁止重放。
+
+观察整体预算为 256 nodes、32 depth、64 options、单串 4096 字节、总串 32768 字节、
+1024 个扫描 child slots；整个序列化结果最多 256 KiB。超额整体拒绝，不给部分 generation。
+新 wire 解码还在构造自有 JSON 树前验证 16 depth、256 nodes、每集合 32、key 64 字节、
+单串 4096 字节与总串 16 KiB，拒重复/unknown 字段。外层 transport 仍限制 4 MiB，
+serde 的转义 scratch 在此上界内；该门不宣称精确预扣解析器全部分配。
+Native Host 为同平台轮安全点之后到达的后台通知保留下一轮唤醒，空闲 `Wait` 不覆盖
+尚未消费的待办；不以强制重绘、递归服务或增加模拟步推动 RPC。
+可选 `RUST_LOG=cell_editor_bridge=debug` 记录窄输入拒绝的类别与租约检查布尔结果，
+不记录观察正文或输入值。实际产品、后台回执与 Native/Web 窗口证据见
+[Inspector Bridge 验收](../../../docs/evidence/blueprint-inspector-bridge-2026-10-16/README.md)。
+
 ## 外部函数包
 
 Native `.cellfn` 使用 `function-package-prepare` / `function-package-cancel`，

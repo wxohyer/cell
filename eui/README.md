@@ -73,6 +73,19 @@ Slot 尺寸、锚点与局部叠放接口见 [Slot 布局](docs/slot-layout.md)�
   不改变 ID 或子树结构的高频状态更新可使用 `with_widget_mut_preserving_structure`，保留路径
   索引并依赖 Widget 的 Paint/Layout invalidation 更新输出。
 - `UiRuntime` 消费已经归一化的输入，不直接拥有 winit 主循环。
+- `UiScene::semantics_subtree_bounded` 从实际活动路径读取指定子树，继承根外祖先的
+  可见性、禁用状态、平移、裁切和全局焦点作用域。Widget 必须显式支持有界结构与语义；
+  索引未就绪、未知控件或超预算均拒绝，不自动遍历整树作为后备。
+  默认上限为 256 节点、32 层、64 个选项、每串 4096 字节、累计字符串 32768 字节及
+  1024 个扫描子槽；敏感控件不返回值、文字选择或选项。
+  `with_widget_bounded` 仅提供同样有界的结构读取，供窄 Host 校验当前视图身份。
+- `UiRuntime::perform_guarded_semantics_action_after_input` 使用单槽排队，原正常输入帧
+  在真实消费点校验宿主授权与完整观察，再沿原控件事件处理。其它输入批次冲突时拒绝
+  该项并保留原输入。取消只撤销执行许可；排队项实际排出之前仍占槽。
+  `SemanticsDispatchTicket` 和对应 `UiFrame` 只证明控件输入消费结果，作品是否接受仍由
+  应用原 Command 回执决定。授权、快照与输入冲突在聚焦或滚动前拒绝；`Unhandled`
+  表示目标未完成动作，原路由仍可能已经聚焦或滚动，不能据此自动重放。
+  此基础 API 不拥有项目、权限或作者事务。
 - 控件通过稳定 key 和事件结构向业务层报告变化，不直接调用 Blueprint 执行器。
 - 复合父控件接管 Tree 拖动时，可用 `TreeView::cancel_pointer_interaction` 清除未完成的
   点击/展开草稿；父控件继续持有并消费该次按下的剩余输入，选择与展开状态不被重置。

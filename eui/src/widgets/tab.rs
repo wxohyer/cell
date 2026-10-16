@@ -1262,6 +1262,23 @@ impl Widget for TabView {
         }
     }
 
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(usize::from(self.active_page().is_some()))
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        if index == 0 {
+            self.active_page().map(|page| page.content())
+        } else {
+            None
+        }
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if index == 0 {
+            self.active_page_mut().map(|page| page.content_mut())
+        } else {
+            None
+        }
+    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         if let Some(page) = self.active_page() {
             visitor(page.content());

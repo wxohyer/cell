@@ -183,6 +183,11 @@ pub fn tools() -> Value {
             true
         )
     ]);
+    for (name, description, input, readonly) in super::editor_ui_protocol::inputs() {
+        let mut entry = tool(name, description, json!({}), &[], readonly);
+        entry["inputSchema"] = input;
+        tools.as_array_mut().unwrap().push(entry);
+    }
     for (name, description, input, readonly) in super::breakpoint_protocol::inputs() {
         let mut entry = tool(name, description, json!({}), &[], readonly);
         entry["inputSchema"] = input;
@@ -329,6 +334,12 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
             super::lifecycle_protocol::tool_request(name, args)?,
         );
     }
+    if name.starts_with("editor.ui.") {
+        return request(
+            &instance,
+            super::editor_ui_protocol::tool_request(name, args)?,
+        );
+    }
     if name.starts_with("run.") {
         return request(&instance, super::debug_protocol::tool_request(name, args)?);
     }
@@ -401,7 +412,7 @@ pub fn run(
     let mut initialized = false;
     let mut ready = false;
     while let Some(line) = bounded_line(reader)? {
-        let parsed = serde_json::from_slice::<Value>(&line);
+        let parsed = super::editor_ui_protocol::transport_json_value(&line);
         let message = match parsed {
             Ok(v) => v,
             Err(_) => {

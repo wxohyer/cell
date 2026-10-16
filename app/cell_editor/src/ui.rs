@@ -146,6 +146,9 @@ mod ui_resource_author;
 #[path = "ui/visual_regression.rs"]
 mod visual_regression;
 use std::collections::BTreeMap;
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[path = "ui/automation_editor_ui.rs"]
+mod automation_editor_ui;
 #[path = "ui/automation_host.rs"]
 mod automation_host;
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
@@ -251,6 +254,8 @@ pub struct CellEditor {
     automation_lifecycle: automation_lifecycle::AutomationLifecycleState,
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     automation: Option<crate::automation::Automation>,
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    automation_editor_ui: automation_editor_ui::EditorUiHost,
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
     ui_inspector_rows: ui_editor_frontend::inspector_rows::UiInspectorRows,
@@ -606,6 +611,8 @@ impl CellEditor {
         let mut app = Self {
             #[cfg(all(unix, not(target_arch = "wasm32")))]
             automation: None,
+            #[cfg(all(unix, not(target_arch = "wasm32")))]
+            automation_editor_ui: Default::default(),
             declarative,
             run_output,
             author_views,
@@ -1924,9 +1931,10 @@ impl CellEditor {
                 .take(65_537)
                 .collect(),
         });
-        self.declarative.runtime_mut().scene_mut().with_widget_mut(
-            self.ids.project_browser,
-            |widget| {
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.ids.project_browser, |widget| {
                 let browser = widget
                     .as_any_mut()
                     .downcast_mut::<ProjectBrowser>()
@@ -1943,8 +1951,7 @@ impl CellEditor {
                     // An oversized or invalid target never leaves a prior scene target active.
                     let _ = browser.set_drop_targets(Vec::new());
                 }
-            },
-        );
+            });
     }
 
     fn handle_scene_drop(
@@ -3440,6 +3447,10 @@ impl EuiApplication for CellEditor {
     }
 
     fn needs_continuous_redraw(&self) -> bool {
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        if self.automation_editor_ui.needs_frame() {
+            return true;
+        }
         if self.package_picker.is_pending()
             || self.function_package_picker.is_pending()
             || self.function_libraries.is_pending()
@@ -3971,6 +3982,8 @@ impl EuiApplication for CellEditor {
         });
         let disconnect_cursor = self.blueprint_views.update_disconnect_cursor(point);
         self.sync_editor_titlebar();
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        self.editor_ui_before_input(input);
         let mut frame = self
             .declarative
             .runtime_mut()
@@ -4676,13 +4689,20 @@ impl EuiApplication for CellEditor {
         changed |= self.reconcile_project_settings_tab();
         self.refresh_scene_drop_target();
         changed |= self.sync_editor_titlebar();
-        let mesh_changed = changed || frame.mesh_changed;
-        let mesh = if changed {
+        let mut mesh_changed = changed || frame.mesh_changed;
+        let mut mesh = if changed {
             self.declarative.apply_bindings();
             self.declarative.runtime_mut().render(size)
         } else {
-            frame.mesh
+            frame.mesh.clone()
         };
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        if self.editor_ui_after_frame(&frame) {
+            self.declarative.apply_bindings();
+            mesh = self.declarative.runtime_mut().render(size);
+            self.editor_ui_after_selection_render();
+            mesh_changed = true;
+        }
         self.sync_blueprint_palette();
         self.sync_basic_clipboard_offer();
         FrameOutput::new(mesh, mesh_changed)

@@ -3230,3 +3230,73 @@ fn exclusive_auxiliary_respects_side_and_panel_placement_without_using_maximized
         }
     }
 }
+
+#[test]
+fn bounded_inspector_ancestor_slots_preserve_active_workbench_and_sidebar_structure() {
+    use eui::{Button, UiRuntime, VBox, Widget};
+    let mut rows = VBox::new();
+    let root = rows.id();
+    let button = rows.push(Button::new("Confirm"));
+    let mut sidebar = crate::SideBarHost::new();
+    assert!(sidebar.add_page("blueprint", "Blueprint", Box::new(rows)));
+    assert!(sidebar.set_active_key("blueprint"));
+    let canvas = Label::new("canvas");
+    let canvas_id = canvas.id();
+    let mut grid = crate::WorkbenchViewGrid::new();
+    assert!(grid.add_group("main"));
+    assert!(grid.add_view(
+        "main",
+        crate::WorkbenchView::new("document", "Document", Box::new(canvas))
+    ));
+    let shell = Workbench::new(
+        Box::new(Label::new("primary")),
+        Box::new(grid),
+        Box::new(sidebar),
+        Box::new(Label::new("panel")),
+    );
+    let shell_id = shell.id();
+    let mut runtime = UiRuntime::new(UiScene::new(shell));
+    runtime.update(Vec2::new(1200., 800.));
+    assert_eq!(
+        runtime
+            .scene()
+            .with_widget_bounded(canvas_id, Default::default(), |widget| widget.id())
+            .unwrap(),
+        canvas_id
+    );
+    let snapshot = runtime
+        .scene()
+        .semantics_subtree_bounded(root, Default::default())
+        .unwrap();
+    assert!(snapshot.nodes.iter().any(|node| node.id == button));
+    assert!(snapshot.nodes.iter().all(|node| node.id != shell_id));
+    for mode in 0..3 {
+        runtime.scene_mut().with_widget_mut(shell_id, |widget| {
+            let shell = widget.as_any_mut().downcast_mut::<Workbench>().unwrap();
+            shell.set_editor_maximized(mode == 1);
+            shell.set_exclusive_body(
+                (mode == 2).then(|| Box::new(Label::new("run")) as eui::WidgetRef),
+            );
+            let mut expected = Vec::new();
+            shell.visit_children(&mut |child| expected.push(child.id()));
+            let count = shell.bounded_semantics_child_count().unwrap();
+            let actual: Vec<_> = (0..count)
+                .map(|index| shell.bounded_semantics_child(index).unwrap().id())
+                .collect();
+            assert_eq!(actual, expected);
+            for (index, id) in actual.into_iter().enumerate() {
+                assert_eq!(shell.bounded_semantics_child_mut(index).unwrap().id(), id);
+            }
+            assert!(shell.bounded_semantics_child(count).is_none());
+        });
+        runtime.update(Vec2::new(1200., 800.));
+        if mode != 0 {
+            assert!(
+                runtime
+                    .scene()
+                    .semantics_subtree_bounded(root, Default::default())
+                    .is_err()
+            );
+        }
+    }
+}

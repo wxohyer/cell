@@ -33,6 +33,7 @@ use crate::motion::MotionTheme;
 use crate::renderer::Renderer;
 use crate::style::{Theme, ThemeValidationError};
 
+mod bounded_semantics;
 mod clipboard;
 mod composition;
 mod focus;
@@ -108,7 +109,7 @@ pub(crate) struct UiInputTransaction {
     pub input: UiInput,
     pub focus: Option<UiFocusRequest>,
     pub semantic: Option<Vec<UiEventKind>>,
-    pub accessibility: Option<crate::SemanticsActionRequest>,
+    pub accessibility: Option<crate::semantics::QueuedSemanticsAction>,
 }
 
 pub(crate) enum UiFocusRequest {
@@ -131,6 +132,9 @@ pub struct UiFrame {
     pub timings: UiFrameTimings,
     /// Widget-independent application output consumed by application commands.
     pub actions: Vec<UiAction>,
+    /// At most one guarded operation can occupy a canonical input batch.
+    semantics_dispatch: Option<crate::SemanticsDispatchTicket>,
+    bounded_semantics_edges: Option<Vec<(WidgetId, WidgetId, usize)>>,
     /// 指针命中的最高浮层路径。路径之外的控件不会收到本帧指针，避免事件穿透。
     blocking_overlay_path: Vec<WidgetId>,
     pub ui_events: Vec<UiEventRecord>,
@@ -153,6 +157,16 @@ pub struct UiFrame {
     semantic_activation_target: Option<WidgetId>,
     overlay_keyboard_target: Option<WidgetId>,
     window_focused: Option<bool>,
+}
+
+impl UiFrame {
+    /// True only on the actual update that removed this guarded input entry,
+    /// including a rejected/cancelled entry. It does not imply author acceptance.
+    pub fn contains_semantics_dispatch(&self, ticket: &crate::SemanticsDispatchTicket) -> bool {
+        self.semantics_dispatch
+            .as_ref()
+            .is_some_and(|actual| actual.same(ticket))
+    }
 }
 
 /// Immutable mesh shared by the retained scene, application, and GPU host.
@@ -665,7 +679,7 @@ impl UiScene {
                 input,
                 focus: None,
                 semantic: None,
-                accessibility: Some(request),
+                accessibility: Some(crate::semantics::QueuedSemanticsAction::plain(request)),
             }],
             delta_seconds,
         )
@@ -1316,7 +1330,7 @@ impl UiScene {
             );
 
             if let Some(request) = &transaction.accessibility {
-                self.dispatch_accessibility(request, &mut frame, &mut announced_focus);
+                self.dispatch_queued_accessibility(request, &mut frame, &mut announced_focus);
             }
             self.resolve_clipboard_intents(&mut frame);
 
@@ -1372,6 +1386,7 @@ impl UiScene {
             frame.focused_widget = settled;
             frame.focus_visible = self.is_focus_visible();
             frame.post_interaction_layout = false;
+            frame.bounded_semantics_edges = None;
             layout_elapsed += transaction_layout_started.elapsed();
         }
 

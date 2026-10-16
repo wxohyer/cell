@@ -319,6 +319,33 @@ pub trait Widget: Any {
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::default()
     }
+    /// Explicit opt-in for bounded observers. Never call allocating legacy
+    /// semantics as a fallback: unknown/custom widgets remain inaccessible.
+    fn bounded_semantics(
+        &self,
+        _budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Err(crate::SemanticsSnapshotError::UnsupportedWidget)
+    }
+    /// Constant-time structural slot indexing in retained child order. Inactive
+    /// slots may return None; every slot is charged before iteration.
+    /// Ancestors may opt in without exposing
+    /// their own semantics. None explicitly refuses bounded traversal.
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        None
+    }
+    fn bounded_semantics_child(&self, _index: usize) -> Option<&dyn Widget> {
+        None
+    }
+    fn bounded_semantics_child_mut(&mut self, _index: usize) -> Option<&mut dyn Widget> {
+        None
+    }
+    fn bounded_select_options(
+        &self,
+        _budget: &mut crate::SemanticsBudget,
+    ) -> Result<Vec<crate::SemanticsSelectOption>, crate::SemanticsSnapshotError> {
+        Ok(Vec::new())
+    }
     /// Stable virtual rows/tabs/items owned by this widget. Retained children are
     /// added by the scene separately; do not duplicate them in this list.
     fn semantics_children(&self) -> Vec<super::state::SemanticsNode> {

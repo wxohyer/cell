@@ -865,6 +865,19 @@ impl BlueprintViews {
         self.state.borrow().selected_wire.is_some()
     }
 
+    /// Identity-only Inspector admission; no field values or choice payloads
+    /// are constructed. Multi-selection is not represented as its primary node.
+    pub fn inspector_identity(&self) -> Option<(BlueprintEditContext, NodeId)> {
+        let s = self.state.borrow();
+        let context = s.context?;
+        let node = s.selected?;
+        if s.author_context != Some(context) || s.selected_nodes.as_slice() != [node] {
+            return None;
+        }
+        s.document.as_ref()?.node(node)?;
+        Some((context, node))
+    }
+
     pub fn inspector_snapshot(&self) -> Option<BlueprintInspectorSnapshot> {
         let s = self.state.borrow();
         let context = s.context?;
@@ -1330,6 +1343,56 @@ impl BlueprintViews {
                 .flatten()
         })
     }
+    /// A bounded, read-only admission check for the current painted canvas.
+    /// Missing geometry, an unsupported ancestry or a retired index blocks
+    /// automation rather than falling back to a whole-scene search.
+    pub fn semantics_interaction_blocked(
+        &self,
+        scene: &eui::UiScene,
+        limits: eui::SemanticsLimits,
+    ) -> bool {
+        let (geometry, context) = {
+            let state = self.state.borrow();
+            (state.geometry, state.context)
+        };
+        let Some(geometry) = geometry.filter(|geometry| Some(geometry.context) == context) else {
+            return true;
+        };
+        scene
+            .with_widget_bounded(geometry.widget, limits, |widget| {
+                let Some(view) = widget.as_any().downcast_ref::<View>() else {
+                    return true;
+                };
+                if !Rc::ptr_eq(&view.state, &self.state) || !matches!(view.kind, Kind::Canvas) {
+                    return true;
+                }
+                let state = self.state.borrow();
+                view.gesture.is_some()
+                    || view.organization_point_draft.is_some()
+                    || view
+                        .organization_region_draft
+                        .as_ref()
+                        .is_some_and(|draft| !draft.submitted)
+                    || state.organization_layout.is_some()
+                    || state.organization_properties.is_some()
+                    || state.pending_move.is_some()
+                    || state.pending_field.is_some()
+                    || state.pending_wire.is_some()
+                    || !state.edits.is_empty()
+                    || !state.actions.is_empty()
+                    || !state.selection_actions.is_empty()
+                    || view.drag.is_some()
+                    || view.field.is_some()
+                    || view.marquee.is_some()
+                    || !view.queued_drags.is_empty()
+                    || view
+                        .deferred_drag
+                        .as_ref()
+                        .is_some_and(|draft| !draft.released)
+            })
+            .unwrap_or(true)
+    }
+
     pub fn has_active_interaction(&self, scene: &eui::UiScene) -> bool {
         self.state.borrow().view_ids.iter().any(|id| {
             scene
@@ -8408,3 +8471,38 @@ mod group_edit_tests;
 #[cfg(test)]
 #[path = "blueprint_event_once_tests.rs"]
 mod event_once_tests;
+
+#[cfg(test)]
+mod inspector_identity_tests {
+    use super::*;
+
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn identity_requires_the_single_current_author_selection() {
+        let views = BlueprintViews::new();
+        let mut graph = BlueprintEditor::new();
+        let first = graph.add_node(blueprint_editor::NodeTemplate::Boolean, Vec2::ZERO);
+        let second = graph.add_node(blueprint_editor::NodeTemplate::Boolean, Vec2::ZERO);
+        let context = BlueprintEditContext {
+            graph: crate::test_support::current_graph(&graph),
+            project: db::ProjectId::from_bytes([1; 16]).unwrap(),
+            asset: db::AssetId::from_bytes([2; 16]).unwrap(),
+            project_revision: cell_project::ProjectRevision::new(1),
+            document_revision: 1,
+        };
+        views.set_edit_context(Some(context), false, false);
+        views.sync_author_snapshot(Arc::new(graph), context, Some(first), String::new());
+        views.set_selections(&[first], Some(first));
+        assert_eq!(views.inspector_identity(), Some((context, first)));
+        views.set_selections(&[first, second], Some(first));
+        assert!(views.inspector_identity().is_none());
+        views.set_selections(&[], None);
+        assert!(views.inspector_identity().is_none());
+        views.set_selections(&[first], Some(first));
+        assert_eq!(views.inspector_identity(), Some((context, first)));
+        let mut next = context;
+        next.document_revision += 1;
+        views.set_edit_context(Some(next), false, false);
+        assert!(views.inspector_identity().is_none());
+    }
+}

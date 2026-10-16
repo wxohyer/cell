@@ -1159,6 +1159,23 @@ impl Widget for Window {
         }
     }
 
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(usize::from(self.open && !self.collapsed))
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        if index == 0 && self.open && !self.collapsed {
+            Some(&self.content)
+        } else {
+            None
+        }
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if index == 0 && self.open && !self.collapsed {
+            Some(&mut self.content)
+        } else {
+            None
+        }
+    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         if self.open && !self.collapsed {
             visitor(&self.content);

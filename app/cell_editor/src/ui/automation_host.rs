@@ -22,6 +22,10 @@ fn is_automation_observation(intent: &crate::automation::ViewIntent) -> bool {
                         | crate::automation::DebugIntent::AuthorizeReadback { .. }
                 }
         ),
+        // Even read-only Inspector capture is staged for one normal frame.
+        // Polling and cached readback below must remain frame-independent.
+        crate::automation::ViewIntent::EditorUiPoll { .. }
+        | crate::automation::ViewIntent::EditorUiReadback { .. } => true,
         _ => false,
     }
 }
@@ -53,6 +57,7 @@ impl CellEditor {
         }
         #[cfg(all(unix, not(target_arch = "wasm32")))]
         {
+            self.editor_ui_retire_observation_if_needed();
             use crate::automation::HostContext;
             let Some(mut server) = self.automation.take() else {
                 return changed;
@@ -300,6 +305,30 @@ impl CellEditor {
     ) -> crate::automation::Reply {
         use crate::automation::{BridgeError, EditorMode, ViewIntent};
         match &intent {
+            ViewIntent::EditorUi {
+                operation,
+                source,
+                intent,
+            } => {
+                return self.editor_ui_intent(operation.clone(), source.clone(), intent.clone());
+            }
+            ViewIntent::EditorUiPoll {
+                operation,
+                sequence,
+            } => {
+                return self.editor_ui_poll(operation, *sequence);
+            }
+            ViewIntent::EditorUiRetire {
+                operation,
+                sequence,
+            } => {
+                return self.editor_ui_retire(operation, *sequence);
+            }
+            ViewIntent::EditorUiReadback {
+                expected_generation,
+            } => {
+                return self.editor_ui_readback(expected_generation);
+            }
             ViewIntent::VerifiedFunctionPackageExecution { proof } => {
                 let status = self
                     .apply_verified_function_package_execution(proof.clone())
@@ -338,6 +367,10 @@ impl CellEditor {
         }
         match intent {
             ViewIntent::VerifiedFunctionPackageExecution { .. }
+            | ViewIntent::EditorUi { .. }
+            | ViewIntent::EditorUiPoll { .. }
+            | ViewIntent::EditorUiRetire { .. }
+            | ViewIntent::EditorUiReadback { .. }
             | ViewIntent::Breakpoints { .. }
             | ViewIntent::Project { .. }
             | ViewIntent::ProjectPoll { .. }
@@ -481,7 +514,7 @@ impl CellEditor {
 /// The local grant is a capability subset of the existing session, not a new Principal.
 /// ProjectSession independently authorizes the prepared command again at application time.
 #[cfg(all(unix, not(target_arch = "wasm32")))]
-fn authorize_host_operation(
+pub(super) fn authorize_host_operation(
     operation: &str,
     requirements: &[cell_project::AuthorizationRequirement],
     project_scope: Option<&cell_permission::ScopePath>,
@@ -511,6 +544,23 @@ fn authorize_delegation(
     project_scope: Option<&cell_permission::ScopePath>,
     writable: bool,
 ) -> bool {
+    if matches!(operation, "editor.ui.observe" | "editor.ui.select_node") {
+        return project_scope.is_some_and(|scope| {
+            requirements.iter().all(|requirement| {
+                scope.is_ancestor_of(&requirement.scope)
+                    && requirement.capability.as_str() == "asset.view"
+            })
+        });
+    }
+    if operation == "editor.ui.perform" {
+        return writable
+            && project_scope.is_some_and(|scope| {
+                requirements.iter().all(|requirement| {
+                    scope.is_ancestor_of(&requirement.scope)
+                        && requirement.capability.as_str() == "asset.view"
+                })
+            });
+    }
     if matches!(
         operation,
         "run.observe" | "run.ui.observe" | "run.interfaces" | "run.poll"
@@ -617,6 +667,49 @@ mod delegation_tests {
         AuthorizationRequirement {
             capability: capability.parse().unwrap(),
             scope: scope.parse().unwrap(),
+        }
+    }
+
+    #[test]
+    fn inspector_delegation_keeps_readonly_selection_and_separate_write_admission() {
+        let scope: ScopePath = "project/p1".parse().unwrap();
+        let view = [requirement("asset.view", "project/p1/asset/a1")];
+        for operation in ["editor.ui.observe", "editor.ui.select_node"] {
+            assert!(authorize_host_operation(
+                operation,
+                &view,
+                Some(&scope),
+                false,
+                false
+            ));
+            assert!(!authorize_host_operation(
+                operation, &view, None, true, true
+            ));
+            assert!(!authorize_host_operation(
+                operation,
+                &[requirement("asset.view", "project/p2/asset/a1")],
+                Some(&scope),
+                true,
+                true
+            ));
+            assert!(!authorize_host_operation(
+                operation,
+                &[requirement("project.domain.edit", "project/p1/asset/a1")],
+                Some(&scope),
+                true,
+                true
+            ));
+        }
+        for (grant, writer, accepted) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (true, true, true),
+        ] {
+            assert_eq!(
+                authorize_host_operation("editor.ui.perform", &view, Some(&scope), grant, writer),
+                accepted
+            );
         }
     }
 

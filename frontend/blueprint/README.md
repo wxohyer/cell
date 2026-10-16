@@ -261,6 +261,17 @@ Canvas pan/zoom preferences are locally retained per key (bounded to 128 entries
 without author Revision or history changes. Host user-state persistence can use
 the same key. No graph switch creates or rewrites an author definition.
 
+`BlueprintViews::inspector_identity` returns only the valid author context and
+single selected node, using the same identity checks as the Inspector snapshot.
+It does not construct field values or choices. `semantics_interaction_blocked`
+checks the current Canvas through EUI's bounded structural reader; absent or stale
+geometry, unsupported ancestors and an active interaction block admission.
+The Inspector rows' `semantics_target_blocked_by_draft` permits an existing mode
+Draft to receive its own choice/confirm/cancel, while other Drafts, a submitted
+edit or selection navigation block it. These read-only helpers supply Host
+admission checks; the Host retains source/permission checks and the original
+Inspector actions still submit the existing Project Command.
+
 ## Runtime node author presentation
 
 The node palette follows `NodeTemplate::ALL` and the shared category registry, with

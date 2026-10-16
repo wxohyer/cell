@@ -21,7 +21,10 @@ pub use clipboard::{
     ClipboardRequestId, ClipboardSessionId, ClipboardSnapshot, ClipboardStatus, ClipboardTarget,
 };
 pub use semantics::{
-    SemanticsAction, SemanticsActionKind, SemanticsActionRequest, virtual_semantics_id,
+    BoundedSemanticsNode, BoundedSemanticsSnapshot, GuardedSemanticsAction, SemanticsAction,
+    SemanticsActionKind, SemanticsActionRequest, SemanticsBudget, SemanticsDispatchStatus,
+    SemanticsDispatchTicket, SemanticsLimits, SemanticsQueueError, SemanticsRejection,
+    SemanticsSelectOption, SemanticsSnapshotError, virtual_semantics_id,
 };
 
 /// XML/CSS 声明式 UI 文档、控件构建、绑定与命令元数据。

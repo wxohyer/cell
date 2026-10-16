@@ -158,12 +158,25 @@ impl PendingApplicationWork {
         }
         self.windows.drain().collect()
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn preserve_queued_turn(
+        &self,
+        flow: winit::event_loop::ControlFlow,
+    ) -> winit::event_loop::ControlFlow {
+        if self.windows.is_empty() {
+            flow
+        } else {
+            // A second native before-wait callback may arrive without NewEvents.
+            // Its guarded take must not erase the next-turn wake selected by a
+            // late proxy notification. Keep the queue for one platform yield.
+            merge_control_flow(flow, deferred_application_work_flow())
+        }
+    }
     #[cfg(any(not(target_arch = "wasm32"), test))]
     fn forget(&mut self, owner: winit::window::WindowId) {
         self.windows.remove(&owner);
     }
 }
-#[cfg(any(target_arch = "wasm32", test))]
 fn deferred_application_work_flow() -> winit::event_loop::ControlFlow {
     // A platform yield, not a simulation delta or a duration-based fairness guess.
     winit::event_loop::ControlFlow::wait_duration(std::time::Duration::ZERO)
@@ -729,7 +742,9 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             }
         }
         Event::UserEvent(HostUserEvent::ApplicationWork(window_id)) => {
-            application_work.notify(window.id(), window_id);
+            if application_work.notify(window.id(), window_id) {
+                target.set_control_flow(deferred_application_work_flow());
+            }
         }
         Event::AboutToWait => {
             let ready = application_work.take();
@@ -759,11 +774,11 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             }
             scheduler.request_redraw_if_due(&window);
             let pending = state.poll_gpu_completions(scheduler.is_active());
-            target.set_control_flow(completion_control_flow(
+            target.set_control_flow(application_work.preserve_queued_turn(completion_control_flow(
                 scheduler.control_flow(),
                 pending,
                 Instant::now(),
-            ));
+            )));
         }
         _ => {}
     })?;
@@ -1014,8 +1029,9 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             }
         }
         Event::UserEvent(HostUserEvent::ApplicationWork(window_id)) => {
-            if windows.contains_key(&window_id) {
-                application_work.notify(window_id, window_id);
+            if windows.contains_key(&window_id)
+                && application_work.notify(window_id, window_id) {
+                target.set_control_flow(deferred_application_work_flow());
             }
         }
         Event::AboutToWait => {
@@ -1056,7 +1072,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                     completion_control_flow(host.scheduler.control_flow(), pending, Instant::now()),
                 );
             }
-            target.set_control_flow(control_flow);
+            target.set_control_flow(application_work.preserve_queued_turn(control_flow));
         }
         _ => {}
     })?;

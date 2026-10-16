@@ -647,3 +647,66 @@ fn mode_controls_accept_semantics_keyboard_and_pointer_activation_exactly_once()
         assert_eq!(f.definition, before);
     }
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn bounded_semantics_guard_allows_own_mode_draft_and_blocks_foreign_or_submitted() {
+    let mut f = Fixture::eligible();
+    let select = f.id("blueprint-row-choice");
+    assert!(!f.rows.semantics_target_blocked_by_draft(
+        f.ui.runtime().scene(),
+        Some(select),
+        eui::SemanticsLimits::default()
+    ));
+    f.choose("capture_business");
+    for name in [
+        "blueprint-row-choice",
+        "blueprint-error-mode-confirm",
+        "blueprint-error-mode-cancel",
+    ] {
+        let target = f.id(name);
+        assert!(!f.rows.semantics_target_blocked_by_draft(
+            f.ui.runtime().scene(),
+            Some(target),
+            eui::SemanticsLimits::default()
+        ));
+    }
+    assert!(f.rows.semantics_target_blocked_by_draft(
+        f.ui.runtime().scene(),
+        None,
+        eui::SemanticsLimits::default()
+    ));
+    assert!(f.rows.semantics_target_blocked_by_draft(
+        f.ui.runtime().scene(),
+        Some(WidgetId::new_v4()),
+        eui::SemanticsLimits::default()
+    ));
+    f.activate("blueprint-error-mode-confirm");
+    assert!(f.rows.semantics_target_blocked_by_draft(
+        f.ui.runtime().scene(),
+        Some(select),
+        eui::SemanticsLimits::default()
+    ));
+    assert_eq!(
+        f.views.take_edit_actions().len(),
+        1,
+        "readonly guard must not consume a queued author intent"
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn bounded_semantics_guard_obeys_the_callers_node_budget() {
+    let mut f = Fixture::eligible();
+    let target = f.id("blueprint-row-choice");
+    let mut limits = eui::SemanticsLimits::default();
+    limits.nodes = 0;
+    assert!(
+        f.rows
+            .semantics_target_blocked_by_draft(f.ui.runtime().scene(), Some(target), limits)
+    );
+    assert!(
+        f.rows
+            .semantics_target_blocked_by_draft(f.ui.runtime().scene(), None, limits)
+    );
+}

@@ -563,6 +563,54 @@ impl BlueprintInspectorRows {
             .unwrap_or(false)
     }
 
+    /// Read-only admission for a bounded semantic Inspector input. An existing
+    /// mode candidate may receive its own choice/confirm/cancel; changing the
+    /// selection (`target == None`) never implicitly discards any candidate.
+    pub fn semantics_target_blocked_by_draft(
+        &self,
+        scene: &eui::UiScene,
+        target: Option<WidgetId>,
+        limits: eui::SemanticsLimits,
+    ) -> bool {
+        if self.current.len() > limits.nodes || self.submitted.is_some() {
+            return true;
+        }
+        let owner = target.and_then(|target| self.rows.owner_for_widget(target));
+        if target.is_some() && owner.is_none() {
+            return true;
+        }
+        if self.color_draft.is_some() || self.library_value_draft.is_some() {
+            return true;
+        }
+        if let Some(draft) = &self.error_mode_draft {
+            return owner != Some(&draft.key);
+        }
+        let Some(source) = scene.focused_widget() else {
+            return false;
+        };
+        let Some(key) = self.rows.owner_for_widget(source) else {
+            return false;
+        };
+        if !matches!(
+            key.variant.as_str(),
+            "text-v1" | "library-text-v1" | "color-v1"
+        ) || !self.current.contains(key)
+        {
+            return false;
+        }
+        let Some(baseline) = self.baseline_values.get(key) else {
+            return false;
+        };
+        scene
+            .with_widget_bounded(source, limits, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::TextInput>()
+                    .is_some_and(|input| !input.preedit().is_empty() || input.text() != baseline)
+            })
+            .unwrap_or(true)
+    }
+
     pub fn handle_action(
         &mut self,
         action: &UiAction,

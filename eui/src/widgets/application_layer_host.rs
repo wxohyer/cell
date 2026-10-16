@@ -163,6 +163,37 @@ impl Widget for ApplicationLayerHost {
         }
     }
 
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(
+            1 + if self.overlays_suspended {
+                0
+            } else {
+                self.overlays.len()
+            },
+        )
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        if index == 0 {
+            Some(self.content.as_ref())
+        } else if !self.overlays_suspended {
+            self.overlays.get(index - 1).map(|child| child.as_ref())
+        } else {
+            None
+        }
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if index == 0 {
+            Some(self.content.as_mut())
+        } else if !self.overlays_suspended {
+            if let Some(child) = self.overlays.get_mut(index - 1) {
+                Some(child.as_mut())
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(self.content.as_ref());
         for overlay in &self.overlays {

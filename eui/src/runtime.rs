@@ -22,7 +22,7 @@ pub struct UiRuntime {
     pointer_down: bool,
     events: Vec<UiInputTransaction>,
     delta_seconds: f32,
-    platform_actions: Vec<(usize, crate::SemanticsActionRequest)>,
+    platform_actions: Vec<(usize, crate::semantics::QueuedSemanticsAction)>,
 }
 
 impl UiRuntime {
@@ -41,7 +41,7 @@ impl UiRuntime {
     /// Queues an assistive-technology action in the same ordered transaction stream.
     pub fn perform_semantics_action(&mut self, request: crate::SemanticsActionRequest) {
         let mut transaction = self.idle_transaction();
-        transaction.accessibility = Some(request);
+        transaction.accessibility = Some(crate::semantics::QueuedSemanticsAction::plain(request));
         self.events.push(transaction);
     }
 
@@ -53,7 +53,47 @@ impl UiRuntime {
         request: crate::SemanticsActionRequest,
         event_count: usize,
     ) {
-        self.platform_actions.push((event_count, request));
+        self.platform_actions.push((
+            event_count,
+            crate::semantics::QueuedSemanticsAction::plain(request),
+        ));
+    }
+
+    pub fn has_pending_input_transactions(&self) -> bool {
+        !self.events.is_empty() || !self.platform_actions.is_empty()
+    }
+
+    /// Queues one isolated, guarded action in the original input transaction
+    /// stream. The live guard is checked only at actual scene consumption.
+    pub fn perform_guarded_semantics_action_after_input(
+        &mut self,
+        request: crate::SemanticsActionRequest,
+        event_count: usize,
+        guard: crate::GuardedSemanticsAction,
+    ) -> Result<crate::SemanticsDispatchTicket, crate::SemanticsQueueError> {
+        use crate::{SemanticsAction as A, SemanticsQueueError as E};
+        guard.limits.validate().map_err(|_| E::BudgetExceeded)?;
+        if event_count != 0 {
+            return Err(E::InvalidPosition);
+        }
+        if self.has_pending_input_transactions() {
+            return Err(E::Busy);
+        }
+        match &request.action {
+            A::Focus | A::Activate => {}
+            A::SetValue(value) if value.len() <= guard.limits.string_bytes => {}
+            A::SetValue(_) => return Err(E::BudgetExceeded),
+            _ => return Err(E::UnsupportedAction),
+        }
+        let ticket = crate::SemanticsDispatchTicket::new();
+        self.platform_actions.push((
+            0,
+            crate::semantics::QueuedSemanticsAction {
+                request,
+                guarded: Some((guard, ticket.clone())),
+            },
+        ));
+        Ok(ticket)
     }
 
     /// 访问场景以读取布局或层级信息。
@@ -232,6 +272,11 @@ impl UiRuntime {
         // platform stream. The stream itself is consumed exactly once, in order.
         let mut transactions = std::mem::take(&mut self.events);
         let mut actions = std::mem::take(&mut self.platform_actions);
+        if !input.events().is_empty() || !transactions.is_empty() || actions.len() != 1 {
+            for (_, action) in &actions {
+                action.reject(crate::SemanticsRejection::InputConflict);
+            }
+        }
         actions.sort_by_key(|(position, _)| *position);
         let mut actions = actions.into_iter().peekable();
         for position in 0..=input.events().len() {
@@ -264,8 +309,16 @@ impl UiRuntime {
 
     /// Consumes imperative events in call order, then advances and renders once.
     pub fn update(&mut self, size: Vec2) -> UiFrame {
-        for (_, request) in std::mem::take(&mut self.platform_actions) {
-            self.perform_semantics_action(request);
+        let actions = std::mem::take(&mut self.platform_actions);
+        if !self.events.is_empty() || actions.len() != 1 {
+            for (_, action) in &actions {
+                action.reject(crate::SemanticsRejection::InputConflict);
+            }
+        }
+        for (_, request) in actions {
+            let mut transaction = self.idle_transaction();
+            transaction.accessibility = Some(request);
+            self.events.push(transaction);
         }
         let mut transactions = std::mem::take(&mut self.events);
         if transactions.is_empty() {

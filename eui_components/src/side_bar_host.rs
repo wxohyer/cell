@@ -832,6 +832,19 @@ impl Widget for SideBarViewStack {
         }
     }
 
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(self.views.len())
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        self.views.get(index).map(|view| view.content.as_ref())
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        if let Some(view) = self.views.get_mut(index) {
+            Some(view.content.as_mut())
+        } else {
+            None
+        }
+    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         for view in &self.views {
             visitor(view.content.as_ref());
@@ -1590,6 +1603,29 @@ impl Widget for SideBarHost {
         }
     }
 
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(1 + usize::from(self.toolbar.is_some()))
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        match index {
+            0 => Some(&self.tabs),
+            1 => self.toolbar.as_deref(),
+            _ => None,
+        }
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        match index {
+            0 => Some(&mut self.tabs),
+            1 => {
+                if let Some(toolbar) = &mut self.toolbar {
+                    Some(toolbar.as_mut())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(&self.tabs);
         if let Some(toolbar) = &self.toolbar {

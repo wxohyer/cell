@@ -142,3 +142,64 @@ fn application_work_snapshots_all_windows_before_callbacks_and_forgets_closed_ow
     pending.begin_turn();
     assert!(pending.take().is_empty());
 }
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn native_repeated_before_wait_preserves_late_work_until_a_new_platform_turn() {
+    use winit::event_loop::ControlFlow;
+    let owner = winit::window::WindowId::from(601);
+    let foreign = winit::window::WindowId::from(602);
+    let (sender, receiver) = mpsc::channel();
+    let mut app = SelfWakingApp {
+        sender,
+        owner,
+        calls: 0,
+    };
+    let mut pending = PendingApplicationWork::default();
+    pending.begin_turn();
+    // Native may have already delivered AboutToWait before a later proxy
+    // drain, without an intervening NewEvents to reset the fair snapshot.
+    assert!(pending.take().is_empty());
+    assert!(!pending.notify(owner, foreign));
+    assert_eq!(
+        pending.preserve_queued_turn(ControlFlow::Wait),
+        ControlFlow::Wait
+    );
+    assert!(pending.notify(owner, owner));
+    let immediate = deferred_application_work_flow();
+    assert!(matches!(immediate, ControlFlow::WaitUntil(_)));
+    for _ in 0..4 {
+        // Locked macOS winit dispatches proxy events, then AboutToWait, then
+        // arms its timer from the final flow. A fresh idle scheduler result
+        // must not overwrite the late notification's next-turn demand.
+        assert!(pending.take().is_empty());
+        let final_flow = pending.preserve_queued_turn(ControlFlow::Wait);
+        assert!(matches!(final_flow, ControlFlow::WaitUntil(_)));
+        assert_eq!(app.calls, 0, "the current turn must never service twice");
+    }
+    pending.begin_turn();
+    let ready = pending.take();
+    assert_eq!(ready, vec![owner]);
+    for notified in ready {
+        assert!(!application_work_requires_frame(&mut app, owner, notified));
+    }
+    assert_eq!(app.calls, 1);
+    // A self-continuation stays deferred even if Native drains it before the
+    // same turn's next before-wait callback; no recursive service or redraw.
+    let notified = notified_window(receiver.try_recv().unwrap()).unwrap();
+    assert!(pending.notify(owner, notified));
+    assert!(pending.take().is_empty());
+    assert!(matches!(
+        pending.preserve_queued_turn(ControlFlow::Wait),
+        ControlFlow::WaitUntil(_)
+    ));
+    assert_eq!(
+        pending.preserve_queued_turn(ControlFlow::Poll),
+        ControlFlow::Poll
+    );
+    pending.forget(owner);
+    assert_eq!(
+        pending.preserve_queued_turn(ControlFlow::Wait),
+        ControlFlow::Wait
+    );
+}

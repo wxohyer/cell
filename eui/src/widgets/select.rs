@@ -141,6 +141,16 @@ impl Default for Select {
 }
 
 impl Select {
+    /// Both AX virtual rows and bounded Inspector observations derive choice
+    /// identity/state from this retained option, never a translated label map.
+    fn semantics_option(&self, index: usize) -> (&SelectOption, bool, bool) {
+        let option = &self.options[index];
+        (
+            option,
+            self.enabled && !option.disabled,
+            self.selected == Some(index),
+        )
+    }
     /// 兼容最简字符串列表的构造入口；字符串同时作为 value 与 label。
     pub fn new(options: Vec<String>) -> Self {
         Self::themed(
@@ -639,12 +649,20 @@ impl Widget for Select {
     }
 
     fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(WidgetSemantics {
             role: SemanticsRole::ComboBox,
             value: self
                 .selected
                 .and_then(|index| self.options.get(index))
-                .map(|option| option.label.clone()),
+                .map(|option| budget.copy_text(&option.label))
+                .transpose()?,
             expanded: Some(self.open),
             actions: if self.enabled {
                 vec![
@@ -657,7 +675,10 @@ impl Widget for Select {
                 Vec::new()
             },
             ..WidgetSemantics::default()
-        }
+        })
+    }
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(0)
     }
 
     fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
@@ -667,23 +688,23 @@ impl Widget for Select {
         self.option_bounds
             .iter()
             .map(|(index, bounds)| {
-                let option = &self.options[*index];
+                let (option, enabled, selected) = self.semantics_option(*index);
                 crate::SemanticsNode {
                     id: self.option_semantic_ids[*index],
                     owner: self.id,
                     clips_children: false,
                     bounds: *bounds,
-                    enabled: self.enabled && !option.disabled,
+                    enabled,
                     focused: self.focused && self.highlighted == Some(*index),
                     semantics: WidgetSemantics {
                         role: SemanticsRole::RadioButton,
                         label: Some(option.label.clone()),
-                        checked: Some(if self.selected == Some(*index) {
+                        checked: Some(if selected {
                             super::widget::CheckedState::True
                         } else {
                             super::widget::CheckedState::False
                         }),
-                        actions: if self.enabled && !option.disabled {
+                        actions: if enabled {
                             vec![
                                 crate::SemanticsActionKind::Focus,
                                 crate::SemanticsActionKind::Activate,
@@ -697,6 +718,40 @@ impl Widget for Select {
                 }
             })
             .collect()
+    }
+
+    fn bounded_select_options(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<Vec<crate::SemanticsSelectOption>, crate::SemanticsSnapshotError> {
+        crate::SemanticsBudget::reserve(
+            &mut budget.options,
+            self.options.len(),
+            budget.limits.options,
+        )?;
+        let mut options = Vec::new();
+        for index in 0..self.options.len() {
+            let (option, enabled, selected) = self.semantics_option(index);
+            let key = budget.copy_text(&option.value)?;
+            let label = budget.copy_text(&option.label)?;
+            options.push(crate::SemanticsSelectOption {
+                owner: self.id,
+                target: self
+                    .open
+                    .then(|| {
+                        self.option_bounds
+                            .iter()
+                            .find(|(i, _)| *i == index)
+                            .map(|_| self.option_semantic_ids[index])
+                    })
+                    .flatten(),
+                key,
+                label,
+                enabled,
+                selected,
+            });
+        }
+        Ok(options)
     }
 
     fn perform_semantics_action(

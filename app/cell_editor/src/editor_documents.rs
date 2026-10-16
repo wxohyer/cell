@@ -878,6 +878,19 @@ impl EditorDocuments {
         }
     }
 
+    /// Read only the currently mounted standalone Blueprint record identity.
+    /// No Widget lookup, author payload or Workbench snapshot is constructed.
+    pub(crate) fn active_blueprint_view_identity(
+        &self,
+    ) -> Option<(ProjectId, AssetId, WidgetId, WidgetId, &str)> {
+        let active = self.active.as_deref()?;
+        let record = self.records.get(active)?;
+        if !matches!(record.surface, Surface::Blueprint(_)) {
+            return None;
+        }
+        Some((self.project?, record.asset, record.root, self.tabs, active))
+    }
+
     pub(crate) fn active_titlebar_document(
         &self,
         ui: &DeclarativeUi,

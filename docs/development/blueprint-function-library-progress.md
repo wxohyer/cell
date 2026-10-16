@@ -2,8 +2,9 @@
 
 > 2026-10-11 开始实施；分支 `codex/blueprint-function-library`，起点 `5730aef2`。
 > 用户已批准按阶段实现、测试、运行、同步文档并提交，全部完成后统一检查。
-> 当前结论（2026-10-15）：M0–M5 已完成分阶段验收。用户随后确认继续 M6 五类全部能力、
+> 当前结论（2026-10-16）：M0–M5 已完成分阶段验收。用户随后确认继续 M6 五类全部能力、
 > 逐版验收；用户已批准方案，从 M6A 开始实施，整份路线图未完成。
+> M6A compute Task 捕获与 Inspector Bridge 支持切片已验收；M6B–M6E 尚未实施。
 > 下方按阶段保留当时的待办/失败状态，后续验收不会改写这些历史记录。
 
 ## 2026-10-13 基线同步
@@ -702,3 +703,30 @@ Native 最终输出另有一次音频设备 Xrun 警告，与函数库诊断为�
 后续按已批准顺序推进诊断/可信绑定、Native 子进程、外部 Host、真正同步 Function 与复用。
 用户补充要求 UI 优先 `cell_editor_bridge`、缺能力直接修补；Inspector EUI 观察/输入的窄
 Adapter 已完成源码映射，仍未实施，不将只读方案算作本版产品功能或后续 M6 能力完成。
+
+## 2026-10-16 Inspector Bridge 输入与双端验收
+
+用户要求优先使用 `cell_editor_bridge`，缺少能力直接补齐后继续。本版已实现窄范围的
+独立 Blueprint LibraryCall Inspector 观察、节点选择及受控输入；CLI/MCP 走相同 schema，
+真实控件仍经原 Draft 和 Project Command，不新增作者写入权威。
+[精选证据](../evidence/blueprint-inspector-bridge-2026-10-16/README.md)记录源码、原始门和实际窗口。
+
+实际验收修复 Observe 首帧需求、Select 同正常帧渲染后的回执收尾、Pending 读取的锁竞争、
+typed Busy 与原终态保护，以及 Native 同平台轮迟到通知丢失下一轮唤醒的问题。
+窗口背景中的原 Query 曾超时并在 Raise 后完成；最终 v4 在未进行 CUA 置前/输入时完成
+32 次空闲查询及三组 ACK 后原观察 Focus，所有作者结果相等。
+
+| 验证层 | 本版结果 |
+| --- | --- |
+| 自动化 | EUI 646/0/1 ignored、组合控件 279/0、Frontend 267/0/2 ignored；App 完整 1194/0/52 ignored；最终 Host 51/0/5 ignored；Host 修补后 App 接入 20/0；真实 Chrome Inspector 10/0。各项重叠，不相加。 |
+| 编译 | Native v4、CLI、Web 产品通过；App/Host wasm all-targets 与 EUI/组合控件生产 lib 通过。Host 最后修补另重验 wasm，原警告和忽略项保留。 |
+| Native 作者 | 选择、Draft、取消、连线保护保持全文；临时无连线节点确认一次 revision，旧 Pin 保留；正式 Undo/Redo 全 attachment 相等，保存新进程重开相等；正式删除临时节点并保存，原全文恢复为三节点三线。 |
+| Native 实际运行 | 新构建原精确包授权后自然 completed，tasks/waiting/fault=0；随后 Stop，作者正文不变，实际输出 caption 正确。 |
+| Web 实际页面 | 原项目冷开、模式 Draft/取消、NeedsRebind 连线保护、重新授权后真实打印、显式 Stop、冷 reload 重开模式与参数恢复。未从截图推断 Web 自然终态或全文 Query 相等。 |
+
+完整 App 门早于最后的 Native Host 唤醒修补；App/EUI/Frontend 源码此后未改。
+Host 最后改动以完整 Host、wasm、重编译 App 接入专项及实际 Native v4 验证，未冒称完整
+App 又重跑一次。所有生成物在 `/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/`。
+
+本版是 M6A 后的验收支持切片，不计作 M6B–M6E 完成。下一版按已批准方案开始 M6B 的
+有界日志/进度和可信内置绑定，再推进 Native 子进程、外部业务 Host、同步 Function 与复用。

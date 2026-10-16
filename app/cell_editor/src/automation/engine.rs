@@ -1,6 +1,8 @@
 use super::{RuntimeAccess, RuntimeIntent, native::Server, protocol::*};
 #[path = "breakpoint_engine.rs"]
 mod breakpoint_engine;
+#[path = "editor_ui_engine.rs"]
+mod editor_ui_engine;
 #[path = "function_package_engine.rs"]
 mod function_package_engine;
 #[path = "function_package_source.rs"]
@@ -10,6 +12,7 @@ mod import_engine;
 #[path = "lifecycle_engine.rs"]
 mod lifecycle_engine;
 use cell_id::IdGeneratorExt;
+pub use editor_ui_engine::FrozenEditorUiSource;
 use import_engine::ImportLease;
 #[path = "private_readback.rs"]
 mod private_readback;
@@ -210,6 +213,17 @@ struct Prepared {
 }
 
 enum Finished {
+    EditorUiReadback {
+        header: editor_ui_engine::EditorUiPrivateReceipt,
+        response: SyncSender<Reply>,
+        delivery: SourceLease,
+        check: Result<(), BridgeError>,
+    },
+    EditorUi {
+        proof: FrozenEditorUiSource,
+        intent: super::editor_ui_protocol::EditorUiHostIntent,
+        check: Result<(), BridgeError>,
+    },
     FunctionImportPrepared {
         source: SourceLease,
         result: Result<blueprint_editor::FunctionPackageImportCandidate, BridgeError>,
@@ -306,6 +320,8 @@ pub struct Automation {
     generation: u64,
     receipts: HashMap<String, Receipt>,
     private_debug_receipts: HashMap<String, PrivateDebugReceipt>,
+    private_editor_ui_receipts: HashMap<String, editor_ui_engine::EditorUiPrivateReceipt>,
+    editor_ui_lane: Option<editor_ui_engine::EditorUiLane>,
     private_reads_in_flight: usize,
     tombstones: HashMap<String, Tombstone>,
     prepared: HashMap<String, Prepared>,
@@ -341,6 +357,8 @@ impl Automation {
             generation: 0,
             receipts: HashMap::new(),
             private_debug_receipts: HashMap::new(),
+            private_editor_ui_receipts: HashMap::new(),
+            editor_ui_lane: None,
             private_reads_in_flight: 0,
             tombstones: HashMap::new(),
             prepared: HashMap::new(),
@@ -363,7 +381,7 @@ impl Automation {
     }
     /// Include this in Host wake scheduling. An active write also gates GUI author commands.
     pub fn has_work(&self) -> bool {
-        self.in_flight
+        self.in_flight || self.editor_ui_lane.is_some()
     }
     pub fn is_mutating(&self) -> bool {
         self.mutating
@@ -399,6 +417,7 @@ impl Automation {
         self.tombstones
             .retain(|_, v| v.terminal_at.elapsed() < Duration::from_secs(TOMBSTONE_TTL_SECONDS));
         self.poll_lifecycle(&ctx, view);
+        self.poll_editor_ui(&ctx, view);
         for (operation, (generation, sequence)) in self.runtime_pending.clone() {
             if ctx.busy || self.in_flight {
                 continue;
@@ -437,6 +456,14 @@ impl Automation {
             }
         }
         while let Ok(completion) = self.rx.try_recv() {
+            if matches!(completion.result, Finished::EditorUiReadback { .. }) {
+                self.finish_editor_ui_readback(completion, &ctx, view);
+                continue;
+            }
+            if matches!(completion.result, Finished::EditorUi { .. }) {
+                self.finish_editor_ui(completion, &ctx, view);
+                continue;
+            }
             if matches!(completion.result, Finished::PrivateReadback { .. }) {
                 self.finish_private_readback(completion, &ctx, view);
                 continue;
@@ -452,6 +479,7 @@ impl Automation {
                 self.finish_import_apply(&completion.id, result);
             }
             let state = match completion.result {
+                Finished::EditorUi { .. } | Finished::EditorUiReadback { .. } => unreachable!(),
                 Finished::PrivateReadback { .. } => {
                     unreachable!("private reads never replace original receipts")
                 }
@@ -761,6 +789,10 @@ impl Automation {
             };
             if let Request::Operation { operation } = &incoming.envelope.request {
                 let id = canonical_operation_id(operation);
+                if self.private_editor_ui_receipts.contains_key(&id) {
+                    self.start_editor_ui_readback(incoming, &ctx);
+                    continue;
+                }
                 if self.private_debug_receipts.contains_key(&id) {
                     self.start_private_readback(incoming, &ctx);
                     continue;
@@ -803,7 +835,53 @@ impl Automation {
                 "attach grant missing or expired",
             ));
         }
+        if self.editor_ui_lane.is_some()
+            && !matches!(
+                &envelope.request,
+                Request::Operation { .. }
+                    | Request::OperationAck { .. }
+                    | Request::State
+                    | Request::Capabilities
+                    | Request::Query { .. }
+                    | Request::Discover { .. }
+                    | Request::Catalog { .. }
+                    | Request::Entrypoint { .. }
+            )
+        {
+            return Err(editor_ui_engine::editor_error("busy"));
+        }
         match envelope.request {
+            Request::EditorUiObserve {
+                context,
+                expected_generation,
+            } => self.start_editor_ui(
+                super::editor_ui_protocol::EditorUiHostIntent::Observe {
+                    context,
+                    expected_generation,
+                },
+                request_id,
+                ctx,
+            ),
+            Request::EditorUiPerform {
+                context,
+                expected_generation,
+                target,
+                action,
+            } => self.start_editor_ui(
+                super::editor_ui_protocol::EditorUiHostIntent::Perform {
+                    context,
+                    expected_generation,
+                    target,
+                    action,
+                },
+                request_id,
+                ctx,
+            ),
+            Request::EditorUiSelectNode { context, target } => self.start_editor_ui(
+                super::editor_ui_protocol::EditorUiHostIntent::SelectNode { context, target },
+                request_id,
+                ctx,
+            ),
             Request::Attach => unreachable!(),
             Request::Breakpoints { intent } => {
                 self.dispatch_breakpoints(intent, request_id, ctx, _view)
@@ -858,6 +936,9 @@ impl Automation {
             }
             Request::Operation { operation } => {
                 let operation = canonical_operation_id(&operation);
+                if self.private_editor_ui_receipts.contains_key(&operation) {
+                    return Err(BridgeError::new("busy","editor UI readback requires asynchronous authorization; use the live transport").with_operation(operation));
+                }
                 if self.private_debug_receipts.contains_key(&operation) {
                     return Err(BridgeError::new("busy","private receipt retrieval requires asynchronous authorization; use the live transport").with_operation(operation));
                 }
@@ -890,7 +971,11 @@ impl Automation {
             Request::View { intent } => {
                 if matches!(
                     intent,
-                    ViewIntent::VerifiedFunctionPackageExecution { .. }
+                    ViewIntent::EditorUi { .. }
+                        | ViewIntent::EditorUiPoll { .. }
+                        | ViewIntent::EditorUiRetire { .. }
+                        | ViewIntent::EditorUiReadback { .. }
+                        | ViewIntent::VerifiedFunctionPackageExecution { .. }
                         | ViewIntent::PreviewObserve { .. }
                         | ViewIntent::Breakpoints { .. }
                         | ViewIntent::PreviewPerform { .. }
@@ -975,6 +1060,7 @@ impl Automation {
             .remove(operation)
             .expect("checked original receipt");
         self.private_debug_receipts.remove(operation);
+        self.private_editor_ui_receipts.remove(operation);
         let summary = terminal_summary(&receipt.state);
         self.tombstones.insert(
             operation.to_owned(),
@@ -1024,7 +1110,11 @@ impl Automation {
             .clone()
             .ok_or_else(|| BridgeError::new("not_found", "editor has no open project"))?;
         let asset = match &intent {
-            ViewIntent::VerifiedFunctionPackageExecution { .. }
+            ViewIntent::EditorUi { .. }
+            | ViewIntent::EditorUiPoll { .. }
+            | ViewIntent::EditorUiRetire { .. }
+            | ViewIntent::EditorUiReadback { .. }
+            | ViewIntent::VerifiedFunctionPackageExecution { .. }
             | ViewIntent::Breakpoints { .. }
             | ViewIntent::Runtime { .. }
             | ViewIntent::RuntimePoll { .. }
@@ -1350,6 +1440,11 @@ fn host_capabilities(ctx: &HostContext<'_>) -> Value {
             )
             .chain(
                 super::schema::runtime_inputs()
+                    .into_iter()
+                    .map(|(name, ..)| (name.to_owned(), (ctx.authorize)(name, &[])))
+            )
+            .chain(
+                super::editor_ui_protocol::inputs()
                     .into_iter()
                     .map(|(name, ..)| (name.to_owned(), (ctx.authorize)(name, &[])))
             )

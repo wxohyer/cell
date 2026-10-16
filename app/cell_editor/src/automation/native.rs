@@ -151,12 +151,7 @@ fn serve(
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
         let bytes = read_line(&mut BufReader::new(stream.try_clone()?), MAX_MESSAGE_BYTES)?
             .ok_or_else(|| BridgeError::new("invalid_request", "empty request"))?;
-        let envelope: Envelope = serde_json::from_slice(&bytes).map_err(|_| {
-            BridgeError::new(
-                "invalid_request",
-                "request envelope does not match the declared protocol schema",
-            )
-        })?;
+        let envelope = super::editor_ui_protocol::decode_envelope(&bytes)?;
         envelope.validate()?;
         let request_id = envelope.request_id.clone();
         let (response, rx) = mpsc::sync_channel(1);

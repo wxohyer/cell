@@ -15,6 +15,13 @@ the Shell's TitleBar. The retained canvas organization strip provides graph-spec
 organization and extraction actions; it does not duplicate document save, history or runtime controls.
 The Shell passes read-only capability/status values and keeps the sole
 ProjectSession and author command path.
+Declaration and nested-default forms compare each retained control before mutable Scene
+access. Identical values preserve layout, mesh, focus and local Draft buffers; hidden
+Workbench pages defer Widget projection while the Host still consumes author receipts.
+The reuse/library page shares the already-qualified definition by `Arc` and presents
+its final navigation/host-control policy once; it does not enable then disable the
+same buttons on each frame. Its retained definition still requires the original
+project revision, author cursor, session generation and permission proof.
 `BlueprintDocument` explicitly delegates its disposable snapshot lifetime to its actual
 canvas views: closing the last document canvas releases its
 source, metadata and unissued presentation intents even when Shell sidebar observers

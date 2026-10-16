@@ -3612,8 +3612,7 @@ impl EuiApplication for CellEditor {
         self.poll_display_panel_preferences();
         self.poll_recovery_prompt();
         self.poll_behavior_reuse();
-        let _ = self.refresh_blueprint_variables(false);
-        let _ = self.refresh_blueprint_functions(false);
+        self.poll_blueprint_declarations();
         self.run_output.sync(&mut self.declarative);
         self.poll_ui_resource_author();
         // Retire completed author forms before freezing the gate for this input frame.

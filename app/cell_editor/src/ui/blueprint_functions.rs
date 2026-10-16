@@ -142,7 +142,7 @@ impl CellEditor {
         self.finish_blueprint_member_submission();
     }
 
-    fn finish_blueprint_member_submission(&mut self) {
+    pub(super) fn finish_blueprint_member_submission(&mut self) {
         let Some(pending) = self.blueprint_member_submission.as_ref() else {
             return;
         };

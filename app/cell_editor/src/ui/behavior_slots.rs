@@ -626,6 +626,9 @@ impl CellEditor {
         Ok(())
     }
     pub(super) fn sync_behavior_slots(&mut self) {
+        if !self.blueprint_declaration_visible("behavior-reuse") {
+            return;
+        }
         let enabled = !self.behavior_reuse.library_tasks.is_pending()
             && !self.behavior_reuse.slot_tasks.is_pending()
             && self

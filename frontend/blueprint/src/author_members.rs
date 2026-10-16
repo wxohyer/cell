@@ -4,8 +4,8 @@ use blueprint_editor::*;
 use cell_semantics::{SemanticName, SemanticRef, SemanticValue};
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{
-    Button, DeclarativeUi, Label, Select, SelectOption, TextInput, Theme, TreeNode, TreeView,
-    UiAction, UiActionKind, UiActionValue, UiSelectionKey, WidgetRef,
+    DeclarativeUi, SelectOption, TextInput, Theme, TreeNode, TreeView, UiAction, UiActionKind,
+    UiActionValue, UiSelectionKey, WidgetRef,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -1217,78 +1217,69 @@ impl BlueprintAuthorForm {
             });
     }
     pub fn sync(&self, ui: &mut DeclarativeUi, enabled: bool, status: &str) {
+        use crate::form_projection as projection;
         let scene = ui.runtime_mut().scene_mut();
         if let Some(id) = self.template.id("member-open-graph") {
-            scene.with_widget_mut_preserving_structure(id, |widget| {
-                let button = widget
-                    .as_any_mut()
-                    .downcast_mut::<Button>()
-                    .expect("function body navigation");
-                button.set_enabled(self.selected_member_graph().is_some());
-                button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
-            });
+            projection::button(scene, id, self.selected_member_graph().is_some());
         }
         if let Some(id) = self.template.id("member-tree") {
-            scene.with_widget_mut_preserving_structure(id, |widget| {
-                let tree = widget
-                    .as_any_mut()
-                    .downcast_mut::<TreeView>()
-                    .expect("member tree");
-                if !tree_rows_equal(tree.roots(), &self.member_tree) {
-                    tree.set_roots(self.member_tree.clone());
-                }
-                let selected = self
-                    .member_tree
-                    .iter()
-                    .flat_map(|root| &root.children)
-                    .find_map(|row| {
-                        crate::hierarchy::member_selection(self.context, &self.definition, &row.key)
-                            .filter(|choice| {
-                                choice.category == self.category
-                                    && choice.target == self.draft.target
-                            })
-                            .map(|_| row.key.clone())
-                    });
-                tree.set_selected_keys(
-                    &selected.iter().cloned().collect::<Vec<_>>(),
-                    selected.as_deref(),
-                );
-            });
+            let selected = self
+                .member_tree
+                .iter()
+                .flat_map(|root| &root.children)
+                .find_map(|row| {
+                    crate::hierarchy::member_selection(self.context, &self.definition, &row.key)
+                        .filter(|choice| {
+                            choice.category == self.category && choice.target == self.draft.target
+                        })
+                        .map(|_| row.key.clone())
+                });
+            let keys = selected.iter().cloned().collect::<Vec<_>>();
+            projection::update::<TreeView>(
+                scene,
+                id,
+                |tree| {
+                    !tree_rows_equal(tree.roots(), &self.member_tree)
+                        || tree.selected_keys() != keys
+                        || tree.primary_key() != selected.as_deref()
+                },
+                |tree| {
+                    if !tree_rows_equal(tree.roots(), &self.member_tree) {
+                        tree.set_roots(self.member_tree.clone());
+                    }
+                    tree.set_selected_keys(&keys, selected.as_deref());
+                },
+            );
         }
         if let Some(id) = self.template.id("member-pure") {
-            scene.with_widget_mut_preserving_structure(id, |widget| {
-                let checkbox = widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Checkbox>()
-                    .expect("function purity");
-                checkbox.set_checked(self.draft.pure);
-                checkbox.set_enabled(enabled && self.category == MemberCategory::Function);
-            });
+            let enabled = enabled && self.category == MemberCategory::Function;
+            projection::update::<eui::Checkbox>(
+                scene,
+                id,
+                |w| w.is_checked() != self.draft.pure || w.is_enabled() != enabled,
+                |w| {
+                    w.set_checked(self.draft.pure);
+                    w.set_enabled(enabled);
+                },
+            );
         }
         if let Some(id) = self.template.id("member-visibility") {
-            scene.with_widget_mut_preserving_structure(id, |widget| {
-                let select = widget
-                    .as_any_mut()
-                    .downcast_mut::<Select>()
-                    .expect("function visibility");
-                let options = vec![
+            projection::select(
+                scene,
+                id,
+                vec![
                     SelectOption::new("public", "公开"),
                     SelectOption::new("private", "私有"),
-                ];
-                if select.options() != options.as_slice() {
-                    select.set_option_items(options);
-                }
-                select.set_selected(Some(usize::from(
+                ],
+                Some(usize::from(
                     self.draft.visibility == InterfaceVisibility::Private,
-                )));
-                select.set_enabled(
-                    enabled
-                        && matches!(
-                            self.category,
-                            MemberCategory::Function | MemberCategory::Task
-                        ),
-                );
-            });
+                )),
+                enabled
+                    && matches!(
+                        self.category,
+                        MemberCategory::Function | MemberCategory::Task
+                    ),
+            );
         }
         for (key, options, selected) in [
             (
@@ -1312,29 +1303,27 @@ impl BlueprintAuthorForm {
                 self.types.iter().position(|(_, ty)| *ty == self.draft.ty),
             ),
         ] {
-            scene.with_widget_mut(self.template.id(key).unwrap(), |w| {
-                let select = w.as_any_mut().downcast_mut::<Select>().unwrap();
-                let options: Vec<SelectOption> = options
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, s)| SelectOption::new(i.to_string(), s))
-                    .collect();
-                let mut options = options;
-                if key == "member-category"
-                    && self.context.graph.is_none()
-                    && let Some(index) = self
-                        .categories()
-                        .iter()
-                        .position(|c| *c == MemberCategory::Local)
-                {
-                    options[index] = options[index].clone().with_disabled(true);
-                }
-                if select.options() != options.as_slice() {
-                    select.set_option_items(options);
-                }
-                select.set_selected(selected);
-                select.set_enabled(enabled || matches!(key, "member-category" | "member-existing"));
-            });
+            let mut options: Vec<_> = options
+                .into_iter()
+                .enumerate()
+                .map(|(i, s)| SelectOption::new(i.to_string(), s))
+                .collect();
+            if key == "member-category"
+                && self.context.graph.is_none()
+                && let Some(index) = self
+                    .categories()
+                    .iter()
+                    .position(|c| *c == MemberCategory::Local)
+            {
+                options[index] = options[index].clone().with_disabled(true);
+            }
+            projection::select(
+                scene,
+                self.template.id(key).unwrap(),
+                options,
+                selected,
+                enabled || matches!(key, "member-category" | "member-existing"),
+            );
         }
         if let Some(id) = self.template.id("member-scope") {
             let scope = match self.category {
@@ -1343,12 +1332,7 @@ impl BlueprintAuthorForm {
                 MemberCategory::Function => "函数参数 · 调用时提供输入；签名无作者默认值",
                 _ => "蓝图声明 · 当前定义",
             };
-            scene.with_widget_mut_preserving_structure(id, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<Label>()
-                    .unwrap()
-                    .set_text(scope);
-            });
+            projection::label(scene, id, scope);
         }
         for (key, value) in [
             ("member-name", &self.draft.name),
@@ -1358,32 +1342,25 @@ impl BlueprintAuthorForm {
             let Some(id) = self.template.id(key) else {
                 continue;
             };
-            scene.with_widget_mut_preserving_structure(id, |w| {
-                let field = w.as_any_mut().downcast_mut::<TextInput>().unwrap();
-                if field.text() != value {
-                    field.set_text_silent(value);
-                }
-                field.set_read_only(
-                    !enabled
-                        || key == "member-initial"
-                            && !matches!(
-                                self.category,
-                                MemberCategory::Variable | MemberCategory::Local
-                            )
-                        || key == "member-initial"
-                            && !matches!(
-                                self.draft.ty,
-                                PinType::Boolean
-                                    | PinType::Integer
-                                    | PinType::Number
-                                    | PinType::String
-                                    | PinType::Text
-                                    | PinType::Name
-                                    | PinType::Color
-                                    | PinType::Vector
-                            ),
-                );
-            });
+            let read_only = !enabled
+                || key == "member-initial"
+                    && !matches!(
+                        self.category,
+                        MemberCategory::Variable | MemberCategory::Local
+                    )
+                || key == "member-initial"
+                    && !matches!(
+                        self.draft.ty,
+                        PinType::Boolean
+                            | PinType::Integer
+                            | PinType::Number
+                            | PinType::String
+                            | PinType::Text
+                            | PinType::Name
+                            | PinType::Color
+                            | PinType::Vector
+                    );
+            projection::input(scene, id, value, read_only);
         }
         for (output, index, row) in &self.rows {
             let draft = if *output {
@@ -1391,32 +1368,21 @@ impl BlueprintAuthorForm {
             } else {
                 &self.draft.inputs[*index]
             };
-            scene.with_widget_mut_preserving_structure(row.id("row-name").unwrap(), |w| {
-                let input = w.as_any_mut().downcast_mut::<TextInput>().unwrap();
-                if input.text() != draft.name {
-                    input.set_text_silent(&draft.name);
-                }
-                input.set_read_only(!enabled);
-            });
-            scene.with_widget_mut(row.id("row-type").unwrap(), |w| {
-                let select = w.as_any_mut().downcast_mut::<Select>().unwrap();
-                let options: Vec<SelectOption> = self
-                    .types
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (n, _))| SelectOption::new(i.to_string(), n))
-                    .collect();
-                if select.options() != options.as_slice() {
-                    select.set_option_items(options);
-                }
-                select.set_selected(self.types.iter().position(|(_, t)| *t == draft.ty));
-                select.set_enabled(enabled && self.category != MemberCategory::Enum);
-            });
-            scene.with_widget_mut(row.id("row-remove").unwrap(), |w| {
-                let button = w.as_any_mut().downcast_mut::<Button>().unwrap();
-                button.set_enabled(enabled);
-                button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
-            });
+            projection::input(scene, row.id("row-name").unwrap(), &draft.name, !enabled);
+            let options = self
+                .types
+                .iter()
+                .enumerate()
+                .map(|(i, (n, _))| SelectOption::new(i.to_string(), n))
+                .collect();
+            projection::select(
+                scene,
+                row.id("row-type").unwrap(),
+                options,
+                self.types.iter().position(|(_, t)| *t == draft.ty),
+                enabled && self.category != MemberCategory::Enum,
+            );
+            projection::button(scene, row.id("row-remove").unwrap(), enabled);
             for (key, allowed) in [
                 ("row-up", *index > 0),
                 (
@@ -1430,11 +1396,7 @@ impl BlueprintAuthorForm {
                 ),
             ] {
                 if let Some(id) = row.id(key) {
-                    scene.with_widget_mut_preserving_structure(id, |widget| {
-                        let button = widget.as_any_mut().downcast_mut::<Button>().unwrap();
-                        button.set_enabled(enabled && allowed);
-                        button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
-                    });
+                    projection::button(scene, id, enabled && allowed);
                 }
             }
         }
@@ -1445,41 +1407,32 @@ impl BlueprintAuthorForm {
             "member-add-input",
             "member-add-output",
         ] {
-            scene.with_widget_mut(self.template.id(key).unwrap(), |w| {
-                let b = w.as_any_mut().downcast_mut::<Button>().unwrap();
-                b.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
-                b.set_enabled(
-                    (enabled || key == "member-cancel")
-                        && match key {
-                            "member-delete" => self.draft.target.is_some(),
-                            "member-add-output" => {
-                                matches!(
-                                    self.category,
-                                    MemberCategory::Function | MemberCategory::Task
-                                ) && self.draft.outputs.len() < 256
-                            }
-                            "member-add-input" => {
-                                matches!(
-                                    self.category,
-                                    MemberCategory::Function
-                                        | MemberCategory::Task
-                                        | MemberCategory::Struct
-                                        | MemberCategory::Enum
-                                ) && self.draft.inputs.len() < 256
-                            }
-                            _ => true,
-                        },
-                );
-            });
+            let enabled = (enabled || key == "member-cancel")
+                && match key {
+                    "member-delete" => self.draft.target.is_some(),
+                    "member-add-output" => {
+                        matches!(
+                            self.category,
+                            MemberCategory::Function | MemberCategory::Task
+                        ) && self.draft.outputs.len() < 256
+                    }
+                    "member-add-input" => {
+                        matches!(
+                            self.category,
+                            MemberCategory::Function
+                                | MemberCategory::Task
+                                | MemberCategory::Struct
+                                | MemberCategory::Enum
+                        ) && self.draft.inputs.len() < 256
+                    }
+                    _ => true,
+                };
+            projection::button(scene, self.template.id(key).unwrap(), enabled);
         }
-        scene.with_widget_mut_preserving_structure(
+        projection::label(
+            scene,
             self.template.id("member-status").unwrap(),
-            |w| {
-                w.as_any_mut()
-                    .downcast_mut::<Label>()
-                    .unwrap()
-                    .set_text(self.complex_error.as_deref().unwrap_or(status));
-            },
+            self.complex_error.as_deref().unwrap_or(status),
         );
         if let Some(complex) = &self.complex {
             complex.sync(
@@ -2037,6 +1990,195 @@ mod tests {
         let (_, form) = BlueprintAuthorForm::new(context, def, &Theme::default());
         (adapter, bytes, form, ids)
     }
+    #[test]
+    fn unchanged_library_source_projection_keeps_mesh_clean() {
+        let (root, view) = LibrarySourceView::new(&Theme::default());
+        let mut ui = DeclarativeUi::new_with_theme(
+            r#"<OverlayPanel id="host"/>"#,
+            "",
+            &eui::WidgetFactoryRegistry::new(),
+            BTreeMap::new(),
+            Theme::default(),
+            eui::FontAtlas::default(),
+        )
+        .unwrap();
+        let host = ui.output().id("host").unwrap();
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(host, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::OverlayPanel>()
+                    .unwrap()
+                    .add_child(
+                        root,
+                        eui::OverlaySlot {
+                            horizontal: eui::Align::Stretch,
+                            vertical: eui::Align::Stretch,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            });
+        let choices = vec!["Library".to_string()];
+        view.sync(&mut ui, &choices, Some(0), "name", "ready", true);
+        let size = math::Vec2::new(480., 600.);
+        for _ in 0..2 {
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+        }
+        for _ in 0..3 {
+            view.sync(&mut ui, &choices, Some(0), "name", "ready", true);
+            let frame = ui
+                .runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(
+                !frame.mesh_changed,
+                "same library source form must not repaint"
+            );
+        }
+        // Project the final control policy once, including a disabled library
+        // owner. Re-enabling then disabling within every sync would still dirty it.
+        for host_controls in [true, false] {
+            let state = LibraryFormState {
+                choices: &choices,
+                selected: Some(0),
+                asset_name: "draft",
+                status: "source current",
+                ready: false,
+                can_extract: false,
+                can_open: false,
+                host_controls,
+            };
+            view.sync_controls(&mut ui, state);
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+            for _ in 0..3 {
+                view.sync_controls(&mut ui, state);
+                let frame = ui
+                    .runtime_mut()
+                    .scene_mut()
+                    .update(size, Default::default());
+                assert_eq!(frame.timings.layout_passes, 0);
+                assert!(!frame.mesh_changed);
+            }
+        }
+    }
+    #[test]
+    fn unchanged_declaration_sync_keeps_layout_and_mesh_clean() {
+        for variables in [true, false] {
+            let (_, _, initial, _) = fixture();
+            let context = initial.context();
+            let definition = initial.definition.clone();
+            let (root, mut form) = if variables {
+                BlueprintAuthorForm::new_variables_shared(context, definition, &Theme::default())
+            } else {
+                BlueprintAuthorForm::new_functions_shared(context, definition, &Theme::default())
+            };
+            let mut ui = DeclarativeUi::new_with_theme(
+                r#"<OverlayPanel id="host"/>"#,
+                "",
+                &eui::WidgetFactoryRegistry::new(),
+                BTreeMap::new(),
+                Theme::default(),
+                eui::FontAtlas::default(),
+            )
+            .unwrap();
+            let host = ui.output().id("host").unwrap();
+            ui.runtime_mut().scene_mut().with_widget_mut(host, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<eui::OverlayPanel>()
+                    .unwrap()
+                    .add_child(
+                        root,
+                        eui::OverlaySlot {
+                            horizontal: eui::Align::Stretch,
+                            vertical: eui::Align::Stretch,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            });
+            form.install_rows(&mut ui);
+            form.sync(&mut ui, true, "ready");
+            let size = math::Vec2::new(480., 600.);
+            for _ in 0..2 {
+                ui.runtime_mut()
+                    .scene_mut()
+                    .update(size, Default::default());
+            }
+            let field = form.template.id("member-name").unwrap();
+            form.action(
+                &UiAction::new(field, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Text("local draft".into())),
+            )
+            .unwrap();
+            form.sync(&mut ui, true, "ready");
+            assert!(ui.runtime_mut().scene_mut().request_keyboard_focus(field));
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(field, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<TextInput>()
+                        .unwrap()
+                        .set_cursor(3);
+                });
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+            for _ in 0..3 {
+                form.sync(&mut ui, true, "ready");
+                let frame = ui
+                    .runtime_mut()
+                    .scene_mut()
+                    .update(size, Default::default());
+                assert_eq!(frame.timings.layout_passes, 0, "variables={variables}");
+                assert!(
+                    !frame.mesh_changed,
+                    "unchanged declaration projection dirtied the window: variables={variables}"
+                );
+                assert_eq!(ui.runtime().scene().focused_widget(), Some(field));
+                ui.runtime()
+                    .scene()
+                    .with_widget(field, |widget| {
+                        let input = widget.as_any().downcast_ref::<TextInput>().unwrap();
+                        assert_eq!(input.text(), "local draft");
+                        assert_eq!(input.cursor(), 3);
+                    })
+                    .unwrap();
+            }
+            form.draft.name = "updated draft".into();
+            form.sync(&mut ui, false, "permission changed");
+            let changed = ui
+                .runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+            assert!(
+                changed.mesh_changed,
+                "meaningful edits must still update controls"
+            );
+            ui.runtime()
+                .scene()
+                .with_widget(field, |widget| {
+                    let input = widget.as_any().downcast_ref::<TextInput>().unwrap();
+                    assert_eq!(input.text(), "updated draft");
+                    assert!(input.is_read_only());
+                })
+                .unwrap();
+            form.sync(&mut ui, false, "permission changed");
+            let stable = ui
+                .runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+            assert!(!stable.mesh_changed);
+        }
+    }
+
     #[test]
     fn instance_variable_form_creates_typed_default_and_retains_identity_on_edit() {
         let (adapter, bytes, mut form, mut ids) = fixture();
@@ -2808,6 +2950,8 @@ pub struct LibraryFormState<'a> {
     pub status: &'a str,
     pub ready: bool,
     pub can_extract: bool,
+    pub can_open: bool,
+    pub host_controls: bool,
 }
 
 impl BlueprintAuthorForm {
@@ -2837,6 +2981,9 @@ impl LibrarySourceView {
     pub fn intent(&self, action: &UiAction) -> Option<LibraryFormIntent> {
         library_intent_for(&self.template, action)
     }
+    pub fn sync_controls(&self, ui: &mut DeclarativeUi, state: LibraryFormState<'_>) {
+        sync_library_for(&self.template, ui, state);
+    }
     pub fn sync(
         &self,
         ui: &mut DeclarativeUi,
@@ -2856,6 +3003,8 @@ impl LibrarySourceView {
                 status,
                 ready,
                 can_extract: false,
+                can_open: true,
+                host_controls: true,
             },
         )
     }
@@ -2896,6 +3045,7 @@ fn sync_library_for(
     ui: &mut DeclarativeUi,
     state: LibraryFormState<'_>,
 ) {
+    use crate::form_projection as projection;
     let LibraryFormState {
         choices,
         selected,
@@ -2903,33 +3053,34 @@ fn sync_library_for(
         status,
         ready,
         can_extract,
+        can_open,
+        host_controls,
     } = state;
     let scene = ui.runtime_mut().scene_mut();
-    scene.with_widget_mut_preserving_structure(template.id("library-choice").unwrap(), |w| {
-        let select = w.as_any_mut().downcast_mut::<Select>().unwrap();
-        let options: Vec<_> = choices
-            .iter()
-            .enumerate()
-            .map(|(i, s)| SelectOption::new(i.to_string(), s))
-            .collect();
-        if select.options() != options.as_slice() {
-            select.set_option_items(options);
-        }
-        select.set_selected(selected);
-        select.set_enabled(ready);
-    });
-    scene.with_widget_mut_preserving_structure(template.id("library-name").unwrap(), |w| {
-        let input = w.as_any_mut().downcast_mut::<TextInput>().unwrap();
-        if input.text() != asset_name {
-            input.set_text_silent(asset_name);
-        }
-    });
-    scene.with_widget_mut_preserving_structure(template.id("library-status").unwrap(), |w| {
-        w.as_any_mut()
-            .downcast_mut::<Label>()
-            .unwrap()
-            .set_text(status);
-    });
+    let options = choices
+        .iter()
+        .enumerate()
+        .map(|(i, s)| SelectOption::new(i.to_string(), s))
+        .collect();
+    projection::select(
+        scene,
+        template.id("library-choice").unwrap(),
+        options,
+        selected,
+        ready,
+    );
+    projection::input(
+        scene,
+        template.id("library-name").unwrap(),
+        asset_name,
+        !host_controls,
+    );
+    let status = if host_controls {
+        status
+    } else {
+        "蓝图库仅保存共享代码；实例参数在使用此库的宿主资源中编辑。"
+    };
+    projection::label(scene, template.id("library-status").unwrap(), status);
     for key in [
         "library-refresh",
         "library-use",
@@ -2938,15 +3089,15 @@ fn sync_library_for(
         "library-open",
         "library-cancel",
     ] {
-        scene.with_widget_mut_preserving_structure(template.id(key).unwrap(), |w| {
-            let button = w.as_any_mut().downcast_mut::<Button>().unwrap();
-            button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
-            button.set_enabled(match key {
-                "library-use" => ready && selected.is_some(),
-                "library-extract" => can_extract,
-                _ => true,
-            });
-        });
+        let enabled = match key {
+            "library-cancel" => true,
+            _ if !host_controls => false,
+            "library-use" => ready && selected.is_some(),
+            "library-extract" => can_extract,
+            "library-open" => can_open,
+            _ => true,
+        };
+        projection::button(scene, template.id(key).unwrap(), enabled);
     }
 }
 
@@ -2962,14 +3113,13 @@ impl LibrarySourceView {
 }
 
 fn set_library_navigation(template: &TemplateInstance, ui: &mut DeclarativeUi, enabled: bool) {
-    ui.runtime_mut()
-        .scene_mut()
-        .with_widget_mut_preserving_structure(template.id("library-open").unwrap(), |w| {
-            let b = w.as_any_mut().downcast_mut::<Button>().unwrap();
-            b.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
-            b.set_enabled(enabled);
-        });
+    crate::form_projection::button(
+        ui.runtime_mut().scene_mut(),
+        template.id("library-open").unwrap(),
+        enabled,
+    );
 }
+
 impl BlueprintAuthorForm {
     pub fn set_library_navigation(&self, ui: &mut DeclarativeUi, enabled: bool) {
         set_library_navigation(&self.template, ui, enabled)
@@ -2983,38 +3133,27 @@ impl LibrarySourceView {
 
 impl BlueprintAuthorForm {
     pub fn disable_host_controls(&self, ui: &mut DeclarativeUi) {
+        use crate::form_projection as projection;
         let scene = ui.runtime_mut().scene_mut();
-        for id in [
+        for key in [
             "library-refresh",
             "library-use",
             "library-extract",
             "library-open",
             "slot-refresh",
         ] {
-            scene.with_widget_mut_preserving_structure(self.template.id(id).unwrap(), |w| {
-                w.as_any_mut()
-                    .downcast_mut::<Button>()
-                    .unwrap()
-                    .set_enabled(false);
-            });
+            projection::button(scene, self.template.id(key).unwrap(), false);
         }
-        scene.with_widget_mut_preserving_structure(
+        projection::update::<TextInput>(
+            scene,
             self.template.id("library-name").unwrap(),
-            |w| {
-                w.as_any_mut()
-                    .downcast_mut::<TextInput>()
-                    .unwrap()
-                    .set_read_only(true);
-            },
+            |w| !w.is_read_only(),
+            |w| w.set_read_only(true),
         );
-        scene.with_widget_mut_preserving_structure(
+        projection::label(
+            scene,
             self.template.id("library-status").unwrap(),
-            |w| {
-                w.as_any_mut()
-                    .downcast_mut::<Label>()
-                    .unwrap()
-                    .set_text("蓝图库仅保存共享代码；实例参数在使用此库的宿主资源中编辑。");
-            },
+            "蓝图库仅保存共享代码；实例参数在使用此库的宿主资源中编辑。",
         );
     }
 }

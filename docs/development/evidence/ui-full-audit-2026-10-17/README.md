@@ -85,7 +85,8 @@ GPU 像素回读、Native 窗口及 Web 浏览器分别报告。本轮不是完�
 最终包：`/Volumes/App/codex/cell-ui-full-audit-2026-10-17/accepted-apps/Cell Editor.app`，
 独立 bundle ID 为 `dev.cell.ui-full-audit-1a7f`。启动指向独立可写 QA 副本 `UIAuditQA.cell` 和专用用户数据目录，
 不会覆盖原 QA 项目。二进制 SHA-256/环境见 [包记录](native-bundle-provenance.json)，
-工作树源码哈希见 [source-hashes.json](source-hashes.json)。该包包含明确记录的前次未提交补修，不能按纯 HEAD 包解释。
+Release 构建时工作树源码哈希见 [source-hashes.json](source-hashes.json)。该包包含明确记录的前次未提交补修，不能按纯 HEAD 包解释。
+包构建完成后的 StatOverlay 库层补修不在此二进制内；CellEditor 无该控件调用方。该项须以独立测试及后续重建验收为准。
 
 最终签名后重新调用电脑控制工具，仍返回 `The Mac is locked and automatic unlock could not unlock it.`。
 因此实际 Project Browser/属性面板滚动、材质切换、页签关闭重开、焦点和浮层视觉验收尚未完成；
@@ -103,3 +104,22 @@ GPU 像素回读、Native 窗口及 Web 浏览器分别报告。本轮不是完�
 - ProjectController 有意保留最后一个 Blueprint 快照以便快速重开，是有界单槽缓存。
   本轮释放的是 View/Sidebar 的额外引用，不能据此声称进程所有 graph Arc 或 RSS 已归零。
   UI、Scene、Prefab 嵌入 Document 的实际所有权复核见 [生命周期审阅](embedded-lifetime-review.json)。
+
+## 收尾补修：统计浮层宽度的真实布局债
+
+组件报告的未复现候选已进一步用公开 API 和真实 HBox 自动尺寸父布局确认：
+`style_mut().width = 400` 后 preferred width 为400，bounds 却停留252，Layout 为0；
+无关窗口 resize 才使 bounds 更新。这是库 API 缺陷，当前 CellEditor 未调用 StatOverlay；
+内置 Console 只更新统计值，未动态改 width。
+
+修正仅在 StatOverlay 记录最近实际 layout 消费的 intrinsic width。宽度差异报 Layout，
+layout 后消费；mark_clean 只清 Paint，不吞几何债。不能拿受限 bounds width 比较，
+否则父宽300、首选宽400时每次统计刷新都会误重排。颜色/间距/数据仍为 Paint，同值统计为 Clean。
+
+StatOverlay 组件5项通过，新增真实 Scene 回归覆盖父宽800和受限300、宽度立即生效、
+颜色/数据/同宽赋值零 Layout，以及 mark_clean 后仍保留未布局宽度变更。
+该项追加源码补修不在先前 Release 包内，Native 验收与重新构建仍按前述阻塞边界处理。
+
+补修调用方 `cargo test --locked -p cell_eui_console --lib` 15通过，0失败；
+最终 `cell_editor + ui_showcase` wasm 检查再次通过。格式与文档检查通过。
+[补修前后数据、源码哈希及门禁](stat-width-supplement.json)；该补修作为独立阶段提交。

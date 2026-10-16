@@ -66,6 +66,8 @@ pub struct StatOverlay {
     active: ActiveStatGroups,
     snapshot: StatSnapshot,
     rate_label: String,
+    // The intrinsic width consumed by layout can differ from constrained bounds.
+    layout_intrinsic_width: f32,
     style: StatOverlayStyle,
     theme_managed: bool,
     dirty: bool,
@@ -87,6 +89,7 @@ impl StatOverlay {
             active: ActiveStatGroups::default(),
             snapshot: StatSnapshot::default(),
             rate_label: "FPS".to_owned(),
+            layout_intrinsic_width: style.width,
             style,
             theme_managed,
             dirty: true,
@@ -196,6 +199,7 @@ impl Widget for StatOverlay {
             self.bounds = next;
             self.dirty = true;
         }
+        self.layout_intrinsic_width = self.style.width;
     }
 
     fn bounds(&self) -> Rect {
@@ -267,11 +271,13 @@ impl Widget for StatOverlay {
     }
 
     fn is_dirty(&self) -> bool {
-        self.dirty
+        self.dirty || self.style.width != self.layout_intrinsic_width
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
-        if self.dirty {
+        if self.style.width != self.layout_intrinsic_width {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
             WidgetInvalidation::Paint
         } else {
             WidgetInvalidation::Clean
@@ -311,6 +317,79 @@ fn compact_count(value: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intrinsic_width_relayouts_auto_parent_while_colors_and_data_only_paint() {
+        // The narrow case verifies that a clamped actual width is not mistaken
+        // for an unconsumed intrinsic width on every later statistics update.
+        for parent_width in [800., 300.] {
+            let mut overlay = StatOverlay::new();
+            let active = ActiveStatGroups {
+                fps: true,
+                drawcalls: false,
+            };
+            overlay.set_stats(active, StatSnapshot::default());
+            let id = overlay.id();
+            let mut row = eui::HBox::new();
+            row.set_padding(Vec2::ZERO);
+            row.set_spacing(0.);
+            row.add_child(Box::new(overlay));
+            let mut scene = eui::UiScene::new(row);
+            let size = Vec2::new(parent_width, 300.);
+            let initial = scene.update(size, eui::UiInput::default());
+            assert_eq!(scene.with_widget(id, Widget::bounds).unwrap().width(), 252.);
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let overlay = widget.as_any_mut().downcast_mut::<StatOverlay>().unwrap();
+                overlay.style_mut().width = 400.;
+                assert_eq!(overlay.invalidation(), WidgetInvalidation::Layout);
+                // Cleaning a hidden/unpainted node must not consume geometry debt.
+                overlay.mark_clean();
+                assert!(overlay.is_dirty());
+                assert_eq!(overlay.invalidation(), WidgetInvalidation::Layout);
+            });
+            let width = scene.update(size, eui::UiInput::default());
+            assert_eq!(width.timings.layout_passes, 1);
+            assert_ne!(width.mesh.vertices, initial.mesh.vertices);
+            assert_eq!(
+                scene.with_widget(id, Widget::bounds).unwrap().width(),
+                400_f32.min(parent_width)
+            );
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let overlay = widget.as_any_mut().downcast_mut::<StatOverlay>().unwrap();
+                overlay.style_mut().background = Color32::from_rgb(11, 53, 97);
+                assert_eq!(overlay.invalidation(), WidgetInvalidation::Paint);
+            });
+            let color = scene.update(size, eui::UiInput::default());
+            assert_eq!(color.timings.layout_passes, 0);
+            assert_ne!(color.mesh.vertices, width.mesh.vertices);
+            let snapshot = StatSnapshot {
+                fps: 96.,
+                cpu_frame_ms: 2.5,
+                ..Default::default()
+            };
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let overlay = widget.as_any_mut().downcast_mut::<StatOverlay>().unwrap();
+                overlay.set_stats(active, snapshot);
+                assert_eq!(overlay.invalidation(), WidgetInvalidation::Paint);
+            });
+            let data = scene.update(size, eui::UiInput::default());
+            assert_eq!(data.timings.layout_passes, 0);
+            assert!(data.mesh_changed);
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let overlay = widget.as_any_mut().downcast_mut::<StatOverlay>().unwrap();
+                overlay.set_stats(active, snapshot);
+                assert_eq!(overlay.invalidation(), WidgetInvalidation::Clean);
+                overlay.style_mut().width = 400.;
+                assert_eq!(overlay.invalidation(), WidgetInvalidation::Paint);
+            });
+            let same_width = scene.update(size, eui::UiInput::default());
+            assert_eq!(same_width.timings.layout_passes, 0);
+            assert_eq!(
+                scene.with_widget(id, Widget::bounds).unwrap().width(),
+                400_f32.min(parent_width)
+            );
+        }
+    }
 
     #[test]
     fn refresh_audit_hidden_snapshot_updates_remain_clean_until_reopened() {

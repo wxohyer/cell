@@ -1,0 +1,63 @@
+{
+  "baseline": "6eb1f6b9",
+  "production_file": "eui_components/src/stat_overlay.rs",
+  "source_sha256": "6c0c3d9e929e7699ce9f2f34a0c8d564c5d135f91d665c6d37ed6284299e80c2",
+  "before": {
+    "before": {
+      "bounds_width": 252,
+      "preferred_width": 252
+    },
+    "after_style_mut": {
+      "bounds_width": 252,
+      "preferred_width": 400,
+      "layout_passes": 0,
+      "mesh_changed": true
+    },
+    "after_window_resize": {
+      "bounds_width": 400,
+      "preferred_width": 400,
+      "layout_passes": 1
+    }
+  },
+  "after": {
+    "before": {
+      "bounds_width": 252,
+      "preferred_width": 252
+    },
+    "after_style_mut": {
+      "bounds_width": 400,
+      "preferred_width": 400,
+      "layout_passes": 1,
+      "mesh_changed": true
+    },
+    "after_window_resize": {
+      "bounds_width": 400,
+      "preferred_width": 400,
+      "layout_passes": 1
+    }
+  },
+  "checks": {
+    "stat_overlay_tests": {
+      "passed": 5,
+      "failed": 0,
+      "seconds": 7.27
+    },
+    "cell_eui_console_lib": {
+      "passed": 15,
+      "failed": 0,
+      "seconds": 31.3
+    },
+    "wasm": "cargo check --locked -p cell_editor -p ui_showcase --target wasm32-unknown-unknown passed",
+    "format": "cargo fmt --all -- --check passed",
+    "native": "Not performed: Mac locked. This supplement is not in the earlier Release bundle."
+  },
+  "artifact_root": "/Volumes/App/codex/cell-ui-full-audit-2026-10-17",
+  "logs": {
+    "components/stat-overlay-width-probe/after-tests.log": "c8fb380ce54ef74a7265b8fc960a643729558dcf01e86aac7f214618ff1c4a42",
+    "stat-width-console-tests.log": "9b587e918840c30e0cca175bf6ce596cc8c1dfe1870cec9ce65f33ab7301e5f8",
+    "stat-width-wasm-check.log": "1ef85360a6ac8ad3e69f020c38c6adaf463bcac218509db05baae3575b778b8b",
+    "components/stat-overlay-width-probe/before.json": "2b646c531281d47965455ccd9376a2aa8720f5bc66f8d2df1dbcfcc0481e6b90",
+    "components/stat-overlay-width-probe/after.json": "3e1e2d16d1bd16f452bc9e10c917fb89fb4a241b8c478657371153d9c11c7bb1",
+    "components/stat-overlay-width-probe/probe.rs": "cfb645dfff14b89a3bc4423f12c51e6b2213d4296973a07811190e72e733e811"
+  }
+}

@@ -16,5 +16,6 @@
     "RUST_LOG": "cell_host_trace=debug",
     "TMPDIR": "/Volumes/App/codex/cell-ui-full-audit-2026-10-17/native-tmp/"
   },
-  "signature_verify": "codesign --verify --deep --strict passed"
+  "signature_verify": "codesign --verify --deep --strict passed",
+  "later_library_fix_not_in_bundle": "StatOverlay intrinsic-width invalidation supplement made after this Release build. CellEditor has no StatOverlay caller; library and cell_eui_console are validated separately. Rebuild before claiming the bundle contains this supplement."
 }

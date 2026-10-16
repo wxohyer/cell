@@ -99,6 +99,8 @@
 `StatOverlay` 激活后使用 `PassThrough` Portal，不参与指针阻断；高频统计刷新只更新浮层
 mesh，保留基础场景 checkpoint。
 全部统计组关闭后只保留最新快照，数据更新不产生可见 Paint；重新打开显示最新数据。
+通过 `style_mut` 修改首选宽度需要 Layout；颜色、面板间距及统计数据变化保持 Paint，
+同宽度赋值不升级布局。宽度的布局债仅由实际 layout 消费，不能由 mark_clean 提前清除。
 
 依赖方向固定为：
 

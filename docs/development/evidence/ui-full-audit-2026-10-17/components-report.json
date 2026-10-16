@@ -132,9 +132,20 @@
         "explorer-scrollbar-before-capture.log",
         "explorer-child-clean-before.log"
       ]
+    },
+    {
+      "id": "stat-overlay-intrinsic-width",
+      "files": [
+        "stat_overlay.rs"
+      ],
+      "cause": "Public style_mut width updated preferred_size but Paint did not remeasure an auto-sized parent; old bounds remained until unrelated resize",
+      "result": "Track intrinsic width last consumed by actual layout; preserve geometry debt through mark_clean; colors, data and same-width writes remain Paint",
+      "supplement_baseline": "6eb1f6b9b5653633cec5f31f66fcf0e028b28107",
+      "current_callers": "No current CellEditor use; cell_eui_console installs it in EditorWorkspaceShell and only updates data dynamically; public style_mut still makes the defect reachable",
+      "release_boundary": "Later library supplement; does not claim inclusion in the earlier Release GUI QA bundle"
     }
   ],
-  "regressions_added": 19,
+  "regressions_added": 20,
   "validation": {
     "baseline_controls": {
       "passed": 0,
@@ -178,6 +189,26 @@
       "command": "cargo test --locked -p eui_components --lib project_explorer::tests -- --nocapture",
       "scope": "Final ProjectExplorer supplement plus all 16 existing Explorer contracts",
       "log": "explorer-scrollbar-final.log"
+    },
+    "stat_overlay_width_supplement": {
+      "command": "cargo test --locked -p eui_components --lib stat_overlay::tests",
+      "passed": 5,
+      "failed": 0,
+      "seconds": 7.27,
+      "scope": "Only stat_overlay.rs production and tests; no console/wasm/Native run by this agent",
+      "log": "stat-overlay-width-probe/after-tests.log",
+      "before": "stat-overlay-width-probe/before.json",
+      "after": "stat-overlay-width-probe/after.json",
+      "before_summary": {
+        "preferred_width": 400,
+        "bounds_width": 252,
+        "layout_passes": 0
+      },
+      "after_summary": {
+        "preferred_width": 400,
+        "bounds_width": 400,
+        "layout_passes": 1
+      }
     }
   },
   "reviewed_without_new_confirmed_changes": [
@@ -195,13 +226,6 @@
   ],
   "production_frozen": true,
   "independent_review": "Other agent reviewed the eight initial component production diffs, found no introduced blocker, identified the old sash hide/capture boundary which was then reproduced and fixed.",
-  "unverified_followup_candidates": [
-    {
-      "file": "eui_components/src/stat_overlay.rs",
-      "candidate": "style_mut width changes may need layout for parent auto sizing because preferred_size uses style.width while current invalidation is Paint",
-      "status": "Not reproduced; recorded only after the final-supplement scope freeze, no production change",
-      "proposed_validation": "Arrange in an auto-sized parent, mutate style.width through formal Scene access, verify child width and mesh after one update."
-    }
-  ],
+  "unverified_followup_candidates": [],
   "handoff_head": "7b3763266c6b6c27599f5bf02e74f5f14c897baa"
 }

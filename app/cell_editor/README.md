@@ -710,6 +710,12 @@ EditorRegistry 打开对应文档，双击或 Enter 也复用同一入口；图�
 以及程序化 Drop/Import Action 也可路由到 Controller。Tiles/List 与资源树的内部指针拖放、全局
 DragPreview 和 Prefab 拖入 Scene 沿用现有入口；外部操作系统文件拖入尚未接通，图片使用“导入图片”
 文件选择器。所有作品修改仍转换为 ProjectSession 命令。
+Browser 滚动只更新有界的可见资源兴趣，不重新投影 Inspector、文档或整个 Workbench。
+已授权的资源元数据用于匹配兴趣，复用像素前通过窄授权查询校验当前项目版本与读取权限；
+不支持窄查询的 Provider 沿用完整查询路径，Busy／拒绝会退休旧像素并保留恢复需求。
+只有像素 Arc／尺寸／保留集合真实变化才触发 Browser Paint。持续滚动期间延后磁盘缩略图
+探测和生成，停止交互后恢复；已有内存像素即时复用。组件绘制只处理严格可见区域，
+额外一行兴趣仅供预取。
 
 `ProjectBrowser` 组件已有多 source、Library/Package origin 和只读 capabilities 模型；当前
 `cell_editor` 仍只提供项目 source。未来 Library / Package 后端会把只读 source 挂载到同一个

@@ -191,7 +191,69 @@ impl ProjectController {
         }) {
             self.images.read.cancel();
         }
-        self.refresh_image_cache();
+        let mut current = self.images.scope.is_some_and(|scope| {
+            Some(scope.project) == self.current_project_id()
+                && Some(scope.revision) == self.document_revision
+                && scope.generation == self.images.generation
+        });
+        if current {
+            let scope = self.images.scope.expect("qualified image scope");
+            let assets = self
+                .images
+                .view
+                .cached_assets()
+                .chain(
+                    assets
+                        .iter()
+                        .copied()
+                        .filter(|asset| self.images.resources.contains_key(asset)),
+                )
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            if !assets.is_empty() {
+                let result = self
+                    .session
+                    .as_ref()
+                    .expect("qualified image session")
+                    .authorize_asset_views(scope.project, &assets, scope.revision);
+                match result {
+                    Ok(()) => {}
+                    Err(error) if error.code() == ProjectSessionErrorCode::Unsupported => {
+                        // Older providers retain their complete metadata qualification.
+                        self.refresh_image_cache();
+                        return true;
+                    }
+                    Err(error) => {
+                        current = false;
+                        self.images.read.cancel();
+                        self.images.scope_error = Some(format!(
+                            "图片显示资格需重新验证：{}",
+                            error.provider_message()
+                        ));
+                    }
+                }
+            }
+        }
+        if current {
+            // Scrolling only changes a bounded demand list. Reuse the last
+            // qualified metadata and let each worker/receipt perform its normal
+            // exact-version authorization; do not rebuild Explorer on the UI thread.
+            let active = self
+                .active_document
+                .and_then(|(id, kind)| (kind == EditorKind::Asset).then_some(id));
+            self.images.trim(active);
+            if let Some(session) = self.session.clone() {
+                self.start_next_image_read(session);
+            }
+        } else {
+            // An unqualified scope cannot expose old pixels while its complete
+            // metadata refresh waits for the ordinary read lane.
+            self.images.view.clear_cache();
+            self.images.resources.clear();
+            self.images.scope = None;
+            self.images.retry_pending = self.session.is_some();
+        }
         true
     }
 

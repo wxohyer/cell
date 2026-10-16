@@ -323,6 +323,8 @@ pub struct CellEditor {
     asset_thumbnail_host: crate::asset_thumbnail::AssetThumbnailHost,
     completed_asset_thumbnail: Option<crate::asset_thumbnail::ThumbnailResult>,
     thumbnail_activity: crate::thumbnail_activity::ThumbnailActivity,
+    browser_thumbnail_projection:
+        Option<Vec<(db::AssetId, asset_preview::image_decode::ImageRaster)>>,
     scene_drop_configuration: Option<(String, math::Rect)>,
     scene_tools_project: Option<db::ProjectId>,
     #[cfg(feature = "scene-demo")]
@@ -670,6 +672,7 @@ impl CellEditor {
             asset_thumbnail_host: crate::asset_thumbnail::AssetThumbnailHost::default(),
             completed_asset_thumbnail: None,
             thumbnail_activity: crate::thumbnail_activity::ThumbnailActivity::default(),
+            browser_thumbnail_projection: None,
             scene_drop_configuration: None,
             scene_tools_project: None,
             #[cfg(feature = "scene-demo")]
@@ -1037,6 +1040,7 @@ impl CellEditor {
             self.sync_web_project_list();
         }
         if outcome.model_changed || outcome.restore_browser_state || outcome.finish_rename {
+            self.browser_thumbnail_projection = None;
             let model = self.project_controller.model().clone();
             let file_manager_label = self.project_controller.file_manager_label();
             let file_manager_generation = self.project_controller.application_session_generation();
@@ -1532,6 +1536,60 @@ impl CellEditor {
         images_changed || assets_changed
     }
 
+    /// Interest is scheduling state; only a changed authorized pixel projection
+    /// mutates Browser widgets. It must never refresh unrelated editor panels.
+    fn sync_project_browser_thumbnails(&mut self) -> bool {
+        let mut image_thumbnails = self
+            .project_controller
+            .image_previews()
+            .into_iter()
+            .map(|(asset, preview)| (asset, preview.thumbnail))
+            .collect::<Vec<_>>();
+        image_thumbnails.extend(self.project_controller.asset_thumbnail_previews());
+        image_thumbnails.sort_by_key(|(asset, _)| *asset);
+        if self
+            .browser_thumbnail_projection
+            .as_ref()
+            .is_some_and(|before| {
+                before.len() == image_thumbnails.len()
+                    && before.iter().zip(&image_thumbnails).all(
+                        |((asset, pixels), (next_asset, next))| {
+                            asset == next_asset
+                                && pixels.width == next.width
+                                && pixels.height == next.height
+                                && std::sync::Arc::ptr_eq(&pixels.pixels, &next.pixels)
+                        },
+                    )
+            })
+        {
+            return false;
+        }
+        self.browser_thumbnail_projection = Some(image_thumbnails.clone());
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.ids.project_browser, |widget| {
+                let browser = widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectBrowser>()
+                    .expect("project-browser id must reference ProjectBrowser");
+                let keys = image_thumbnails
+                    .iter()
+                    .map(|(asset, _)| asset.to_string())
+                    .collect::<Vec<_>>();
+                browser.retain_image_thumbnails(&keys);
+                for (asset, preview) in image_thumbnails {
+                    browser.set_image_thumbnail(
+                        asset.to_string(),
+                        preview.pixels,
+                        preview.width,
+                        preview.height,
+                    );
+                }
+            });
+        true
+    }
+
     fn refresh_scene_ui(&mut self) {
         self.advance_blueprint_navigation();
         self.resume_active_ui_projection();
@@ -1591,35 +1649,7 @@ impl CellEditor {
             &mut self.project_controller,
             self.preview_error.is_some(),
         );
-        let mut image_thumbnails = self
-            .project_controller
-            .image_previews()
-            .into_iter()
-            .map(|(asset, preview)| (asset, preview.thumbnail))
-            .collect::<Vec<_>>();
-        image_thumbnails.extend(self.project_controller.asset_thumbnail_previews());
-        self.declarative.runtime_mut().scene_mut().with_widget_mut(
-            self.ids.project_browser,
-            |widget| {
-                let browser = widget
-                    .as_any_mut()
-                    .downcast_mut::<ProjectBrowser>()
-                    .expect("project-browser id must reference ProjectBrowser");
-                let keys = image_thumbnails
-                    .iter()
-                    .map(|(asset, _)| asset.to_string())
-                    .collect::<Vec<_>>();
-                browser.retain_image_thumbnails(&keys);
-                for (asset, preview) in image_thumbnails {
-                    browser.set_image_thumbnail(
-                        asset.to_string(),
-                        preview.pixels,
-                        preview.width,
-                        preview.height,
-                    );
-                }
-            },
-        );
+        self.sync_project_browser_thumbnails();
         if let Some(ids) = self.editor_documents.active_scene_ids() {
             self.scene_ui.set_canvas_ids(ids);
         }
@@ -3134,6 +3164,7 @@ impl CellEditor {
                 })
         {
             if self.project_controller.update_browser_projection(&state) {
+                self.browser_thumbnail_projection = None;
                 // Replacing Browser source data clears its external authorization even when
                 // the Scene and viewport have not changed. Renew it for the new directory.
                 self.scene_drop_configuration = None;
@@ -3758,7 +3789,8 @@ impl EuiApplication for CellEditor {
             self.refresh_scene_ui();
             self.declarative.apply_bindings();
         }
-        if !self.project_controller.has_pending_operation()
+        if self.thumbnail_activity.allows_background_work()
+            && !self.project_controller.has_pending_operation()
             && self.asset_thumbnail_host.allows_background_work()
             && !self.editor_documents.scene_camera_inertia_active()
         {
@@ -4659,8 +4691,7 @@ impl EuiApplication for CellEditor {
         changed |= self.resume_settings_navigation();
         changed |= self.editor_documents.reflow(&mut self.declarative);
         if self.refresh_visible_images() {
-            self.refresh_scene_ui();
-            changed = true;
+            changed |= self.sync_project_browser_thumbnails();
         }
         changed |= self.reconcile_project_settings_tab();
         self.refresh_scene_drop_target();

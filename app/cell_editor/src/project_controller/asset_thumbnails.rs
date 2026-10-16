@@ -8,11 +8,9 @@ use crate::asset_thumbnail::THUMBNAIL_PROFILE;
 use crate::asset_thumbnail::{ThumbnailRequestKey, ThumbnailResult};
 use asset_preview::thumbnail_cache::{self, CacheLimits, ThumbnailCacheHit, ThumbnailIdentity};
 use asset_preview::thumbnail_coordinator::ThumbnailCoordinator;
-use asset_preview::thumbnail_interest::{
-    InterestContext, ThumbnailResource, ThumbnailScope, visible_interest,
-};
+use asset_preview::thumbnail_interest::{InterestContext, ThumbnailResource, ThumbnailScope};
 #[cfg(test)]
-use asset_preview::thumbnail_interest::{RAW_INTEREST_LIMIT, VISIBLE_LIMIT};
+use asset_preview::thumbnail_interest::{RAW_INTEREST_LIMIT, VISIBLE_LIMIT, visible_interest};
 #[cfg(test)]
 use asset_preview::thumbnail_policy::TRANSIENT_RETRIES;
 use asset_preview::thumbnail_write_queue::{ThumbnailWrite, ThumbnailWriteQueue};
@@ -128,6 +126,12 @@ impl AssetThumbnailState {
 
     pub(super) fn needs_background_poll(&self) -> bool {
         self.read_in_flight()
+            || (self.coordinator.scope().is_none()
+                && !self.coordinator.raw_interest().is_empty()
+                && self
+                    .coordinator
+                    .interest_context()
+                    .is_some_and(|context| context.project.is_some() && context.revision.is_some()))
             || self.write_queue.has_work()
             || (self.coordinator.jobs().gpu_pending().is_none()
                 && (self.coordinator.jobs().ready().is_some()
@@ -183,41 +187,89 @@ impl ProjectController {
         {
             self.asset_thumbnails.read.cancel();
         }
-        // The visible IDs are supplied again on the next frame. Do not mark this interest
-        // accepted before its metadata can be queried after the active model read completes.
-        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail) {
-            return false;
-        }
         let context = InterestContext {
             project: self.current_project_id(),
             revision: self.document_revision,
             generation: self.asset_thumbnails.coordinator.generation(),
         };
-        let context_changed = self.asset_thumbnails.coordinator.interest_context() != Some(context);
-        // This API is called while panning unrelated image documents. Repeated interest within
-        // the parent's already-observed context must not clone Catalog or Explorer every frame.
-        // Actual source reads and completions still refresh the authoritative scope below.
         if !self.asset_thumbnails.update_interest(assets, context) {
             return false;
         }
-        if assets.is_empty() {
+        let scope_is_current = self
+            .asset_thumbnails
+            .coordinator
+            .scope()
+            .is_some_and(|scope| {
+                Some(scope.project) == context.project
+                    && Some(scope.revision) == context.revision
+                    && scope.generation == context.generation
+            });
+        if !scope_is_current {
+            self.asset_thumbnails.invalidate_scope();
             self.asset_thumbnails.coordinator.clear_visible();
             return true;
         }
-        let catalog = self
-            .session
-            .as_ref()
-            .and_then(|session| session.current_catalog().ok());
-        let visible = visible_interest(
-            self.asset_thumbnails.coordinator.raw_interest(),
-            catalog.as_ref(),
-        );
-        if self.asset_thumbnails.coordinator.visible() == visible && !context_changed {
+        // This is only a view projection from already-qualified metadata. New
+        // source reads and every completion still use the full session checks.
+        let mut seen = std::collections::BTreeSet::new();
+        let visible = self
+            .asset_thumbnails
+            .coordinator
+            .raw_interest()
+            .iter()
+            .copied()
+            .filter(|asset| {
+                seen.insert(*asset) && self.asset_thumbnails.coordinator.resource(*asset).is_some()
+            })
+            .take(asset_preview::thumbnail_interest::VISIBLE_LIMIT)
+            .collect::<Vec<_>>();
+        let authorize = visible
+            .iter()
+            .copied()
+            .chain(self.asset_thumbnails.coordinator.cached_assets())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        if !authorize.is_empty() {
+            let scope = self
+                .asset_thumbnails
+                .coordinator
+                .scope()
+                .expect("qualified thumbnail scope");
+            let result = self
+                .session
+                .as_ref()
+                .expect("qualified thumbnail session")
+                .authorize_asset_views(scope.project, &authorize, scope.revision);
+            match result {
+                Ok(()) => {}
+                Err(error) if error.code() == ProjectSessionErrorCode::Unsupported => {
+                    self.refresh_asset_thumbnails();
+                    return true;
+                }
+                Err(_) => {
+                    // Busy, a changed external Head, and revoked permissions all
+                    // retire pixels first; the ordinary idle lane can requalify.
+                    self.asset_thumbnails.invalidate_scope();
+                    self.asset_thumbnails.coordinator.clear_visible();
+                    return true;
+                }
+            }
+        }
+        if !self.asset_thumbnails.coordinator.set_visible(visible) {
             return false;
         }
-        self.asset_thumbnails.coordinator.set_visible(visible);
         self.asset_thumbnails.coordinator.touch_visible();
-        self.refresh_asset_thumbnails();
+        if self
+            .asset_thumbnails
+            .coordinator
+            .jobs()
+            .ready()
+            .is_some_and(|(key, _)| !self.asset_thumbnails.key_is_current(key))
+        {
+            self.asset_thumbnails.coordinator.jobs_mut().clear_ready();
+        }
+        self.asset_thumbnails.trim();
         true
     }
 
@@ -273,28 +325,24 @@ impl ProjectController {
         self.asset_thumbnails
             .coordinator
             .refilter_visible(Some(&catalog));
-        let resources = self
-            .asset_thumbnails
-            .coordinator
-            .visible()
+        // Keep only small supported-kind/version metadata for the qualified
+        // project scope. A new viewport can then be projected without cloning
+        // Catalog or rebuilding Explorer merely because one row scrolled in.
+        let resources = catalog
+            .assets
             .iter()
-            .copied()
-            .chain(self.asset_thumbnails.coordinator.cached_assets())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .filter_map(|asset| {
-                let record = catalog.assets.get(&asset)?;
-                if record.id != asset
+            .filter_map(|(asset, record)| {
+                if record.id != *asset
                     || !matches!(record.kind, AssetKind::Model | AssetKind::Material)
                 {
                     return None;
                 }
                 let revision = record.current_revision?;
-                if catalog.revisions.get(&revision)?.asset_id != asset {
+                if catalog.revisions.get(&revision)?.asset_id != record.id {
                     return None;
                 }
                 Some((
-                    asset,
+                    record.id,
                     ThumbnailResource {
                         revision,
                         kind: record.kind.clone(),
@@ -351,7 +399,8 @@ impl ProjectController {
                 .jobs()
                 .gpu_pending()
                 .is_some()
-            || self.asset_thumbnails.next_candidate().is_none()
+            || (self.asset_thumbnails.coordinator.scope().is_some()
+                && self.asset_thumbnails.next_candidate().is_none())
         {
             return false;
         }
@@ -1415,6 +1464,10 @@ mod tests {
                     .all(|outcome| outcome.error_code.is_none())
             );
         }
+        // Imports can finish while their view metadata is still deferred. This
+        // fixture needs a qualified source before injecting GPU completions;
+        // changing viewport interest no longer performs that synchronous query.
+        controller.refresh();
         let models = controller.material_preview_models();
         let visible = [models[0].0, models[1].0];
         controller.set_visible_asset_thumbnails(&visible);

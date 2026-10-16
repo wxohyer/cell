@@ -2027,3 +2027,153 @@ fn split_scene_document_reflow_tracks_each_width_and_settles_after_resize_and_ac
     tab_action(&mut fixture.app, second_key, UiActionKind::SelectionChanged);
     assert_document_reflow_idle(&mut fixture.app, SIZE);
 }
+
+#[test]
+fn browser_scroll_interest_does_not_rebind_inspector_or_render_the_frame_twice() {
+    use eui_components::{ProjectBrowserLocation, ProjectExplorerItemKind};
+    let mut fixture = Fixture::new();
+    let ui_asset = fixture.document(EditorKind::Ui).0;
+    open_asset(&mut fixture.app, ui_asset);
+    let selection = fixture.app.project_controller.active_document();
+    let authority = fixture
+        .app
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap();
+    let mut model = fixture.app.project_controller.model().clone();
+    let root = model
+        .items
+        .iter()
+        .find(|item| item.kind == ProjectExplorerItemKind::ProjectRoot)
+        .unwrap()
+        .key
+        .clone();
+    let template = model
+        .items
+        .iter()
+        .find(|item| item.kind == ProjectExplorerItemKind::UiDocument)
+        .unwrap()
+        .clone();
+    for index in 0..120u128 {
+        let mut item = template.clone();
+        // View-only unknown entries deliberately have no source bytes or read
+        // authority; scrolling must not manufacture a source read for them.
+        item.key = db::AssetId::from_bytes((0x5343_524f_4c4c_0000u128 + index).to_be_bytes())
+            .unwrap()
+            .to_string();
+        item.label = format!("Scroll view item {index:03}");
+        item.parent_key = Some(root.clone());
+        model.items.push(item);
+    }
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(fixture.app.ids.project_browser, |widget| {
+            let browser = widget
+                .as_any_mut()
+                .downcast_mut::<ProjectBrowser>()
+                .unwrap();
+            browser.set_model(model).unwrap();
+            let mut state = browser.snapshot();
+            state.current_location = Some(ProjectBrowserLocation {
+                source_id: "project".into(),
+                entry_key: root,
+            });
+            state.asset_view_visible = true;
+            browser.restore(&state);
+        });
+    fixture.app.browser_thumbnail_projection = None;
+    fixture.app.sync_project_browser_thumbnails();
+    assert_document_reflow_idle(&mut fixture.app, SIZE);
+    fixture.app.refresh_visible_images();
+    fixture.app.sync_project_browser_thumbnails();
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .update(SIZE, Default::default());
+    // Settle the actual Host pipeline too: direct UiScene updates alone do not
+    // consume legitimate TitleBar/document projection work from opening the UI.
+    for _ in 0..8 {
+        let frame = fixture.app.update(&eui::UiInputFrame::default(), SIZE);
+        fixture.app.process_frame(frame, SIZE);
+    }
+    let old_interest = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(fixture.app.ids.project_browser, |w| {
+            resource_browser::visible_asset_interest(
+                w.as_any().downcast_ref::<ProjectBrowser>().unwrap(),
+            )
+        })
+        .unwrap();
+    fn scroll_assets(widget: &mut dyn Widget, done: &mut bool) {
+        if *done {
+            return;
+        }
+        if let Some(scroll) = widget
+            .as_any_mut()
+            .downcast_mut::<eui::widgets::ScrollView>()
+        {
+            if scroll.content().is_some_and(|content| {
+                content.bounds().height() > scroll.viewport_rect().height() + 100.
+            }) {
+                scroll.set_scroll_offset(Vec2::new(0., 500.));
+                *done = true;
+                return;
+            }
+        }
+        widget.visit_all_children_mut(&mut |child| scroll_assets(child, done));
+    }
+    let mut scrolled = false;
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(fixture.app.ids.project_browser, |w| {
+            scroll_assets(w, &mut scrolled);
+        });
+    assert!(scrolled);
+    let frame = fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .update(SIZE, Default::default());
+    let new_interest = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(fixture.app.ids.project_browser, |w| {
+            resource_browser::visible_asset_interest(
+                w.as_any().downcast_ref::<ProjectBrowser>().unwrap(),
+            )
+        })
+        .unwrap();
+    assert_ne!(
+        old_interest, new_interest,
+        "cross a real visible row boundary"
+    );
+    let displayed_mesh = frame.mesh.clone();
+    let output = fixture.app.process_frame(frame, SIZE);
+    assert!(
+        std::sync::Arc::ptr_eq(&displayed_mesh, &output.mesh),
+        "interest-only scrolling must not call the full Workbench refresh and render again"
+    );
+    assert_eq!(fixture.app.project_controller.active_document(), selection);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .current_catalog_for_test()
+            .unwrap(),
+        authority
+    );
+}

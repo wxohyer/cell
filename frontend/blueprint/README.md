@@ -15,6 +15,14 @@ the Shell's TitleBar. The retained canvas organization strip provides graph-spec
 organization and extraction actions; it does not duplicate document save, history or runtime controls.
 The Shell passes read-only capability/status values and keeps the sole
 ProjectSession and author command path.
+`BlueprintDocument` explicitly delegates its disposable snapshot lifetime to its actual
+canvas views: closing the last document canvas releases its
+source, metadata and unissued presentation intents even when Shell sidebar observers
+remain. Split canvases share ownership; independent UI/Scene embedded views retain their
+own projection until their own last canvas closes. General `BlueprintViews` also supports
+sidebar-only consumers and retains its source until the caller explicitly retires it.
+ProjectSession continues to own all
+accepted or in-flight author commands.
 
 Graph trials use the Host's sole `ApplicationRun` / `RunSession` execution path.
 The frontend does not compile or execute an author graph, own a Delay continuation,

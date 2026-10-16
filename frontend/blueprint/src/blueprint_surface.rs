@@ -99,6 +99,8 @@ struct State {
     painted_canvas: Option<PaintedCanvas>,
     geometry_lease: u64,
     view_ids: Vec<WidgetId>,
+    canvas_ids: BTreeSet<WidgetId>,
+    document_lifetime: bool,
     grid: BlueprintGrid,
     suppress_wheel: bool,
     pan_inertia_active: bool,
@@ -525,6 +527,12 @@ pub struct BlueprintViews {
     state: Rc<RefCell<State>>,
 }
 impl BlueprintViews {
+    // Only a retained BlueprintDocument delegates its projection lifetime to
+    // its actual canvases. General sidebar-only consumers keep explicit ownership.
+    pub(crate) fn bind_document_lifetime(&self) {
+        self.state.borrow_mut().document_lifetime = true;
+    }
+
     /// Bind a host-authorized debug source independently of author permissions.
     pub fn set_debug_context(&self, context: Option<BlueprintDebugContext>) {
         self.state.borrow_mut().debug.set_context(context);
@@ -2286,6 +2294,33 @@ struct View {
     cache_presented: Cell<bool>,
     gpu_presented: Cell<bool>,
 }
+// Sidebar observers may outlive their author tab. Only actual canvases own a
+// retained graph projection; multiple split canvases share that ownership.
+impl Drop for View {
+    fn drop(&mut self) {
+        let mut state = self.state.borrow_mut();
+        state.view_ids.retain(|id| *id != self.id);
+        if !state.canvas_ids.remove(&self.id) {
+            return;
+        }
+        if state.canvas_ids.is_empty() && state.document_lifetime {
+            // This state contains presentation data and unsent UI intents only.
+            // ProjectSession retains and consumes every dispatched author receipt.
+            let view_ids = std::mem::take(&mut state.view_ids);
+            let epoch = state.epoch.wrapping_add(1);
+            *state = State {
+                view_ids,
+                epoch,
+                read_only: true,
+                document_lifetime: true,
+                ..State::default()
+            };
+        } else if state.debug_canvas == Some(self.id) {
+            state.debug_canvas = state.canvas_ids.iter().next().copied();
+        }
+    }
+}
+
 impl View {
     fn new(kind: Kind, state: Rc<RefCell<State>>) -> Self {
         let mut field_input = eui::TextInput::new();
@@ -2302,7 +2337,9 @@ impl View {
         let id = WidgetId::new_v4();
         state.borrow_mut().view_ids.push(id);
         if matches!(kind, Kind::Canvas) {
-            state.borrow_mut().debug_canvas = Some(id);
+            let mut shared = state.borrow_mut();
+            shared.debug_canvas = Some(id);
+            shared.canvas_ids.insert(id);
         }
         let graph_view_key = state.borrow().context.map(BlueprintEditContext::view_key);
         let organization_context = state.borrow().context;
@@ -8220,3 +8257,86 @@ mod group_edit_tests;
 #[cfg(test)]
 #[path = "blueprint_event_once_tests.rs"]
 mod event_once_tests;
+
+#[cfg(test)]
+mod canvas_lifecycle_tests {
+    use super::*;
+    #[test]
+    fn closing_last_canvas_releases_snapshot_while_sidebar_observers_remain() {
+        let (canvas, document) = crate::document::BlueprintDocument::new();
+        let views = document.views;
+        let source = Arc::new(BlueprintEditor::new());
+        let weak = Arc::downgrade(&source);
+        views.sync(Some(source), None, "loaded".into());
+        let sidebar = View::new(Kind::Hierarchy, views.state.clone());
+        drop(canvas);
+        assert!(
+            weak.upgrade().is_none(),
+            "a closed document retained its author snapshot through sidebar handles"
+        );
+        assert_eq!(views.state.borrow().view_ids, vec![sidebar.id]);
+    }
+    #[test]
+    fn shared_and_embedded_canvases_retain_the_source_until_each_real_owner_closes() {
+        let (first, document) = crate::document::BlueprintDocument::new();
+        let shared = document.views;
+        let (other, document) = crate::document::BlueprintDocument::new();
+        let embedded = document.views;
+        let source = Arc::new(BlueprintEditor::new());
+        let weak = Arc::downgrade(&source);
+        shared.sync(Some(source.clone()), None, "shared".into());
+        embedded.sync(Some(source), None, "embedded".into());
+        let second = View::new(Kind::Canvas, shared.state.clone());
+        drop(first);
+        assert!(shared.state.borrow().document.is_some());
+        drop(second);
+        assert!(
+            embedded.state.borrow().document.is_some(),
+            "closing standalone split views must not retire the embedded frontend"
+        );
+        assert!(weak.upgrade().is_some());
+        drop(other);
+        assert!(
+            weak.upgrade().is_none(),
+            "the last embedded document canvas must also release its snapshot"
+        );
+    }
+    #[test]
+    fn a_retired_document_canvas_can_be_recreated_with_a_fresh_authorized_source() {
+        let (root, document) = crate::document::BlueprintDocument::new();
+        let views = document.views;
+        let source = Arc::new(BlueprintEditor::new());
+        let old = Arc::downgrade(&source);
+        views.sync(Some(source), None, "first".into());
+        drop(root);
+        assert!(old.upgrade().is_none());
+        let canvas = View::new(Kind::Canvas, views.state.clone());
+        assert!(
+            views.state.borrow().document.is_none(),
+            "recreation cannot restore retired authority"
+        );
+        let source = Arc::new(BlueprintEditor::new());
+        let fresh = Arc::downgrade(&source);
+        views.sync(Some(source), None, "fresh authorized source".into());
+        assert!(fresh.upgrade().is_some());
+        drop(canvas);
+        assert!(fresh.upgrade().is_none());
+    }
+    #[test]
+    fn generic_sidebar_only_views_keep_their_explicit_source_lifetime() {
+        let views = BlueprintViews::new();
+        let source = Arc::new(BlueprintEditor::new());
+        let weak = Arc::downgrade(&source);
+        views.sync(Some(source), None, "sidebar only".into());
+        let sidebar = View::new(Kind::Hierarchy, views.state.clone());
+        let canvas = View::new(Kind::Canvas, views.state.clone());
+        drop(canvas);
+        assert!(
+            weak.upgrade().is_some(),
+            "general Views must not inherit document close semantics"
+        );
+        assert_eq!(views.state.borrow().view_ids, vec![sidebar.id]);
+        views.sync(None, None, String::new());
+        assert!(weak.upgrade().is_none());
+    }
+}

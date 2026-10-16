@@ -58,6 +58,11 @@ cancellation boundaries. Ordinary file images and RGBA8 retain their existing pa
 
 ## RenderRecipe author form
 
+Recipe controls compare projected text, options, values and enabled state before mutable
+Scene access. Identical frames keep the UI mesh and layout clean; source changes and
+rejected local values still reconcile against the Host-supplied frame. Image document
+reflow changes its reserved toolbar height only when the measured height changes.
+
 `render_recipe_inspector` retains one complete disposable Definition Draft and emits one
 `render_recipe.definition_set` request. It edits authorized source/environment choices, fixed
 camera, environment strength/rotation, output and eight Stage/Studio presets while preserving

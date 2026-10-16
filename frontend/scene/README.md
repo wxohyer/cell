@@ -68,6 +68,9 @@ The current Scene display settings form is declared in
 [`ui/display.eui.xml`](ui/display.eui.xml) and its
 [`CSS`](ui/display.eui.css); the frontend retains its field IDs and validates
 disposable view preferences independently of Project author state.
+The Host projects display and playback controls for visible split documents (including
+the newly active surface before layout). Each control compares its current value before
+mutable Scene access, so unchanged or hidden documents do not invalidate the window mesh.
 The Inspector's local XYZ/quaternion Draft and its per-view interaction lifecycle
 live in `inspector_transform`; they are presentation-only and keep the ProjectSession's
 author transform as their baseline. The app adapter still checks the authorized

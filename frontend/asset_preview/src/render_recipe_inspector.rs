@@ -539,14 +539,19 @@ impl RenderRecipeInspector {
         } else {
             format!("{}\n{}", self.message, self.capability)
         };
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.status, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<eui::Label>()
-                    .unwrap()
-                    .set_text(text)
-            });
+        if ui.runtime().scene().with_widget(self.status, |w| {
+            w.as_any().downcast_ref::<eui::Label>().unwrap().text() != text
+        }) == Some(true)
+        {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(self.status, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<eui::Label>()
+                        .unwrap()
+                        .set_text(text)
+                });
+        }
         let Some((_, base)) = &self.accepted else {
             return;
         };
@@ -554,15 +559,24 @@ impl RenderRecipeInspector {
         let enabled = self.writable && !self.blocked && self.submitted.is_none();
         for (index, (key, _)) in NUMBERS.iter().enumerate() {
             if let Some(id) = self.control_id(&format!("rr-{key}")) {
-                ui.runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut_preserving_structure(id, |w| {
-                        let input = w.as_any_mut().downcast_mut::<eui::InputNumber>().unwrap();
-                        input.set_enabled(enabled && numeric_enabled(d, index));
-                        if self.segment.as_ref().map(|(i, _)| *i) != Some(index) {
-                            input.set_value(number(d, index));
-                        }
-                    });
+                let field_enabled = enabled && numeric_enabled(d, index);
+                let value = (self.segment.as_ref().map(|(i, _)| *i) != Some(index))
+                    .then(|| number(d, index));
+                if ui.runtime().scene().with_widget(id, |w| {
+                    let input = w.as_any().downcast_ref::<eui::InputNumber>().unwrap();
+                    input.is_enabled() != field_enabled || value.is_some_and(|v| input.value() != v)
+                }) == Some(true)
+                {
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(id, |w| {
+                            let input = w.as_any_mut().downcast_mut::<eui::InputNumber>().unwrap();
+                            input.set_enabled(field_enabled);
+                            if let Some(value) = value {
+                                input.set_value(value);
+                            }
+                        });
+                }
             }
         }
         for (key, value) in [
@@ -570,26 +584,42 @@ impl RenderRecipeInspector {
             ("aspect-enabled", d.settings.camera.aspect_ratio.is_some()),
         ] {
             if let Some(id) = self.control_id(&format!("rr-{key}")) {
-                ui.runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut_preserving_structure(id, |w| {
-                        let checkbox = w.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
-                        checkbox.set_enabled(enabled);
-                        checkbox.set_checked(value);
-                    });
+                if ui.runtime().scene().with_widget(id, |w| {
+                    let checkbox = w.as_any().downcast_ref::<eui::Checkbox>().unwrap();
+                    checkbox.is_enabled() != enabled || checkbox.is_checked() != value
+                }) == Some(true)
+                {
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(id, |w| {
+                            let checkbox = w.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
+                            checkbox.set_enabled(enabled);
+                            checkbox.set_checked(value);
+                        });
+                }
             }
         }
         for (key, _) in SELECTS {
             if let Some(id) = self.control_id(&format!("rr-{key}")) {
                 let (options, value) = select_options(key, d, &self.models, &self.environments);
-                ui.runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut_preserving_structure(id, |w| {
-                        let select = w.as_any_mut().downcast_mut::<eui::Select>().unwrap();
-                        select.set_option_items(options);
-                        select.set_value(Some(&value));
-                        select.set_enabled(enabled);
-                    });
+                if ui.runtime().scene().with_widget(id, |w| {
+                    let select = w.as_any().downcast_ref::<eui::Select>().unwrap();
+                    select.options() != options
+                        || select.value() != Some(value.as_str())
+                        || select.is_enabled() != enabled
+                }) == Some(true)
+                {
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(id, |w| {
+                            let select = w.as_any_mut().downcast_mut::<eui::Select>().unwrap();
+                            if select.options() != options {
+                                select.set_option_items(options);
+                            }
+                            select.set_value(Some(&value));
+                            select.set_enabled(enabled);
+                        });
+                }
             }
         }
         for (key, allow) in [
@@ -597,14 +627,23 @@ impl RenderRecipeInspector {
             ("cancel", enabled && self.draft.is_some()),
         ] {
             if let Some(id) = self.control_id(&format!("rr-{key}")) {
-                ui.runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut_preserving_structure(id, |w| {
-                        w.as_any_mut()
-                            .downcast_mut::<eui::Button>()
-                            .unwrap()
-                            .set_enabled(allow)
-                    });
+                if ui.runtime().scene().with_widget(id, |w| {
+                    w.as_any()
+                        .downcast_ref::<eui::Button>()
+                        .unwrap()
+                        .is_enabled()
+                        != allow
+                }) == Some(true)
+                {
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(id, |w| {
+                            w.as_any_mut()
+                                .downcast_mut::<eui::Button>()
+                                .unwrap()
+                                .set_enabled(allow)
+                        });
+                }
             }
         }
     }

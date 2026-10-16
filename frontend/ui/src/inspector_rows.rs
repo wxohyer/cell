@@ -81,8 +81,50 @@ struct FieldSubmission {
     rejected: Option<(String, String)>,
 }
 
+// Disposable presentation only: all author identity/value/permission fields are
+// compared, rather than treating an author revision as a complete display key.
+struct InspectorPresentation {
+    snapshot: Option<(
+        (ProjectId, AssetId),
+        crate::author_view::UiInspectorSnapshot,
+    )>,
+    focused: Option<WidgetId>,
+    project_revision: Option<cell_project::ProjectRevision>,
+    theme: eui::Theme,
+}
+impl InspectorPresentation {
+    fn matches(&self, other: &Self) -> bool {
+        let snapshot_matches = match (&self.snapshot, &other.snapshot) {
+            (None, None) => true,
+            (Some((owner, a)), Some((other_owner, b))) => {
+                owner == other_owner
+                    && a.root == b.root
+                    && a.revision == b.revision
+                    && a.selected == b.selected
+                    && a.selected_nodes == b.selected_nodes
+                    && a.fields == b.fields
+                    && a.events == b.events
+                    && a.geometry == b.geometry
+                    && a.editable == b.editable
+                    && a.busy == b.busy
+                    && a.error == b.error
+            }
+            _ => false,
+        };
+        snapshot_matches
+            && self.focused == other.focused
+            && self.project_revision == other.project_revision
+            && self.theme.mode == other.theme.mode
+            && self.theme.density == other.theme.density
+            && self.theme.palette == other.theme.palette
+            && self.theme.metrics == other.theme.metrics
+            && self.theme.typography == other.theme.typography
+    }
+}
+
 pub struct UiInspectorRows {
     container: WidgetId,
+    presentation: Option<InspectorPresentation>,
     color_draft: Option<color::ColorDraft>,
     rows: InspectorRowGroups,
     slot_group: WidgetId,
@@ -114,6 +156,7 @@ impl UiInspectorRows {
         let container = id("ui-inspector-rows")?;
         Ok(Self {
             container,
+            presentation: None,
             color_draft: None,
             rows: InspectorRowGroups::new(
                 container,
@@ -160,6 +203,44 @@ impl UiInspectorRows {
     ) -> Result<(), DeclarativeError> {
         let snapshot =
             owner.and_then(|owner| views.inspector_snapshot().map(|snapshot| (owner, snapshot)));
+        let presentation = InspectorPresentation {
+            snapshot: snapshot.clone(),
+            focused: ui.runtime().scene().focused_widget(),
+            project_revision: self.author_project_revision,
+            theme: ui.theme(),
+        };
+        // Pending receipts and modal color candidates retain their existing reducer
+        // path. Stable projections must avoid even no-op mutable Widget visits:
+        // UiScene's mutation API conservatively requests a repaint.
+        let reusable = self.color_draft.is_none()
+            && self
+                .submitted
+                .values()
+                .all(|submission| submission.pending.is_none())
+            && self.cancelled_blurs.is_empty();
+        if reusable
+            && self
+                .presentation
+                .as_ref()
+                .is_some_and(|old| old.matches(&presentation))
+            && self.unfocused_text_matches(ui)
+        {
+            // A selection can leave and return between two projections. The
+            // author view retires its title handle on that transition, even
+            // when the final displayed snapshot is identical.
+            let title_key = self
+                .current
+                .iter()
+                .find(|key| key.field == "widget.name")
+                .cloned();
+            let title = title_key
+                .as_ref()
+                .and_then(|key| self.rows.row(key))
+                .and_then(|row| row.id("ui-row-text"));
+            views.set_inspector_title_widget(title);
+            return Ok(());
+        }
+        self.presentation = None;
         let desired = snapshot
             .as_ref()
             .map_or_else(Vec::new, |((project, asset), snapshot)| {
@@ -507,14 +588,14 @@ impl UiInspectorRows {
                         let id = row.id("ui-row-choice").expect("choice control");
                         ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
                             let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
-                            if select.options().is_empty() {
-                                select.set_option_items(choices(spec));
+                            let options = choices(spec);
+                            if select.options() != options {
+                                select.set_option_items(options);
                             }
-                            select.style_mut().placeholder = if spec.mixed {
-                                "多个值".into()
-                            } else {
-                                spec.value.clone()
-                            };
+                            let placeholder = if spec.mixed { "多个值" } else { &spec.value };
+                            if select.style().placeholder != placeholder {
+                                select.style_mut().placeholder = placeholder.into();
+                            }
                             select.set_value(if spec.mixed { None } else { Some(&spec.value) });
                             select.set_enabled(editing);
                         });
@@ -659,7 +740,61 @@ impl UiInspectorRows {
             }
         }
         self.sync_color_draft(ui, views);
+        if reusable
+            && self.color_draft.is_none()
+            && self
+                .submitted
+                .values()
+                .all(|submission| submission.pending.is_none())
+            && self.cancelled_blurs.is_empty()
+        {
+            self.presentation = Some(presentation);
+        }
         Ok(())
+    }
+
+    // An unfocused buffer can have been changed by a platform retirement or
+    // direct control integration without an Inspector action. Preserve the
+    // existing author-restoration behavior instead of hiding it behind a cache.
+    fn unfocused_text_matches(&mut self, ui: &DeclarativeUi) -> bool {
+        let focused = ui.runtime().scene().focused_widget();
+        for key in &self.current {
+            if !matches!(key.variant.as_str(), "text-v1" | "color-v1")
+                || self.draft_leases.contains_key(key)
+            {
+                continue;
+            }
+            let Some(id) = self.rows.row(key).and_then(|row| row.id("ui-row-text")) else {
+                continue;
+            };
+            if Some(id) == focused {
+                continue;
+            }
+            let rejected = self
+                .submitted
+                .get(key)
+                .and_then(|submission| submission.rejected.as_ref());
+            let Some(value) = rejected
+                .map(|(value, _)| value)
+                .or_else(|| self.projected_values.get(key))
+            else {
+                return false;
+            };
+            if ui.runtime().scene().with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::TextInput>()
+                    .is_some_and(|input| {
+                        input.text() == value
+                            && rejected
+                                .is_none_or(|(_, error)| input.error() == Some(error.as_str()))
+                    })
+            }) != Some(true)
+            {
+                return false;
+            }
+        }
+        true
     }
 
     /// A batch is one Host frame, so Enter and blur cannot re-confirm the same
@@ -779,6 +914,7 @@ impl UiInspectorRows {
         ui: &mut DeclarativeUi,
         views: &UiAuthorViews,
     ) -> bool {
+        self.presentation = None;
         if self.cancel_color_draft(ui) {
             return true;
         }
@@ -844,19 +980,20 @@ impl UiInspectorRows {
     /// policy remains unchanged; TextInput consumes one-shot suppression itself.
     pub fn finish_cancelled_blurs(&mut self, ui: &mut DeclarativeUi) {
         self.cancelled_blurs.retain(|id| {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(*id, |widget| {
-                    let Some(input) = widget.as_any_mut().downcast_mut::<eui::TextInput>() else {
-                        return false;
-                    };
-                    input.is_focused()
+            ui.runtime()
+                .scene()
+                .with_widget(*id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::TextInput>()
+                        .is_some_and(eui::TextInput::is_focused)
                 })
                 .unwrap_or(false)
         });
     }
 
     pub fn finish_dispatch(&mut self, source: WidgetId, result: UiInspectorDispatchResult) {
+        self.presentation = None;
         self.finish_color_dispatch(source, &result);
         let Some(key) = self.rows.owner_for_widget(source) else {
             return;
@@ -893,6 +1030,7 @@ impl UiInspectorRows {
         ui: &mut DeclarativeUi,
     ) -> bool {
         if action.source == self.slot_group || action.source == self.padding_group {
+            self.presentation = None;
             return true;
         }
         let Some(key) = self.rows.owner_for_widget(action.source).cloned() else {
@@ -901,6 +1039,7 @@ impl UiInspectorRows {
         if !self.current.contains(&key) {
             return false;
         }
+        self.presentation = None;
         let Some(snapshot) = views.inspector_snapshot() else {
             return true;
         };
@@ -3524,5 +3663,216 @@ mod tests {
         }
         assert!(!rows.color_has_unconfirmed_draft());
         assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn unchanged_inspector_projection_keeps_layout_and_mesh_clean() {
+        let (views, mut ui, mut rows, _, _, owner) = fixture("OverlayPanel");
+        let size = Vec2::new(360., 600.);
+        for _ in 0..2 {
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+        }
+        let choice = control(&mut rows, "slot.width_unit", "ui-row-choice");
+        for _ in 0..3 {
+            rows.sync(&mut ui, &views, Some(owner)).unwrap();
+            let frame = ui
+                .runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(!frame.mesh_changed);
+            assert!(frame.timings.base_mesh_reused);
+            assert_eq!(
+                control(&mut rows, "slot.width_unit", "ui-row-choice"),
+                choice
+            );
+        }
+    }
+
+    #[test]
+    fn projection_cache_keeps_focus_draft_and_restores_unfocused_buffer() {
+        let (views, mut ui, mut rows, _, _, owner) = fixture("OverlayPanel");
+        let input = control(&mut rows, "widget.name", "ui-row-text");
+        let original = text(&ui, input).0;
+        let size = Vec2::new(360., 600.);
+        // Direct control integrations can change an unfocused buffer without
+        // an Inspector action; the next synchronization must still restore it.
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(input, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<eui::TextInput>()
+                    .unwrap()
+                    .set_text("stale buffer");
+            });
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(text(&ui, input).0, original);
+        ui.runtime_mut().scene_mut().request_focus(input);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(input, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<eui::TextInput>()
+                    .unwrap()
+                    .set_text("focused draft");
+            });
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        ui.runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let frame = ui
+            .runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        assert_eq!(text(&ui, input).0, "focused draft");
+        assert_eq!(ui.runtime().scene().focused_widget(), Some(input));
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(!frame.mesh_changed);
+        assert!(views.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn projection_cache_refreshes_mixed_choice_author_changes_and_undo() {
+        let (views, mut ui, mut rows, original, first, owner) = fixture("OverlayPanel");
+        let mut document = (*original).clone();
+        let mut second = UiLayoutNode::new("Button");
+        second.attributes.insert("type".into(), "primary".into());
+        let second_id = second.id;
+        document.nodes.insert(second_id, second);
+        let mut link = document.nodes[&document.root].children[0].clone();
+        link.child = second_id;
+        document
+            .nodes
+            .get_mut(&document.root)
+            .unwrap()
+            .children
+            .push(link);
+        views.set_document(Some(Arc::new(document)), 8);
+        views.set_selections(Some(first), vec![first, second_id]);
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let mixed = control(&mut rows, "attribute.type", "ui-row-choice");
+        assert!(
+            ui.runtime()
+                .scene()
+                .with_widget(mixed, |w| {
+                    let select = w.as_any().downcast_ref::<eui::Select>().unwrap();
+                    select.value().is_none() && select.style().placeholder == "多个值"
+                })
+                .unwrap()
+        );
+        views.set_selections(Some(first), vec![first]);
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let single = control(&mut rows, "attribute.type", "ui-row-choice");
+        let mut changed = (*original).clone();
+        changed
+            .nodes
+            .get_mut(&first)
+            .unwrap()
+            .attributes
+            .insert("type".into(), "primary".into());
+        // Do not use revision alone as the projection cache identity.
+        views.set_document(Some(Arc::new(changed)), 8);
+        views.set_selection(Some(first));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(
+            ui.runtime()
+                .scene()
+                .with_widget(single, |w| {
+                    w.as_any()
+                        .downcast_ref::<eui::Select>()
+                        .unwrap()
+                        .value()
+                        .map(str::to_owned)
+                })
+                .flatten()
+                .as_deref(),
+            Some("primary")
+        );
+        views.set_document(Some(original), 9);
+        views.set_selection(Some(first));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        assert_eq!(
+            control(&mut rows, "attribute.type", "ui-row-choice"),
+            single
+        );
+        assert_eq!(
+            ui.runtime().scene().with_widget(single, |w| {
+                let select = w.as_any().downcast_ref::<eui::Select>().unwrap();
+                (
+                    select.value().map(str::to_owned),
+                    select.style().placeholder.clone(),
+                )
+            }),
+            Some((Some("secondary".into()), "secondary".into()))
+        );
+    }
+
+    #[test]
+    fn cached_projection_restores_rename_handle_after_selection_round_trip() {
+        let (views, mut ui, mut rows, _, node, owner) = fixture("OverlayPanel");
+        let size = Vec2::new(360., 600.);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        let input = control(&mut rows, "widget.name", "ui-row-text");
+        views.set_selection(None);
+        views.set_selection(Some(node));
+        assert!(!views.begin_rename(ui.runtime_mut().scene_mut()));
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let frame = ui
+            .runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(!frame.mesh_changed);
+        assert!(views.begin_rename(ui.runtime_mut().scene_mut()));
+        ui.runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        assert_eq!(ui.runtime().scene().focused_widget(), Some(input));
+    }
+
+    #[test]
+    fn unchanged_rejected_candidate_keeps_error_visible_without_dirtying_mesh() {
+        let (views, mut ui, mut rows, _, _, owner) = fixture("OverlayPanel");
+        let input = control(&mut rows, "slot.item.margin", "ui-row-text");
+        rows.begin_action_batch(&views);
+        confirm(&mut rows, &views, &mut ui, input, "invalid margin");
+        rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        let rejected = text(&ui, input);
+        assert_eq!(rejected.0, "invalid margin");
+        assert!(rejected.1.is_some());
+        let size = Vec2::new(360., 600.);
+        // A rejected submission requests focus. Settle that real focus handoff
+        // and its projection before measuring repeated unchanged error display.
+        for _ in 0..2 {
+            rows.sync(&mut ui, &views, Some(owner)).unwrap();
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+        }
+        for _ in 0..3 {
+            rows.sync(&mut ui, &views, Some(owner)).unwrap();
+            let frame = ui
+                .runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(!frame.mesh_changed);
+            assert_eq!(text(&ui, input), rejected);
+        }
+        assert!(views.drain_actions().is_empty());
+        rows.begin_action_batch(&views);
+        confirm(&mut rows, &views, &mut ui, input, "8");
+        assert!(matches!(
+            views.drain_actions().as_slice(),
+            [crate::UiAuthorAction::SetSlots { .. }]
+        ));
     }
 }

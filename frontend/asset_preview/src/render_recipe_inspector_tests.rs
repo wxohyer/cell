@@ -955,3 +955,77 @@ fn quality_scalar_updates_keep_rows_cached_author_and_unknown_submission_lease()
     );
     assert!(!f.view.cancel_draft(&mut f.ui));
 }
+
+#[test]
+fn identical_recipe_sync_keeps_layout_and_mesh_clean_without_losing_changes() {
+    let mut f = Fixture::new();
+    let size = math::Vec2::new(480., 720.);
+    for _ in 0..2 {
+        f.ui.runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+    }
+    let ids = f.view.ids.clone();
+    for _ in 0..3 {
+        f.sync(true, false);
+        let frame =
+            f.ui.runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(!frame.mesh_changed);
+        assert!(frame.timings.base_mesh_reused);
+        assert_eq!(f.view.ids, ids);
+    }
+    f.change("rr-max-bounces", 12.);
+    f.sync(true, false);
+    let frame =
+        f.ui.runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+    assert!(frame.mesh_changed);
+    assert_eq!(
+        f.view
+            .preview_candidate()
+            .unwrap()
+            .definition
+            .settings
+            .trace
+            .max_bounces,
+        12
+    );
+    f.sync(true, false);
+    let frame =
+        f.ui.runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+    assert_eq!(frame.timings.layout_passes, 0);
+    assert!(!frame.mesh_changed);
+    f.models[0].label = "更新的来源模型".into();
+    f.sync(true, false);
+    let source = f.id("rr-source");
+    assert!(
+        f.ui.runtime()
+            .scene()
+            .with_widget(source, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::Select>()
+                    .unwrap()
+                    .options()
+                    .iter()
+                    .any(|o| o.label() == "更新的来源模型")
+            })
+            .unwrap()
+    );
+    let frame =
+        f.ui.runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+    assert!(frame.mesh_changed);
+    f.sync(true, false);
+    let frame =
+        f.ui.runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+    assert!(!frame.mesh_changed);
+}

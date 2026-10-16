@@ -299,6 +299,24 @@ impl DisplayControls {
                 true,
             ),
         ] {
+            let changed = ui
+                .runtime()
+                .scene()
+                .with_widget(id, |w| {
+                    let control = w.as_any().downcast_ref::<eui::Select>().unwrap();
+                    // The custom preset is a disabled display option. Compare
+                    // the selection that set_value can actually install.
+                    let selected = control
+                        .options()
+                        .iter()
+                        .any(|option| option.value() == value && !option.is_disabled())
+                        .then_some(value);
+                    control.value() != selected || control.is_enabled() != enabled
+                })
+                .unwrap_or(false);
+            if !changed {
+                continue;
+            }
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |w| {
@@ -328,6 +346,18 @@ impl DisplayControls {
                 lit && request.studio_ibl,
             ),
         ] {
+            let changed = ui
+                .runtime()
+                .scene()
+                .with_widget(id, |w| {
+                    let control = w.as_any().downcast_ref::<eui::InputNumber>().unwrap();
+                    (control.value() - control.normalize_value(value)).abs() > f64::EPSILON
+                        || control.is_enabled() != enabled
+                })
+                .unwrap_or(false);
+            if !changed {
+                continue;
+            }
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |w| {
@@ -345,6 +375,17 @@ impl DisplayControls {
             ),
             (self.shadows, request.shadows, lit),
         ] {
+            let changed = ui
+                .runtime()
+                .scene()
+                .with_widget(id, |w| {
+                    let control = w.as_any().downcast_ref::<eui::Checkbox>().unwrap();
+                    control.is_checked() != value || control.is_enabled() != enabled
+                })
+                .unwrap_or(false);
+            if !changed {
+                continue;
+            }
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |w| {
@@ -358,23 +399,26 @@ impl DisplayControls {
         } else {
             "仅此视图 · 不改变播放状态"
         };
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.status, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<eui::Label>()
-                    .unwrap()
-                    .set_text(text)
-            });
-        let status = shadow_label(shadow, preparing);
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.shadow_status, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<eui::Label>()
-                    .unwrap()
-                    .set_text(status)
-            });
+        let shadow = shadow_label(shadow, preparing);
+        for (id, text) in [(self.status, text), (self.shadow_status, shadow.as_str())] {
+            let changed = ui
+                .runtime()
+                .scene()
+                .with_widget(id, |w| {
+                    w.as_any().downcast_ref::<eui::Label>().unwrap().text() != text
+                })
+                .unwrap_or(false);
+            if changed {
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |w| {
+                        w.as_any_mut()
+                            .downcast_mut::<eui::Label>()
+                            .unwrap()
+                            .set_text(text);
+                    });
+            }
+        }
     }
 }
 fn shadow_label(status: Option<DirectionalShadowStatus>, preparing: bool) -> String {
@@ -400,6 +444,128 @@ fn shadow_label(status: Option<DirectionalShadowStatus>, preparing: bool) -> Str
 mod tests {
     use super::*;
     use eui::Widget;
+    #[test]
+    fn unchanged_projection_stays_clean_and_changed_or_rejected_values_reconcile() {
+        let (root, controls) = DisplayControls::new();
+        let mut ui = DeclarativeUi::new_with_theme(
+            "<OverlayPanel id=\"fixture\"/>",
+            "",
+            &WidgetFactoryRegistry::new(),
+            Default::default(),
+            Theme::default(),
+            eui::FontAtlas::default(),
+        )
+        .unwrap();
+        let parent = ui.output().id("fixture").unwrap();
+        ui.runtime_mut().scene_mut().with_widget_mut(parent, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::OverlayPanel>()
+                .unwrap()
+                .add_child(root, Default::default())
+                .unwrap();
+        });
+        let size = math::Vec2::new(600., 800.);
+        let request = DisplayRequest::preset(DisplayPreset::AssetStudio, ViewPurpose::SceneEdit);
+        controls.sync(&mut ui, request, None, false);
+        for _ in 0..3 {
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+        }
+        for _ in 0..8 {
+            controls.sync(&mut ui, request, None, false);
+            let frame = ui
+                .runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+            assert!(!frame.mesh_changed);
+            assert_eq!(frame.timings.layout_passes, 0);
+        }
+        let changed = DisplayIntent::ExposureEv(1.5).apply(request).unwrap();
+        controls.sync(
+            &mut ui,
+            changed,
+            Some(DirectionalShadowStatus::NoCasters),
+            true,
+        );
+        assert_eq!(
+            ui.runtime().scene().with_widget(controls.exposure, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .unwrap()
+                    .value()
+            }),
+            Some(1.5)
+        );
+        assert_eq!(
+            ui.runtime().scene().with_widget(controls.status, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::Label>()
+                    .unwrap()
+                    .text()
+                    .to_owned()
+            }),
+            Some("正在准备显示资源 · 保留原画面".into())
+        );
+        // A rejected local selection must restore even if the request is unchanged.
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(controls.shading, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<eui::Select>()
+                    .unwrap()
+                    .set_value(Some("flat"));
+            });
+        controls.sync(
+            &mut ui,
+            changed,
+            Some(DirectionalShadowStatus::NoCasters),
+            false,
+        );
+        assert_eq!(
+            ui.runtime().scene().with_widget(controls.shading, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::Select>()
+                    .unwrap()
+                    .value()
+                    .map(str::to_owned)
+            }),
+            Some(Some("pbr".into()))
+        );
+        assert_eq!(
+            ui.runtime()
+                .scene()
+                .with_widget(controls.shadow_status, |w| {
+                    w.as_any()
+                        .downcast_ref::<eui::Label>()
+                        .unwrap()
+                        .text()
+                        .to_owned()
+                }),
+            Some("阴影：没有投影物体".into())
+        );
+        // Exposure differs from every preset: the preset selector stays empty,
+        // rather than trying to install the disabled "custom" option each frame.
+        for _ in 0..3 {
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+        }
+        for _ in 0..8 {
+            controls.sync(
+                &mut ui,
+                changed,
+                Some(DirectionalShadowStatus::NoCasters),
+                false,
+            );
+            let frame = ui
+                .runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+            assert!(!frame.mesh_changed);
+            assert_eq!(frame.timings.layout_passes, 0);
+        }
+    }
     #[test]
     fn intents_are_independent_view_requests_and_keep_scene_lights_explicit() {
         let initial = DisplayRequest::preset(DisplayPreset::EditPreview, ViewPurpose::SceneEdit);

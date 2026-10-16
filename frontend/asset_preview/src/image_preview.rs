@@ -160,6 +160,11 @@ impl ImagePreviewCanvas {
         self.apply_intent(ImageViewIntent::Original);
     }
 
+    /// Current reserved toolbar area above the image viewport.
+    pub fn toolbar_height(&self) -> f32 {
+        self.toolbar_height
+    }
+
     /// Toolbar wrapping changes only the available view area, never the source dimensions.
     pub fn set_toolbar_height(&mut self, height: f32) -> bool {
         if !height.is_finite() || (self.toolbar_height - height.max(0.0)).abs() < 0.5 {

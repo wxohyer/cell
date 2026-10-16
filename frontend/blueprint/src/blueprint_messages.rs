@@ -21,6 +21,10 @@ impl BlueprintMessages {
         }
     }
 
+    pub fn runtime_scope(&self) -> Option<blueprint::RunId> {
+        self.runtime_scope
+    }
+
     /// Presentation lease only. A different run never inherits previous screen output.
     pub fn set_runtime_scope(&mut self, scope: Option<blueprint::RunId>) {
         if self.runtime_scope != scope {

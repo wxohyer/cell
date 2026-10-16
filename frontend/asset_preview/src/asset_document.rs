@@ -120,6 +120,18 @@ impl AssetDocument {
             .scene()
             .with_widget(self.toolbar, |widget| widget.preferred_size().y)
             .unwrap_or(36.);
+        let height = height + 24.;
+        let changed = height.is_finite()
+            && ui.runtime().scene().with_widget(self.canvas, |widget| {
+                let canvas = widget
+                    .as_any()
+                    .downcast_ref::<ImagePreviewCanvas>()
+                    .unwrap();
+                (canvas.toolbar_height() - height.max(0.)).abs() >= 0.5
+            }) == Some(true);
+        if !changed {
+            return false;
+        }
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(self.canvas, |widget| {
@@ -127,7 +139,7 @@ impl AssetDocument {
                     .as_any_mut()
                     .downcast_mut::<ImagePreviewCanvas>()
                     .unwrap()
-                    .set_toolbar_height(height + 24.)
+                    .set_toolbar_height(height)
             })
             .unwrap_or(false)
     }
@@ -155,5 +167,96 @@ mod tests {
         assert_ne!(root.id(), document.canvas);
         assert_ne!(document.toolbar, document.canvas);
         assert_eq!(document.commands.len(), 7);
+    }
+    #[test]
+    fn unchanged_image_toolbar_area_reflow_keeps_the_frame_clean() {
+        let (root, document) = AssetDocument::new();
+        let mut ui = DeclarativeUi::new_with_theme(
+            r#"<OverlayPanel id="host"/>"#,
+            "",
+            &eui::WidgetFactoryRegistry::new(),
+            std::collections::BTreeMap::new(),
+            eui::Theme::default(),
+            eui::FontAtlas::default(),
+        )
+        .unwrap();
+        let host = ui.output().id("host").unwrap();
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(host, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::OverlayPanel>()
+                    .unwrap()
+                    .add_child(
+                        root,
+                        eui::OverlaySlot {
+                            horizontal: eui::Align::Stretch,
+                            vertical: eui::Align::Stretch,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            });
+        let size = Vec2::new(800., 600.);
+        for _ in 0..3 {
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+            document.reflow(&mut ui);
+        }
+        ui.runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        assert!(!document.reflow(&mut ui));
+        let frame = ui
+            .runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(!frame.mesh_changed);
+        assert!(frame.timings.base_mesh_reused);
+        let old_height = ui
+            .runtime()
+            .scene()
+            .with_widget(document.canvas, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ImagePreviewCanvas>()
+                    .unwrap()
+                    .toolbar_height()
+            })
+            .unwrap();
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(document.toolbar, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<EditToolbar>()
+                    .unwrap()
+                    .set_width(100.);
+            });
+        assert!(document.reflow(&mut ui));
+        let new_height = ui
+            .runtime()
+            .scene()
+            .with_widget(document.canvas, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ImagePreviewCanvas>()
+                    .unwrap()
+                    .toolbar_height()
+            })
+            .unwrap();
+        assert!(new_height > old_height);
+        ui.runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        assert!(!document.reflow(&mut ui));
+        let frame = ui
+            .runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        assert!(!frame.mesh_changed);
     }
 }

@@ -1386,13 +1386,22 @@ impl BlueprintViews {
         let ids = self.state.borrow().view_ids.clone();
         let mut active = false;
         for id in ids {
+            let has_inertia = scene
+                .with_widget(id, |widget| {
+                    widget.as_any().downcast_ref::<View>().is_some_and(|view| {
+                        matches!(view.kind, Kind::Canvas) && view.pan_inertia.is_active()
+                    })
+                })
+                .unwrap_or(false);
+            if !has_inertia {
+                continue;
+            }
+            if !delta_seconds.is_finite() || delta_seconds <= 0. {
+                active = true;
+                continue;
+            }
             scene.with_widget_mut_preserving_structure(id, |widget| {
-                let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
-                    return;
-                };
-                if !matches!(view.kind, Kind::Canvas) {
-                    return;
-                }
+                let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
                 let delta = view.pan_inertia.advance(delta_seconds);
                 if delta != Vec2::ZERO {
                     view.pan += delta;
@@ -7208,6 +7217,71 @@ mod tests {
         });
         assert!(!views.navigate_canvas(&mut scene, point, pan, 1.2, true));
         assert!(!views.navigate_canvas(&mut scene, point, pan, f32::NAN, true));
+    }
+
+    #[test]
+    fn stationary_and_noncanvas_pan_ticks_preserve_idle_mesh() {
+        let size = Vec2::new(800., 600.);
+        for kind in [Kind::Canvas, Kind::Hierarchy, Kind::Inspector] {
+            let (views, mut scene, _, _, _) = editable_fixture(kind);
+            if !matches!(kind, Kind::Canvas) {
+                // A registered non-canvas view must never be driven as a camera.
+                scene.with_widget_mut_preserving_structure(scene.root().id(), |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<View>()
+                        .unwrap()
+                        .pan_inertia
+                        .push(Vec2::new(10., 5.), 1. / 60.);
+                });
+            }
+            for _ in 0..3 {
+                scene.update(size, Default::default());
+            }
+            for _ in 0..8 {
+                views.tick_pan_inertia(&mut scene, 1. / 60.);
+                let frame = scene.update(size, Default::default());
+                assert!(!frame.mesh_changed);
+                assert!(frame.timings.base_mesh_reused);
+                assert_eq!(frame.timings.layout_passes, 0);
+                assert!(!views.pan_inertia_active());
+            }
+        }
+    }
+
+    #[test]
+    fn active_pan_ticks_advance_then_return_to_clean_idle() {
+        let (views, mut scene, _, _, _) = editable_fixture(Kind::Canvas);
+        let size = Vec2::new(800., 600.);
+        assert!(views.navigate_canvas(
+            &mut scene,
+            Vec2::new(200., 200.),
+            Vec2::new(18., -24.),
+            1.,
+            true
+        ));
+        scene.update(size, Default::default());
+        let before = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        views.tick_pan_inertia(&mut scene, 0.);
+        assert!(views.pan_inertia_active());
+        assert!(!scene.update(size, Default::default()).mesh_changed);
+        views.tick_pan_inertia(&mut scene, 1. / 60.);
+        let frame = scene.update(size, Default::default());
+        let after = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        assert!(after.x > before.x && after.y < before.y);
+        assert!(frame.mesh_changed);
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(views.pan_inertia_active());
+        for _ in 0..30 {
+            views.tick_pan_inertia(&mut scene, 0.1);
+        }
+        assert!(!views.pan_inertia_active());
+        scene.update(size, Default::default());
+        views.tick_pan_inertia(&mut scene, 1. / 60.);
+        let frame = scene.update(size, Default::default());
+        assert!(!frame.mesh_changed);
+        assert!(frame.timings.base_mesh_reused);
+        assert!(views.take_edit_actions().is_empty());
     }
 
     #[test]

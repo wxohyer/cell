@@ -2426,6 +2426,9 @@ fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return(
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
     use cell_semantics::SemanticValue;
     let (_dir, mut controller) = controller_fixture("BlueprintUiScopedDiff");
+    // Install the observer before the first Accepted edit. Replacing its Arc
+    // later would create two recovery sources over the same underlying Session.
+    let author_reads = fixture_author_reads::install(&mut controller);
     // Observe Accepted edit/Undo isolation without the independent publication
     // scheduler advancing the frozen PR during this author interaction window.
     controller.set_author_interaction_active(true);
@@ -2457,7 +2460,6 @@ fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return(
         .unwrap()
         .id;
 
-    let author_reads = fixture_author_reads::install(&mut controller);
     let opened = controller.open_document(project, ui_asset);
     drain_scene_tasks(&mut controller, opened);
     let before = controller.ui_snapshot().unwrap().clone();
@@ -2535,6 +2537,7 @@ fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return(
     );
     #[cfg(feature = "memory-authoring-test")]
     {
+        fixture_author_reads::assert_single_recovery_source(&controller);
         observe_fixture_author_image(&controller, &author_source, "after Blueprint Undo");
         assert_session_fixture_step(&controller, &authority, 2, true);
         // Undo restores the historical state version; the cursor advances separately.
@@ -4294,12 +4297,52 @@ mod fixture_author_reads {
     pub(super) fn install(
         controller: &mut super::ProjectController,
     ) -> Arc<Mutex<BTreeMap<db::AssetId, usize>>> {
+        let original = controller.session.as_ref().unwrap().clone();
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            let cursor = original.edit_cursor().unwrap();
+            assert_eq!(cursor.seq, 0, "install before any author edit");
+            assert!(
+                original
+                    .session_is_fully_published(original.manifest().project_id, cursor)
+                    .unwrap()
+            );
+            assert!(
+                controller
+                    .session_recovery
+                    .drain_observations_for_test()
+                    .is_empty()
+            );
+            controller.session_recovery.retire(&original);
+            assert!(!controller.session_recovery.owns_source_for_test(&original));
+        }
         let reads = Arc::new(Mutex::new(BTreeMap::new()));
         controller.session = Some(Arc::new(Probe {
-            inner: controller.session.as_ref().unwrap().clone(),
+            inner: original,
             reads: reads.clone(),
         }));
+        #[cfg(feature = "memory-authoring-test")]
+        assert_eq!(
+            controller.activate_production_authoring().unwrap(),
+            super::super::ProjectAuthoringMode::Session
+        );
         reads
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn assert_single_recovery_source(controller: &super::ProjectController) {
+        let session = controller.session.as_ref().unwrap();
+        let cursor = session.edit_cursor().unwrap();
+        let observed = controller.session_recovery.drain_observations_for_test();
+        assert_eq!(
+            observed.len(),
+            1,
+            "one observer transport for all edits: {observed:?}"
+        );
+        assert_eq!(observed[0].project, session.manifest().project_id);
+        assert_eq!(observed[0].edit_session, cursor.session);
+        assert_eq!(observed[0].latest_edit_seq, cursor.seq);
+        assert!(controller.session_recovery.owns_source_for_test(session));
     }
 
     pub(super) fn count(reads: &Mutex<BTreeMap<db::AssetId, usize>>, asset: db::AssetId) -> usize {

@@ -513,8 +513,21 @@ fn shared_console_remains_interactive_during_exclusive_graph_trial_without_autho
 fn host_resize_updates_mask_and_window_before_the_same_input_batch() {
     let (_temporary, mut app, ui) = empty_ui();
     controls(&mut app, ui);
+    // Setup uses accepted author Commands. poll_async may later publish them
+    // through the independent autosave lane, including while Run/resize is idle.
+    // Finish one formal Save before the baseline so this test measures resize,
+    // rather than comparing an unpublished snapshot across that publication.
+    let saved = app.project_controller.save_project();
+    settle(&mut app, Some(saved));
+    assert!(!app.project_controller.has_pending_publication());
     let before = author(&app, ui);
-    let history = session(&app).history_state().unwrap();
+    assert!(!before.document.dirty);
+    assert!(before.saved_revision.is_some());
+    let source = session(&app);
+    let history = source.history_state().unwrap();
+    let cursor = source.author_cursor().unwrap();
+    #[cfg(feature = "memory-authoring-test")]
+    assert!(cursor.is_some());
     start_current_ui(&mut app);
     for size in [Vec2::new(1750., 1150.), Vec2::new(600., 400.)] {
         let position = size - Vec2::new(5., 5.);
@@ -549,12 +562,15 @@ fn host_resize_updates_mask_and_window_before_the_same_input_batch() {
         );
         app.process_frame(frame, size);
         assert_eq!(author(&app, ui), before);
-        assert_eq!(session(&app).history_state().unwrap(), history);
+        assert_eq!(source.history_state().unwrap(), history);
+        assert_eq!(source.author_cursor().unwrap(), cursor);
         assert!(app.ui_behavior_test_running());
     }
     app.stop_application_run();
     settle(&mut app, None);
     assert_eq!(author(&app, ui), before);
+    assert_eq!(source.history_state().unwrap(), history);
+    assert_eq!(source.author_cursor().unwrap(), cursor);
 }
 
 fn connect_named(app: &mut CellEditor, from: NodeId, from_name: &str, to: NodeId, to_name: &str) {

@@ -263,7 +263,24 @@ fn retired_generation_result_is_rejected_even_after_reopening_same_project() {
     let old_session = app.project_controller.automation_session().unwrap();
     let result = apply_external_node(&app);
     let closed = app.project_controller.close_project();
+    assert!(closed.error_code.is_none(), "{closed:?}");
     app.apply_project_outcome(closed);
+    // Closing retires the binding before the original recovery worker releases
+    // its resource gate. Drain those original replies before opening the same
+    // resource; do not replay the accepted edit or the still-unconsumed result.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.project_controller.needs_background_poll() {
+        if let Some(outcome) = app.project_controller.poll_async() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            app.apply_project_outcome(outcome);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "retired source did not drain: {}",
+            app.project_controller.source_busy_observation_for_test()
+        );
+        std::thread::yield_now();
+    }
     let reopened =
         app.project_controller
             .open_project(crate::command::ProjectSelection::NativePath(
@@ -432,6 +449,117 @@ fn finish_operation(app: &mut CellEditor, id: &str) -> serde_json::Value {
     }
 }
 
+fn fixture_read<T>(
+    mut read: impl FnMut() -> Result<T, cell_project::ProjectSessionPortError>,
+) -> T {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match read() {
+            Ok(value) => return value,
+            Err(error)
+                if error.code() == cell_project::ProjectSessionErrorCode::Busy
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => panic!("fixture metadata read failed: {error}"),
+        }
+    }
+}
+
+/// Only Prepare is read-only. Failed/Pending Apply and History are never replayed.
+/// At most 16 attempts; the outer 10s budget is checked between bounded socket/read calls.
+fn prepare_socket_command(
+    app: &mut CellEditor,
+    command: ProjectCommand,
+    label: String,
+    expected_revision: cell_project::ProjectRevision,
+    expected_cursor: Option<cell_project::ProjectEditCursor>,
+    expected_history: &cell_project::ProjectHistoryState,
+) -> serde_json::Value {
+    let source = app.project_controller.automation_session().unwrap();
+    let generation = app.project_controller.automation_generation();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    for attempt in 0..16 {
+        assert!(
+            Instant::now() < deadline,
+            "read_only_prepare Busy budget exhausted"
+        );
+        assert_eq!(app.project_controller.automation_generation(), generation);
+        assert!(cell_project::ProjectSessionHandle::ptr_eq(
+            &source,
+            &app.project_controller.automation_session().unwrap()
+        ));
+        assert_eq!(fixture_read(|| source.author_cursor()), expected_cursor);
+        assert!(
+            Instant::now() < deadline,
+            "read_only_prepare cursor read exceeded budget"
+        );
+        assert_eq!(&fixture_read(|| source.history_state()), expected_history);
+        assert!(
+            Instant::now() < deadline,
+            "read_only_prepare history read exceeded budget"
+        );
+        let (started, _) = transport_request(
+            app,
+            Request::Prepare {
+                command: command.clone(),
+                label: label.clone(),
+                expected_revision,
+            },
+        );
+        eprintln!("socket read_only_prepare attempt={attempt}: {started}");
+        let operation = started["operation"].as_str().unwrap();
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "read_only_prepare remained pending"
+            );
+            let (receipt, _) = transport_request(
+                app,
+                Request::Operation {
+                    operation: operation.into(),
+                },
+            );
+            match receipt["receipt"]["state"].as_str() {
+                Some("completed") => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "read_only_prepare completion exceeded budget"
+                    );
+                    return receipt["receipt"]["result"].clone();
+                }
+                Some("pending") => {}
+                Some("failed") if receipt["receipt"]["error"]["code"] == "busy" => {
+                    eprintln!("socket read-only read_only_prepare terminal Busy: {receipt}");
+                    assert!(
+                        Instant::now() < deadline,
+                        "read_only_prepare Busy exceeded budget"
+                    );
+                    transport_request(
+                        app,
+                        Request::OperationAck {
+                            operation: operation.into(),
+                        },
+                    );
+                    break;
+                }
+                _ => panic!("socket read_only_prepare failed: {receipt}"),
+            }
+            assert!(
+                Instant::now() < deadline,
+                "read_only_prepare remained pending"
+            );
+        }
+        assert!(
+            Instant::now() < deadline,
+            "read_only_prepare Busy budget exhausted"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("read_only_prepare Busy attempt budget exhausted");
+}
+
 #[test]
 fn socket_prepare_apply_refreshes_running_host() {
     // Set write activation only in this test's process; never mutate global
@@ -454,19 +582,18 @@ fn socket_prepare_apply_refreshes_running_host() {
     let (_temporary, mut app, asset) = fixture();
     let session = app.project_controller.automation_session().unwrap();
     let before = app.project_controller.blueprint_snapshot().unwrap().clone();
-    let before_history = session.history_state().unwrap();
+    let before_history = fixture_read(|| session.history_state());
     app.set_host_waker(Arc::new(|| {}));
     let (command, expected_revision) = external_node_command(&app);
-    let (started, _) = transport_request(
+    let before_cursor = fixture_read(|| session.author_cursor());
+    let reviewed = prepare_socket_command(
         &mut app,
-        Request::Prepare {
-            command,
-            label: "AI 创建节点整合回归".into(),
-            expected_revision,
-        },
+        command,
+        "AI 创建节点整合回归".into(),
+        expected_revision,
+        before_cursor,
+        &before_history,
     );
-    eprintln!("socket prepare: {started}");
-    let reviewed = finish_operation(&mut app, started["operation"].as_str().unwrap());
     let prepared = reviewed["prepared"].as_str().unwrap().to_owned();
     assert_eq!(
         session.history_state().unwrap(),
@@ -530,6 +657,7 @@ fn socket_prepare_apply_refreshes_running_host() {
                     expected_revision: before.project_revision,
                 },
             );
+            eprintln!("socket history redo={redo}: {start}");
             let receipt = finish_operation(&mut app, start["operation"].as_str().unwrap());
             assert_eq!(receipt["status"], "accepted_in_session", "{receipt}");
             settle(&mut app, None);
@@ -537,25 +665,24 @@ fn socket_prepare_apply_refreshes_running_host() {
             assert_eq!(snapshot.document.nodes.len(), nodes);
             assert_eq!(snapshot.project_revision, before.project_revision);
         }
-        let cursor = session.edit_cursor().unwrap();
+        let cursor = fixture_read(|| session.edit_cursor());
         let document_revision = app
             .project_controller
             .blueprint_snapshot()
             .unwrap()
             .document_revision;
-        let history = session.history_state().unwrap();
-        let (start, _) = transport_request(
+        let history = fixture_read(|| session.history_state());
+        let reviewed = prepare_socket_command(
             &mut app,
-            Request::Prepare {
-                command: ProjectCommand::CommitWorkingCopy {
-                    asset,
-                    message: "Reviewed socket save".into(),
-                },
-                label: "审阅 Socket 保存".into(),
-                expected_revision: before.project_revision,
+            ProjectCommand::CommitWorkingCopy {
+                asset,
+                message: "Reviewed socket save".into(),
             },
+            "审阅 Socket 保存".into(),
+            before.project_revision,
+            Some(cursor),
+            &history,
         );
-        let reviewed = finish_operation(&mut app, start["operation"].as_str().unwrap());
         assert_eq!(
             reviewed["review"]["expected_edit"],
             serde_json::json!(cursor)
@@ -576,6 +703,7 @@ fn socket_prepare_apply_refreshes_running_host() {
                 prepared: reviewed["prepared"].as_str().unwrap().into(),
             },
         );
+        eprintln!("socket save_apply once: {start}");
         let saved = finish_operation(&mut app, start["operation"].as_str().unwrap());
         let saved: cell_project::ProjectSessionSaveResult = serde_json::from_value(saved).unwrap();
         assert_eq!(saved.command.status, ProjectCommandStatus::Applied);

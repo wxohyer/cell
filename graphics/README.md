@@ -10,6 +10,8 @@ CPU 二维绘制数据、SVG 规范化和有界三角化。依赖 math，不拥�
 - `svg::VectorGeometry`：源坐标网格，12 字节顶点（位置与 RGBA8）、u32 索引；不带图集 UV 或 GPU 句柄。
 - `vector_cache::VectorCache`：按文档身份、颜色模式和缩放档位共享网格，平移与主题不进入 key。
 - `paint_image::PaintImage`：帧持有共享几何或显式光栅对照；绘制时仅追加四顶点占位，GPU 在原顺序合成。
+  准备图像按旋转后四边形的包围盒与 clip 做保守剔除；完全不可见时不保留来源或生成占位网格，
+  部分可见仍由原片元裁剪，旋转后进入视口的图像继续绘制。
 - `legacy::svg_icon`：旧 path SVG 兼容实现。现有直接 SVG 控件继续沿用其受限能力；新消费者使用 SvgDocument。
 - `export`：UiMesh 的 OBJ 调试导出。EUI Widget 快照与 glTF 诊断导出仍归 EUI。
 

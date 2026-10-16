@@ -174,6 +174,49 @@ async fn no_validation_errors(scope: wgpu::ErrorScopeGuard) {
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn identical_geometry_returns_after_an_empty_frame_without_reupload() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut gpu = renderer(&ctx);
+    let mesh = {
+        let mut font = FontAtlas::default();
+        Renderer::new(&mut font, None).capture_unclipped(|renderer| {
+            renderer.draw_rect(
+                rect([16., 16.], [96., 96.]),
+                Some(Color32::from_rgb(255, 0, 0)),
+                None,
+            );
+        })
+    };
+    gpu.try_upload_mesh(&ctx, &mesh).unwrap();
+    let first = gpu.current_frame_stats(false);
+    assert!(first.vertices > 0 && first.indices > 0);
+    near(at(&compose(&ctx, &gpu).await, 32, 32), [255, 0, 0, 255]);
+
+    gpu.try_upload_mesh(&ctx, &UiMesh::default()).unwrap();
+    assert_eq!(gpu.current_frame_stats(false).submitted_triangles, 0);
+    near(at(&compose(&ctx, &gpu).await, 32, 32), [0, 0, 0, 255]);
+
+    gpu.try_upload_mesh(&ctx, &mesh).unwrap();
+    let restored = gpu.current_frame_stats(false);
+    assert_eq!(
+        restored.mesh_upload_bytes, 0,
+        "unchanged GPU buffers stay resident"
+    );
+    assert_eq!(restored.vertices, first.vertices);
+    assert_eq!(restored.indices, first.indices);
+    assert_eq!(restored.submitted_triangles, first.submitted_triangles);
+    near(at(&compose(&ctx, &gpu).await, 32, 32), [255, 0, 0, 255]);
+    no_validation_errors(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn identical_geometry_returns_after_an_empty_frame_without_reupload_native() {
+    pollster::block_on(identical_geometry_returns_after_an_empty_frame_without_reupload());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 async fn large_preview_and_24_thumbnails_render_with_alpha_rotation_clip_and_reuse() {
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
@@ -199,6 +242,16 @@ async fn large_preview_and_24_thumbnails_render_with_alpha_rotation_clip_and_reu
     let mesh = {
         let mut font = FontAtlas::default();
         let mut paint = Renderer::new(&mut font, None);
+        paint.push_clip(rect([0., 0.], [WIDTH as f32, HEIGHT as f32]));
+        // A distinct hidden source must not create a GPU texture or draw batch.
+        paint.draw_raster(
+            &solid(2, 2, [255, 0, 255, 255]),
+            2,
+            2,
+            rect([600., 0.], [620., 20.]),
+            Color32::white(),
+        );
+        paint.pop_clip();
         paint.push_clip(rect([32., 24.], [256., 136.]));
         paint.draw_raster(
             &source,

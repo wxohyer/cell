@@ -866,19 +866,58 @@ impl UiMeshBuilder {
             crate::paint_image::PaintImage::Raster { .. } => crate::paint_image::RASTER_IMAGE_MODE,
             crate::paint_image::PaintImage::External(_) => crate::paint_image::EXTERNAL_IMAGE_MODE,
         };
-        let image_index = self.mesh.paint_images.len() as f32;
-        self.mesh.paint_images.push(image);
-        let center = (rect.min + rect.max) * 0.5;
+        let center = rect.min + (rect.max - rect.min) * 0.5;
         let (sin, cos) = radians.sin_cos();
-        let base = self.mesh.vertices.len() as u32;
-        for (point, uv) in [
+        let corners = [
             (rect.min, Vec2::ZERO),
             (Vec2::new(rect.max.x, rect.min.y), Vec2::new(1.0, 0.0)),
             (rect.max, Vec2::new(1.0, 1.0)),
             (Vec2::new(rect.min.x, rect.max.y), Vec2::new(0.0, 1.0)),
-        ] {
+        ]
+        .map(|(point, uv)| {
             let p = point - center;
             let position = center + Vec2::new(p.x * cos - p.y * sin, p.x * sin + p.y * cos);
+            (position, uv)
+        });
+        if corners.iter().any(|(point, _)| !finite_paint_point(*point)) {
+            return;
+        }
+        if let Some(clip) = clip {
+            let min = Vec2::new(
+                corners
+                    .iter()
+                    .map(|(p, _)| p.x)
+                    .fold(f32::INFINITY, f32::min),
+                corners
+                    .iter()
+                    .map(|(p, _)| p.y)
+                    .fold(f32::INFINITY, f32::min),
+            );
+            let max = Vec2::new(
+                corners
+                    .iter()
+                    .map(|(p, _)| p.x)
+                    .fold(f32::NEG_INFINITY, f32::max),
+                corners
+                    .iter()
+                    .map(|(p, _)| p.y)
+                    .fold(f32::NEG_INFINITY, f32::max),
+            );
+            // Test rotated bounds before retaining the source: an invisible image must not
+            // consume a frame slot or trigger a later CPU/GPU preparation/upload.
+            if !(clip.width() > 0. && clip.height() > 0.)
+                || max.x <= clip.min.x
+                || min.x >= clip.max.x
+                || max.y <= clip.min.y
+                || min.y >= clip.max.y
+            {
+                return;
+            }
+        }
+        let image_index = self.mesh.paint_images.len() as f32;
+        self.mesh.paint_images.push(image);
+        let base = self.mesh.vertices.len() as u32;
+        for (position, uv) in corners {
             self.mesh.vertices.push(
                 Vertex::new(position, color)
                     .with_uv(uv)
@@ -2007,6 +2046,56 @@ fn polyline_miter(points: &[Vec2], index: usize) -> Vec2 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clipped_prepared_images_do_not_retain_sources_or_consume_mesh_slots() {
+        use crate::paint_image::PaintImage;
+        use std::sync::Arc;
+        let pixels: Arc<[u8]> = vec![255; 16].into();
+        let image = || PaintImage::Raster {
+            pixels: pixels.clone(),
+            width: 2,
+            height: 2,
+        };
+        let mut builder = UiMeshBuilder::new();
+        let clip = Rect::from_min_max(Vec2::ZERO, Vec2::splat(100.));
+        // Enough hidden draws to exhaust the per-mesh image limit before the fix.
+        for i in 0..5000 {
+            builder.add_prepared_image(
+                image(),
+                Rect::from_min_max(
+                    Vec2::new(200. + i as f32, 10.),
+                    Vec2::new(220. + i as f32, 30.),
+                ),
+                Color32::white(),
+                Some(clip),
+                0.,
+            );
+        }
+        assert_eq!(
+            Arc::strong_count(&pixels),
+            1,
+            "clipped images must not retain CPU pixel payloads"
+        );
+        // Only the rotated bounds enter the viewport: testing the source rect is incorrect.
+        builder.add_prepared_image(
+            image(),
+            Rect::from_min_max(Vec2::new(101., 40.), Vec2::new(105., 60.)),
+            Color32::white(),
+            Some(clip),
+            std::f32::consts::FRAC_PI_2,
+        );
+        builder.add_prepared_image(
+            image(),
+            Rect::from_min_max(Vec2::new(90., 20.), Vec2::new(120., 40.)),
+            Color32::white(),
+            Some(clip),
+            0.,
+        );
+        let mesh = builder.finish();
+        assert_eq!(mesh.paint_images.len(), 2);
+        assert_eq!(mesh.vertices.len(), 8);
+        assert_eq!(mesh.indices.len(), 12);
+    }
     use super::*;
     use std::fs;
 

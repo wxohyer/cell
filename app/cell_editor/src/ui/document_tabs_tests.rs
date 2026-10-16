@@ -1922,3 +1922,108 @@ fn browser_delete_menu_once_undo_redo_and_saved_reopen() {
         "saved deletion must survive reopening"
     );
 }
+
+/// Reflow is ambient view maintenance; unchanged constraints must not dirty the
+/// Scene merely to discover that a setter would have returned false.
+fn assert_document_reflow_idle(app: &mut CellEditor, size: Vec2) {
+    for _ in 0..3 {
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        app.editor_documents.reflow(&mut app.declarative);
+    }
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .update(size, Default::default());
+    for _ in 0..3 {
+        assert!(!app.editor_documents.reflow(&mut app.declarative));
+        let frame = app
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(size, Default::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(!frame.mesh_changed);
+        assert!(frame.timings.base_mesh_reused);
+    }
+}
+
+#[test]
+fn unchanged_scene_document_reflow_keeps_layout_and_mesh_clean() {
+    let mut fixture = Fixture::new();
+    let first = fixture.document(EditorKind::Scene).0;
+    open_asset(&mut fixture.app, first);
+    assert_document_reflow_idle(&mut fixture.app, SIZE);
+}
+
+#[test]
+fn split_scene_document_reflow_tracks_each_width_and_settles_after_resize_and_activation() {
+    fn toolbar_width(app: &CellEditor, key: &str) -> (f32, f32) {
+        fn visit(widget: &dyn Widget, result: &mut Option<f32>) {
+            if result.is_some() {
+                return;
+            }
+            if let Some(tools) = widget
+                .as_any()
+                .downcast_ref::<eui_components::ViewportTools>()
+            {
+                // The Scene display-settings floating panel has its own fixed
+                // 296px EditToolbar. Inspect only the primary panel, matching
+                // the production SceneDocumentView::toolbar identity.
+                tools.panel().visit_all_children(&mut |body| {
+                    if let Some(toolbar) =
+                        body.as_any().downcast_ref::<eui_components::EditToolbar>()
+                    {
+                        *result = Some(toolbar.width());
+                    }
+                });
+                return;
+            }
+            widget.visit_all_children(&mut |child| visit(child, result));
+        }
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(content_id(app, key), |widget| {
+                let mut width = None;
+                visit(widget, &mut width);
+                (widget.bounds().width(), width.expect("scene toolbar"))
+            })
+            .unwrap()
+    }
+    let mut fixture = Fixture::new();
+    let first = fixture.document(EditorKind::Scene).0;
+    let first_key = open_asset(&mut fixture.app, first);
+    let second = second_asset(
+        &mut fixture.app,
+        ProjectAssetTemplate::Scene,
+        first,
+        EditorKind::Scene,
+    );
+    let second_key = open_asset(&mut fixture.app, second);
+    split_and_move(&mut fixture.app, &second_key);
+    let mut widths = Vec::new();
+    for size in [Vec2::new(1800., 900.), Vec2::new(1200., 800.)] {
+        assert_document_reflow_idle(&mut fixture.app, size);
+        let mut current = Vec::new();
+        for key in [&first_key, &second_key] {
+            let (root, toolbar) = toolbar_width(&fixture.app, key);
+            assert!(
+                (toolbar - (root - 142.).max(0.).clamp(0., 720.)).abs() < 0.5,
+                "primary toolbar width {toolbar} must follow root width {root} for {key} at {size:?}"
+            );
+            current.push(toolbar);
+        }
+        widths.push(current);
+    }
+    assert_ne!(
+        widths[0], widths[1],
+        "both split groups must follow their actual width"
+    );
+    tab_action(&mut fixture.app, first_key, UiActionKind::SelectionChanged);
+    assert_document_reflow_idle(&mut fixture.app, SIZE);
+    tab_action(&mut fixture.app, second_key, UiActionKind::SelectionChanged);
+    assert_document_reflow_idle(&mut fixture.app, SIZE);
+}

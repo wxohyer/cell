@@ -49,6 +49,7 @@ pub(super) struct DebuggerUi {
     pub(super) proof: Option<DebugHostProof>,
     pub(super) lease: Option<cell_runtime::DebugTaskLease>,
     view: Option<DebuggerView>,
+    projection_stale: bool,
     start_graph: Option<crate::blueprint_actions::BlueprintEditContext>,
     start_session: u64,
     targets: Vec<cell_runtime::DebugTarget>,
@@ -439,10 +440,17 @@ impl CellEditor {
     }
 
     pub(super) fn open_runtime_debugger(&mut self) -> Result<(), String> {
+        // This is an explicit open intent, unlike ordinary runtime polling.
+        // Reveal first so the same call projects the current authorized model.
+        if !self.runtime_debugger_visible() {
+            self.show_runtime_debugger_panel();
+        }
         if self.application_run_ui.shared.borrow().is_none() {
             self.debugger_ui.status =
                 "选择调试项目主入口或当前作者图。短调用将在首个真实节点前暂停。".into();
-            self.mount_runtime_debugger()?;
+            if self.debugger_ui.view.is_none() {
+                self.mount_runtime_debugger()?;
+            }
             self.sync_runtime_debugger();
             Ok(())
         } else {
@@ -525,7 +533,8 @@ impl CellEditor {
                 })
                 .into();
         }
-        if force || changed || self.debugger_ui.view.is_none() {
+        self.debugger_ui.projection_stale |= force || changed;
+        if self.debugger_ui.view.is_none() {
             self.mount_runtime_debugger()?;
         }
         self.sync_runtime_debugger();
@@ -554,21 +563,65 @@ impl CellEditor {
             });
         result?;
         self.debugger_ui.view = Some(view);
+        self.debugger_ui.projection_stale = false;
         self.debugger_ui.start_graph = self.project_controller.blueprint_edit_context();
         self.debugger_ui.start_session = self.project_controller.application_session_generation();
         Ok(())
     }
+    fn runtime_debugger_visible(&self) -> bool {
+        let Some((region, host_id, container)) = self.tool_view_owner("debugger") else {
+            return false;
+        };
+        let scene = self.declarative.runtime().scene();
+        let region_visible = scene
+            .with_widget(self.ids.workbench, |widget| {
+                let workbench = widget
+                    .as_any()
+                    .downcast_ref::<eui_components::Workbench>()
+                    .unwrap();
+                if workbench.has_exclusive_body() {
+                    return workbench.exclusive_auxiliary_region() == Some(region);
+                }
+                let state = workbench.layout_state();
+                if state.panel_maximized {
+                    return region == eui_components::WorkbenchRegion::Panel;
+                }
+                match region {
+                    eui_components::WorkbenchRegion::PrimarySideBar => {
+                        state.primary_side_bar_visible
+                    }
+                    eui_components::WorkbenchRegion::SecondarySideBar => {
+                        state.secondary_side_bar_visible
+                    }
+                    eui_components::WorkbenchRegion::Panel => state.panel_visible,
+                    _ => false,
+                }
+            })
+            .unwrap_or(false);
+        region_visible
+            && scene
+                .with_widget(host_id, |widget| {
+                    let host = widget
+                        .as_any()
+                        .downcast_ref::<eui_components::SideBarHost>()
+                        .unwrap();
+                    host.active_key() == Some(container.as_str())
+                        && (host.view_count(&container) == Some(1)
+                            || host.view_expanded(&container, "debugger") == Some(true))
+                })
+                .unwrap_or(false)
+    }
+
     pub(super) fn sync_runtime_debugger(&mut self) {
-        // Retire widget IDs only for a changed list lease/page, not every frame.
-        if self.refresh_breakpoint_page()
-            && self.debugger_ui.view.is_some()
-            && let Err(error) = self.mount_runtime_debugger()
-        {
-            self.debugger_ui.status = error;
-        }
+        // Maintain the authoritative leases and consume runtime observations
+        // even while hidden; defer only the retained Widget projection.
+        self.debugger_ui.projection_stale |= self.refresh_breakpoint_page();
         self.poll_runtime_breakpoint_binding();
         let inspection = self.debug_inspection_model();
-        if self.debugger_ui.inspection.retire_widgets {
+        if !self.runtime_debugger_visible() {
+            return;
+        }
+        if self.debugger_ui.projection_stale || self.debugger_ui.inspection.retire_widgets {
             self.debugger_ui.inspection.retire_widgets = false;
             if let Err(error) = self.mount_runtime_debugger() {
                 self.debugger_ui.status = error;
@@ -623,6 +676,11 @@ impl CellEditor {
         }
     }
     pub(super) fn handle_debugger_action(&mut self, action: &eui::UiAction) -> bool {
+        if self.debugger_ui.projection_stale || self.debugger_ui.inspection.retire_widgets {
+            // A hidden stale view cannot reinterpret a delayed Widget action
+            // against the replacement lease/page that has not been presented.
+            return false;
+        }
         let Some(intent) = self
             .debugger_ui
             .view
@@ -806,31 +864,17 @@ impl CellEditor {
             self.debugger_ui.proof = Some(proof);
             self.debugger_ui.lease = Some(lease.clone());
             self.debugger_ui.advancing = false;
+            self.show_runtime_debugger_panel();
             if let Err(error) = self.refresh_runtime_debugger(true) {
                 self.report_breakpoint_error(error);
             }
-            self.show_runtime_debugger_panel();
             if let Err(error) = self.focus_debugger_pause(&lease) {
                 self.report_breakpoint_error(error);
             }
             return true;
         }
         if self.debugger_ui.view.is_none() && !self.debugger_ui.needs_frame() {
-            let selected = self
-                .tool_view_owner("debugger")
-                .is_some_and(|(_, host, key)| {
-                    self.declarative
-                        .runtime()
-                        .scene()
-                        .with_widget(host, |widget| {
-                            widget
-                                .as_any()
-                                .downcast_ref::<eui_components::SideBarHost>()
-                                .is_some_and(|host| host.active_key() == Some(key.as_str()))
-                        })
-                        .unwrap_or(false)
-                });
-            if selected {
+            if self.runtime_debugger_visible() {
                 if let Err(error) = self.open_runtime_debugger() {
                     self.debugger_ui.status = error;
                 }
@@ -855,8 +899,8 @@ impl CellEditor {
             && (self.debugger_ui.start_graph != self.project_controller.blueprint_edit_context()
                 || self.debugger_ui.start_session
                     != self.project_controller.application_session_generation())
-            && self.mount_runtime_debugger().is_ok()
         {
+            self.debugger_ui.projection_stale = true;
             self.sync_runtime_debugger();
         }
         if self.debugger_ui.proof.is_none() {
@@ -960,11 +1004,12 @@ impl CellEditor {
                 .runtime_mut()
                 .scene_mut()
                 .with_widget_mut(host, |widget| {
-                    widget
+                    let host = widget
                         .as_any_mut()
                         .downcast_mut::<eui_components::SideBarHost>()
-                        .expect("debugger view host")
-                        .set_active_key(&container);
+                        .expect("debugger view host");
+                    host.set_active_key(&container);
+                    host.set_view_expanded(&container, "debugger", true);
                 });
             self.with_workbench_mut(|workbench| {
                 workbench.set_region_visible(region, true);

@@ -1381,3 +1381,49 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
         "the saved resource move must survive reopen with its identity"
     );
 }
+
+#[test]
+fn unchanged_application_update_keeps_idle_ui_mesh_clean() {
+    let mut app = CellEditor::new();
+    let size = Vec2::new(1440., 900.);
+    for _ in 0..5 {
+        let frame = app.update(&Default::default(), size);
+        app.process_frame(frame, size);
+    }
+    for _ in 0..8 {
+        let frame = app.update(&Default::default(), size);
+        assert!(
+            !frame.mesh_changed,
+            "unchanged host update must preserve the UI mesh"
+        );
+        assert!(frame.timings.base_mesh_reused);
+        assert_eq!(frame.timings.layout_passes, 0);
+        app.process_frame(frame, size);
+    }
+}
+
+#[test]
+fn unchanged_document_updates_keep_idle_ui_mesh_clean_with_hidden_scene() {
+    let (_temporary, mut app, blueprint) = super::blueprint_tests::fixture();
+    let scene = super::blueprint_tests::create_asset(
+        &mut app,
+        crate::project_controller::ProjectAssetTemplate::Scene,
+    );
+    for asset in [blueprint, scene, blueprint] {
+        super::blueprint_tests::open(&mut app, asset);
+        for _ in 0..5 {
+            let frame = app.update(&Default::default(), Vec2::new(1440., 1000.));
+            app.process_frame(frame, Vec2::new(1440., 1000.));
+        }
+        for _ in 0..8 {
+            let frame = app.update(&Default::default(), Vec2::new(1440., 1000.));
+            assert!(
+                !frame.mesh_changed,
+                "unchanged document {asset} dirtied the UI mesh"
+            );
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(frame.timings.base_mesh_reused);
+            app.process_frame(frame, Vec2::new(1440., 1000.));
+        }
+    }
+}

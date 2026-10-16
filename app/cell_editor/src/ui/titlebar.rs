@@ -623,6 +623,21 @@ impl CellEditor {
         if let (Some(model), Some((id, owner))) = (&model, &self.editor_titlebar)
             && &model.owner == owner
         {
+            if self
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(*id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<TitlebarToolbar>()
+                        .unwrap()
+                        .presents(model)
+                })
+                == Some(true)
+            {
+                return false;
+            }
             let changed = self
                 .declarative
                 .runtime_mut()

@@ -1137,12 +1137,17 @@ impl EditorDocuments {
         Some(result)
     }
     pub(crate) fn sync_scene_display_widgets(&self, ui: &mut DeclarativeUi) {
-        for record in self.records.values() {
-            if let Some(SceneDocumentView {
-                preview,
-                display_controls,
-                ..
-            }) = record.surface.scene()
+        // Hidden documents retain requests without projecting Widgets. Include
+        // every visible split group, plus the active surface before its first layout.
+        let visible = self.visible_keys(ui);
+        for (key, record) in &self.records {
+            if (self.active.as_ref() == Some(key) || visible.contains(key))
+                && !record.spatial_logic_active()
+                && let Some(SceneDocumentView {
+                    preview,
+                    display_controls,
+                    ..
+                }) = record.surface.scene()
             {
                 display_controls.sync(
                     ui,
@@ -2365,36 +2370,56 @@ impl EditorDocuments {
         preview.next_animation_clip(snapshot)
     }
     pub fn sync_scene_playback_widgets(&mut self, ui: &mut DeclarativeUi) {
-        for record in self.records.values() {
+        let visible = self.visible_keys(ui);
+        for (key, record) in &self.records {
+            if self.active.as_ref() != Some(key) && !visible.contains(key) {
+                continue;
+            }
+            if record.spatial_logic_active() {
+                continue;
+            }
             if let Some(SceneDocumentView { preview, ids, .. }) = record.surface.scene() {
                 let (time, duration) = preview.playback_position();
-                ui.runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut_preserving_structure(ids.timeline, |w| {
-                        w.as_any_mut()
-                            .downcast_mut::<eui::Slider>()
-                            .unwrap()
-                            .set_value(if duration > 0. {
-                                (time / duration) as f32
-                            } else {
-                                0.
-                            })
-                    });
-                ui.runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut_preserving_structure(ids.time_label, |w| {
-                        w.as_any_mut()
-                            .downcast_mut::<eui::Label>()
-                            .unwrap()
-                            .set_text(format!(
-                                "帧 {} · {time:.3}/{duration:.2}s{}",
-                                (time * 60.).floor() as u64,
-                                preview
-                                    .playback_warning()
-                                    .map(|s| format!(" · {s}"))
-                                    .unwrap_or_default()
-                            ))
-                    });
+                let value = if duration > 0. {
+                    (time / duration) as f32
+                } else {
+                    0.
+                };
+                let value_changed = ui.runtime().scene().with_widget(ids.timeline, |w| {
+                    let slider = w.as_any().downcast_ref::<eui::Slider>().unwrap();
+                    (slider.value() - slider.normalize_value(value)).abs() > f32::EPSILON
+                }) == Some(true);
+                if value_changed {
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(ids.timeline, |w| {
+                            w.as_any_mut()
+                                .downcast_mut::<eui::Slider>()
+                                .unwrap()
+                                .set_value(value)
+                        });
+                }
+                let text = format!(
+                    "帧 {} · {time:.3}/{duration:.2}s{}",
+                    (time * 60.).floor() as u64,
+                    preview
+                        .playback_warning()
+                        .map(|s| format!(" · {s}"))
+                        .unwrap_or_default()
+                );
+                let label_changed = ui.runtime().scene().with_widget(ids.time_label, |w| {
+                    w.as_any().downcast_ref::<eui::Label>().unwrap().text() != text
+                }) == Some(true);
+                if label_changed {
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(ids.time_label, |w| {
+                            w.as_any_mut()
+                                .downcast_mut::<eui::Label>()
+                                .unwrap()
+                                .set_text(text)
+                        });
+                }
             }
         }
     }
@@ -2537,15 +2562,25 @@ impl EditorDocuments {
             } else {
                 width - 28.
             };
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(toolbar, |widget| {
-                    changed |= widget
-                        .as_any_mut()
-                        .downcast_mut::<eui_components::EditToolbar>()
-                        .unwrap()
-                        .set_width(available.max(0.).clamp(0., 720.));
-                });
+            let available = available.max(0.).clamp(0., 720.);
+            let width_changed = ui.runtime().scene().with_widget(toolbar, |widget| {
+                let toolbar = widget
+                    .as_any()
+                    .downcast_ref::<eui_components::EditToolbar>()
+                    .unwrap();
+                (toolbar.width() - available).abs() >= 0.5
+            }) == Some(true);
+            if width_changed {
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(toolbar, |widget| {
+                        changed |= widget
+                            .as_any_mut()
+                            .downcast_mut::<eui_components::EditToolbar>()
+                            .unwrap()
+                            .set_width(available);
+                    });
+            }
             if let Surface::Preview(document) = &record.surface {
                 changed |= document.reflow(ui);
             }
@@ -2561,16 +2596,26 @@ impl EditorDocuments {
                     false,
                     (toolbar_height + 24.).max(64.),
                 );
-                ui.runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut_preserving_structure(ids.tools, |widget| {
-                        changed |= widget
-                            .as_any_mut()
-                            .downcast_mut::<eui_components::ViewportTools>()
-                            .unwrap()
-                            .set_tool_slot(ids.transform_tools, slot)
-                            .unwrap_or(false);
-                    });
+                let slot_changed = ui.runtime().scene().with_widget(ids.tools, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui_components::ViewportTools>()
+                        .unwrap()
+                        .tool_slot(ids.transform_tools)
+                        != Some(&slot)
+                }) == Some(true);
+                if slot_changed {
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(ids.tools, |widget| {
+                            changed |= widget
+                                .as_any_mut()
+                                .downcast_mut::<eui_components::ViewportTools>()
+                                .unwrap()
+                                .set_tool_slot(ids.transform_tools, slot)
+                                .unwrap_or(false);
+                        });
+                }
             }
         }
         changed

@@ -94,13 +94,21 @@ impl UiTestLayer {
     pub(crate) fn screen_messages(&self) -> &eui::Message {
         &self.screen.message
     }
+    pub(crate) fn has_context(
+        &self,
+        body: Rect,
+        console: Option<Rect>,
+        focus_roots: &[WidgetId],
+    ) -> bool {
+        self.body == body && self.console == console && self.focus_roots == focus_roots
+    }
     pub(crate) fn set_context(
         &mut self,
         body: Rect,
         console: Option<Rect>,
         focus_roots: Vec<WidgetId>,
     ) {
-        if self.body == body && self.console == console && self.focus_roots == focus_roots {
+        if self.has_context(body, console, &focus_roots) {
             return;
         }
         self.body = body;

@@ -313,8 +313,10 @@ impl RunOutputPanel {
         let rows_changed = self.rows_dirty;
         let entries = &self.entries;
         let follow = self.follow_requested;
-        let observation = scene
-            .with_widget_mut_preserving_structure(log_id, |widget| {
+        // Observation must stay read-only: even a no-op mutable Scene access
+        // invalidates the window mesh on every scheduled application frame.
+        if rows_changed || follow {
+            scene.with_widget_mut_preserving_structure(log_id, |widget| {
                 let log = widget.as_any_mut().downcast_mut::<LogView>().unwrap();
                 if rows_changed {
                     let old_last = log.rows().last().map(|row| row.sequence);
@@ -343,6 +345,11 @@ impl RunOutputPanel {
                     log.set_follow_tail(true);
                     log.scroll_to_end();
                 }
+            });
+        }
+        let observation = scene
+            .with_widget(log_id, |widget| {
+                let log = widget.as_any().downcast_ref::<LogView>().unwrap();
                 (log.is_at_tail(), log.selected_original_text(1024 * 1024))
             })
             .unwrap();
@@ -525,6 +532,69 @@ mod tests {
                     .unwrap();
             });
         (ui, panel)
+    }
+    #[test]
+    fn unchanged_sync_preserves_idle_mesh_and_new_output_still_projects() {
+        let (mut ui, mut panel) = mounted();
+        let size = math::Vec2::new(800., 500.);
+        panel.sync(&mut ui);
+        for _ in 0..3 {
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+        }
+        for _ in 0..8 {
+            panel.sync(&mut ui);
+            let frame = ui
+                .runtime_mut()
+                .scene_mut()
+                .update(size, Default::default());
+            assert!(!frame.mesh_changed);
+            assert!(frame.timings.base_mesh_reused);
+            assert_eq!(frame.timings.layout_passes, 0);
+        }
+        panel.publish_console(OutputSource::default(), None, None, None, "new output");
+        panel.sync(&mut ui);
+        assert!(
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, Default::default())
+                .mesh_changed
+        );
+        assert_eq!(
+            ui.runtime()
+                .scene()
+                .with_widget(panel.log_source(), |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<LogView>()
+                        .unwrap()
+                        .rows()
+                        .len()
+                }),
+            Some(1)
+        );
+        panel.clear();
+        panel.sync(&mut ui);
+        assert!(
+            ui.runtime_mut()
+                .scene_mut()
+                .update(size, Default::default())
+                .mesh_changed
+        );
+        assert_eq!(
+            ui.runtime()
+                .scene()
+                .with_widget(panel.log_source(), |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<LogView>()
+                        .unwrap()
+                        .rows()
+                        .len()
+                }),
+            Some(0)
+        );
     }
     #[test]
     fn screen_only_is_never_a_console_record_and_runtime_identity_is_retained() {

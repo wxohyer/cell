@@ -3630,3 +3630,68 @@ fn scene_read_only_display_controls_stay_enabled_and_do_not_mutate_author_state(
         );
     }
 }
+
+#[test]
+fn inactive_scene_display_sync_preserves_idle_mesh_and_restores_on_activation() {
+    let (_temporary, mut app, blueprint) = super::blueprint_tests::fixture();
+    let scene = super::blueprint_tests::create_asset(&mut app, ProjectAssetTemplate::Scene);
+    super::blueprint_tests::open(&mut app, scene);
+    app.editor_documents
+        .set_scene_display_preset(cell_3d::display::DisplayPreset::AssetStudio)
+        .unwrap();
+    app.editor_documents
+        .sync_scene_display_widgets(&mut app.declarative);
+    super::blueprint_tests::open(&mut app, blueprint);
+    for _ in 0..3 {
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(SIZE, Default::default());
+    }
+    for _ in 0..8 {
+        app.editor_documents
+            .sync_scene_display_widgets(&mut app.declarative);
+        let frame = app
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(SIZE, Default::default());
+        assert!(!frame.mesh_changed);
+        assert!(frame.timings.base_mesh_reused);
+        assert_eq!(frame.timings.layout_passes, 0);
+    }
+    super::blueprint_tests::open(&mut app, scene);
+    app.editor_documents
+        .sync_scene_display_widgets(&mut app.declarative);
+    let ids = app.editor_documents.scene_display_ids_for_test().unwrap();
+    assert_eq!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(ids["preset"], |w| {
+                w.as_any()
+                    .downcast_ref::<eui::Select>()
+                    .unwrap()
+                    .value()
+                    .map(str::to_owned)
+            }),
+        Some(Some("studio".into()))
+    );
+    for _ in 0..3 {
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(SIZE, Default::default());
+    }
+    for _ in 0..8 {
+        app.editor_documents
+            .sync_scene_display_widgets(&mut app.declarative);
+        let frame = app
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .update(SIZE, Default::default());
+        assert!(!frame.mesh_changed);
+        assert_eq!(frame.timings.layout_passes, 0);
+    }
+}

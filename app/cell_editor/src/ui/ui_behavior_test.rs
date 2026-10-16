@@ -124,14 +124,20 @@ impl CellEditor {
     pub(super) fn refresh_ui_test_layer_context(&mut self) {
         let size = self.declarative.runtime().scene().root().bounds().size();
         self.prepare_ui_test_geometry(size);
-        let mut body = math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
-        self.with_workbench_mut(|workbench| {
-            let bounds = workbench.bounds();
-            body = math::Rect::from_min_max(
-                bounds.min + Vec2::new(0., workbench.style().title_bar_height.min(bounds.height())),
-                bounds.max,
-            );
-        });
+        let body = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.workbench, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                let bounds = workbench.bounds();
+                math::Rect::from_min_max(
+                    bounds.min
+                        + Vec2::new(0., workbench.style().title_bar_height.min(bounds.height())),
+                    bounds.max,
+                )
+            })
+            .unwrap_or_else(|| math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
         let console = self
             .tool_view_owner("run-output")
             .and_then(|(region, host, container)| {
@@ -151,10 +157,18 @@ impl CellEditor {
                 if !selected {
                     return None;
                 }
-                let mut region_bounds = body;
-                self.with_workbench_mut(|workbench| {
-                    region_bounds = workbench.region_bounds(region)
-                });
+                let region_bounds = self
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(self.ids.workbench, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<Workbench>()
+                            .unwrap()
+                            .region_bounds(region)
+                    })
+                    .unwrap_or(body);
                 if region_bounds.width() <= 0. || region_bounds.height() <= 0. {
                     return None;
                 }
@@ -190,17 +204,45 @@ impl CellEditor {
                 .unwrap_or_default();
             roots.extend(buttons);
         }
-        self.declarative.runtime_mut().scene_mut().with_widget_mut(
-            self.ids.ui_test_layer,
-            |widget| {
+        let same = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.ui_test_layer, |widget| {
                 widget
-                    .as_any_mut()
-                    .downcast_mut::<crate::ui_test_layer::UiTestLayer>()
+                    .as_any()
+                    .downcast_ref::<crate::ui_test_layer::UiTestLayer>()
                     .unwrap()
-                    .set_context(body, console, roots);
-            },
-        );
-        if let Some(id) = self.declarative.output().id("single-event-messages") {
+                    .has_context(body, console, &roots)
+            })
+            .unwrap_or(false);
+        if !same {
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.ui_test_layer,
+                |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::ui_test_layer::UiTestLayer>()
+                        .unwrap()
+                        .set_context(body, console, roots);
+                },
+            );
+        }
+        if let Some(id) = self.declarative.output().id("single-event-messages")
+            && self
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<crate::blueprint_messages::BlueprintMessages>()
+                        .unwrap()
+                        .viewport
+                        != Some(body)
+                })
+                == Some(true)
+        {
             self.declarative
                 .runtime_mut()
                 .scene_mut()

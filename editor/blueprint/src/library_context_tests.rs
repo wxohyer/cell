@@ -1,0 +1,976 @@
+//! Author/compile regressions using the real reducer, adapter, working state and Project session.
+//! Catalog fixtures are declared compile inputs; these tests do not execute a trusted Host.
+use super::*;
+use crate::function_library::*;
+use blueprint_definition::{LibraryCallProperty, LibraryContextTarget};
+use cell_id::{IdGenerator, IdGeneratorExt, NamespacedIdGenerator, SequenceIdGenerator};
+use cell_project::{ProjectDomainAdapter, ProjectDomainWorkingState};
+use cell_semantics::{SemanticActionRequest, SemanticName, SemanticValue};
+use std::{collections::BTreeMap, sync::Arc};
+
+struct Fixture {
+    asset: db::AssetId,
+    document: library_document::LibraryDocument,
+    entry: LibraryCatalogEntry,
+    node: NodeId,
+    first: BindingId,
+    second: BindingId,
+    instance: BindingId,
+    resource: BindingId,
+    input: PortId,
+    parameter: FieldId,
+}
+fn name(value: &str) -> SemanticName {
+    value.parse().unwrap()
+}
+fn fixture() -> Fixture {
+    let mut ids = SequenceIdGenerator::new(131_000_000);
+    let asset: db::AssetId = ids.generate();
+    let mut definition = behavior::deterministic_initial_behavior::<
+        cell_project::ProjectDomainAssetReference,
+        BindingId,
+    >(asset.into_raw())
+    .definition;
+    let graph = definition.graphs[0].id;
+    let mut library: LibrarySpec = serde_json::from_str(include_str!(
+        "../../../blueprint_definition/fixtures/function_library/scalar-library.json"
+    ))
+    .unwrap();
+    let mut callable = library.functions.remove(0);
+    callable.id = "write_test_number".into();
+    callable.name = "Scoped editor test".into();
+    callable.effect = CallableEffect::Write;
+    callable.call_kind = CallableKind::Function;
+    callable.determinism = CallableDeterminism::Unspecified;
+    callable.query_epoch = QueryEpoch::None;
+    callable.host_context = Some(HostContextSpec::BoundObject {
+        object_kind: HostContextObjectKind::UiWidget,
+    });
+    callable.capabilities = vec!["ui.set_value".into()];
+    callable.inputs = vec![CallablePortSpec {
+        key: "value".into(),
+        name: "Value".into(),
+        value_type: ScalarType::Number,
+        default: Some(AuthorValue::Number(0.)),
+        constraints: ScalarConstraints::None,
+    }];
+    callable.parameters = vec![CallableParameterSpec {
+        key: "offset".into(),
+        name: "Offset".into(),
+        value_type: ScalarType::Number,
+        default: Some(AuthorValue::Number(0.5)),
+        constraints: ScalarConstraints::None,
+    }];
+    callable.outputs.clear();
+    callable.errors.clear();
+    library.functions = vec![callable];
+    let entry = LibraryCatalogEntry {
+        reference: ExactCallableRef {
+            identity: CallableIdentity {
+                library: library.identity(),
+                function_id: "write_test_number".into(),
+                contract_version: "1.0.0".into(),
+                contract_digest: cell_blueprint_function::contract_digest(
+                    &library,
+                    "write_test_number",
+                )
+                .unwrap(),
+            },
+            implementation: ImplementationRef::Builtin {
+                implementation_release: "editor-context-test-1".into(),
+                targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+            },
+        },
+        package_source: None,
+        library: Arc::new(library),
+    };
+    let first = ids.generate();
+    let second = ids.generate();
+    let instance = ids.generate();
+    let resource = ids.generate();
+    for (id, label, kind) in [
+        (first, "Same name", BindingKind::LocalTarget),
+        (second, "Same name", BindingKind::LocalTarget),
+        (instance, "UI instance", BindingKind::LocalTarget),
+        (resource, "Resource", BindingKind::Resource),
+    ] {
+        definition.bindings.push(BindingDeclaration {
+            id,
+            name: label.into(),
+            kind,
+        });
+    }
+    let node = create_call(&mut definition, graph, entry.clone(), [40., 30.]).unwrap();
+    let input = derive_port_id(
+        entry.library.namespace,
+        "write_test_number",
+        CallablePortRole::Input,
+        "value",
+    )
+    .unwrap();
+    let parameter =
+        derive_parameter_id(entry.library.namespace, "write_test_number", "offset").unwrap();
+    let call = definition.graphs[0]
+        .data
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == node)
+        .unwrap();
+    let NodeProperty::LibraryCall(property) = &mut call.property else {
+        unreachable!()
+    };
+    property
+        .input_overrides
+        .insert(input, AuthorValue::Number(7.));
+    property
+        .parameter_overrides
+        .insert(parameter, AuthorValue::Number(0.25));
+    let flow = call
+        .dynamic_pins
+        .iter()
+        .position(|p| p.direction == PinDirection::Input && p.data_type == PinType::Flow)
+        .unwrap();
+    let data = call
+        .dynamic_pins
+        .iter()
+        .position(|p| p.direction == PinDirection::Input && p.data_type == PinType::Number)
+        .unwrap();
+    let flow_pin = call.pins[flow];
+    let data_pin = call.pins[data];
+    let begin = NodeData::new(ids.generate(), NodeTemplate::BeginPlay);
+    let constant = NodeData::new(ids.generate(), NodeTemplate::Float);
+    definition.graphs[0].data.connections.extend([
+        ConnectionData {
+            from_node: begin.id,
+            from_pin: begin.pins[0],
+            to_node: node,
+            to_pin: flow_pin,
+        },
+        ConnectionData {
+            from_node: constant.id,
+            from_pin: constant.pins[0],
+            to_node: node,
+            to_pin: data_pin,
+        },
+    ]);
+    definition.graphs[0].data.push_node(begin, [0., 0.]);
+    definition.graphs[0].data.push_node(constant, [10., 60.]);
+    let document = BlueprintLibraryDocument::new(
+        definition,
+        LibraryRequirements {
+            host_kind: LibraryHostKind::Ui,
+            bindings: BTreeMap::from([
+                (
+                    first,
+                    BindingRequirement::Local {
+                        object_kind: ObjectKind::UiWidget,
+                    },
+                ),
+                (
+                    second,
+                    BindingRequirement::Local {
+                        object_kind: ObjectKind::UiWidget,
+                    },
+                ),
+                (
+                    instance,
+                    BindingRequirement::Local {
+                        object_kind: ObjectKind::UiInstance,
+                    },
+                ),
+                (
+                    resource,
+                    BindingRequirement::Resource {
+                        resource_kind: ResourceKind::Ui,
+                        default: None,
+                    },
+                ),
+            ]),
+        },
+    );
+    document.validate(Default::default()).unwrap();
+    Fixture {
+        asset,
+        document,
+        entry,
+        node,
+        first,
+        second,
+        instance,
+        resource,
+        input,
+        parameter,
+    }
+}
+fn node(f: &Fixture) -> &NodeData {
+    f.document.definition.graphs[0]
+        .data
+        .nodes
+        .iter()
+        .find(|n| n.id == f.node)
+        .unwrap()
+}
+fn call(f: &Fixture) -> &LibraryCallProperty {
+    let NodeProperty::LibraryCall(property) = &node(f).property else {
+        unreachable!()
+    };
+    property
+}
+fn set_target(
+    document: &mut library_document::LibraryDocument,
+    id: NodeId,
+    target: Option<BindingId>,
+) {
+    let NodeProperty::LibraryCall(property) = &mut document.definition.graphs[0]
+        .data
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == id)
+        .unwrap()
+        .property
+    else {
+        unreachable!()
+    };
+    property.context_target = target.map(|binding| LibraryContextTarget::Binding { binding });
+}
+fn request(f: &Fixture, revision: u64, value: SemanticValue) -> SemanticActionRequest {
+    SemanticActionRequest {
+        request_id: cell_id::SystemIdGenerator.generate(),
+        target: node_semantic_ref(
+            f.asset.into_raw(),
+            GraphTarget::Definition {
+                definition: f.document.definition.id,
+                graph: f.document.definition.graphs[0].id,
+            },
+            f.node,
+        ),
+        operation: name("blueprint.property_set"),
+        arguments: BTreeMap::from([
+            (
+                name("blueprint.property_name"),
+                SemanticValue::Text("blueprint.library_context".into()),
+            ),
+            (name("blueprint.property_value"), value),
+        ]),
+        expected_revision: Some(revision),
+        dry_run: false,
+    }
+}
+fn working(f: &Fixture) -> (Vec<u8>, Arc<dyn ProjectDomainWorkingState>) {
+    let bytes = library_document::encode_library(&f.document).unwrap();
+    let state = crate::program_adapter::incremental::open_library(f.asset, &bytes, vec![])
+        .unwrap()
+        .unwrap();
+    (bytes, state)
+}
+
+#[test]
+fn context_confirm_full_and_incremental_match_and_keep_overrides_pins_wires_and_inverse_bytes() {
+    let f = fixture();
+    let (bytes, state) = working(&f);
+    let action = request(&f, 0, context_value(f.first));
+    let prepared = state.prepare_action(f.asset, 0, &action).unwrap().unwrap();
+    assert_eq!(
+        state.encode(),
+        bytes,
+        "preparing/dropping a candidate is not confirmed author mutation"
+    );
+    assert!(serde_json::to_vec(&prepared.delta).unwrap().len() < 4096);
+    assert!(!prepared.diff.changes.is_empty());
+    let diff = serde_json::to_string(&prepared.diff).unwrap();
+    assert!(
+        diff.contains(&f.first.to_string()),
+        "semantic diff must retain the actual persistent target identity"
+    );
+    assert!(
+        !diff.contains("behavior.graph_record"),
+        "the narrow context edit must not replace a graph record"
+    );
+    let full = BlueprintLibraryProjectAdapter::new()
+        .apply_action_with_sources(f.asset, &bytes, 0, &action, &Default::default())
+        .unwrap();
+    let applied = state.transition(&prepared.delta, false).unwrap();
+    assert_eq!(
+        applied.encode(),
+        full.bytes,
+        "typed and full formal reducers must publish identical author bytes"
+    );
+    let mut expected = f.document.clone();
+    set_target(&mut expected, f.node, Some(f.first));
+    assert_eq!(
+        library_document::decode_library(&applied.encode()).unwrap(),
+        expected
+    );
+    assert_eq!(
+        expected.definition.graphs[0].data.connections,
+        f.document.definition.graphs[0].data.connections
+    );
+    let after_node = expected.definition.graphs[0]
+        .data
+        .nodes
+        .iter()
+        .find(|n| n.id == f.node)
+        .unwrap();
+    assert_eq!(after_node.pins, node(&f).pins);
+    assert_eq!(after_node.dynamic_pins, node(&f).dynamic_pins);
+    let NodeProperty::LibraryCall(after_call) = &after_node.property else {
+        unreachable!()
+    };
+    assert_eq!(after_call.input_overrides, call(&f).input_overrides);
+    assert_eq!(after_call.parameter_overrides, call(&f).parameter_overrides);
+    let undone = applied.transition(&prepared.delta, true).unwrap();
+    assert_eq!(undone.encode(), bytes);
+    let redone = undone.transition(&prepared.delta, false).unwrap();
+    assert_eq!(redone.encode(), full.bytes);
+    assert!(
+        applied.transition(&prepared.delta, false).is_err(),
+        "do not replay an accepted non-noop delta"
+    );
+    let no_change_request = request(&f, 1, context_value(f.first));
+    let mut no_change = applied
+        .prepare_action(f.asset, 1, &no_change_request)
+        .unwrap()
+        .unwrap();
+    assert!(no_change.diff.changes.is_empty());
+    assert!(no_change.reverse_diff.changes.is_empty());
+    assert!(
+        applied
+            .is_noop_action(f.asset, 1, &no_change_request, &no_change)
+            .unwrap()
+    );
+    assert!(
+        applied.transition(&no_change.delta, false).is_err(),
+        "ephemeral no-op proof must never enter the history/recovery delta path"
+    );
+    assert!(applied.transition(&no_change.delta, true).is_err());
+    assert!(
+        applied
+            .is_noop_action(f.asset, 2, &no_change_request, &no_change)
+            .is_err()
+    );
+    assert!(
+        !state
+            .is_noop_action(f.asset, 1, &no_change_request, &no_change)
+            .unwrap(),
+        "proof must be recomputed against the actual current author body"
+    );
+    let another_request = request(&f, 1, context_value(f.first));
+    assert!(
+        !applied
+            .is_noop_action(f.asset, 1, &another_request, &no_change)
+            .unwrap(),
+        "same intent with a different request identity cannot reuse the proof"
+    );
+    let mut other_field = no_change_request.clone();
+    other_field.arguments.insert(
+        name("blueprint.property_name"),
+        SemanticValue::Text("library.other".into()),
+    );
+    assert!(
+        !applied
+            .is_noop_action(f.asset, 1, &other_field, &no_change)
+            .unwrap()
+    );
+    no_change.delta["library_context_noop"]["context_target"] =
+        serde_json::to_value(LibraryContextTarget::Binding { binding: f.second }).unwrap();
+    assert!(
+        !applied
+            .is_noop_action(f.asset, 1, &no_change_request, &no_change)
+            .unwrap(),
+        "forged target proof cannot claim current authorship equality"
+    );
+    assert_eq!(applied.encode(), full.bytes);
+}
+
+#[test]
+fn context_bad_payload_and_binding_kinds_fail_in_both_paths_without_losing_author_data() {
+    let f = fixture();
+    let (bytes, state) = working(&f);
+    let foreign: BindingId = cell_id::SystemIdGenerator.generate();
+    let invalid = [
+        context_value(foreign),
+        context_value(f.resource),
+        context_value(f.instance),
+        SemanticValue::Text(f.first.to_string()),
+        SemanticValue::Object(BTreeMap::from([
+            (
+                name("library.binding"),
+                SemanticValue::Text(f.first.to_string()),
+            ),
+            (name("library.extra"), SemanticValue::Bool(true)),
+        ])),
+        SemanticValue::Object(BTreeMap::from([(
+            name("library.binding"),
+            SemanticValue::Number(1.),
+        )])),
+    ];
+    for value in invalid {
+        let action = request(&f, 0, value);
+        assert!(
+            state.prepare_action(f.asset, 0, &action).is_err(),
+            "incremental accepted {:?}",
+            action.arguments
+        );
+        assert!(
+            BlueprintLibraryProjectAdapter::new()
+                .apply_action_with_sources(f.asset, &bytes, 0, &action, &Default::default())
+                .is_err()
+        );
+        assert_eq!(state.encode(), bytes);
+    }
+    let mut wrong_owner = request(&f, 0, context_value(f.first));
+    wrong_owner.target = node_semantic_ref(
+        cell_id::SystemIdGenerator.next_raw(),
+        GraphTarget::Definition {
+            definition: f.document.definition.id,
+            graph: f.document.definition.graphs[0].id,
+        },
+        f.node,
+    );
+    assert!(state.prepare_action(f.asset, 0, &wrong_owner).is_err());
+    assert_eq!(state.encode(), bytes);
+}
+
+#[test]
+fn forged_context_delta_cannot_modify_input_or_parameter_or_retarget_a_non_widget() {
+    let f = fixture();
+    let (bytes, state) = working(&f);
+    let prepared = state
+        .prepare_action(f.asset, 0, &request(&f, 0, context_value(f.first)))
+        .unwrap()
+        .unwrap();
+    let mut changed = call(&f).clone();
+    changed.context_target = Some(LibraryContextTarget::Binding { binding: f.first });
+    changed
+        .input_overrides
+        .insert(f.input, AuthorValue::Number(123.));
+    let mut forged = prepared.delta.clone();
+    forged["edit"]["after"] = serde_json::to_value(NodeProperty::LibraryCall(changed)).unwrap();
+    assert!(
+        state.transition(&forged, false).is_err(),
+        "context target and input overrides cannot share one forged field delta"
+    );
+    let mut changed = call(&f).clone();
+    changed.context_target = Some(LibraryContextTarget::Binding { binding: f.first });
+    changed
+        .parameter_overrides
+        .insert(f.parameter, AuthorValue::Number(99.));
+    let mut forged = prepared.delta.clone();
+    forged["edit"]["after"] = serde_json::to_value(NodeProperty::LibraryCall(changed)).unwrap();
+    assert!(
+        state.transition(&forged, false).is_err(),
+        "context target and parameter overrides cannot share one forged field delta"
+    );
+    let mut changed = call(&f).clone();
+    changed.context_target = Some(LibraryContextTarget::Binding {
+        binding: f.instance,
+    });
+    let mut forged = prepared.delta.clone();
+    forged["edit"]["after"] = serde_json::to_value(NodeProperty::LibraryCall(changed)).unwrap();
+    assert!(
+        state.transition(&forged, false).is_err(),
+        "replay must retain the owning LibraryRequirements category check"
+    );
+    assert_eq!(state.encode(), bytes);
+}
+
+fn compile(
+    f: &Fixture,
+    document: &library_document::LibraryDocument,
+    catalog: &[LibraryCatalogEntry],
+    bindings: &BTreeMap<BindingId, blueprint::CompiledBindingRequirement>,
+) -> Result<blueprint::CompiledProgram, ProgramCompileError> {
+    let owner = blueprint::SourceOwner {
+        project: cell_id::SystemIdGenerator.next_raw(),
+        resource: f.asset.into_raw(),
+        definition: document.definition.id,
+    };
+    compile_definition(CompileDefinitionInput {
+        owner,
+        definition: &document.definition,
+        library_catalog: catalog,
+        source: blueprint::DefinitionSourceKey {
+            definition: document.definition.id,
+            resource: blueprint::FrozenResourceRef {
+                project: owner.project,
+                resource: owner.resource,
+                kind: blueprint::ResourceKind::BlueprintLibrary,
+                version: blueprint::ResourceVersion::Author {
+                    project_revision: 1,
+                    document_revision: 0,
+                    fingerprint: [9; 32],
+                },
+            },
+        },
+        required_bindings: bindings,
+        imports: &BTreeMap::new(),
+        host_specs: &[],
+        module: CompileModuleKind::Ui,
+    })
+}
+#[test]
+fn compile_bound_call_uses_declared_target_and_rejects_missing_kind_catalog_or_external_context() {
+    let f = fixture();
+    let bindings = BTreeMap::from([
+        (
+            f.first,
+            blueprint::CompiledBindingRequirement::Local {
+                object_kind: ObjectKind::UiWidget,
+            },
+        ),
+        (
+            f.second,
+            blueprint::CompiledBindingRequirement::Local {
+                object_kind: ObjectKind::UiWidget,
+            },
+        ),
+        (
+            f.instance,
+            blueprint::CompiledBindingRequirement::Local {
+                object_kind: ObjectKind::UiInstance,
+            },
+        ),
+        (
+            f.resource,
+            blueprint::CompiledBindingRequirement::Resource {
+                resource_kind: ResourceKind::Ui,
+            },
+        ),
+    ]);
+    let unconfigured = compile(&f, &f.document, &[f.entry.clone()], &bindings).unwrap_err();
+    assert!(
+        unconfigured.message.contains("尚未配置对象绑定"),
+        "{unconfigured:?}"
+    );
+    let mut document = f.document.clone();
+    set_target(&mut document, f.node, Some(f.second));
+    let program = compile(&f, &document, &[f.entry.clone()], &bindings).unwrap();
+    assert_eq!(program.required_library_calls.len(), 1);
+    assert_eq!(
+        program.required_library_calls[0].context_target(),
+        Some(f.second),
+        "same-name bindings are distinct declared identities"
+    );
+    blueprint::PreparedProgram::prepare(Arc::new(program)).unwrap();
+    let mut wrong = bindings.clone();
+    wrong.insert(
+        f.second,
+        blueprint::CompiledBindingRequirement::Local {
+            object_kind: ObjectKind::Entity,
+        },
+    );
+    let failure = compile(&f, &document, &[f.entry.clone()], &wrong).unwrap_err();
+    assert!(failure.message.contains("UiWidget"), "{failure:?}");
+    assert!(
+        compile(&f, &document, &[], &bindings)
+            .unwrap_err()
+            .message
+            .contains("精确实现不可用")
+    );
+    let mut external = f.entry.clone();
+    external.reference.implementation = ImplementationRef::Wasm {
+        package_digest: format!("sha256:{}", "2".repeat(64)),
+        module_digest: format!("sha256:{}", "3".repeat(64)),
+        entry_key: 1,
+        abi_version: 1,
+        profile: SCALAR_WASM_PROFILE.into(),
+    };
+    let source = LibraryPackageSource {
+        project: cell_id::SystemIdGenerator.next_raw(),
+        asset: cell_id::SystemIdGenerator.next_raw(),
+        revision: cell_id::SystemIdGenerator.next_raw(),
+    };
+    external.package_source = Some(source);
+    let mut external_document = document.clone();
+    external_document.definition.library_imports[0].callables[0] = external.reference.clone();
+    external_document.definition.library_imports[0].package_source = Some(source);
+    assert!(
+        library_document::encode_library(&external_document).is_err(),
+        "all external identities match, but Host context still cannot cross the profile gate"
+    );
+    assert!(compile(&f, &external_document, &[external], &bindings).is_err());
+}
+
+#[test]
+fn ordinary_compute_none_keeps_property_bytes_and_save_reopen_encoding() {
+    let mut f = fixture();
+    let definition = &mut f.document.definition;
+    definition.bindings.clear();
+    f.document.requirements.host_kind = LibraryHostKind::Utility;
+    f.document.requirements.bindings.clear();
+    let import = &mut definition.library_imports[0];
+    let spec = &mut import.library.functions[0];
+    spec.host_context = None;
+    spec.effect = CallableEffect::Compute;
+    spec.determinism = CallableDeterminism::InputDeterministic;
+    spec.capabilities.clear();
+    import.callables[0].identity.contract_digest =
+        cell_blueprint_function::contract_digest(&import.library, "write_test_number").unwrap();
+    let node = definition.graphs[0]
+        .data
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == f.node)
+        .unwrap();
+    let NodeProperty::LibraryCall(property) = &mut node.property else {
+        unreachable!()
+    };
+    property.input_overrides.clear();
+    property.parameter_overrides.clear();
+    let expected = format!(
+        r#"{{"import":"{}","function_id":"write_test_number","input_overrides":{{}},"parameter_overrides":{{}}}}"#,
+        property.import.unwrap()
+    );
+    assert_eq!(serde_json::to_string(property).unwrap(), expected);
+    // Recompute the authored dynamic signature after this deliberate fixture
+    // contract switch; no acceptance test silently migrates a real document.
+    definition.graphs[0].data.connections.clear();
+    let mut node = definition.graphs[0]
+        .data
+        .nodes
+        .iter()
+        .find(|n| n.id == f.node)
+        .unwrap()
+        .clone();
+    node.dynamic_pins = node_signature(definition, definition.graphs[0].id, &node, &[]).unwrap();
+    node.pins = node
+        .dynamic_pins
+        .iter()
+        .map(|pin| NamespacedIdGenerator::new(*node.id.as_raw()).derive(format!("pin/{}", pin.id)))
+        .collect();
+    *definition.graphs[0]
+        .data
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == f.node)
+        .unwrap() = node;
+    let bytes = library_document::encode_library(&f.document).unwrap();
+    assert_eq!(
+        library_document::encode_library(&library_document::decode_library(&bytes).unwrap())
+            .unwrap(),
+        bytes
+    );
+    assert!(!String::from_utf8(bytes).unwrap().contains("context_target"));
+}
+
+#[test]
+fn fragments_keep_unconfigured_calls_but_never_carry_bound_object_identity() {
+    use crate::fragment::{
+        copy_blueprint_fragment_for_definition, paste_blueprint_fragment_for_definition,
+    };
+    let f = fixture();
+    let graph = f.document.definition.graphs[0].id;
+    let source_bytes = library_document::encode_library(&f.document).unwrap();
+    let mut bound = f.document.clone();
+    set_target(&mut bound, f.node, Some(f.first));
+    let bound_bytes = library_document::encode_library(&bound).unwrap();
+    assert!(copy_blueprint_fragment_for_definition(&bound.definition, graph, &[f.node]).is_err());
+    assert_eq!(
+        library_document::encode_library(&bound).unwrap(),
+        bound_bytes
+    );
+
+    // The library contract and pins survive, but no object authority travels in
+    // the clipboard: an explicitly unconfigured call remains a useful placeholder.
+    let payload =
+        copy_blueprint_fragment_for_definition(&f.document.definition, graph, &[f.node]).unwrap();
+    assert_eq!(
+        library_document::encode_library(&f.document).unwrap(),
+        source_bytes
+    );
+    let foreign_graph = cell_id::SystemIdGenerator.generate();
+    let mut foreign_definition = BlueprintDefinition::new(cell_id::SystemIdGenerator.generate());
+    foreign_definition.graphs.push(GraphDefinition {
+        id: foreign_graph,
+        name: "Foreign destination".into(),
+        locals: vec![],
+        data: Default::default(),
+    });
+    let foreign = BlueprintLibraryDocument::new(
+        foreign_definition,
+        LibraryRequirements {
+            host_kind: LibraryHostKind::Ui,
+            bindings: BTreeMap::new(),
+        },
+    );
+    let mut accepted = foreign.clone();
+    let inserted = paste_blueprint_fragment_for_definition(
+        &mut accepted.definition,
+        foreign_graph,
+        &payload,
+        40.,
+        50.,
+    )
+    .unwrap();
+    assert_eq!(inserted.len(), 1);
+    let pasted = &accepted.definition.graphs[0].data.nodes[0];
+    assert_eq!(pasted.id, inserted[0]);
+    assert_ne!(pasted.id, f.node);
+    let NodeProperty::LibraryCall(pasted_call) = &pasted.property else {
+        unreachable!()
+    };
+    assert_eq!(pasted_call.context_target, None);
+    assert_eq!(pasted_call.input_overrides, call(&f).input_overrides);
+    assert_eq!(
+        pasted_call.parameter_overrides,
+        call(&f).parameter_overrides
+    );
+    assert_eq!(pasted.dynamic_pins, node(&f).dynamic_pins);
+    library_document::encode_library(&accepted).unwrap();
+
+    // Inject only the otherwise-valid source BindingId into a valid clipboard.
+    // Even the original Definition, where that exact ID exists, must not make
+    // an externally supplied symbol-bound fragment acceptable.
+    let mut malicious: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    let NodeProperty::LibraryCall(bound_call) = &bound.definition.graphs[0]
+        .data
+        .nodes
+        .iter()
+        .find(|node| node.id == f.node)
+        .unwrap()
+        .property
+    else {
+        unreachable!()
+    };
+    malicious["nodes"][0]["property"] =
+        serde_json::to_value(NodeProperty::LibraryCall(bound_call.clone())).unwrap();
+    let malicious = malicious.to_string();
+    for (mut destination, target) in [(f.document.clone(), graph), (foreign, foreign_graph)] {
+        let before = library_document::encode_library(&destination).unwrap();
+        assert!(
+            paste_blueprint_fragment_for_definition(
+                &mut destination.definition,
+                target,
+                &malicious,
+                0.,
+                0.,
+            )
+            .is_err()
+        );
+        assert_eq!(
+            library_document::encode_library(&destination).unwrap(),
+            before,
+            "rejected clipboard must not partially insert nodes, imports or bindings"
+        );
+    }
+    assert_eq!(
+        library_document::encode_library(&f.document).unwrap(),
+        source_bytes
+    );
+}
+
+#[cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
+mod session {
+    use super::*;
+    use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
+    use cell_project::*;
+    fn command(
+        session: &ProjectResourceSession<cell_storage::MemoryStorage, SequenceIdGenerator>,
+        principal: &PrincipalContext,
+        value: ProjectCommand,
+    ) -> ProjectSessionEditRequest {
+        ProjectSessionEditRequest {
+            expected: session.edit_cursor(),
+            command: ProjectCommandRequest {
+                command_id: cell_id::SystemIdGenerator.generate(),
+                expected_revision: session.revision(),
+                principal: principal.clone(),
+                label: "Bind scoped UI context".into(),
+                merge_key: None,
+                dry_run: false,
+                command: value,
+            },
+        }
+    }
+    #[test]
+    fn real_project_prepare_no_apply_confirm_once_noop_history_and_saved_reopen() {
+        pollster::block_on(async {
+            let f = fixture();
+            let bytes = library_document::encode_library(&f.document).unwrap();
+            let mut ids = SequenceIdGenerator::new(132_000_000);
+            let principal = PrincipalContext::new(ids.generate());
+            let mut catalog = db::ResourceCatalog::new(ids.generate(), "Context Project");
+            for capability in ["asset.view", "project.domain.edit", "project.domain.commit"] {
+                catalog
+                    .policies
+                    .insert(PolicyRule::new(
+                        ids.generate(),
+                        SubjectSelector::Principal(principal.principal()),
+                        capability.parse().unwrap(),
+                        db::project_scope(&catalog).unwrap(),
+                        Effect::Allow,
+                    ))
+                    .unwrap();
+            }
+            let now = chrono::Utc::now();
+            catalog.assets.insert(
+                f.asset,
+                db::AssetRecord {
+                    id: f.asset,
+                    kind: library_document::library_asset_kind(),
+                    path: db::AssetPath::new("Blueprints/context.bplibrary").unwrap(),
+                    display_name: "Context".into(),
+                    tags: Default::default(),
+                    current_revision: None,
+                    created_at: now,
+                    updated_at: now,
+                },
+            );
+            let mut state = ProjectResourceState::new(catalog, Default::default()).unwrap();
+            state.working_copies.insert(
+                f.asset,
+                ProjectWorkingCopy {
+                    domain: "cell.blueprint_library".into(),
+                    revision: 0,
+                    dirty: false,
+                    bytes: bytes.clone().into(),
+                },
+            );
+            let mut session = ProjectResourceSession::create(
+                cell_storage::MemoryStorage::default(),
+                state,
+                ProjectAccessMode::Writable,
+                ids,
+                db::HistoryLimits::default(),
+            )
+            .await
+            .unwrap();
+            session
+                .register_domain_adapter(Arc::new(BlueprintLibraryProjectAdapter::new()))
+                .unwrap();
+            let cursor = session.edit_cursor();
+            let history = session.history_state();
+            let prepare_request = command(
+                &session,
+                &principal,
+                ProjectCommand::ApplySemanticAction {
+                    asset: f.asset,
+                    request: request(&f, 0, context_value(f.first)),
+                },
+            );
+            let draft = session
+                .prepare_session_edit(&prepare_request)
+                .await
+                .unwrap();
+            assert!(!draft.preview().changes.is_empty());
+            drop(draft);
+            assert_eq!(session.edit_cursor(), cursor);
+            assert_eq!(session.history_state(), history);
+            assert_eq!(
+                session
+                    .read_domain_document(&principal, f.asset)
+                    .await
+                    .unwrap()
+                    .bytes
+                    .as_ref(),
+                bytes.as_slice()
+            );
+            let prepared = session
+                .prepare_session_edit(&prepare_request)
+                .await
+                .unwrap();
+            let accepted = session.apply_prepared_session_edit(prepared).await;
+            assert_eq!(
+                accepted.status,
+                ProjectSessionEditStatus::AcceptedInSession,
+                "{:?}",
+                accepted.diagnostics
+            );
+            assert_eq!(session.edit_cursor().seq, cursor.seq + 1);
+            assert_eq!(session.history_state().undo_len, history.undo_len + 1);
+            let confirmed = session
+                .read_domain_document(&principal, f.asset)
+                .await
+                .unwrap();
+            let accepted_bytes = confirmed.bytes.as_ref().to_vec();
+            let unchanged_cursor = session.edit_cursor();
+            let unchanged_history = session.history_state();
+            let no_op = command(
+                &session,
+                &principal,
+                ProjectCommand::ApplySemanticAction {
+                    asset: f.asset,
+                    request: request(&f, confirmed.revision, context_value(f.first)),
+                },
+            );
+            let plan = session.prepare_session_edit(&no_op).await.unwrap();
+            let no_op_result = session.apply_prepared_session_edit(plan).await;
+            assert_eq!(
+                no_op_result.status,
+                ProjectSessionEditStatus::AcceptedInSession
+            );
+            assert_eq!(session.edit_cursor(), unchanged_cursor);
+            assert_eq!(session.history_state(), unchanged_history);
+            let undo = command(&session, &principal, ProjectCommand::Undo);
+            assert_eq!(
+                session.accept_in_session(&undo).await.status,
+                ProjectSessionEditStatus::AcceptedInSession
+            );
+            assert_eq!(
+                session
+                    .read_domain_document(&principal, f.asset)
+                    .await
+                    .unwrap()
+                    .bytes
+                    .as_ref(),
+                bytes.as_slice()
+            );
+            let redo = command(&session, &principal, ProjectCommand::Redo);
+            assert_eq!(
+                session.accept_in_session(&redo).await.status,
+                ProjectSessionEditStatus::AcceptedInSession
+            );
+            assert_eq!(
+                session
+                    .read_domain_document(&principal, f.asset)
+                    .await
+                    .unwrap()
+                    .bytes
+                    .as_ref(),
+                accepted_bytes.as_slice()
+            );
+            let save = command(&session, &principal, ProjectCommand::SaveAll);
+            let saved = session
+                .save_all_in_session(&save.command, save.expected)
+                .await;
+            assert_eq!(
+                saved.command.status,
+                ProjectCommandStatus::Applied,
+                "{:?}",
+                saved.command.diagnostics
+            );
+            let mut reopened = ProjectResourceSession::open(
+                session.into_storage(),
+                ProjectAccessMode::Writable,
+                SequenceIdGenerator::new(133_000_000),
+                db::HistoryLimits::default(),
+            )
+            .await
+            .unwrap();
+            reopened
+                .register_domain_adapter(Arc::new(BlueprintLibraryProjectAdapter::new()))
+                .unwrap();
+            let loaded = reopened
+                .read_domain_document(&principal, f.asset)
+                .await
+                .unwrap();
+            assert!(!loaded.dirty);
+            assert_eq!(loaded.bytes.as_ref(), accepted_bytes.as_slice());
+            let decoded = library_document::decode_library(&loaded.bytes).unwrap();
+            let NodeProperty::LibraryCall(call) = &decoded.definition.graphs[0]
+                .data
+                .nodes
+                .iter()
+                .find(|n| n.id == f.node)
+                .unwrap()
+                .property
+            else {
+                unreachable!()
+            };
+            assert_eq!(
+                call.context_target,
+                Some(LibraryContextTarget::Binding { binding: f.first })
+            );
+        });
+    }
+}

@@ -1,0 +1,77 @@
+{
+  "platform": "real Chrome Web Editor",
+  "url": "http://127.0.0.1:18129/",
+  "tab": "1849944980",
+  "product": "web-dist-v1",
+  "project": "project:01a143e5-03c9-7f01-9af9-0b409c0ec259",
+  "source": "formal folder chooser import from saved NativeM6UiValueQA.cell; official lifecycle; no IndexedDB/author JSON injection",
+  "author_operations": {
+    "nodes": 6,
+    "connections": 5,
+    "read_binding_cleared": true,
+    "undo_restored_binding": true,
+    "redo_cleared_binding": true,
+    "picker_restored_actual_slider_binding": true,
+    "name_draft": "one visible W from attempted Web draft typing, graph title unchanged; Escape restored original name",
+    "save": true
+  },
+  "runtime": {
+    "actual_slider_read_print": "0.24870465695858002",
+    "button_write_print": "0.75",
+    "second_slider_controlled_baseline": "explicit actual input reset to 0, repeated Button kept 0; cold new Run starts 0/0 and Button keeps second0",
+    "revoke_button_disabled": true,
+    "later_button_error": "cell.builtin.ui_value_revoked",
+    "prints_after_revoked_input": 0,
+    "stop": true
+  },
+  "cold_reopen": {
+    "page_reloaded": true,
+    "opened_original_project_from_browser_registry": true,
+    "author_layout_two_sliders_zero": true,
+    "new_run_started": true,
+    "button_print": "0.75",
+    "first_slider_at_three_quarters": true,
+    "second_slider_at_zero": true,
+    "stopped": true
+  },
+  "limitations": [
+    "Visible GUI and public Console evidence only; no full Web Session/body/history query claim.",
+    "First attempt using chooser.setFiles did not import; actual foreground system chooser succeeded after manual-window coordination.",
+    "One early screenshot showed the second slider at a nonzero position without sufficient input-event provenance. No cause is asserted. Explicit reset + repeat and clean cold Run both confirmed second remains0.",
+    "Binding popup labels visibly wrap and overlap because full IDs are long. A scoped display repair and final product rerun remain required."
+  ],
+  "screenshots": {
+    "web-read-write.jpg": {
+      "bytes": 41374,
+      "sha256": "610cf778f1ecdb6f6cf1f03f1832a8fdc362978294d3e416a39e5e17a1dcfa65"
+    },
+    "web-binding-cleared.jpg": {
+      "bytes": 82773,
+      "sha256": "ad74ce45561a65eece7f4602518c7e3b6391f86eb17b2569b220c5d4d55ba84e"
+    },
+    "web-read-write-stable.jpg": {
+      "bytes": 44834,
+      "sha256": "28f512b4017b5c863a54c4d94f6e54c91af219258bb2640c2c5979f13cb3b2d7"
+    },
+    "web-author-saved.jpg": {
+      "bytes": 82712,
+      "sha256": "b9affd5f6b1c58203d5df8f136bc071b5a5627dc35995f0c92df670556ee2d73"
+    },
+    "web-revoked.jpg": {
+      "bytes": 52219,
+      "sha256": "0a88b0ab57ed01ed5a59bda36b5fc8484780cdbebe92ce52ce0dc48b8cb32793"
+    },
+    "web-draft.jpg": {
+      "bytes": 82699,
+      "sha256": "fa3981912bf80e69a00b88afbd06a7009b40954b6eda360b32733f2215cce38d"
+    },
+    "web-cold-author.jpg": {
+      "bytes": 73798,
+      "sha256": "43f395cb8f22c19348921c251157b04adaec4d90727d3ee4e787a5b22726d179"
+    },
+    "web-cold-run.jpg": {
+      "bytes": 36407,
+      "sha256": "70d3ab2a284578643622733b26cabbaa723cfc102c466994bc01481603d3ab87"
+    }
+  }
+}

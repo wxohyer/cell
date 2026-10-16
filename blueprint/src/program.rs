@@ -625,6 +625,17 @@ impl CompiledProgram {
             return Err("compiled library bindings exceed budget".into());
         }
         for call in &self.required_library_calls {
+            if let Some(target) = call.context_target() {
+                if self.required_bindings.get(&target)
+                    != Some(&crate::CompiledBindingRequirement::Local {
+                        object_kind: crate::ObjectKind::UiWidget,
+                    })
+                {
+                    return Err(
+                        "bound library context differs from required local UI binding".into(),
+                    );
+                }
+            }
             call.preflight_parameter_projection(&self.types, Default::default())
                 .map_err(|e| e.to_string())?;
         }
@@ -1426,6 +1437,17 @@ fn validate_library_error_graph<'a>(
             if let crate::NodeKind::LibraryFunction { call }
             | crate::NodeKind::LibraryTask { call } = &node.kind
             {
+                if let Some(target) = call.context_target() {
+                    if program.required_bindings.get(&target)
+                        != Some(&crate::CompiledBindingRequirement::Local {
+                            object_kind: crate::ObjectKind::UiWidget,
+                        })
+                    {
+                        return Err(
+                            "bound library context differs from required local UI binding".into(),
+                        );
+                    }
+                }
                 let mut outputs = call.output_types();
                 outputs.extend(call.error_output_types());
                 if !program

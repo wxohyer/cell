@@ -22,6 +22,7 @@ fn identity() -> LibraryIdentity {
 }
 fn spec(id: &str) -> CallableSpec {
     CallableSpec {
+        host_context: None,
         id: id.into(),
         version: "1.0.0".into(),
         name: id.into(),

@@ -3486,6 +3486,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                     "blueprint.symbol"
                         | "blueprint.library_input"
                         | "blueprint.library_parameter"
+                        | "blueprint.library_context"
                         | "blueprint.receiver_event"
                         | "blueprint.host_signature"
                         | "blueprint.conversion_type"

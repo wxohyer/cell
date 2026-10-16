@@ -90,6 +90,39 @@ validator 拥有；[标量目录 fixture](../../blueprint_definition/fixtures/fu
 
 ## 2 SDK 标签语法与归一化
 
+### B2a 绑定对象上下文声明
+
+当前格式版本仍为 1。`CallableSpec.host_context` 是可选的纯合同字段：
+
+```json
+{"kind":"bound_object","object_kind":"ui_widget"}
+```
+
+缺失或显式 null 均为 None，序列化时省略；原无上下文 callable 的正文与摘要黄金字节
+保持。非 None 进入函数合同投影及摘要，不能只靠 capability 文本推断对象类别。
+对象严格使用上述 tag 和字段，重复、未知字段、其它类别或 sequence 形式拒绝。
+只允许 Query / Write Function、Invocation 状态和 Number 输入、参数、输出；数值继续
+执行原 finite、范围、默认值和累计预算。Query 必须 HostEpoch，Write 必须 None epoch，
+二者保持 Unspecified determinism 和显式能力声明。三种 WASM profile 均拒绝该上下文；
+具体 Builtin 发行和当前执行权限由 SDK、冻结编译目录与中央 Host 再次核验。
+
+`LibraryCallProperty.context_target` 是独立作者字段，可选形状为：
+
+```json
+{"kind":"binding","binding":"bpbinding:12345678-1234-4234-8234-123456789abc"}
+```
+
+缺失/null 为 None 且序列化省略。这里只保存所属 Definition 的原 BindingId，不能保存
+RuntimeHandle、Widget/Owner/Run/generation 或 grant。声明有 Host 上下文但尚未选择目标的
+节点可以保存，编译必须报告未配置；Some 目标必须引用本定义真实 LocalTarget，当前
+LibraryRequirements 另须为 Local UiWidget。普通 compute、B1 Task 和没有 Host 上下文的
+调用拒绝 Some。删除/改变绑定类别会使定义校验失败；完整复制经原 bindings 身份映射
+重写 target，不按同名对象重新寻找。库代码只保存抽象绑定，物理 UI 目标仍由原实例
+attachment 解析。该字段不进入普通 AuthorValue、ScalarValue 或业务 Pin 通道。
+
+本段定义结构与字段语义，不代表 B2a 的 SDK / Runtime / Command / GUI 已全部接通或验收。
+当前实施范围及独立出口见 [M6B2 方案](../development/blueprint-function-library-m6b2-plan.md)。
+
 下列语法已由 M1 宏实现，当前用法见[宏说明](../../blueprint_function_macros/README.md)。
 逗号分隔允许末尾逗号，顺序不影响语义；重复字段、
 重复标签和未知选项报错。业务参数必须一一列入 inputs 或 parameters；Context 不计入业务参数。

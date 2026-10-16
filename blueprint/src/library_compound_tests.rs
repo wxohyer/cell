@@ -152,6 +152,7 @@ fn fixture(with_input: bool) -> Fixture {
         determinism: CallableDeterminism::InputDeterministic,
         query_epoch: QueryEpoch::None,
         state_model: CallableStateModel::Invocation,
+        host_context: None,
         inputs: if with_input {
             vec![CallablePortSpec {
                 key: "input".into(),

@@ -51,6 +51,9 @@ pub(super) struct UiControllerState {
     error: Option<String>,
     generation: Arc<AtomicU64>,
     pub(super) refresh_requested: bool,
+    // Read-projection demand only; ProjectSession remains the author authority.
+    layout_projection_active: bool,
+    layout_projection_deferred: bool,
     pending: Option<UiRequestKey>,
     select_created: Option<UiCreatedSelection>,
     font_receipt: Option<UiFontReceipt>,
@@ -304,7 +307,12 @@ impl ProjectController {
             .is_some_and(|snapshot| snapshot.asset == asset)
         {
             self.invalidate_ui_snapshot();
-            self.ui_author.refresh_requested = false;
+            self.ui_author.layout_projection_deferred = true;
+            // A receipt may arrive after navigation has already activated Layout.
+            // In that case its newly retired lease must schedule a fresh read.
+            if !self.ui_author.layout_projection_active {
+                self.ui_author.refresh_requested = false;
+            }
         }
     }
 
@@ -1842,6 +1850,21 @@ impl ProjectController {
             .refresh_requested
             .then(|| "正在读取 UI…".into());
     }
+    /// Device-independent view demand for the existing immutable UI reader.
+    /// Reactivation never copies the Logic projection into an author document.
+    pub(crate) fn set_ui_layout_projection_active(
+        &mut self,
+        active: bool,
+    ) -> Option<ProjectControllerOutcome> {
+        self.ui_author.layout_projection_active = active;
+        if active && self.ui_author.layout_projection_deferred {
+            self.ui_author.layout_projection_deferred = false;
+            self.ui_author.refresh_requested = true;
+            return self.start_ui_refresh();
+        }
+        None
+    }
+
     pub fn ui_refresh(&mut self) -> ProjectControllerOutcome {
         self.invalidate_ui_snapshot();
         self.start_ui_refresh()
@@ -1859,6 +1882,7 @@ impl ProjectController {
             return None;
         }
         self.ui_author.refresh_requested = false;
+        self.ui_author.layout_projection_deferred = false;
         let key = self.ui_request_key()?;
         let session = self.session.as_ref()?.clone();
         #[cfg(feature = "memory-authoring-test")]

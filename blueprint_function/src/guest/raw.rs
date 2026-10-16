@@ -247,6 +247,7 @@ pub struct StaticError {
 }
 #[derive(Clone, Copy)]
 pub struct StaticCallable {
+    pub host_context: Option<HostContextSpec>,
     pub id: &'static str,
     pub version: &'static str,
     pub name: &'static str,
@@ -484,6 +485,10 @@ const fn record<const N: usize>(library: &StaticLibrary, buffer_profile: bool) -
         assert!(
             matches!(function.call_kind, CallableKind::Task),
             "guest exports must be compute Tasks"
+        );
+        assert!(
+            function.host_context.is_none(),
+            "guest raw cannot carry a bound Host context"
         );
         assert!(
             function.capabilities.is_empty(),
@@ -816,6 +821,7 @@ fn decode_profile(bytes: &[u8], buffer_profile: bool) -> NodeResult<GuestLibrary
             });
         }
         let function = CallableSpec {
+            host_context: None,
             id: function_id.clone(),
             version,
             name,

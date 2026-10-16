@@ -2,6 +2,7 @@ use cell_blueprint_function::{buffer::*, *};
 use std::collections::BTreeMap;
 fn spec() -> CallableSpec {
     CallableSpec {
+        host_context: None,
         id: "buffer".into(),
         version: "1.0.0".into(),
         name: "Buffer".into(),

@@ -156,6 +156,7 @@ fn fixture_with_capabilities(
             determinism: CallableDeterminism::InputDeterministic,
             query_epoch: QueryEpoch::None,
             state_model: CallableStateModel::Invocation,
+            host_context: None,
             inputs: vec![],
             parameters: vec![],
             outputs: vec![CallablePortSpec {

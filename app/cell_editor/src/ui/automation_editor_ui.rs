@@ -39,16 +39,33 @@ struct HostScope {
     focus_generation: u64,
     origin: ViewOrigin,
 }
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct ViewOrigin {
     project: db::ProjectId,
     asset: db::AssetId,
+    kind: EditorKind,
+    ui_views: Option<crate::ui_author_view::UiAuthorViews>,
     document_root: WidgetId,
     grid: WidgetId,
     key: String,
 }
+impl PartialEq for ViewOrigin {
+    fn eq(&self, other: &Self) -> bool {
+        self.project == other.project
+            && self.asset == other.asset
+            && self.kind == other.kind
+            && self.document_root == other.document_root
+            && self.grid == other.grid
+            && self.key == other.key
+    }
+}
 impl ViewOrigin {
     fn resolve(&self, scene: &eui::UiScene) -> Result<EditorUiViewIdentity, BridgeError> {
+        if self.ui_views.as_ref().is_some_and(|views| {
+            views.surface() != ui_editor_frontend::author_view::UiAuthorSurface::Logic
+        }) {
+            return Err(error("stale_observation", "UI 作者表面已离开 Logic"));
+        }
         scene
             .with_widget_bounded(self.grid, SemanticsLimits::default(), |widget| {
                 let grid = widget
@@ -69,7 +86,7 @@ impl ViewOrigin {
                 Ok(EditorUiViewIdentity {
                     project: self.project,
                     asset: self.asset,
-                    kind: EditorKind::Blueprint,
+                    kind: self.kind,
                     document_root: self.document_root,
                     group: group.map(str::to_owned),
                 })
@@ -183,10 +200,25 @@ fn map_guard(error: BridgeError) -> SemanticsRejection {
 }
 
 impl CellEditor {
+    /// Source kind comes from the actual owning document and active author surface.
+    /// Scene Logic and UI Layout are deliberately outside this Inspector lane.
+    fn editor_ui_document_kind(&self) -> Option<EditorKind> {
+        match self.project_controller.active_document()?.1 {
+            EditorKind::Blueprint => Some(EditorKind::Blueprint),
+            EditorKind::Ui
+                if self.ui_author_surface()
+                    == Some(ui_editor_frontend::author_view::UiAuthorSurface::Logic) =>
+            {
+                Some(EditorKind::Ui)
+            }
+            _ => None,
+        }
+    }
+
     fn editor_ui_guard_state(&self) -> EditorUiGuardState {
         let context = self
-            .project_controller
-            .blueprint_edit_context()
+            .editor_ui_document_kind()
+            .and_then(|_| self.project_controller.blueprint_edit_context())
             .map(Into::into);
         let inspector = self.blueprint_views.inspector_identity();
         let active_view = None; // Filled from bounded live Scene only at consumption.
@@ -227,16 +259,20 @@ impl CellEditor {
     }
 
     fn editor_ui_view_origin(&self) -> Result<ViewOrigin, BridgeError> {
-        let (project, asset, document_root, grid, key) = self
+        let (project, asset, kind, document_root, grid, key) = self
             .editor_documents
-            .active_blueprint_view_identity()
-            .ok_or_else(|| error("unsupported", "当前不是独立 Blueprint 文档"))?;
+            .active_blueprint_inspector_view_identity()
+            .ok_or_else(|| error("unsupported", "当前不是独立 Blueprint 或 UI Logic 文档"))?;
         if key.len() > SemanticsLimits::default().string_bytes {
             return Err(error("budget_exceeded", "文档身份超过语义预算"));
         }
         Ok(ViewOrigin {
             project,
             asset,
+            kind,
+            ui_views: (kind == EditorKind::Ui)
+                .then(|| self.editor_documents.active_ui_views())
+                .flatten(),
             document_root,
             grid,
             key: key.to_owned(),
@@ -246,8 +282,9 @@ impl CellEditor {
     fn editor_ui_scope(&self, context: &EditorUiContext) -> Result<HostScope, BridgeError> {
         let state = self.editor_ui_guard_state();
         if state.context.as_ref() != Some(context)
-            || self.project_controller.active_document()
-                != Some((context.asset, EditorKind::Blueprint))
+            || self.editor_ui_document_kind().is_none_or(|kind| {
+                self.project_controller.active_document() != Some((context.asset, kind))
+            })
             || !state.inspector_owner_is_editor
             || state.inspector_context.map(EditorUiContext::from).as_ref() != Some(context)
             || state.foreign_author_pending
@@ -276,6 +313,12 @@ impl CellEditor {
             return Err(error("invalid_target", "当前 Inspector 不是函数库调用节点"));
         }
         let origin = self.editor_ui_view_origin()?;
+        if origin.project != context.project || origin.asset != context.asset {
+            return Err(error(
+                "stale_observation",
+                "活动文档不属于此 Inspector 作者来源",
+            ));
+        }
         let view = origin.resolve(self.declarative.runtime().scene())?;
         if self.blueprint_views.semantics_interaction_blocked(
             self.declarative.runtime().scene(),
@@ -738,8 +781,8 @@ impl CellEditor {
         let session = self.project_controller.automation_session();
         let generation = self.project_controller.automation_generation();
         let context = self
-            .project_controller
-            .blueprint_edit_context()
+            .editor_ui_document_kind()
+            .and_then(|_| self.project_controller.blueprint_edit_context())
             .map(EditorUiContext::from);
         let retire = self
             .automation_editor_ui
@@ -842,6 +885,13 @@ fn validate_select(
     context: &EditorUiContext,
     target: &cell_semantics::SemanticRef,
 ) -> Result<(), BridgeError> {
+    // Validate the real mounted document/group before changing even view-only
+    // selection. A cached controller context does not identify the active grid.
+    let origin = app.editor_ui_view_origin()?;
+    if origin.project != context.project || origin.asset != context.asset {
+        return Err(error("stale_observation", "活动文档不属于此节点作者来源"));
+    }
+    origin.resolve(app.declarative.runtime().scene())?;
     let (owner, graph, node) = blueprint_editor::parse_node_target(target).ok_or_else(|| {
         error(
             "invalid_target",
@@ -851,7 +901,9 @@ fn validate_select(
     if owner != context.asset.into_raw()
         || graph != context.graph
         || app.project_controller.current_project_id() != Some(context.project)
-        || app.project_controller.active_document() != Some((context.asset, EditorKind::Blueprint))
+        || app.editor_ui_document_kind().is_none_or(|kind| {
+            app.project_controller.active_document() != Some((context.asset, kind))
+        })
         || app
             .project_controller
             .blueprint_edit_context()
@@ -939,3 +991,7 @@ fn observation_value(observation: &Observation) -> serde_json::Value {
 #[cfg(test)]
 #[path = "automation_editor_ui_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "automation_embedded_ui_tests.rs"]
+mod embedded_tests;

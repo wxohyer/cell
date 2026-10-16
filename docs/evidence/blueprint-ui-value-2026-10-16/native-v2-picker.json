@@ -1,0 +1,484 @@
+{
+  "instance": {
+    "build": "cell_editor 0.1.0:363684224:1792145056968356858",
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native-app-v2/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "instance": "839c9cf9-1ddf-4e5f-8bb6-57a428ff78f4",
+    "pid": 76281,
+    "protocol": 1,
+    "schema_id": "cell.automation_instance",
+    "socket": "/tmp/cell-editor-baseline-1-501/839c9cf9-1ddf-4e5f-8bb6-57a428ff78f4.sock",
+    "started_unix_ms": 1792145193724
+  },
+  "labels": [
+    "未配置对象绑定",
+    "ui.activate target",
+    "ui.value_changed target"
+  ],
+  "observed": {
+    "context": {
+      "asset": "asset:01a143f6-0a02-75e3-aada-462999126dd3",
+      "document_revision": 27,
+      "graph": {
+        "Definition": {
+          "definition": "bpdefinition:01a143f7-8554-78f2-abce-5b5eb6c6e16a",
+          "graph": "bpgraph:01a143f7-8554-78f2-abce-5b67b066b9e1"
+        }
+      },
+      "project": "project:01a143e5-03c9-7f01-9af9-0b409c0ec259",
+      "project_revision": 7
+    },
+    "generation": "a47b9e44-6e00-457f-b92b-65a4d3f87439",
+    "nodes": [
+      {
+        "actions": [],
+        "bounds": [
+          1140.0,
+          174.0,
+          1440.0,
+          878.0
+        ],
+        "clip": [
+          1140.0,
+          174.0,
+          1440.0,
+          878.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": null,
+        "owner": "f16a698c-7f6d-4585-a73c-6129356ff0a9",
+        "parent": null,
+        "read_only": false,
+        "role": "Generic",
+        "sensitive": false,
+        "target": "f16a698c-7f6d-4585-a73c-6129356ff0a9",
+        "text_selection": null,
+        "value": null
+      },
+      {
+        "actions": [],
+        "bounds": [
+          1140.0,
+          174.0,
+          1440.0,
+          206.0
+        ],
+        "clip": [
+          1140.0,
+          174.0,
+          1440.0,
+          878.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": null,
+        "owner": "f209be48-198a-4a45-8a50-932f0464944a",
+        "parent": "f16a698c-7f6d-4585-a73c-6129356ff0a9",
+        "read_only": false,
+        "role": "Generic",
+        "sensitive": false,
+        "target": "f209be48-198a-4a45-8a50-932f0464944a",
+        "text_selection": null,
+        "value": null
+      },
+      {
+        "actions": [],
+        "bounds": [
+          1140.0,
+          174.0,
+          1440.0,
+          206.0
+        ],
+        "clip": [
+          1140.0,
+          174.0,
+          1440.0,
+          878.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": null,
+        "owner": "68fb9a09-b051-4d93-9193-19149f6ce41a",
+        "parent": "f209be48-198a-4a45-8a50-932f0464944a",
+        "read_only": false,
+        "role": "Generic",
+        "sensitive": false,
+        "target": "68fb9a09-b051-4d93-9193-19149f6ce41a",
+        "text_selection": null,
+        "value": null
+      },
+      {
+        "actions": [],
+        "bounds": [
+          1152.0,
+          180.0,
+          1176.0,
+          198.85714721679688
+        ],
+        "clip": [
+          1140.0,
+          174.0,
+          1440.0,
+          206.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": "名称",
+        "owner": "fa05a718-a532-40fd-8514-bfdbbae152af",
+        "parent": "68fb9a09-b051-4d93-9193-19149f6ce41a",
+        "read_only": false,
+        "role": "Text",
+        "sensitive": false,
+        "target": "fa05a718-a532-40fd-8514-bfdbbae152af",
+        "text_selection": null,
+        "value": null
+      },
+      {
+        "actions": [],
+        "bounds": [
+          1232.0,
+          174.0,
+          1428.0,
+          200.0
+        ],
+        "clip": [
+          1140.0,
+          174.0,
+          1440.0,
+          206.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": null,
+        "owner": "c1ae2462-0f8e-44d0-bb16-88796a37c049",
+        "parent": "68fb9a09-b051-4d93-9193-19149f6ce41a",
+        "read_only": false,
+        "role": "TextInput",
+        "sensitive": false,
+        "target": "c1ae2462-0f8e-44d0-bb16-88796a37c049",
+        "text_selection": [
+          18,
+          18
+        ],
+        "value": "读取控件数值"
+      },
+      {
+        "actions": [],
+        "bounds": [
+          1140.0,
+          206.0,
+          1440.0,
+          238.0
+        ],
+        "clip": [
+          1140.0,
+          174.0,
+          1440.0,
+          878.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": null,
+        "owner": "f08c9acf-e08f-4f09-94f0-919663802d53",
+        "parent": "f16a698c-7f6d-4585-a73c-6129356ff0a9",
+        "read_only": false,
+        "role": "Generic",
+        "sensitive": false,
+        "target": "f08c9acf-e08f-4f09-94f0-919663802d53",
+        "text_selection": null,
+        "value": null
+      },
+      {
+        "actions": [],
+        "bounds": [
+          1140.0,
+          206.0,
+          1440.0,
+          238.0
+        ],
+        "clip": [
+          1140.0,
+          174.0,
+          1440.0,
+          878.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": null,
+        "owner": "95f6847c-33a9-47f2-89c3-ae50078dbfc5",
+        "parent": "f08c9acf-e08f-4f09-94f0-919663802d53",
+        "read_only": false,
+        "role": "Generic",
+        "sensitive": false,
+        "target": "95f6847c-33a9-47f2-89c3-ae50078dbfc5",
+        "text_selection": null,
+        "value": null
+      },
+      {
+        "actions": [],
+        "bounds": [
+          1152.0,
+          212.0,
+          1176.0,
+          230.85714721679688
+        ],
+        "clip": [
+          1140.0,
+          206.0,
+          1440.0,
+          238.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": "启用",
+        "owner": "780fae72-ca07-4286-8c8c-78e1873d2cdc",
+        "parent": "95f6847c-33a9-47f2-89c3-ae50078dbfc5",
+        "read_only": false,
+        "role": "Text",
+        "sensitive": false,
+        "target": "780fae72-ca07-4286-8c8c-78e1873d2cdc",
+        "text_selection": null,
+        "value": null
+      },
+      {
+        "actions": [],
+        "bounds": [
+          1232.0,
+          206.0,
+          1428.0,
+          232.0
+        ],
+        "clip": [
+          1140.0,
+          206.0,
+          1440.0,
+          238.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": null,
+        "owner": "4a14f563-ab7e-4160-b2e2-6a2c2877997b",
+        "parent": "95f6847c-33a9-47f2-89c3-ae50078dbfc5",
+        "read_only": false,
+        "role": "Generic",
+        "sensitive": false,
+        "target": "4a14f563-ab7e-4160-b2e2-6a2c2877997b",
+        "text_selection": null,
+        "value": null
+      },
+      {
+        "actions": [],
+        "bounds": [
+          1240.0,
+          211.0,
+          1420.0,
+          227.0
+        ],
+        "clip": [
+          1140.0,
+          206.0,
+          1440.0,
+          238.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": "",
+        "owner": "df74806e-d5aa-418a-b303-ea7e81f2de75",
+        "parent": "4a14f563-ab7e-4160-b2e2-6a2c2877997b",
+        "read_only": false,
+        "role": "CheckBox",
+        "sensitive": false,
+        "target": "df74806e-d5aa-418a-b303-ea7e81f2de75",
+        "text_selection": null,
+        "value": null
+      },
+      {
+        "actions": [],
+        "bounds": [
+          1140.0,
+          238.0,
+          1440.0,
+          270.0
+        ],
+        "clip": [
+          1140.0,
+          174.0,
+          1440.0,
+          878.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": null,
+        "owner": "eea9986a-c69d-4dbe-b62a-3650a06a129b",
+        "parent": "f16a698c-7f6d-4585-a73c-6129356ff0a9",
+        "read_only": false,
+        "role": "Generic",
+        "sensitive": false,
+        "target": "eea9986a-c69d-4dbe-b62a-3650a06a129b",
+        "text_selection": null,
+        "value": null
+      },
+      {
+        "actions": [],
+        "bounds": [
+          1140.0,
+          238.0,
+          1440.0,
+          270.0
+        ],
+        "clip": [
+          1140.0,
+          174.0,
+          1440.0,
+          878.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": null,
+        "owner": "e6bd065e-83b7-45cd-ae14-5ee15352e487",
+        "parent": "eea9986a-c69d-4dbe-b62a-3650a06a129b",
+        "read_only": false,
+        "role": "Generic",
+        "sensitive": false,
+        "target": "e6bd065e-83b7-45cd-ae14-5ee15352e487",
+        "text_selection": null,
+        "value": null
+      },
+      {
+        "actions": [],
+        "bounds": [
+          1152.0,
+          244.0,
+          1200.0,
+          262.8571472167969
+        ],
+        "clip": [
+          1140.0,
+          238.0,
+          1440.0,
+          270.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": "对象绑定",
+        "owner": "9bb6eb47-fb9e-4581-a9db-ffd5e530b155",
+        "parent": "e6bd065e-83b7-45cd-ae14-5ee15352e487",
+        "read_only": false,
+        "role": "Text",
+        "sensitive": false,
+        "target": "9bb6eb47-fb9e-4581-a9db-ffd5e530b155",
+        "text_selection": null,
+        "value": null
+      },
+      {
+        "actions": [],
+        "bounds": [
+          1232.0,
+          238.0,
+          1428.0,
+          264.0
+        ],
+        "clip": [
+          1140.0,
+          238.0,
+          1440.0,
+          270.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": null,
+        "owner": "29f7d948-155b-4c44-988f-978b794bf1db",
+        "parent": "e6bd065e-83b7-45cd-ae14-5ee15352e487",
+        "read_only": false,
+        "role": "Generic",
+        "sensitive": false,
+        "target": "29f7d948-155b-4c44-988f-978b794bf1db",
+        "text_selection": null,
+        "value": null
+      },
+      {
+        "actions": [
+          "set_value",
+          "focus"
+        ],
+        "bounds": [
+          1232.0,
+          238.0,
+          1428.0,
+          264.0
+        ],
+        "clip": [
+          1140.0,
+          238.0,
+          1440.0,
+          270.0
+        ],
+        "description": null,
+        "enabled": true,
+        "focused": false,
+        "label": null,
+        "owner": "d7d979f1-0efd-4fcb-96d4-e2b401af4cdf",
+        "parent": "29f7d948-155b-4c44-988f-978b794bf1db",
+        "read_only": false,
+        "role": "ComboBox",
+        "sensitive": false,
+        "target": "d7d979f1-0efd-4fcb-96d4-e2b401af4cdf",
+        "text_selection": null,
+        "value": "ui.value_changed target"
+      }
+    ],
+    "observation_kind": "blueprint_inspector",
+    "options": [
+      {
+        "enabled": true,
+        "key": "declaration/1/bpnode:01a143f8-013f-7df2-86f6-87a452039db1/library.context/0",
+        "label": "未配置对象绑定",
+        "owner": "d7d979f1-0efd-4fcb-96d4-e2b401af4cdf",
+        "selected": false,
+        "target": null
+      },
+      {
+        "enabled": true,
+        "key": "declaration/1/bpnode:01a143f8-013f-7df2-86f6-87a452039db1/library.context/1",
+        "label": "ui.activate target",
+        "owner": "d7d979f1-0efd-4fcb-96d4-e2b401af4cdf",
+        "selected": false,
+        "target": null
+      },
+      {
+        "enabled": true,
+        "key": "declaration/1/bpnode:01a143f8-013f-7df2-86f6-87a452039db1/library.context/2",
+        "label": "ui.value_changed target",
+        "owner": "d7d979f1-0efd-4fcb-96d4-e2b401af4cdf",
+        "selected": true,
+        "target": null
+      }
+    ],
+    "root": "f16a698c-7f6d-4585-a73c-6129356ff0a9",
+    "selected": {
+      "identity": {
+        "document": "01a143f6-0a02-75e3-aada-462999126dd3",
+        "identity": "document_path",
+        "path": "behavior/bpdefinition:01a143f7-8554-78f2-abce-5b5eb6c6e16a/graphs/bpgraph:01a143f7-8554-78f2-abce-5b67b066b9e1/nodes/bpnode:01a143f8-013f-7df2-86f6-87a452039db1"
+      },
+      "kind": "blueprint.node"
+    },
+    "window_focused": true
+  },
+  "same_binding_semantic_query_equal": true,
+  "author_layout_edits_preserved": true
+}

@@ -85,6 +85,29 @@ message、field，检查文本预算与字段归属；未知业务码变为受�
 失败不产生默认成功输出，效果已经发生时不声称回滚。原生 Function 必须是可信、短时且有界的代码；
 本 SDK 不对任意原生 Rust 代码提供抢占或客体隔离。
 
+## 显式绑定 Host 上下文（B2a SDK）
+
+`host_context = "ui_widget"` 函数标签生成唯一 Definition 元数据
+`{"kind":"bound_object","object_kind":"ui_widget"}`，只用于业务字段为 Number 的借用 Query/Effect Context
+Query/Write Function。Context 仍不是业务 Pin，不进入 CallArguments、ScalarValue 或普通
+parameter；SDK 不接收 BindingId、控件名、RuntimeHandle，不负责解析真实对象或授予权限。
+生产 `org.cell.ui_value` 的真实对象 proof、当前 Run 授权及有限 Number 类型检查由 Runtime/App
+单独接入，本层 Rust adapter/测试不代表实际 Native/Web UI 或作者保存重开完成。
+
+NativeLibrary 注册及 invoke_exact 沿原完整引用、target、全部声明能力与输入校验。Context 的
+get/set 共用同一次调用的 ValueBudget 与首个非 Business 系统错误；权限、Host、次数/字节、
+归一化错误一旦发生，后续 get/set 不再调用 Host。函数捕获局部错误后返回 Ok、合法常量或声明
+Business 都不能覆盖系统失败；Query epoch 的晚变化也不能覆盖更早 fault。错误文本在复制到
+sticky 状态前有界检查，最终仍校验 error 大小与 field 归属。正常声明 Business 与旧 None
+Context 的本地业务错误处理保持；已有成功 Host 写入不补偿、不重放，最终失败不声称回滚。
+
+Some host_context 进入原 canonical 函数投影及摘要；None 完全省略，旧 Compute/B1/raw 黄金
+不新增字段或 tag。StaticCallable 的 Rust 构造新增 host_context，旧源码需显式 None；只有
+Native 的静态描述可为 Some，旧 scalar/buffer raw、三类 Wire/guest、typed、owned Task 均
+拒绝 Some，不增 imports。旧 Query/Effect 演示 None 仍可在 SDK 测试宿主中使用；生产授权
+不能因为 metadata/目录存在而自动放行。通用 Rust Host 和函数体仍须受信、短时有界，SDK
+不提供任意原生 Rust 的抢占或 heap 沙箱。
+
 ## 可信内置有限 Task（M6B1 SDK）
 
 `observations=true` 显式选择 owned Task adapter，仅用于 scalar compute Task；第一个参数为

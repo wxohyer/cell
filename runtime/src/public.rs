@@ -1300,7 +1300,7 @@ impl RunSession {
         owners: &BTreeSet<OwnerId>,
         host: &mut dyn HostDispatcher,
     ) {
-        if let Some(epoch) = self.query_epoch.checked_add(1) {
+        if let Ok(epoch) = self.next_query_epoch() {
             self.query_epoch = epoch;
         } else {
             self.state = RunState::Faulted;

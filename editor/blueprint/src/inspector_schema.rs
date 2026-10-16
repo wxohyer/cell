@@ -31,6 +31,7 @@ pub enum Field {
     LibraryInput(crate::PortId),
     LibraryParameter(crate::FieldId),
     LibraryErrorMode,
+    LibraryContext,
     LibraryDiagnostic,
 }
 
@@ -73,6 +74,7 @@ impl Field {
             Self::LibraryParameter(id) => return Cow::Owned(format!("library.parameter.{id}")),
             Self::LibraryDiagnostic => "library.diagnostic",
             Self::LibraryErrorMode => "library.error_mode",
+            Self::LibraryContext => "library.context",
         })
     }
 }
@@ -113,7 +115,8 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
         Field::LibraryInput(_)
         | Field::LibraryParameter(_)
         | Field::LibraryDiagnostic
-        | Field::LibraryErrorMode => FieldEditorKind::ReadOnly,
+        | Field::LibraryErrorMode
+        | Field::LibraryContext => FieldEditorKind::ReadOnly,
         Field::Symbol
         | Field::ReceiverEvent
         | Field::HostOperation
@@ -312,7 +315,10 @@ pub fn parse_field(
         _ => Err(error()),
     };
     let (name, value) = match field {
-        Field::LibraryInput(_) | Field::LibraryParameter(_) | Field::LibraryErrorMode => {
+        Field::LibraryInput(_)
+        | Field::LibraryParameter(_)
+        | Field::LibraryErrorMode
+        | Field::LibraryContext => {
             return Err("函数库字段需要当前图与节点的完整作者上下文".into());
         }
         Field::LibraryDiagnostic => return Err("函数库合同信息为只读".into()),
@@ -433,6 +439,102 @@ mod tests {
     }
 
     #[test]
+    fn library_context_labels_are_readable_unambiguous_and_preserve_exact_binding_values() {
+        use crate::{BindingDeclaration, BindingKind};
+        let cases = [
+            (
+                vec![
+                    ("Slider", BindingKind::LocalTarget),
+                    ("Slider", BindingKind::Resource),
+                    ("Button", BindingKind::LocalTarget),
+                ],
+                vec!["未配置对象绑定", "Slider", "Button"],
+            ),
+            (
+                vec![
+                    ("foo", BindingKind::LocalTarget),
+                    ("foo", BindingKind::LocalTarget),
+                    ("foo · 1", BindingKind::LocalTarget),
+                ],
+                vec!["未配置对象绑定", "1. foo", "2. foo", "3. foo · 1"],
+            ),
+            (
+                vec![
+                    ("  A\n B  ", BindingKind::LocalTarget),
+                    ("A\tB", BindingKind::LocalTarget),
+                    ("1. A B", BindingKind::LocalTarget),
+                ],
+                vec!["未配置对象绑定", "1. A B", "2. A B", "3. 1. A B"],
+            ),
+            (
+                vec![
+                    (" 未配置对象绑定 ", BindingKind::LocalTarget),
+                    ("Other", BindingKind::LocalTarget),
+                ],
+                vec!["未配置对象绑定", "1. 未配置对象绑定", "2. Other"],
+            ),
+            (
+                vec![(" Bound \t Slider ", BindingKind::LocalTarget)],
+                vec!["未配置对象绑定", "Bound Slider"],
+            ),
+        ];
+        for (specifications, expected_labels) in cases {
+            let declarations = specifications
+                .into_iter()
+                .map(|(name, kind)| BindingDeclaration {
+                    id: SystemIdGenerator.generate(),
+                    name: name.into(),
+                    kind,
+                })
+                .collect::<Vec<_>>();
+            let original = declarations.clone();
+            let choices = library_context_choices(&declarations);
+            assert_eq!(
+                choices
+                    .iter()
+                    .map(|choice| choice.label.as_str())
+                    .collect::<Vec<_>>(),
+                expected_labels
+            );
+            assert_eq!(
+                choices
+                    .iter()
+                    .map(|choice| choice.label.as_str())
+                    .collect::<BTreeSet<_>>()
+                    .len(),
+                choices.len()
+            );
+            assert_eq!(choices[0].value, SemanticValue::Null);
+            let expected_values = declarations
+                .iter()
+                .filter(|declaration| declaration.kind == BindingKind::LocalTarget)
+                .map(|declaration| {
+                    SemanticValue::Object(std::collections::BTreeMap::from([(
+                        "library.binding".parse().unwrap(),
+                        SemanticValue::Text(declaration.id.to_string()),
+                    )]))
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                choices
+                    .iter()
+                    .skip(1)
+                    .map(|choice| choice.value.clone())
+                    .collect::<Vec<_>>(),
+                expected_values
+            );
+            assert_eq!(declarations, original, "labels cannot mutate author data");
+            for (choice, declaration) in choices.iter().skip(1).zip(
+                declarations
+                    .iter()
+                    .filter(|d| d.kind == BindingKind::LocalTarget),
+            ) {
+                assert!(!choice.label.contains(&declaration.id.to_string()));
+            }
+        }
+    }
+
+    #[test]
     fn all_node_families_have_unique_stable_inspector_row_keys() {
         for template in NodeTemplate::ALL {
             let node = node(template);
@@ -499,6 +601,49 @@ pub struct InspectorContext {
 pub struct ReferenceChoice {
     pub label: String,
     pub value: cell_semantics::SemanticValue,
+}
+
+/// Labels are presentation only. Keep the original eligible declaration order
+/// and exact BindingId value independently of normalized, potentially repeated names.
+fn library_context_choices(bindings: &[crate::BindingDeclaration]) -> Vec<ReferenceChoice> {
+    const UNCONFIGURED: &str = "未配置对象绑定";
+    let eligible = bindings
+        .iter()
+        .filter(|binding| binding.kind == crate::BindingKind::LocalTarget)
+        .map(|binding| {
+            (
+                binding,
+                binding
+                    .name
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut names = std::collections::BTreeSet::new();
+    let ambiguous = eligible
+        .iter()
+        .any(|(_, name)| name == UNCONFIGURED || !names.insert(name.as_str()));
+    let mut result = Vec::with_capacity(eligible.len() + 1);
+    result.push(ReferenceChoice {
+        label: UNCONFIGURED.into(),
+        value: cell_semantics::SemanticValue::Null,
+    });
+    result.extend(
+        eligible
+            .into_iter()
+            .enumerate()
+            .map(|(index, (binding, name))| ReferenceChoice {
+                label: if ambiguous {
+                    format!("{}. {}", index + 1, name)
+                } else {
+                    name
+                },
+                value: crate::function_library::context_value(binding.id),
+            }),
+    );
+    result
 }
 fn context_valid(ctx: &InspectorContext) -> bool {
     matches!(ctx.graph,crate::GraphTarget::Definition{definition,graph} if definition==ctx.definition.id&&ctx.definition.graph(graph).is_some())
@@ -718,6 +863,26 @@ fn library_fields(
             label: "业务错误".into(),
             editor: FieldEditorKind::Choice,
             value: crate::library_error_authoring::error_mode_name(property.error_mode).into(),
+        });
+    }
+    if spec.host_context.is_some() {
+        let label = property
+            .context_target
+            .and_then(|target| {
+                let blueprint_definition::LibraryContextTarget::Binding { binding } = target;
+                ctx.definition
+                    .bindings
+                    .iter()
+                    .find(|candidate| candidate.id == binding)
+                    .map(|candidate| candidate.name.clone())
+            })
+            .unwrap_or_else(|| "未配置对象绑定".into());
+        rows.push(FieldSpec {
+            field: Field::LibraryContext,
+            key: Field::LibraryContext.key(),
+            label: "对象绑定".into(),
+            editor: FieldEditorKind::Reference,
+            value: label,
         });
     }
     let crate::GraphTarget::Definition { graph, .. } = ctx.graph;
@@ -1126,6 +1291,9 @@ pub fn reset_field_with_context(
     field: Field,
     ctx: &InspectorContext,
 ) -> Result<BlueprintEditKind, String> {
+    if field == Field::LibraryContext {
+        return parse_typed_field(node, field, &cell_semantics::SemanticValue::Null, ctx);
+    }
     library_field(node, field, ctx)?;
     library_edit(node, field, cell_semantics::SemanticValue::Null, ctx)
 }
@@ -1147,6 +1315,7 @@ fn library_edit(
     // do not copy unrelated compound overrides into a throwaway preview.
     let mut candidate =
         crate::NodeProperty::LibraryCall(blueprint_definition::LibraryCallProperty {
+            context_target: call.context_target,
             import: call.import,
             function_id: call.function_id.clone(),
             error_mode: call.error_mode,
@@ -1188,6 +1357,11 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
         });
     }
     match field {
+        Field::LibraryContext => {
+            if library_context(node, ctx).is_ok_and(|(_, _, spec, _)| spec.host_context.is_some()) {
+                result.extend(library_context_choices(&d.bindings));
+            }
+        }
         Field::LibraryErrorMode => {
             if library_context(node, ctx).is_ok_and(|(_, _, spec, _)| {
                 crate::library_error_authoring::capture_business_eligible(spec)
@@ -1550,6 +1724,14 @@ pub fn field_value(
         return None;
     }
     match field {
+        Field::LibraryContext => library_context(node, ctx).ok().map(|(call, _, _, _)| {
+            call.context_target
+                .map(|target| {
+                    let blueprint_definition::LibraryContextTarget::Binding { binding } = target;
+                    crate::function_library::context_value(binding)
+                })
+                .unwrap_or(V::Null)
+        }),
         Field::LibraryErrorMode => library_context(node, ctx).ok().map(|(call, _, _, _)| {
             V::Text(crate::library_error_authoring::error_mode_name(call.error_mode).into())
         }),
@@ -1682,6 +1864,25 @@ pub fn parse_typed_field(
 ) -> Result<BlueprintEditKind, String> {
     if !choices(node, field, ctx).iter().any(|c| &c.value == value) {
         return Err("选项已失效或属于另一份定义".into());
+    }
+    if field == Field::LibraryContext {
+        let (call, _, _, _) = library_context(node, ctx)?;
+        let mut candidate =
+            crate::NodeProperty::LibraryCall(blueprint_definition::LibraryCallProperty {
+                import: call.import,
+                function_id: call.function_id.clone(),
+                error_mode: call.error_mode,
+                context_target: call.context_target,
+                input_overrides: Default::default(),
+                parameter_overrides: Default::default(),
+            });
+        crate::function_library::apply_context(&ctx.definition, &mut candidate, value)
+            .map_err(|error| error.to_string())?;
+        return Ok(BlueprintEditKind::SetProperty {
+            node: node.id,
+            name: "blueprint.library_context".into(),
+            value: value.clone(),
+        });
     }
     if field == Field::LibraryErrorMode {
         // The preview uses the same actual topology and reducer as the Command.

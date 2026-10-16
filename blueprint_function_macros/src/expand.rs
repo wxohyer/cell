@@ -44,6 +44,13 @@ pub(crate) fn function_with_sdk(
     let buffer_const = generated_ident(name, "__cell_blueprint_buffer_");
     let observations_const = generated_ident(name, "__cell_blueprint_observations_");
     let observations = args.observations;
+    let host_context_flag = generated_ident(name, "__cell_blueprint_host_context_");
+    let has_host_context = args.host_context.is_some();
+    let host_context = if has_host_context {
+        quote!(::std::option::Option::Some(#sdk::HostContextSpec::BoundObject{object_kind:#sdk::HostContextObjectKind::UiWidget}))
+    } else {
+        quote!(::std::option::Option::None)
+    };
     // Every local name includes an extra prefix before the original identifier,
     // so even a function named __cell_inputs cannot be shadowed by its wrapper.
     let invoke_name = generated_ident(name, "__cell_invoke_");
@@ -92,6 +99,22 @@ pub(crate) fn function_with_sdk(
         quote!(#sdk::OwnedOutputs)
     };
     let mut assertions = vec![];
+    if has_host_context {
+        for (_, ty) in &shape.parameters {
+            assertions.push(quote!(::std::assert!(
+                ::std::matches!(<#ty as #sdk::BlueprintScalar>::TYPE,#sdk::ScalarType::Number),
+                "bound UI Host context requires Number business fields"
+            );));
+        }
+        assertions.push(quote! {
+            let mut __cell_bound_output_i=0;
+            while __cell_bound_output_i < <#output_type as #outputs_trait>::TYPES.len() {
+                ::std::assert!(::std::matches!(<#output_type as #outputs_trait>::TYPES[__cell_bound_output_i],#sdk::ScalarType::Number),"bound UI Host context requires Number business fields");
+                __cell_bound_output_i+=1;
+            }
+        });
+    }
+
     let inputs = args
         .inputs
         .iter()
@@ -270,11 +293,15 @@ pub(crate) fn function_with_sdk(
         #(#cfg)*
         #[doc(hidden)]#[allow(non_upper_case_globals)]
         #visibility const #observations_const:bool=#observations;
+        #(#cfg)*
+        #[doc(hidden)]#[allow(non_upper_case_globals)]
+        #visibility const #host_context_flag:bool=#has_host_context;
 
         #(#cfg)*
         #[doc(hidden)]
         #[allow(non_upper_case_globals)]
         #visibility const #static_const: #sdk::guest::StaticCallable = #sdk::guest::StaticCallable {
+            host_context:#host_context,
             id: #id, version: #version, name: #display_name, category: #static_category,
             description: #description, effect: #effect, call_kind: #call,
             determinism: #determinism, query_epoch: #epoch, state_model: #sdk::CallableStateModel::Invocation,
@@ -297,6 +324,7 @@ pub(crate) fn function_with_sdk(
                 #adapt_return
             }
             #sdk::NativeCallable::new(#sdk::CallableSpec {
+                host_context:#host_context,
                 id: ::std::string::String::from(#id), version: ::std::string::String::from(#version),
                 name: ::std::string::String::from(#display_name), category: ::std::string::String::from(#category),
                 description: ::std::string::String::from(#description), effect: #effect, call_kind: #call,
@@ -503,6 +531,10 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
         .iter()
         .map(|path| helper_path(path, "__cell_blueprint_observations_"))
         .collect::<Vec<_>>();
+    let host_context_flags = functions
+        .iter()
+        .map(|path| helper_path(path, "__cell_blueprint_host_context_"))
+        .collect::<Vec<_>>();
     let guest_exports = if guest {
         let descriptors = functions
             .iter()
@@ -548,6 +580,11 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
                 let mut i = 0;
                 while i < a.len() { if a[i] != b[i] { return false; } i += 1; }
                 true
+            }
+            let __cell_host_contexts:&[bool]=&[#(#host_context_flags),*];let mut __cell_host_i=0;
+            while __cell_host_i<__cell_host_contexts.len() {
+                ::std::assert!(!#guest || !__cell_host_contexts[__cell_host_i],"guest exports cannot borrow a bound Host context");
+                __cell_host_i+=1;
             }
             let __cell_observations:&[bool]=&[#(#observation_flags),*];
             let mut __cell_observation_i=0;

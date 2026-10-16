@@ -106,6 +106,7 @@ impl std::error::Error for LibraryCallError {}
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompiledLibraryCall {
     error_mode: LibraryErrorMode,
+    context_target: Option<blueprint_definition::BindingId>,
     reference: ExactCallableRef,
     spec: CallableSpec,
     inputs: BTreeMap<PortId, CallablePortSpec>,
@@ -125,7 +126,7 @@ impl CompiledLibraryCall {
         verified_digest: &str,
         overrides: BTreeMap<String, blueprint_definition::AuthorValue>,
     ) -> Result<Self, LibraryCallError> {
-        Self::new_with_source(reference, library, verified_digest, overrides, None)
+        Self::new_with_source(reference, library, verified_digest, overrides, None, None)
     }
     pub fn new_typed(
         reference: ExactCallableRef,
@@ -134,7 +135,35 @@ impl CompiledLibraryCall {
         overrides: BTreeMap<String, blueprint_definition::AuthorValue>,
         source: std::sync::Arc<crate::LibraryTypeSource>,
     ) -> Result<Self, LibraryCallError> {
-        Self::new_with_source(reference, library, verified_digest, overrides, Some(source))
+        Self::new_with_source(
+            reference,
+            library,
+            verified_digest,
+            overrides,
+            Some(source),
+            None,
+        )
+    }
+    /// Atomically freeze a scalar bound-object call. Target IDs are symbols,
+    /// not runtime handles; Runtime resolves them through the actual instance plan.
+    pub fn new_bound(
+        reference: ExactCallableRef,
+        library: &LibrarySpec,
+        verified_digest: &str,
+        overrides: BTreeMap<String, blueprint_definition::AuthorValue>,
+        target: blueprint_definition::BindingId,
+    ) -> Result<Self, LibraryCallError> {
+        Self::new_with_source(
+            reference,
+            library,
+            verified_digest,
+            overrides,
+            None,
+            Some(target),
+        )
+    }
+    pub fn context_target(&self) -> Option<blueprint_definition::BindingId> {
+        self.context_target
     }
     fn new_with_source(
         reference: ExactCallableRef,
@@ -142,6 +171,7 @@ impl CompiledLibraryCall {
         verified_digest: &str,
         overrides: BTreeMap<String, blueprint_definition::AuthorValue>,
         type_source: Option<std::sync::Arc<crate::LibraryTypeSource>>,
+        context_target: Option<blueprint_definition::BindingId>,
     ) -> Result<Self, LibraryCallError> {
         let bad = |message: String| {
             LibraryCallError::new(
@@ -158,6 +188,23 @@ impl CompiledLibraryCall {
             .iter()
             .find(|f| f.id == reference.identity.function_id)
             .expect("validated function");
+        match (&spec.host_context, context_target) {
+            (None, None) => {}
+            (
+                Some(HostContextSpec::BoundObject {
+                    object_kind: HostContextObjectKind::UiWidget,
+                }),
+                Some(_),
+            ) if type_source.is_none()
+                && matches!(reference.implementation, ImplementationRef::Builtin { .. })
+                && spec.call_kind == CallableKind::Function
+                && matches!(spec.effect, CallableEffect::Query | CallableEffect::Write) => {}
+            _ => {
+                return Err(bad(
+                    "bound context requires one scalar Builtin Function target".into(),
+                ));
+            }
+        }
         if overrides
             .keys()
             .any(|key| !spec.parameters.iter().any(|p| &p.key == key))
@@ -235,6 +282,13 @@ impl CompiledLibraryCall {
         };
         let context = blueprint_definition::AuthorTypeContext::Library(&library.types);
         let mut retained = binding_spec_bytes(spec)?;
+        if context_target.is_some() {
+            retained = retained.saturating_add(
+                std::mem::size_of::<blueprint_definition::BindingId>()
+                    + std::mem::size_of::<HostContextSpec>()
+                    + 64,
+            );
+        }
         // Inspect all borrowed candidates before cloning a contract or any default.
         for p in &spec.parameters {
             let value = overrides
@@ -310,6 +364,7 @@ impl CompiledLibraryCall {
         }
         let call = Self {
             error_mode: LibraryErrorMode::Propagate,
+            context_target,
             reference,
             spec: spec.clone(),
             inputs,
@@ -926,6 +981,7 @@ mod bytes_tests {
                 determinism: CallableDeterminism::InputDeterministic,
                 query_epoch: QueryEpoch::None,
                 state_model: CallableStateModel::Invocation,
+                host_context: None,
                 inputs: vec![field("input")],
                 parameters: vec![],
                 outputs: vec![field("output")],
@@ -1061,6 +1117,7 @@ mod typed_tests {
                 determinism: CallableDeterminism::InputDeterministic,
                 query_epoch: QueryEpoch::None,
                 state_model: CallableStateModel::Invocation,
+                host_context: None,
                 inputs: vec![port("input")],
                 outputs: vec![port("output")],
                 parameters: vec![],
@@ -1281,6 +1338,7 @@ mod typed_component_tests {
                 determinism: CallableDeterminism::InputDeterministic,
                 query_epoch: QueryEpoch::None,
                 state_model: CallableStateModel::Invocation,
+                host_context: None,
                 inputs: vec![],
                 parameters: vec![],
                 outputs: vec![],

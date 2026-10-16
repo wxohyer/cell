@@ -415,3 +415,21 @@ LibrarySpec、默认与覆盖值及所有复制份数，整体通过后才复制
 库内 Named 候选不会得到自由选择的运行来源。输入默认仍由编译器生成 Const，运行输入
 元组必须完整；非法或缺失运行输入不回退合同默认。Runtime manifest/原 ticket 的权限
 检查独立于这些纯 Core API。
+
+## 可信绑定对象函数（M6B2a 实施中）
+
+`CompiledLibraryCall::new_bound` 原子冻结 scalar Builtin Query／Write Function 的 BindingId；
+context不进入业务Pin或ScalarValue。旧new/new_typed只接受无host_context合同，不通过public
+setter暴露半配置call。新target为私有字段，只提供只读getter，参与冻结call全等及retained费用。
+普通与有界program验证都要求它属于required_bindings中的Local UiWidget。作者未配置目标可以
+保存，editor须在编译阶段拒绝；运行时不推断Self、同名对象或首个对象。
+
+对象解析、完整代次、Owner/slot/source、当前执行scope及授权由Runtime/组合Host拥有，Core
+不读取Widget或Project状态。当前实现与验证状态见[本版计划](../docs/development/blueprint-function-library-m6b2-plan.md)；
+此处API说明不代表App/Native/Web已完成验收。
+
+2026-10-16 M6B2a Core层验证：`cargo test --locked --offline -p blueprint -p cell_runtime
+--all-targets`通过，Core212 unit及13 integration，Runtime237；两包wasm32 all-targets检查通过。
+Core保留原有wasm测试fixture.list的dead_code warning。Runtime的13个新增实际plan/VM回归
+包含新constructor完整性和真实plan／冻结程序接入；两条program验证入口均增加目标校验，
+这些结果不代替App和双端作品验收。

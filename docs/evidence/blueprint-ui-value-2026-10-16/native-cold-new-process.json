@@ -1,0 +1,364 @@
+{
+  "instance": {
+    "build": "cell_editor 0.1.0:363632304:1792141502851974270",
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native-app-v1/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "instance": "912dc044-32be-40e2-a307-edab822d63a2",
+    "pid": 70778,
+    "protocol": 1,
+    "schema_id": "cell.automation_instance",
+    "socket": "/tmp/cell-editor-baseline-1-501/912dc044-32be-40e2-a307-edab822d63a2.sock",
+    "started_unix_ms": 1792142478898
+  },
+  "old_pid": 69326,
+  "new_pid": 70778,
+  "started": {
+    "active_seconds": 0.0,
+    "audio": {
+      "device": "Running",
+      "listener_available": true,
+      "sources": []
+    },
+    "author_history_changed": false,
+    "diagnostics": [],
+    "faulted_instances": 0,
+    "instances": [
+      {
+        "faulted": false,
+        "handle": {
+          "generation": 1,
+          "instance": "bpinstance:01a14404-63e2-72d2-8c9f-75ac5b0d99de",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a14404-63de-74f1-aa7a-1e06a5359e59",
+            "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+          }
+        },
+        "owner_state": "ready",
+        "queued_events": 0,
+        "source": {
+          "asset": "asset:01a143f6-0a02-75e3-aada-462999126dd3",
+          "definition": "bpdefinition:01a143f7-8554-78f2-abce-5b5eb6c6e16a",
+          "project": "project:01a143e5-03c9-7f01-9af9-0b409c0ec259"
+        },
+        "tasks": 0,
+        "waiting": 0
+      }
+    ],
+    "library_diagnostics": {
+      "enabled": true,
+      "grant_generation": 1
+    },
+    "owners": [
+      {
+        "handle": {
+          "generation": 1,
+          "owner": "bpowner:01a14404-63de-74f1-aa7a-1df3440c234e",
+          "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+        },
+        "instances": [],
+        "kind": "application",
+        "parent": null,
+        "state": "ready"
+      },
+      {
+        "handle": {
+          "generation": 1,
+          "owner": "bpowner:01a14404-63de-74f1-aa7a-1e06a5359e59",
+          "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+        },
+        "instances": [
+          {
+            "generation": 1,
+            "instance": "bpinstance:01a14404-63e2-72d2-8c9f-75ac5b0d99de",
+            "owner": {
+              "generation": 1,
+              "owner": "bpowner:01a14404-63de-74f1-aa7a-1e06a5359e59",
+              "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+            }
+          }
+        ],
+        "kind": "ui",
+        "parent": {
+          "generation": 1,
+          "owner": "bpowner:01a14404-63de-74f1-aa7a-1df3440c234e",
+          "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+        },
+        "state": "ready"
+      }
+    ],
+    "queued_events": 0,
+    "regions": [
+      {
+        "available": true,
+        "generation": 3,
+        "name": "left",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6",
+        "size": {
+          "height": 581.0,
+          "width": 720.0
+        }
+      },
+      {
+        "available": false,
+        "generation": 3,
+        "name": "main",
+        "occupant": {
+          "generation": 1,
+          "owner": "bpowner:01a14404-63de-74f1-aa7a-1e06a5359e59",
+          "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+        },
+        "reserved": null,
+        "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6",
+        "size": {
+          "height": 581.0,
+          "width": 1440.0
+        }
+      },
+      {
+        "available": true,
+        "generation": 3,
+        "name": "right",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6",
+        "size": {
+          "height": 581.0,
+          "width": 720.0
+        }
+      }
+    ],
+    "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6",
+    "service_waits": 0,
+    "source_stale": false,
+    "state": "running",
+    "tasks": 0,
+    "ui": [
+      {
+        "asset": "asset:01a143f6-0a02-75e3-aada-462999126dd3",
+        "mount_generation": 3,
+        "owner": {
+          "generation": 1,
+          "owner": "bpowner:01a14404-63de-74f1-aa7a-1e06a5359e59",
+          "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+        },
+        "region": "main",
+        "root": "uinode:aba5850f-d383-5af2-be86-368d2be07255"
+      }
+    ],
+    "ui_value_access": {
+      "enabled": true,
+      "grant_generation": 1,
+      "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+    },
+    "waiting": 0
+  },
+  "after_ui": {
+    "asset": "asset:01a143f6-0a02-75e3-aada-462999126dd3",
+    "generation": "host:ce135cca76fb1aee",
+    "interaction_blocked": false,
+    "nodes": [
+      {
+        "actions": [
+          "focus",
+          "activate"
+        ],
+        "bounds": {
+          "height": 40.0,
+          "width": 400.0,
+          "x": 20.0,
+          "y": 20.0
+        },
+        "clip": {
+          "height": 581.0,
+          "width": 1440.0,
+          "x": 0.0,
+          "y": 0.0
+        },
+        "enabled": true,
+        "focused": true,
+        "input_generation": "host-target:727dcb42049cf994",
+        "label": "写入 0.75 到第一个 Slider",
+        "parent": {
+          "generation": 1,
+          "kind": "ui_widget",
+          "object": "bpruntimeobject:01a14404-63e2-72d2-8c9f-7594df6c3f3e",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a14404-63de-74f1-aa7a-1e06a5359e59",
+            "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+          }
+        },
+        "sensitive": false,
+        "source": "uinode:01a143f6-11c9-78f2-b68e-f39b7c3b0531",
+        "tag": "Button",
+        "target": {
+          "generation": 1,
+          "kind": "ui_widget",
+          "object": "bpruntimeobject:01a14404-63e2-72d2-8c9f-7562e0b59a31",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a14404-63de-74f1-aa7a-1e06a5359e59",
+            "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+          }
+        },
+        "value": {
+          "kind": "text",
+          "value": "写入 0.75 到第一个 Slider"
+        },
+        "visible": true
+      },
+      {
+        "actions": [
+          "focus",
+          "set_value"
+        ],
+        "bounds": {
+          "height": 40.0,
+          "width": 400.0,
+          "x": 20.0,
+          "y": 100.0
+        },
+        "clip": {
+          "height": 581.0,
+          "width": 1440.0,
+          "x": 0.0,
+          "y": 0.0
+        },
+        "enabled": true,
+        "focused": false,
+        "input_generation": "host-target:67c5cf7d756e1a0d",
+        "label": null,
+        "parent": {
+          "generation": 1,
+          "kind": "ui_widget",
+          "object": "bpruntimeobject:01a14404-63e2-72d2-8c9f-7594df6c3f3e",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a14404-63de-74f1-aa7a-1e06a5359e59",
+            "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+          }
+        },
+        "sensitive": false,
+        "source": "uinode:01a143f7-7a9b-72a3-a904-3c238089ed33",
+        "tag": "Slider",
+        "target": {
+          "generation": 1,
+          "kind": "ui_widget",
+          "object": "bpruntimeobject:01a14404-63e2-72d2-8c9f-757c94d8f874",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a14404-63de-74f1-aa7a-1e06a5359e59",
+            "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+          }
+        },
+        "value": {
+          "kind": "number",
+          "value": 0.75
+        },
+        "visible": true
+      },
+      {
+        "actions": [
+          "focus",
+          "set_value"
+        ],
+        "bounds": {
+          "height": 40.0,
+          "width": 400.0,
+          "x": 20.0,
+          "y": 200.0
+        },
+        "clip": {
+          "height": 581.0,
+          "width": 1440.0,
+          "x": 0.0,
+          "y": 0.0
+        },
+        "enabled": true,
+        "focused": false,
+        "input_generation": "host-target:d19fba1ec48a87c2",
+        "label": null,
+        "parent": {
+          "generation": 1,
+          "kind": "ui_widget",
+          "object": "bpruntimeobject:01a14404-63e2-72d2-8c9f-7594df6c3f3e",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a14404-63de-74f1-aa7a-1e06a5359e59",
+            "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+          }
+        },
+        "sensitive": false,
+        "source": "uinode:01a143f7-8021-77f3-b38c-c47108c65024",
+        "tag": "Slider",
+        "target": {
+          "generation": 1,
+          "kind": "ui_widget",
+          "object": "bpruntimeobject:01a14404-63e2-72d2-8c9f-758fa62b3a0a",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a14404-63de-74f1-aa7a-1e06a5359e59",
+            "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+          }
+        },
+        "value": {
+          "kind": "number",
+          "value": 0.0
+        },
+        "visible": true
+      },
+      {
+        "actions": [],
+        "bounds": {
+          "height": 581.0,
+          "width": 1440.0,
+          "x": 0.0,
+          "y": 0.0
+        },
+        "clip": {
+          "height": 581.0,
+          "width": 1440.0,
+          "x": 0.0,
+          "y": 0.0
+        },
+        "enabled": true,
+        "focused": false,
+        "input_generation": "host-target:de3d73de0de7f401",
+        "label": null,
+        "parent": null,
+        "sensitive": false,
+        "source": "uinode:aba5850f-d383-5af2-be86-368d2be07255",
+        "tag": "OverlayPanel",
+        "target": {
+          "generation": 1,
+          "kind": "ui_widget",
+          "object": "bpruntimeobject:01a14404-63e2-72d2-8c9f-7594df6c3f3e",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a14404-63de-74f1-aa7a-1e06a5359e59",
+            "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+          }
+        },
+        "value": null,
+        "visible": true
+      }
+    ],
+    "owner": {
+      "generation": 1,
+      "owner": "bpowner:01a14404-63de-74f1-aa7a-1e06a5359e59",
+      "run": "bprun:01a14404-63de-74f1-aa7a-1def164a04a6"
+    },
+    "private_widget_ids_available": false,
+    "region": "main",
+    "region_generation": 3,
+    "viewport": {
+      "height": 581.0,
+      "width": 1440.0
+    }
+  },
+  "new_grant_generation": 1,
+  "semantic_author_query_equal": true,
+  "saved_source_bytes_equal": true
+}

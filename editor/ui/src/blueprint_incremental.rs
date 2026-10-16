@@ -185,8 +185,15 @@ impl Guard {
                                 | NodeProperty::Duration(_)
                         )
                     };
-                    if !literal(&before)
-                        || !literal(&after)
+                    // The shared inner Working validates every retained
+                    // LibraryCall field and exact existing BindingId. This UI
+                    // shell remains immutable: widget/slot/source/targets cannot
+                    // be modified by this node-only delta.
+                    let library = matches!(
+                        (&before, &after),
+                        (NodeProperty::LibraryCall(_), NodeProperty::LibraryCall(_))
+                    );
+                    if ((!literal(&before) || !literal(&after)) && !library)
                         || std::mem::discriminant(&before) != std::mem::discriminant(&after)
                     {
                         return Err(invalid(

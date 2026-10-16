@@ -657,7 +657,7 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
     vec![
         (
             "editor.ui.observe",
-            "Read the current loaded same-graph Blueprint library-call Inspector. Returns an opaque 30-second observation generation; does not activate a view or change selection. Sensitive values/options are omitted and budget excess returns no partial tree.",
+            "Read the current loaded same-graph library-call Inspector in a standalone Blueprint or the owning UI asset Logic surface. UI Layout, Scene and other node kinds are unsupported. Returns an opaque 30-second observation generation; does not activate a view or change selection. Sensitive values/options are omitted and budget excess returns no partial tree.",
             object(
                 json!({"context":context,"expected_generation":generation}),
                 &["context"],
@@ -675,7 +675,7 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
         ),
         (
             "editor.ui.select_node",
-            "Select a complete node SemanticRef in the already loaded current Blueprint graph. View-only; no activation, author mutation or alternate write path. Returns an operation receipt after normal frame processing.",
+            "Select a complete node SemanticRef in the already loaded current standalone Blueprint or owning UI Logic graph. View-only; no activation, author mutation or alternate write path. Returns an operation receipt after normal frame processing.",
             object(
                 json!({"context":context,"target":node}),
                 &["context", "target"],

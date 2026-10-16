@@ -330,6 +330,7 @@ impl Budget {
     }
 }
 pub(crate) fn typed_spec(library: &LibrarySpec, spec: &CallableSpec) -> NodeResult<()> {
+    crate::native::require_no_host_context(spec)?;
     library
         .validate(Default::default())
         .map_err(NodeError::contract_validation)?;

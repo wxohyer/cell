@@ -540,8 +540,10 @@ impl RunSession {
                 "session variable storage exceeded",
             ));
         }
-        let epoch = self.query_epoch.checked_add(1).ok_or_else(|| {
-            RuntimeError::new(RuntimeErrorKind::Budget, "runtime query epoch exhausted")
+        let epoch = self.next_query_epoch()?;
+        let state_epoch = self.next_host_epoch(instance)?;
+        epoch.checked_add(state_epoch).ok_or_else(|| {
+            RuntimeError::new(RuntimeErrorKind::Budget, "combined Host epoch exhausted")
         })?;
         self.instances.get_mut(&instance.instance).unwrap().set(
             id,
@@ -554,9 +556,7 @@ impl RunSession {
     /// Host adapters call this after externally changing state exposed by library
     /// queries, before the next VM slice. Library writes invalidate automatically.
     pub fn notify_library_query_changed(&mut self) -> RuntimeResult<()> {
-        self.query_epoch = self.query_epoch.checked_add(1).ok_or_else(|| {
-            RuntimeError::new(RuntimeErrorKind::Budget, "runtime query epoch exhausted")
-        })?;
+        self.query_epoch = self.next_query_epoch()?;
         Ok(())
     }
     pub fn emit(

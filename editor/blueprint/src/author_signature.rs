@@ -159,10 +159,14 @@ pub fn apply_typed_node_property(
         .ok_or_else(|| failure("node missing"))?;
     if matches!(
         name,
-        "blueprint.library_input" | "blueprint.library_parameter"
+        "blueprint.library_input" | "blueprint.library_parameter" | "blueprint.library_context"
     ) {
         let mut property = current.property.clone();
-        crate::function_library::apply_override(definition, &mut property, name, value)?;
+        if name == "blueprint.library_context" {
+            crate::function_library::apply_context(definition, &mut property, value)?;
+        } else {
+            crate::function_library::apply_override(definition, &mut property, name, value)?;
+        }
         definition
             .graphs
             .iter_mut()

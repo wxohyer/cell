@@ -132,6 +132,7 @@ fn catalog() -> (TypedHost, Arc<LibraryTypeSource>, Arc<CompiledLibraryCall>) {
             determinism: CallableDeterminism::InputDeterministic,
             query_epoch: QueryEpoch::None,
             state_model: CallableStateModel::Invocation,
+            host_context: None,
             inputs: vec![CallablePortSpec {
                 key: "input".into(),
                 name: "Input".into(),

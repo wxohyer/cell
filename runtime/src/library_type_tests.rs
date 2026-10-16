@@ -54,6 +54,7 @@ fn fixture() -> (CatalogHost, TypeKey, DefinitionSourceKey) {
                 blueprint_definition::function_library::CallableDeterminism::InputDeterministic,
             query_epoch: blueprint_definition::function_library::QueryEpoch::None,
             state_model: blueprint_definition::function_library::CallableStateModel::Invocation,
+            host_context: None,
             inputs: vec![],
             parameters: vec![],
             outputs: vec![],

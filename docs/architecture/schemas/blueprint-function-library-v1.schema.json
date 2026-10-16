@@ -504,6 +504,18 @@
             "$ref": "#/$defs/error"
           },
           "maxItems": 64
+        },
+        "host_context": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/host_context"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Scoped declaration only; Runtime resolves an explicit author BindingId and the trusted Host separately grants access. None is omitted from canonical contracts."
         }
       },
       "required": [
@@ -522,6 +534,94 @@
         "outputs",
         "capabilities",
         "errors"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "host_context"
+            ],
+            "properties": {
+              "host_context": {
+                "type": "object"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "effect": {
+                "enum": [
+                  "query",
+                  "write"
+                ]
+              },
+              "call_kind": {
+                "const": "function"
+              },
+              "determinism": {
+                "const": "unspecified"
+              },
+              "state_model": {
+                "const": "invocation"
+              },
+              "inputs": {
+                "items": {
+                  "properties": {
+                    "value_type": {
+                      "const": "number"
+                    }
+                  }
+                }
+              },
+              "parameters": {
+                "items": {
+                  "properties": {
+                    "value_type": {
+                      "const": "number"
+                    }
+                  }
+                }
+              },
+              "outputs": {
+                "items": {
+                  "properties": {
+                    "value_type": {
+                      "const": "number"
+                    }
+                  }
+                }
+              },
+              "capabilities": {
+                "minItems": 1
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "effect": {
+                      "const": "query"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "query_epoch": {
+                      "const": "host_epoch"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "query_epoch": {
+                      "const": "none"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
       ]
     },
     "parameter": {
@@ -826,6 +926,22 @@
             "constraints"
           ]
         }
+      ]
+    },
+    "host_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "bound_object"
+        },
+        "object_kind": {
+          "const": "ui_widget"
+        }
+      },
+      "required": [
+        "kind",
+        "object_kind"
       ]
     }
   }

@@ -49,10 +49,18 @@ seed 最多 4096 UTF-8 字节，迭代轮数 1..1,000,000，默认 65,536；先�
 [M6B1 方案](../../docs/development/blueprint-function-library-m6b1-plan.md)及
 [双端验收](../../docs/evidence/blueprint-diagnostic-task-2026-10-16/README.md)。
 
-SDK/Runtime 的 Query/Effect 能力不等于 UI 上下文目标已经
-接入函数库；蓝图 Self 是行为 Instance handle，而 UI 值操作要求真实 UiWidget object handle。
-因此 UI/Scene 查询和修改继续使用现有类型化 Host 节点，不把名字、整数或 Self 伪装成控件对象。
-生产库的受控 Handle/Binding 上下文按独立需求接入。项目外部函数包已支持 scalar、buffer、
+M6B2a 在组合根接入 `org.cell.ui_value` / `cell-ui-value-1` 的“读取控件数值”和
+“设置控件数值”。LibraryCall Inspector 的“对象绑定”选择正式 LocalTarget BindingId，
+与输入值分开保存；编译冻结目标要求，Runtime 从真实实例 plan/对象/来源签发短借用上下文。
+读写使用原 Runtime UI 模型，敏感值和非 Number 拒绝；设置沿原控件规则归一化，后继读取
+取得实际值。中央策略只批准这个确切发行及当前真实 Run，read/write 分别检查。
+输出面板“撤销对象函数权限”和 Bridge `run.ui_value.revoke` 使用同一 Run/授权代次 helper；
+停止或新 Run 不继承旧授权状态，运行值不写入作品或 Undo。该版已完成Native/Web v2实际验收；完整App原红与修后模块结果、feature-off限制见
+[本版证据](../../docs/evidence/blueprint-ui-value-2026-10-16/README.md)。范围、字段映射及后继对象能力见[M6B2 方案](../../docs/development/blueprint-function-library-m6b2-plan.md)。
+
+蓝图 Self 仍是行为 Instance handle；UI 上下文目标要求真实 UiWidget，不按名字、整数或 Self
+推断对象。Scene 与公开属性保留既有类型化 Host 节点，后继 B2 切片逐版接入函数库。
+项目外部函数包已支持 scalar、buffer、
 typed 三种正式 Task profile，导入、精确来源、复合参数编辑与执行授权见
 [项目函数库](docs/function-libraries.md)。
 

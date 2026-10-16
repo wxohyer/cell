@@ -47,6 +47,7 @@ const FIELDS: [StaticField; 6] = [
 ];
 const PRIMITIVE_FIELDS: [StaticField; 5] = [FIELDS[0], FIELDS[1], FIELDS[2], FIELDS[3], FIELDS[4]];
 const CALLABLE: StaticCallable = StaticCallable {
+    host_context: None,
     id: "pass",
     version: "1.0.0",
     name: "Pass",

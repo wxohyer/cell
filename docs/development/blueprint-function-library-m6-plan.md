@@ -5,7 +5,8 @@
 > 当前 M6A 的 compute Task 显式捕获切片已实现并通过双端验收；
 > [M6B1 受控诊断 Task](blueprint-function-library-m6b1-plan.md)已完成双端验收，见
 > [本版证据](../evidence/blueprint-diagnostic-task-2026-10-16/README.md)。
-> M6B2 及 M6C–M6E 待逐版实施，M6 整体未完成。
+> [M6B2a 真实 UI 对象绑定](blueprint-function-library-m6b2-plan.md)已完成双端实际验收，见[证据](../evidence/blueprint-ui-value-2026-10-16/README.md)，
+> 其余B2、C1/C2与D1正在独立工作区并行开发/待中心验收，M6整体未完成。
 > 总设计见[统一设计](../architecture/blueprint-function-library-design.md)，历史验收见
 > [阶段进展](blueprint-function-library-progress.md)。本方案涉及运行语义与格式，先审查再实施。
 

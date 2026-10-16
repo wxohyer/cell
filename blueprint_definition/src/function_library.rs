@@ -65,11 +65,29 @@ pub struct CallableSpec {
     pub determinism: CallableDeterminism,
     pub query_epoch: QueryEpoch,
     pub state_model: CallableStateModel,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub host_context: Option<HostContextSpec>,
     pub inputs: Vec<CallablePortSpec>,
     pub parameters: Vec<CallableParameterSpec>,
     pub outputs: Vec<CallablePortSpec>,
     pub capabilities: Vec<String>,
     pub errors: Vec<CallableErrorSpec>,
+}
+}
+
+strict_string_enum! {
+/// The object category required by a scoped library Host context.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum HostContextObjectKind {
+    UiWidget => "ui_widget",
+}
+}
+
+strict_tagged_enum! {
+/// A declaration only. Runtime resolves the target and the Host grants access.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum HostContextSpec {
+    BoundObject => "bound_object" { object_kind: HostContextObjectKind },
 }
 }
 

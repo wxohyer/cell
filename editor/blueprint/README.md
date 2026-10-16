@@ -206,3 +206,18 @@ Vector 的默认值／override，只读摘要不在每帧复制复合正文。�
 临时验证只携带当前 import／function ID 与待改字段，不复制节点的其它复合 override。
 Bytes 仍只接受运行时连线。前端表单、Command、编译及真实应用验收分别记录于
 [阶段进展](../../docs/development/blueprint-function-library-progress.md)。
+
+
+## 函数库对象上下文（M6B2a）
+
+`blueprint.library_context` 是原 `blueprint.property_set` 的窄字段，接受 Null 或唯一的
+`library.binding` typed BindingId 文本。作者只保留 `LibraryCallProperty.context_target`；
+运行对象、Owner、权限和代次不进入作品。Inspector、Agent、CLI 使用同一 reducer。
+缺目标允许保存，编译要求真实 Local UiWidget binding 并原子创建 `CompiledLibraryCall::new_bound`；
+原无上下文构造器和三种 WASM profile 不取得对象能力。
+
+更换目标保留节点、Pin、连线和输入/参数覆盖；同目标经原 Project 无变化核验返回零交易。
+临时 no-op proof 只可由当前 state/source/request/revision 重算接纳，不能作为历史 delta 回放。
+Library 文档的 UiWidget requirements 同时用于完整和稀疏路径验证。嵌入 UI 的固定 shell
+只允许经内层 Working 完整核准的 LibraryCall 属性变化，不能修改外层 Widget/slot/targets。
+本层正式作者/编译回归、App 运行和双端窗口验收按阶段分别记录，不以编译替代产品出口。

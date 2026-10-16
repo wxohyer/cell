@@ -442,6 +442,7 @@ impl NativeTask {
     }
 }
 pub(crate) fn require_task_spec(spec: &CallableSpec) -> NodeResult<()> {
+    crate::native::require_no_host_context(spec)?;
     crate::native::require_scalar_contract(spec)?;
     if spec.call_kind != CallableKind::Task
         || spec.effect != CallableEffect::Compute

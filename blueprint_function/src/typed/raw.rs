@@ -1245,6 +1245,7 @@ pub fn decode_raw_library(bytes: &[u8]) -> NodeResult<GuestLibraryDescription> {
             entry_key: entry_key as u32,
         });
         functions.push(CallableSpec {
+            host_context: None,
             id,
             version,
             name,

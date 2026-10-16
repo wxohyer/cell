@@ -47,6 +47,7 @@ impl WireLimits {
 
 pub(crate) fn task_spec(spec: &CallableSpec) -> NodeResult<()> {
     native::require_scalar_contract(spec)?;
+    native::require_no_host_context(spec)?;
     if spec.call_kind != CallableKind::Task
         || spec.effect != CallableEffect::Compute
         || !spec.capabilities.is_empty()

@@ -374,17 +374,35 @@ impl Host for RuntimeHost<'_> {
                         && request.lease.is_function()
                 }),
         };
-        let result = self
-            .dispatcher
-            .library_function(scope, call, binding, args, policy);
+        // Reserve a representable invalidation before any effect, including a
+        // Host that fails after changing its runtime model.
+        let next_epoch = if binding.is_write() {
+            Some(
+                self.session
+                    .next_host_epoch(scope.instance)
+                    .map_err(|_| crate::library_object_context::context_budget())?,
+            )
+        } else {
+            None
+        };
+        let result = if binding.context_target().is_some() {
+            let RuntimeHost {
+                session,
+                dispatcher,
+            } = self;
+            let context = (&**session).library_object_context(scope, call, binding)?;
+            dispatcher.library_bound_function(scope, call, binding, args, &context, policy)
+        } else {
+            self.dispatcher
+                .library_function(scope, call, binding, args, policy)
+        };
         // A failed write may already have made an effect: invalidate even on Err.
-        if binding.is_write() {
-            if let Some(instance) = self.session.instances.get_mut(&scope.instance.instance) {
-                instance.state_epoch = instance
-                    .state_epoch
-                    .checked_add(1)
-                    .ok_or_else(|| library_protocol("host state epoch exhausted"))?;
-            }
+        if let Some(epoch) = next_epoch {
+            self.session
+                .instances
+                .get_mut(&scope.instance.instance)
+                .expect("validated instance")
+                .state_epoch = epoch;
         }
         let result = result?;
         let _output_normalization_credit = self
@@ -529,13 +547,11 @@ impl Host for RuntimeHost<'_> {
         self.dispatcher.operation_spec(op)
     }
     fn state_epoch(&self, scope: &InvocationScope) -> u64 {
-        self.session.query_epoch.saturating_add(
-            self.session
-                .instances
-                .get(&scope.instance.instance)
-                .filter(|i| i.handle == scope.instance)
-                .map_or(0, |i| i.state_epoch),
-        )
+        // Valid mutation paths preflight a representable combined epoch. A
+        // foreign/corrupt scope gets no usable generation rather than wrapping.
+        self.session
+            .checked_host_epoch(scope.instance)
+            .unwrap_or(u64::MAX)
     }
     fn query(
         &mut self,
@@ -600,6 +616,10 @@ impl Host for RuntimeHost<'_> {
             .map_err(|error| error.to_string())?;
         self.values(scope, &args)?;
         self.private_targets(scope, &args)?;
+        let epoch = self
+            .session
+            .next_host_epoch(scope.instance)
+            .map_err(|error| error.to_string())?;
         let output = self.dispatcher.command(scope, call, op, args)?;
         self.parameters(scope, &output, &spec.outputs)?;
         let output = self
@@ -607,12 +627,11 @@ impl Host for RuntimeHost<'_> {
             .admit_host_values(scope.instance, output)
             .map_err(|error| error.to_string())?;
         self.values(scope, &output)?;
-        if let Some(instance) = self.session.instances.get_mut(&scope.instance.instance) {
-            instance.state_epoch = instance
-                .state_epoch
-                .checked_add(1)
-                .ok_or_else(|| "host state epoch exhausted".to_owned())?;
-        }
+        self.session
+            .instances
+            .get_mut(&scope.instance.instance)
+            .expect("validated instance")
+            .state_epoch = epoch;
         Ok(output)
     }
     fn begin_task(

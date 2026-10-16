@@ -1,0 +1,19 @@
+{
+  "utc": "2026-10-16T11:07:48.755269+00:00",
+  "url": "http://127.0.0.1:18129/",
+  "target": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/web-dist-v2",
+  "index_sha256": "38bb13b69a2949fedc0b2381653df4d788f20ab93b36244bd289890c6c9291b4",
+  "served_index_exact": true,
+  "headers": {
+    "Server": "SimpleHTTP/0.6 Python/3.14.6",
+    "Date": "Fri, 16 Oct 2026 11:07:48 GMT",
+    "Content-type": "text/html",
+    "Content-Length": "13000",
+    "Last-Modified": "Fri, 16 Oct 2026 11:06:43 GMT",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Embedder-Policy": "require-corp",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff"
+  }
+}

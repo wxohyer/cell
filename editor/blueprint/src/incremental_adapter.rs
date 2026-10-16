@@ -54,6 +54,31 @@ impl Document {
             Self::Definition(definition) => definition,
         }
     }
+    fn validate_library_context(&self, property: &NodeProperty) -> Result<(), ProjectCommandError> {
+        let NodeProperty::LibraryCall(call) = property else {
+            return Ok(());
+        };
+        self.definition()
+            .validate_library_context_target(call)
+            .map_err(|error| invalid(error.to_string()))?;
+        if let (
+            Self::Library(document),
+            Some(blueprint_definition::LibraryContextTarget::Binding { binding }),
+        ) = (self, call.context_target)
+        {
+            if !matches!(
+                document.requirements.bindings.get(&binding),
+                Some(blueprint_definition::BindingRequirement::Local {
+                    object_kind: blueprint_definition::ObjectKind::UiWidget,
+                })
+            ) {
+                return Err(invalid(
+                    "library object context requires an abstract UiWidget target",
+                ));
+            }
+        }
+        Ok(())
+    }
     fn with_definition(&self, edit: impl FnOnce(&mut BlueprintDefinition)) -> Vec<u8> {
         match self {
             Self::Program(document) => {
@@ -551,6 +576,7 @@ impl Working {
                         old,
                         new,
                     )?;
+                    self.base.document.validate_library_context(new)?;
                 } else if !scalar(before)
                     || !scalar(after)
                     || std::mem::discriminant(before) != std::mem::discriminant(after)
@@ -1542,6 +1568,53 @@ impl Working {
 }
 
 impl Working {
+    fn prepare_context_noop(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if !crate::function_library::is_context_request(request) {
+            return Ok(None);
+        }
+        if request.expected_revision != Some(revision) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "library context author revision changed",
+            ));
+        }
+        if asset != self.base.asset || request.dry_run {
+            return Err(invalid("library context owner or dry-run differs"));
+        }
+        cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
+        let (_, before) = self.image(&request.target)?;
+        let NodeProperty::LibraryCall(call) = &before.node.property else {
+            return Err(invalid("library context requires LibraryCall"));
+        };
+        crate::function_library::validate_context_edit_target(
+            self.base.document.definition(),
+            call,
+        )?;
+        let target = crate::function_library::parse_context_target(
+            crate::project_adapter::argument(request, "blueprint.property_value")?,
+        )?;
+        if target != call.context_target {
+            return Ok(None);
+        }
+        self.base
+            .document
+            .validate_library_context(&before.node.property)?;
+        // Ephemeral exact proof: Project must recompute it after complete source,
+        // permission and CAS checks; it is never an applicable history delta.
+        Ok(Some(ProjectDomainDeltaResult {
+            delta: serde_json::json!({"library_context_noop": {
+                "schema_version":1,"asset":asset,"revision":revision,
+                "request_id":request.request_id,"target":request.target,"context_target":target,
+            }}),
+            diff: SemanticDiff::default(),
+            reverse_diff: SemanticDiff::default(),
+        }))
+    }
     fn prepare_error_mode(
         &self,
         asset: AssetId,
@@ -1691,6 +1764,19 @@ impl ProjectDomainWorkingState for Working {
         request: &SemanticActionRequest,
         prepared: &ProjectDomainDeltaResult,
     ) -> Result<bool, ProjectCommandError> {
+        if crate::function_library::is_context_request(request) {
+            if !prepared.diff.changes.is_empty() || !prepared.reverse_diff.changes.is_empty() {
+                return Ok(false);
+            }
+            return Ok(self
+                .prepare_context_noop(asset, revision, request)?
+                .is_some_and(|verified| {
+                    verified.delta == prepared.delta
+                        && verified.diff.changes.is_empty()
+                        && verified.reverse_diff.changes.is_empty()
+                        && verified.delta.get("library_context_noop").is_some()
+                }));
+        }
         if request.operation.as_str() != "blueprint.library_error_mode"
             || !prepared.diff.changes.is_empty()
             || !prepared.reverse_diff.changes.is_empty()
@@ -1720,6 +1806,10 @@ impl ProjectDomainWorkingState for Working {
         if request.operation.as_str() == "blueprint.library_error_mode" {
             return self.prepare_error_mode(asset, revision, request);
         }
+        if let Some(proof) = self.prepare_context_noop(asset, revision, request)? {
+            return Ok(Some(proof));
+        }
+
         if matches!(
             request.operation.as_str(),
             "behavior.variable_set" | "behavior.interface_set"
@@ -1764,6 +1854,7 @@ impl ProjectDomainWorkingState for Working {
                     | "blueprint.value"
                     | "blueprint.library_input"
                     | "blueprint.library_parameter"
+                    | "blueprint.library_context"
             ) || (property == "blueprint.value"
                 && (!scalar(&before.node.property)
                     || before.node.template.requires_definition_context()))
@@ -1789,15 +1880,27 @@ impl ProjectDomainWorkingState for Working {
         )
         .node_family_snapshot(id)
         .expect("indexed node");
-        if let Some(property @ ("blueprint.library_input" | "blueprint.library_parameter")) =
-            property
+        if let Some(
+            property @ ("blueprint.library_input"
+            | "blueprint.library_parameter"
+            | "blueprint.library_context"),
+        ) = property
         {
-            crate::function_library::apply_override(
-                self.base.document.definition(),
-                &mut editor.node_mut(id).expect("indexed node").property,
-                property,
-                crate::project_adapter::argument(request, "blueprint.property_value")?,
-            )?;
+            let value = crate::project_adapter::argument(request, "blueprint.property_value")?;
+            if property == "blueprint.library_context" {
+                crate::function_library::apply_context(
+                    self.base.document.definition(),
+                    &mut editor.node_mut(id).expect("indexed node").property,
+                    value,
+                )?;
+            } else {
+                crate::function_library::apply_override(
+                    self.base.document.definition(),
+                    &mut editor.node_mut(id).expect("indexed node").property,
+                    property,
+                    value,
+                )?;
+            }
         } else {
             crate::apply_semantic_request_for_graph(
                 &mut editor,
@@ -1808,6 +1911,9 @@ impl ProjectDomainWorkingState for Working {
             )?;
         }
         let edited = editor.node(id).expect("scalar reducer retains node");
+        self.base
+            .document
+            .validate_library_context(&edited.property)?;
         let edit = match property {
             Some("blueprint.title") => FieldDelta::Title {
                 before: before.node.title.clone(),

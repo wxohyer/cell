@@ -88,6 +88,8 @@ mod hierarchy_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/library_diagnostic_tests.rs"]
 mod library_diagnostic_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod library_ui_value_tests;
 #[path = "ui/material_author.rs"]
 mod material_author;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1130,8 +1132,18 @@ impl CellEditor {
         let active = self.project_controller.ui_editor_active()
             && self.project_controller.active_document().is_some();
         if !active {
+            self.project_controller
+                .set_ui_layout_projection_active(false);
             self.author_views.set_read_only(true);
             return;
+        }
+        let layout_active = self.ui_author_surface()
+            == Some(ui_editor_frontend::author_view::UiAuthorSurface::Layout);
+        if let Some(outcome) = self
+            .project_controller
+            .set_ui_layout_projection_active(layout_active)
+        {
+            self.apply_project_outcome(outcome);
         }
         let palette = self.declarative.runtime().scene().theme().palette;
         let active_button = if active {
@@ -3345,6 +3357,7 @@ impl EuiApplication for CellEditor {
             || trace_changed
             || (self.application_run_ui.diagnostic_output_run.is_some()
                 && self.run_output.library_progress_frame_due())
+            || self.run_output.library_ui_access_frame_due()
     }
     fn retire_gpu_receipts(&mut self) -> bool {
         #[cfg(feature = "pathtrace")]
@@ -4140,6 +4153,17 @@ impl EuiApplication for CellEditor {
                     let status = self
                         .revoke_application_library_diagnostics(run, generation)
                         .map_or_else(|error| error, |_| "此运行的日志与进度权限已撤销".to_owned());
+                    self.with_workbench_mut(|workbench| {
+                        workbench.chrome_mut().status_left = status
+                    });
+                }
+                if let Some((run, generation)) = self.run_output.take_library_ui_revoke() {
+                    let status = self
+                        .revoke_application_ui_value(run, generation)
+                        .map_or_else(
+                            |error| error,
+                            |_| "此运行的控件函数读写权限已撤销".to_owned(),
+                        );
                     self.with_workbench_mut(|workbench| {
                         workbench.chrome_mut().status_left = status
                     });

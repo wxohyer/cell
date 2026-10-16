@@ -976,6 +976,7 @@ impl StaticTypedCallable {
             ));
         }
         Ok(CallableSpec {
+            host_context: None,
             id: self.id.into(),
             version: self.version.into(),
             name: self.name.into(),

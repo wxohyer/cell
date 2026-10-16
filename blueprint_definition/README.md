@@ -92,6 +92,25 @@ cargo run --locked -p blueprint_definition --example function_library_contract -
 
 该命令从仓库根目录运行，打印已验证的函数信息与稳定端口身份，不执行业务函数或 WASM。
 
+## B2a 绑定对象的纯合同
+
+`function_library::HostContextSpec::BoundObject` 声明 `HostContextObjectKind::UiWidget`；两类型
+也从 crate root 重导出。`CallableSpec.host_context` 缺失/null 为 None 且省略序列化，保持
+原无上下文正文。Some 只允许 Number 字段的 Query/Write Function 与 Invocation 状态；
+Query 使用 HostEpoch，Write 使用 None epoch，数值/能力/累计预算仍经原校验。三个 WASM
+profile 均不接受该声明，结构有效不代表已注册 Builtin 或获得当前 Host 权限。
+
+`LibraryCallProperty.context_target` 可保存 `LibraryContextTarget::Binding { binding }`，
+只引用原 Definition BindingId，不保存 UI/Run/Owner/grant。未配置目标可保存；编译负责
+拒绝未配置执行。`validate_library_context_target` 使用当前定义的真实 callable 与
+LocalTarget 声明校验 Some；没有 Host 上下文的调用拒绝目标。LibraryRequirements 另检查
+精确 Local UiWidget，删除或改类别不能遗留目标，完整复制沿 bindings 映射重写。
+普通 AuthorValue/ScalarValue 的 Binding/Handle 禁止门保持。本模块只有数据和校验，
+SDK、Runtime、Command/Inspector 与双端实际运行须分别验收。
+
+字段形状见[契约](../docs/architecture/blueprint-function-library-contract-v1.md#b2a-绑定对象上下文声明)，
+阶段边界见[M6B2 方案](../docs/development/blueprint-function-library-m6b2-plan.md)。
+
 ## 库来源名义类型（M4B）
 
 函数库只有 `LibrarySpec.types` 一份纯数据声明；沿用 TypeDeclaration 的有限 Array、Struct、

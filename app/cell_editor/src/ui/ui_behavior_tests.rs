@@ -24,7 +24,7 @@ use ui_editor_frontend::author_view::{
 
 const SIZE: Vec2 = Vec2::new(1440., 1000.);
 
-fn empty_ui() -> (tempfile::TempDir, CellEditor, db::AssetId) {
+pub(super) fn empty_ui() -> (tempfile::TempDir, CellEditor, db::AssetId) {
     let temporary = tempfile::tempdir().unwrap();
     let mut app =
         CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
@@ -63,7 +63,7 @@ fn assert_main_is_unset(app: &CellEditor) {
         "UI tests must neither require nor modify main"
     );
 }
-fn author(app: &CellEditor, ui: db::AssetId) -> cell_project::ProjectAuthorDocument {
+pub(super) fn author(app: &CellEditor, ui: db::AssetId) -> cell_project::ProjectAuthorDocument {
     let session = session(app);
     let snapshot = session.current_explorer_snapshot().unwrap();
     pollster::block_on(session.read_author_document(
@@ -77,7 +77,7 @@ fn author(app: &CellEditor, ui: db::AssetId) -> cell_project::ProjectAuthorDocum
     ))
     .unwrap()
 }
-fn frame(app: &mut CellEditor) {
+pub(super) fn frame(app: &mut CellEditor) {
     let input = input::UiInputCollector::default().next_frame_with_delta(None, 0.1);
     let output = app.update(&input, SIZE);
     app.process_frame(output, SIZE);
@@ -158,7 +158,7 @@ fn toolbar_activate(app: &mut CellEditor, action: PrimaryAction) {
         ))
     );
 }
-fn start_current_ui(app: &mut CellEditor) {
+pub(super) fn start_current_ui(app: &mut CellEditor) {
     let ready = completion(app);
     // Main user intention shared by the UI page and its embedded Logic page.
     toolbar_activate(app, PrimaryAction::UiTest);
@@ -170,12 +170,12 @@ fn start_current_ui(app: &mut CellEditor) {
     );
     assert!(app.application_run_ui.ui_test_window.is_some());
 }
-fn identity(app: &CellEditor) -> (::blueprint::RunId, ::blueprint::OwnerHandle) {
+pub(super) fn identity(app: &CellEditor) -> (::blueprint::RunId, ::blueprint::OwnerHandle) {
     let shared = app.application_run_ui.shared.borrow();
     let live = shared.as_ref().unwrap();
     (live.run.observe().run, live.run.root_owner())
 }
-fn print_texts(app: &CellEditor) -> Vec<String> {
+pub(super) fn print_texts(app: &CellEditor) -> Vec<String> {
     app.run_output
         .entries()
         .iter()
@@ -183,7 +183,7 @@ fn print_texts(app: &CellEditor) -> Vec<String> {
         .map(|entry| entry.text.clone())
         .collect()
 }
-fn perform(app: &mut CellEditor, tag: &str, action: RuntimeUiAction) {
+pub(super) fn perform(app: &mut CellEditor, tag: &str, action: RuntimeUiAction) {
     let owner = identity(app).1.into();
     let observe = |app: &mut CellEditor| {
         app.automation_runtime_intent(
@@ -264,7 +264,7 @@ fn perform(app: &mut CellEditor, tag: &str, action: RuntimeUiAction) {
         frame(app);
     }
 }
-fn edit(app: &mut CellEditor, kind: BlueprintEditKind) {
+pub(super) fn edit(app: &mut CellEditor, kind: BlueprintEditKind) {
     let context = app.project_controller.blueprint_edit_context().unwrap();
     app.apply_blueprint_action(BlueprintEditAction { context, kind });
     settle(app, None);
@@ -314,7 +314,12 @@ fn connect(app: &mut CellEditor, from: NodeId, from_index: usize, to: NodeId, to
         },
     );
 }
-fn ensure_event(app: &mut CellEditor, ui: db::AssetId, tag: &str, event: &str) -> NodeId {
+pub(super) fn ensure_event(
+    app: &mut CellEditor,
+    ui: db::AssetId,
+    tag: &str,
+    event: &str,
+) -> NodeId {
     let snapshot = app.project_controller.ui_snapshot().unwrap();
     let document = snapshot.document.as_ref().unwrap();
     let target = document.nodes.values().find(|n| n.tag == tag).unwrap().id;
@@ -339,7 +344,7 @@ fn ensure_event(app: &mut CellEditor, ui: db::AssetId, tag: &str, event: &str) -
     .unwrap()
     .1
 }
-fn place_widget(app: &mut CellEditor, tag: &str, top: f32) {
+pub(super) fn place_widget(app: &mut CellEditor, tag: &str, top: f32) {
     let document = app
         .project_controller
         .ui_snapshot()

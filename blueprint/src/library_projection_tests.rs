@@ -172,6 +172,7 @@ fn fixture() -> Fixture {
         determinism: CallableDeterminism::InputDeterministic,
         query_epoch: QueryEpoch::None,
         state_model: CallableStateModel::Invocation,
+        host_context: None,
         inputs: shapes
             .iter()
             .map(|(key, ty)| port(&format!("in_{key}"), *ty))

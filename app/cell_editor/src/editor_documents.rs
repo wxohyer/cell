@@ -880,15 +880,31 @@ impl EditorDocuments {
 
     /// Read only the currently mounted standalone Blueprint record identity.
     /// No Widget lookup, author payload or Workbench snapshot is constructed.
-    pub(crate) fn active_blueprint_view_identity(
+    /// Exact author surface for the bounded LibraryCall Inspector adapter.
+    /// UI Layout and spatial Logic are deliberately outside this capability.
+    pub(crate) fn active_blueprint_inspector_view_identity(
         &self,
-    ) -> Option<(ProjectId, AssetId, WidgetId, WidgetId, &str)> {
+    ) -> Option<(ProjectId, AssetId, EditorKind, WidgetId, WidgetId, &str)> {
         let active = self.active.as_deref()?;
         let record = self.records.get(active)?;
-        if !matches!(record.surface, Surface::Blueprint(_)) {
-            return None;
-        }
-        Some((self.project?, record.asset, record.root, self.tabs, active))
+        let kind = match &record.surface {
+            Surface::Blueprint(_) => EditorKind::Blueprint,
+            Surface::Ui(document)
+                if document.views.surface()
+                    == ui_editor_frontend::author_view::UiAuthorSurface::Logic =>
+            {
+                EditorKind::Ui
+            }
+            _ => return None,
+        };
+        Some((
+            self.project?,
+            record.asset,
+            kind,
+            record.root,
+            self.tabs,
+            active,
+        ))
     }
 
     pub(crate) fn active_titlebar_document(

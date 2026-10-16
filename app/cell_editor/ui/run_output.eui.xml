@@ -5,6 +5,7 @@
     <Button id="run-output-copy" class="run-output-action" text="复制原文"/>
     <Button id="run-output-clear" class="run-output-action" text="清空记录"/>
     <SizeBox id="run-output-revoke-slot" padding="0" slot-cross-align="stretch"/>
+    <SizeBox id="run-output-ui-access-slot" padding="0" slot-cross-align="stretch"/>
   </HBox>
   <Label id="run-output-count" class="run-output-count" text="打印按一行折叠；原文可选中复制。" slot-x="stretch(0, 1, 12px, 12px)" slot-y="point(0, 37px)" slot-height="18px"/>
   <ScrollView id="run-output-progress" horizontal-scroll="false" padding="0" slot-x="stretch(0, 1, 12px, 12px)" slot-y="point(0, 59px)" slot-height="0px">

@@ -1407,7 +1407,7 @@ fn set_property_action() -> SemanticActionDescriptor {
             SemanticParameter {
                 name: semantic_name("blueprint.property_value"),
                 label: "值".into(),
-                description: Some("For blueprint.library_input/library_parameter use exactly {library.field: typed PortId/FieldId text, library.value: exact scalar, typed behavior AuthorValue object, or Null to reset}. Field identity must belong to this function.".into()),
+                description: Some("For blueprint.library_input/library_parameter use exactly {library.field: typed PortId/FieldId text, library.value: exact scalar, typed behavior AuthorValue object, or Null to reset}. Field identity must belong to this function. For blueprint.library_context use Null or exactly {library.binding: existing LocalTarget BindingId text}; only declared bound UI context is accepted.".into()),
                 schema: SemanticValueSchema {
                     required: true,
                     ..SemanticValueSchema::default()
@@ -1774,7 +1774,7 @@ pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
                 if parameter.name.as_str() == "blueprint.node_kind" {
                     parameter.schema.allowed = BlueprintNodeRegistry::new().definitions().iter().map(|definition| SemanticValue::Text(definition.kind.to_string())).collect();
                 } else if parameter.name.as_str() == "blueprint.property_name" {
-                    parameter.schema.allowed = ["blueprint.title", "blueprint.enabled", "blueprint.value", "blueprint.text", "blueprint.print_to_screen", "blueprint.print_to_log", "blueprint.duration", "blueprint.text_color", "blueprint.key", "blueprint.arguments","blueprint.symbol","blueprint.host_signature","blueprint.conversion_type","blueprint.comparison","blueprint.receiver_event","blueprint.collection_type","blueprint.collection_field","blueprint.collection_variant","blueprint.collection_body","blueprint.collection_count","blueprint.library_input","blueprint.library_parameter"].into_iter().map(|name| SemanticValue::Text(name.into())).collect();
+                    parameter.schema.allowed = ["blueprint.title", "blueprint.enabled", "blueprint.value", "blueprint.text", "blueprint.print_to_screen", "blueprint.print_to_log", "blueprint.duration", "blueprint.text_color", "blueprint.key", "blueprint.arguments","blueprint.symbol","blueprint.host_signature","blueprint.conversion_type","blueprint.comparison","blueprint.receiver_event","blueprint.collection_type","blueprint.collection_field","blueprint.collection_variant","blueprint.collection_body","blueprint.collection_count","blueprint.library_input","blueprint.library_parameter","blueprint.library_context"].into_iter().map(|name| SemanticValue::Text(name.into())).collect();
                 }
             }
             action.permission = Some(semantic_name("project.domain.edit"));

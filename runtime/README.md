@@ -527,3 +527,35 @@ M6B1 整合追加：`revalidate_library_observation_permit(&permit, host)` 复�
 `library_` 聚焦 43 项通过，完整 Runtime lib 224 项通过，wasm32 生产 lib 检查通过。三项门的
 Runtime 源码前后 SHA 一致；首轮即通过，无新增编译错误或失败重试。旧 221 项结果保留为追加前
 快照，实际 App 输出状态与唤醒修复仍需组合根独立验收。
+
+## 可信对象同步短借用（M6B2a 实施中）
+
+带目标的库Function通过原library_preflight后，Runtime从当前instance.bindings、真实
+InstanceBindingPlan和ObjectRecord解析Local UiWidget。要求真实task或inflight scope、Ready UI
+Owner、完整同Owner object/slot/endpoint/definition source、冻结资源与call一致；不接受App
+自报句柄或任意UiNodeId。cleanup、Closing、裸Paused及安装期不获得新权限；既有明确
+selected debug stepping scope保留原执行门。
+
+`LibraryObjectContext`私有构造、无Clone/serde，仅借用当前Session registry/plan和原call，
+在同一Host callback内有效。Runtime显式分借session/dispatcher，回调结束先释放proof，再更新
+原write epoch和接纳输出；没有Session clone、另一个属性store或可重入RefCell<RunSession>。
+`HostDispatcher::library_bound_function`缺省Permission；具体对象读写还需App当前确切发行和
+非持久grant授权。对象访问协议不会授予Project作者写能力。
+
+本版统一预检组合query/state epoch可表示性。公有方法签名不变，正常counter增量不变；
+变量修改、外部Host invalidate、debug generation和public retirement使用相同组合检查，避免
+饱和sum隐藏后续变化。库Write在效果前预留可增长epoch，即使Host返回失败仍按原规则失效。
+普通Host command在效果前预检、保留原成功后递增行为。新增Budget边界不转换Business。
+Owner退休遇epoch耗尽只诊断/故障并继续清理，不把组合预算失败变成退役前置条件。
+
+2026-10-16 Runtime/Core门已执行：新增真实plan／VM回归13项通过；完整Core为212 unit +
+13 integration，Runtime lib为237项，均0失败；两包wasm32 --all-targets检查通过。None原调用的
+真实SDK compute/query/write及旧Runtime回归保持正常值。组合epoch耗尽的close/Stop回归确认
+仍清理全部Owner、instance、object和task；单独外部invalidate/notify在变更前返回Budget。
+
+首轮新增debug测试编译使用了旧DebugTargetState未实现的PartialEq；修为matches后，第二轮
+12/1红为尚无core pause时重复StepInto。两次仅修夹具，最终沿debug_advance取得真实暂停，
+再StepInto并确认Completed；生产身份与生命周期约束没有放松。原日志保留。wasm保留Core
+1项及Runtime 2项既有dead_code warning，不宣称无警告。完整计划见
+[M6B2](../docs/development/blueprint-function-library-m6b2-plan.md)，实际应用数值来源、敏感值、
+中央grant、作者Command与双端保存重开仍由应用整合阶段单独验收。

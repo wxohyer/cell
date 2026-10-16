@@ -41,6 +41,7 @@ fn port(key: &str, default: Option<AuthorValue>) -> CallablePortSpec {
 }
 fn spec() -> CallableSpec {
     CallableSpec {
+        host_context: None,
         id: "probe".into(),
         version: "1.0.0".into(),
         name: "Probe".into(),

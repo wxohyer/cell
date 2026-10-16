@@ -682,3 +682,18 @@ message / fault_message 只返回 `{redacted:true}`，不通过 Debug 或错误 
 本切片包含严格字段、预算、Frame/history lease、版本、当前项目身份、grant 目录与输出
 脱敏回归用例。按本次分工未运行构建、测试、格式化、Native GUI 验收或 Git 提交；这些由主代理
 整合后执行，不能将新增用例或桥接实现视为已通过运行验收。
+
+
+## 当前运行的 UI 数值函数授权
+
+`run.ui_value.revoke` 要求原 `run` 和正整数 `expected_grant_generation`，与输出面板的
+“撤销对象函数权限”共用 Runtime control。`run.observe.ui_value_access` 为当前使用该能力
+运行的只读 `{run, grant_generation, enabled}` 投影；无此功能时为 null。旧 Run、旧代次、
+已结束运行拒绝，不能转向后继 Run。该操作只减少当次可信内置 UI 数值函数的读写权限，
+不保存权限、不修改作者文档，也不对已发生的 Runtime 模型写入作补偿或重放。
+
+LibraryCall 的正式对象作者配置沿 `blueprint.property_set`，属性名 `blueprint.library_context`，
+值为 Null 或精确 `{library.binding: BindingId文本}`。绑定须来自同一拥有者定义的授权查询。
+上下文不接受 Runtime handle、WidgetId、自报Owner或名字；未配置节点可保存，编译明确失败。
+Inspector Bridge 继续操作真实 retained 控件，同一当前 UI Logic 表面的 LibraryCall 也使用
+owning UI asset/Definition/graph 和原 PR/doc revision；切到 Layout 会退休旧观察及输入。

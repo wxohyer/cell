@@ -120,6 +120,24 @@ pub trait HostDispatcher {
     ) -> Result<NamedValues, LibraryCallError> {
         Err(LibraryCallError::unavailable())
     }
+    /// One exact, Runtime-resolved object borrowed only for this synchronous call.
+    /// A descriptor or object ID does not grant permission; composition roots
+    /// must approve the current exact binding and its live read/write grant.
+    fn library_bound_function(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &CompiledLibraryCall,
+        _arguments: NamedValues,
+        _context: &crate::LibraryObjectContext<'_>,
+        _policy: LibraryHostPolicy,
+    ) -> Result<NamedValues, LibraryCallError> {
+        Err(LibraryCallError::new(
+            LibraryCallErrorKind::Permission,
+            "cell.library.object_permission",
+            "bound library context is not authorized",
+        ))
+    }
     fn begin_library_task(
         &mut self,
         _scope: &InvocationScope,

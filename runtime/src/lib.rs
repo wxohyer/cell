@@ -13,7 +13,9 @@ pub use debug_inspection::{
     DebugVariableSite,
 };
 mod clock;
+mod library_object_context;
 mod library_observations;
+pub use library_object_context::LibraryObjectContext;
 mod library_types;
 pub use library_observations::{
     LIBRARY_LOG_CAPABILITY, LIBRARY_PROGRESS_CAPABILITY, LibraryObservation,
@@ -89,3 +91,6 @@ mod library_capture_tests;
 
 #[cfg(test)]
 mod typed_parameter_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod library_object_context_tests;

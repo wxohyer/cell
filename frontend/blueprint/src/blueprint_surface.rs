@@ -209,6 +209,7 @@ fn library_field_has_override(node: &BlueprintNode, field: Field) -> bool {
         return false;
     };
     match field {
+        Field::LibraryContext => call.context_target.is_some(),
         Field::LibraryInput(port) => call.input_overrides.contains_key(&port),
         Field::LibraryParameter(parameter) => call.parameter_overrides.contains_key(&parameter),
         _ => false,

@@ -1,12 +1,14 @@
 //! Persistent, bounded library snapshots. They preserve an author graph without
 //! an installed implementation; a compiler must resolve the exact real contract.
 use crate::function_library::{
-    strict_serde::{self, strict_map_struct},
+    strict_serde::{self, strict_map_struct, strict_tagged_enum},
     *,
 };
 use crate::*;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+const CONTEXT_BINDING_TEXT_BYTES: usize = "bpbinding:".len() + 36;
 
 /// Author-selected handling of declared business errors, independent of the callable ABI.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
@@ -142,6 +144,14 @@ impl<'a> LibraryImportSourceKey<'a> {
     }
 }
 
+strict_tagged_enum! {
+/// An author binding reference, never a runtime object or permission.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum LibraryContextTarget {
+    Binding => "binding" { binding: BindingId },
+}
+}
+
 strict_map_struct! {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -150,6 +160,8 @@ pub struct LibraryCallProperty {
     pub function_id: String,
     #[serde(default, skip_serializing_if="LibraryErrorMode::is_propagate")]
     pub error_mode: LibraryErrorMode,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub context_target: Option<LibraryContextTarget>,
     #[serde(default, with="crate::function_library::author_value_codec::map")]
     pub input_overrides: BTreeMap<PortId, AuthorValue>,
     #[serde(default, with="crate::function_library::author_value_codec::map")]
@@ -288,6 +300,9 @@ impl LibraryImport {
         .fold(0usize, |n, s| n.saturating_add(s.len()));
         bytes = bytes.saturating_add(type_bytes);
         for function in &library.functions {
+            if function.host_context.is_some() {
+                bytes = bytes.saturating_add("bound_object".len() + "ui_widget".len());
+            }
             for text in [
                 &function.id,
                 &function.version,
@@ -365,6 +380,7 @@ impl LibraryCallProperty {
     pub fn is_unselected(&self) -> bool {
         self.import.is_none()
             && self.function_id.is_empty()
+            && self.context_target.is_none()
             && self.input_overrides.is_empty()
             && self.parameter_overrides.is_empty()
     }
@@ -408,13 +424,46 @@ impl LibraryCallProperty {
         self.input_overrides
             .values()
             .chain(self.parameter_overrides.values())
-            .fold(self.function_id.len(), |n, value| {
-                n.saturating_add(value.text_bytes())
-            })
+            .fold(
+                self.function_id
+                    .len()
+                    .saturating_add(if self.context_target.is_some() {
+                        CONTEXT_BINDING_TEXT_BYTES
+                    } else {
+                        0
+                    }),
+                |n, value| n.saturating_add(value.text_bytes()),
+            )
     }
 }
 
 impl BlueprintDefinition {
+    /// Validates the author target against this exact definition's declaration.
+    /// Missing targets remain saveable; runtime compilation requires a target.
+    /// Actual object category is additionally checked by LibraryRequirements.
+    pub fn validate_library_context_target(
+        &self,
+        property: &LibraryCallProperty,
+    ) -> Result<(), DefinitionError> {
+        if property.is_unselected() {
+            return Ok(());
+        }
+        let (_, spec, _) = self.library_callable(property)?;
+        let Some(LibraryContextTarget::Binding { binding }) = property.context_target else {
+            return Ok(());
+        };
+        if spec.host_context.is_none() {
+            return Err(invalid(
+                "library call without Host context cannot select an object binding",
+            ));
+        }
+        if !self.bindings.iter().any(|declaration| {
+            declaration.id == binding && declaration.kind == BindingKind::LocalTarget
+        }) {
+            return Err(DefinitionError::InvalidBinding);
+        }
+        Ok(())
+    }
     pub fn library_callable(
         &self,
         property: &LibraryCallProperty,
@@ -614,6 +663,7 @@ impl BlueprintDefinition {
             }
             let (import, spec, _) = self.library_callable(property)?;
             property.validate_error_mode(spec)?;
+            self.validate_library_context_target(property)?;
             for (port, value) in &property.input_overrides {
                 let field = spec
                     .inputs

@@ -26,6 +26,7 @@ use ui_editor_frontend::{
     },
 };
 
+mod library_number;
 mod resource_input;
 mod resource_mount;
 mod resource_navigation;

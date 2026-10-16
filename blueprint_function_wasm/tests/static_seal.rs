@@ -10,6 +10,7 @@ const LIBRARY: StaticLibrary = StaticLibrary {
     description: "No guest execution",
     category: "测试",
     functions: &[StaticCallable {
+        host_context: None,
         id: "empty",
         version: "1.0.0",
         name: "空结果",

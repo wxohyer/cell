@@ -48,6 +48,7 @@ fn binding_with_input_key(
                 QueryEpoch::None
             },
             state_model: CallableStateModel::Invocation,
+            host_context: None,
             inputs: vec![field(input_key)],
             parameters: vec![],
             outputs: vec![field("first"), field("second")],
@@ -314,6 +315,7 @@ fn m4b_library_task_resume_freezes_actual_receiver_source_before_cache() {
             determinism: CallableDeterminism::InputDeterministic,
             query_epoch: QueryEpoch::None,
             state_model: CallableStateModel::Invocation,
+            host_context: None,
             inputs: vec![],
             parameters: vec![],
             outputs: vec![CallablePortSpec {

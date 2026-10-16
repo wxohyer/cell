@@ -8,6 +8,7 @@ use std::{
 
 pub(crate) mod diagnostic;
 mod numeric;
+pub(crate) mod ui_value;
 
 #[blueprint_function(
     id = "lerp",
@@ -172,6 +173,7 @@ pub(crate) fn catalog() -> &'static [blueprint_editor::LibraryCatalogEntry] {
             registered(),
             numeric::registered(),
             diagnostic::registered(),
+            ui_value::registered(),
         ]
         .into_iter()
         .flat_map(|registered| {
@@ -205,6 +207,7 @@ fn registered_for(
         registered(),
         numeric::registered(),
         diagnostic::registered(),
+        ui_value::registered(),
     ]
     .into_iter()
     .find(|library| library.spec().identity() == binding.reference().identity.library)
@@ -216,6 +219,9 @@ pub(crate) fn authorize(
 ) -> Result<(), LibraryCallError> {
     if binding.is_task() {
         return diagnostic::authorize(frozen, binding);
+    }
+    if binding.spec().host_context.is_some() {
+        return ui_value::authorize(frozen, binding);
     }
     if binding.spec().effect != CallableEffect::Compute
         || binding.is_task()
@@ -426,6 +432,7 @@ mod tests {
             catalog().len(),
             6 + numeric::registered().spec().functions.len()
                 + diagnostic::registered().spec().functions.len()
+                + ui_value::registered().spec().functions.len()
         );
         assert_eq!(
             run(

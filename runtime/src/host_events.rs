@@ -210,11 +210,11 @@ impl RunSession {
     }
     /// A copied Host semantic/state change invalidates derived queries, even without a handler.
     pub fn invalidate_host_state(&mut self, instance: InstanceHandle) -> RuntimeResult<()> {
-        self.instance(instance)?;
-        let record = self.instances.get_mut(&instance.instance).unwrap();
-        record.state_epoch = record.state_epoch.checked_add(1).ok_or_else(|| {
-            RuntimeError::new(RuntimeErrorKind::Budget, "Host state epoch exhausted")
-        })?;
+        let epoch = self.next_host_epoch(instance)?;
+        self.instances
+            .get_mut(&instance.instance)
+            .unwrap()
+            .state_epoch = epoch;
         Ok(())
     }
     pub fn observe_instance(&self, handle: InstanceHandle) -> RuntimeResult<InstanceObservation> {

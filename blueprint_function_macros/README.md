@@ -52,6 +52,18 @@ compound derive/typed raw/Wire 待 M4C；本阶段不把 Struct/Enum/Vec 自动�
 标签不会自动证明 Rust 函数体的传递副作用。compute Function 必须 deterministic，宿主查询
 需要完整 Host epoch；同步 Native Function 调用始终拒绝 `call=task`。
 
+## 显式绑定对象 Context
+
+`host_context="ui_widget"` 只声明唯一 Definition `HostContextSpec::BoundObject` / `UiWidget`。
+标签要求 Number Query/Write Function、reads=host 和原首借用 Context；Compute、Task、
+observations、typed、buffer 与 guest 导出拒绝此能力。静态与 Native 描述生成相同元数据，
+没有从 capability 字符串猜对象类型，也不把 Context 增加为输入/参数或允许 Handle 标量。
+
+实际输出仍走 sealed BlueprintOutputs，支持 Rust 输出/NodeResult 别名；同名假 Context、
+错误借用、Context 写进 inputs metadata 或假 Handle 输入由真实 consumer 编译拒绝。
+None 不加入 canonical 投影、raw 不编码新增位。Native 注册只证明完整内置实现，真实对象
+绑定、撤权与当前调用权限由 Runtime/App 的原权威入口检查；宏不会生成 proof 或 grant。
+
 ## Owned 诊断 Task
 
 显式 `observations=true` 只用于 scalar `pure,call="task"`。首参数必须是实际 owned

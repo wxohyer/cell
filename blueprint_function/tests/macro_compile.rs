@@ -290,6 +290,123 @@ blueprint_library!{id:"org.example.task",namespace:"8e5b814c-0e90-47a2-ae2a-d0f4
         fs::write(directory.join(format!("{name}.stderr.log")), &output.stderr).unwrap();
     }
 
+    let bound_good = r#"
+use renamed_sdk::{blueprint_function,blueprint_library,QueryContext,EffectContext,BlueprintScalar};
+type Number=f64;type Answer=renamed_sdk::NodeResult<Number>;
+#[blueprint_function(id="read",version="1.0.0",pure,call="function",reads="host",host_context="ui_widget",capabilities("ui.get_value"),outputs(value(id="value")))]
+fn read(ctx:&QueryContext<'_>)->Answer { Number::from_value(&ctx.get_bound_value()?) }
+#[blueprint_function(id="write",version="1.0.0",impure,call="function",reads="host",host_context="ui_widget",capabilities("ui.set_value"),inputs(value(id="value")))]
+fn write(ctx:&mut EffectContext<'_>,value:Number)->renamed_sdk::NodeResult<()> {ctx.set_bound_value(value.into_value()?)}
+blueprint_library!{id:"org.example.bound",namespace:"bff7cbda-710b-4fbf-9747-50491377b323",version:"1.0.0",functions:[read,write]}
+fn descriptor_is_real(){let l=blueprint_library("bound-1",vec![renamed_sdk::LibraryTarget::Native]).unwrap();assert_eq!(l.spec().functions[0].host_context,Some(renamed_sdk::HostContextSpec::BoundObject{object_kind:renamed_sdk::HostContextObjectKind::UiWidget}));assert_eq!(l.spec().functions[0].inputs.len(),0);assert_eq!(l.spec().functions[1].inputs.len(),1);}
+"#;
+    let output = compile(
+        &directory,
+        &dependencies,
+        &sdk,
+        "bound_context_alias_outputs",
+        bound_good,
+    );
+    assert!(
+        output.status.success(),
+        "bound Context consumer: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for (name, source, expected) in [
+        (
+            "bound_context_boolean_alias",
+            bound_good.replace("type Number=f64", "type Number=bool"),
+            "bound UI Host context requires Number",
+        ),
+        (
+            "bound_context_number32_alias",
+            bound_good.replace("type Number=f64", "type Number=f32"),
+            "bound UI Host context requires Number",
+        ),
+        (
+            "bound_context_unknown",
+            bound_good.replace("host_context=\"ui_widget\"", "host_context=\"scene\""),
+            "host_context must be",
+        ),
+        (
+            "bound_context_task",
+            bound_good.replace("call=\"function\"", "call=\"task\""),
+            "Task",
+        ),
+        (
+            "bound_context_buffer",
+            bound_good.replace(
+                "host_context=\"ui_widget\"",
+                "host_context=\"ui_widget\",buffer=true",
+            ),
+            "host_context requires",
+        ),
+        (
+            "bound_context_typed",
+            bound_good.replace(
+                "host_context=\"ui_widget\"",
+                "host_context=\"ui_widget\",typed=true",
+            ),
+            "host_context requires",
+        ),
+        (
+            "bound_context_observations",
+            bound_good.replace(
+                "host_context=\"ui_widget\"",
+                "host_context=\"ui_widget\",observations=true",
+            ),
+            "host_context requires",
+        ),
+        (
+            "bound_context_not_pin",
+            bound_good.replace(
+                "outputs(value(id=\"value\"))",
+                "inputs(ctx(id=\"context\")),outputs(value(id=\"value\"))",
+            ),
+            "unknown business parameter",
+        ),
+        (
+            "bound_context_wrong_borrow",
+            bound_good.replace("ctx:&QueryContext", "ctx:&mut QueryContext"),
+            "only the first",
+        ),
+        (
+            "bound_context_guest",
+            bound_good.replace(
+                "version:\"1.0.0\",functions",
+                "version:\"1.0.0\",guest:true,functions",
+            ),
+            "guest",
+        ),
+        (
+            "bound_context_compute",
+            String::from(
+                r#"#[renamed_sdk::blueprint_function(id="c",version="1.0.0",pure,call="function",deterministic,host_context="ui_widget")]fn c(){}"#,
+            ),
+            "host_context requires",
+        ),
+        (
+            "bound_context_spelled_fake_type",
+            String::from(
+                r#"struct QueryContext;#[renamed_sdk::blueprint_function(id="r",version="1.0.0",pure,call="function",reads="host",host_context="ui_widget",capabilities("ui.get_value"),outputs(value(id="value")))]fn r(ctx:&QueryContext)->f64{0.0}"#,
+            ),
+            "mismatched types",
+        ),
+        (
+            "bound_context_fake_handle",
+            String::from(
+                r#"struct Handle;#[renamed_sdk::blueprint_function(id="c",version="1.0.0",pure,call="function",deterministic,inputs(value(id="value")))]fn c(value:Handle){}"#,
+            ),
+            "BlueprintScalar",
+        ),
+    ] {
+        let output = compile(&directory, &dependencies, &sdk, name, &source);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{name} unexpectedly compiled");
+        assert!(errors.contains(expected), "{name}: {errors}");
+        fs::write(directory.join(format!("{name}.stderr.log")), &output.stderr).unwrap();
+    }
+
     let guest_good = r#"
 use renamed_sdk::{blueprint_function,blueprint_library};
 type Scalar=f64;

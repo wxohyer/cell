@@ -158,6 +158,19 @@ impl<R> LibraryRequirements<R> {
                 _ => return Err(DefinitionError::InvalidBinding),
             }
         }
+        for node in definition.graphs.iter().flat_map(|graph| &graph.data.nodes) {
+            if let NodeProperty::LibraryCall(property) = &node.property
+                && let Some(LibraryContextTarget::Binding { binding }) = property.context_target
+                && !matches!(
+                    self.bindings.get(&binding),
+                    Some(BindingRequirement::Local {
+                        object_kind: ObjectKind::UiWidget
+                    })
+                )
+            {
+                return Err(DefinitionError::InvalidBinding);
+            }
+        }
         Ok(())
     }
 }

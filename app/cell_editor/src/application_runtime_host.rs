@@ -21,6 +21,8 @@ use std::{
 mod blueprint_children;
 mod function_tasks;
 mod library_diagnostics_host;
+mod library_ui_value;
+pub(crate) use library_ui_value::UiValueAccessSnapshot;
 
 /// Product dispatch registration used by static release checks as well as runs.
 /// This describes the shipped Native/Web adapters, without granting execution.
@@ -50,6 +52,7 @@ pub(crate) struct ApplicationRuntimeHost {
     input: Arc<PreparedRunInput>,
     function_tasks: function_tasks::FunctionTaskHost,
     diagnostics: crate::library_diagnostics::DiagnosticState,
+    ui_value_access: library_ui_value::UiValueAccess,
     builtin_advance: crate::library_diagnostics::BuiltinAdvanceBudget,
     pub(crate) scene_preview: bool,
     ui: RuntimeUiHost,
@@ -83,6 +86,7 @@ impl ApplicationRuntimeHost {
         Ok(Self {
             function_tasks: function_tasks::FunctionTaskHost::new(input.function_libraries.clone()),
             diagnostics: Default::default(),
+            ui_value_access: library_ui_value::UiValueAccess::for_input(&input),
             builtin_advance: Default::default(),
             input,
             scene_preview: false,
@@ -736,7 +740,14 @@ impl HostDispatcher for ApplicationRuntimeHost {
         }
         match binding.reference().implementation {
             cell_blueprint_function::ImplementationRef::Builtin { .. } => {
-                crate::builtin_function_libraries::authorize(&self.input.library_catalog, binding)
+                if binding.spec().host_context.is_some() {
+                    self.authorize_ui_value(scope, binding)
+                } else {
+                    crate::builtin_function_libraries::authorize(
+                        &self.input.library_catalog,
+                        binding,
+                    )
+                }
             }
             cell_blueprint_function::ImplementationRef::Wasm { .. } => {
                 self.function_tasks.authorize(binding)
@@ -769,7 +780,26 @@ impl HostDispatcher for ApplicationRuntimeHost {
                 "external WASM requires Task dispatch",
             ));
         }
+        if binding.spec().host_context.is_some() {
+            return Err(LibraryCallError::new(
+                LibraryCallErrorKind::Permission,
+                "cell.library.ui_proof",
+                "bound UI function requires a Runtime object context",
+            ));
+        }
         crate::builtin_function_libraries::invoke(&self.input.library_catalog, binding, arguments)
+    }
+
+    fn library_bound_function(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        arguments: NamedValues,
+        context: &cell_runtime::LibraryObjectContext<'_>,
+        _policy: cell_runtime::LibraryHostPolicy,
+    ) -> Result<NamedValues, LibraryCallError> {
+        self.invoke_ui_value(scope, call, binding, arguments, context)
     }
 
     fn begin_library_task(
@@ -896,6 +926,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
         if self.owners.contains_key(&owner) {
             return Err("运行 Owner 已注册".into());
         }
+        self.ui_value_access.bind_run(owner.run)?;
         self.ui.prepare_owner(owner, kind, parent)?;
         self.scene_host.prepare_owner(owner, kind, parent)?;
         self.owners.insert(owner, (kind, parent));

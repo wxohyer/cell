@@ -230,6 +230,7 @@ impl Default for BlueprintLibraryProjectAdapter {
 impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
         request.operation.as_str() == "blueprint.library_error_mode"
+            || crate::function_library::is_context_request(request)
     }
     fn working_state_schema(&self) -> Option<&str> {
         Some(crate::program_adapter::incremental::LIBRARY_SCHEMA)

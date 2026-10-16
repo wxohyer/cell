@@ -273,10 +273,7 @@ impl RunSession {
             .generation
             .checked_add(1)
             .ok_or_else(|| budget_error("debug history generation exhausted"))?;
-        let epoch = self
-            .query_epoch
-            .checked_add(1)
-            .ok_or_else(|| budget_error("runtime query epoch exhausted"))?;
+        let epoch = self.next_query_epoch()?;
         let mut growth = 0usize;
         for task in self.scheduler.tasks.values() {
             growth = growth
@@ -373,10 +370,7 @@ impl RunSession {
                 "pending exact installation must finish before clearing trace",
             ));
         }
-        let epoch = self
-            .query_epoch
-            .checked_add(1)
-            .ok_or_else(|| budget_error("runtime query epoch exhausted"))?;
+        let epoch = self.next_query_epoch()?;
         self.scheduler
             .tasks
             .get_mut(&lease.scope.task)

@@ -65,6 +65,7 @@ fn library() -> sdk::NativeLibrary {
             QueryEpoch::None
         },
         state_model: CallableStateModel::Invocation,
+        host_context: None,
         inputs,
         parameters: vec![],
         outputs,

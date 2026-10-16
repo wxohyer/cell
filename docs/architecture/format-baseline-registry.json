@@ -4493,8 +4493,8 @@
       "owner": "blueprint_function/src/canonical.rs",
       "function": "canonical_contract_bytes",
       "serde_call": "serde_json::to_value",
-      "count": 1,
-      "review": "validated_function_contract_projection",
+      "count": 2,
+      "review": "validated_function_contract_projection; existing normalized AuthorValue defaults and the new fixed bound_object/ui_widget context enum are projected only after LibrarySpec validation and budgets. Some context participates in the canonical contract digest, None is absent and preserves existing scalar/buffer/typed/B1 goldens; no new envelope or raw guest field.",
       "families": [
         "cell.blueprint_function_library"
       ]

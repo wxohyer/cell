@@ -19,6 +19,7 @@ pub use behavior::*;
 pub use categories::*;
 pub use controlled_types::*;
 pub use data::*;
+pub use function_library::{HostContextObjectKind, HostContextSpec};
 pub use host_operation::*;
 pub use library_call::*;
 pub use presentation::*;

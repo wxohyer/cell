@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 fn spec() -> CallableSpec {
     CallableSpec {
+        host_context: None,
         id: "task".into(),
         version: "1.0.0".into(),
         name: "Task".into(),

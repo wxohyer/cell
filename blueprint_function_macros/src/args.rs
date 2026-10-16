@@ -35,6 +35,7 @@ pub(crate) struct FunctionArgs {
     pub buffer: bool,
     pub typed: bool,
     pub observations: bool,
+    pub host_context: Option<LitStr>,
     pub inputs: Vec<Field>,
     pub parameters: Vec<Field>,
     pub outputs: Vec<Field>,
@@ -209,6 +210,7 @@ impl Parse for FunctionArgs {
         let mut buffer = false;
         let mut typed = false;
         let mut observations = false;
+        let mut host_context = None;
         let (mut inputs, mut parameters, mut outputs) = (vec![], vec![], vec![]);
         let (mut capabilities, mut errors) = (vec![], vec![]);
         for meta in metas(input)? {
@@ -269,6 +271,16 @@ impl Parse for FunctionArgs {
                             ));
                         }
                     });
+                }
+                "host_context" => {
+                    let value = string(&meta)?;
+                    if value.value() != "ui_widget" {
+                        return Err(syn::Error::new_spanned(
+                            value,
+                            "host_context must be the explicit ui_widget context",
+                        ));
+                    }
+                    host_context = Some(value);
                 }
                 "observations" => {
                     if let Meta::NameValue(value) = &meta
@@ -384,6 +396,19 @@ impl Parse for FunctionArgs {
                 "M1 only generates compute Task descriptors; host tasks need a later executor",
             ));
         }
+        if host_context.is_some()
+            && (buffer
+                || typed
+                || observations
+                || !host_reads
+                || call != Call::Function
+                || effect == Effect::Compute)
+        {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                "host_context requires a scalar Query/Write Function with reads=host",
+            ));
+        }
         if observations
             && (buffer
                 || typed
@@ -448,6 +473,7 @@ impl Parse for FunctionArgs {
             buffer,
             typed,
             observations,
+            host_context,
             inputs,
             parameters,
             outputs,

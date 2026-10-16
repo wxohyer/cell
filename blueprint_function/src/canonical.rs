@@ -132,6 +132,10 @@ pub fn canonical_contract_bytes(library: &LibrarySpec, function_id: &str) -> Nod
             "state_model":function.state_model,"inputs":inputs,"parameters":parameters,"outputs":outputs,
             "capabilities":capabilities,"errors":errors }
     });
+    if let Some(context) = function.host_context {
+        projection["function"]["host_context"] = serde_json::to_value(context)
+            .map_err(|error| NodeError::invalid_contract(error.to_string()))?;
+    }
     // Primitive callable contracts keep their exact v1 projection. Named
     // fields additionally freeze the whole validated library type closure,
     // including declarations not reachable from this particular function.

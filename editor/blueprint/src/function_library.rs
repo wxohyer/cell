@@ -884,6 +884,7 @@ pub fn create_call(
     let id = SystemIdGenerator.generate();
     let mut node = NodeData::new(id, NodeTemplate::LibraryCall);
     node.property = NodeProperty::LibraryCall(LibraryCallProperty {
+        context_target: None,
         import: Some(import_id),
         function_id: entry.reference.identity.function_id.clone(),
         error_mode: crate::LibraryErrorMode::Propagate,
@@ -949,6 +950,83 @@ fn semantic_scalar(value: &SemanticValue) -> Result<ScalarValue, ProjectCommandE
         }
         _ => return Err(fail("library field requires a bounded exact scalar")),
     })
+}
+
+/// Resolve one author BindingId against the actual owning Definition. No runtime
+/// handle or view value can supply a target, and failure leaves the property intact.
+pub fn apply_context(
+    definition: &BlueprintDefinition,
+    property: &mut NodeProperty,
+    value: &SemanticValue,
+) -> Result<(), ProjectCommandError> {
+    let target = parse_context_target(value)?;
+    let NodeProperty::LibraryCall(call) = property else {
+        return Err(fail("library context requires a library call"));
+    };
+    validate_context_edit_target(definition, call)?;
+    let previous = call.context_target;
+    call.context_target = target;
+    if let Err(error) = definition.validate_library_context_target(call) {
+        call.context_target = previous;
+        return Err(fail(error.to_string()));
+    }
+    Ok(())
+}
+
+pub fn is_context_request(request: &SemanticActionRequest) -> bool {
+    request.operation.as_str() == "blueprint.property_set"
+        && request.target.kind.as_str() == "blueprint.node"
+        && matches!(request.arguments.get(&"blueprint.property_name".parse().unwrap()),
+            Some(SemanticValue::Text(name)) if name == "blueprint.library_context")
+}
+pub(crate) fn validate_context_edit_target(
+    definition: &BlueprintDefinition,
+    call: &LibraryCallProperty,
+) -> Result<(), ProjectCommandError> {
+    let (_, spec, _) = definition
+        .library_callable(call)
+        .map_err(|error| fail(error.to_string()))?;
+    if spec.host_context.is_none() {
+        return Err(fail("this function declares no bound object context"));
+    }
+    definition
+        .validate_library_context_target(call)
+        .map_err(|error| fail(error.to_string()))
+}
+pub(crate) fn parse_context_target(
+    value: &SemanticValue,
+) -> Result<Option<blueprint_definition::LibraryContextTarget>, ProjectCommandError> {
+    use blueprint_definition::LibraryContextTarget;
+    Ok(match value {
+        SemanticValue::Null => None,
+        SemanticValue::Object(fields) if fields.len() == 1 => {
+            let Some(SemanticValue::Text(binding)) =
+                fields.get(&"library.binding".parse().unwrap())
+            else {
+                return Err(fail("library context requires a typed BindingId"));
+            };
+            if binding.len() > 128 {
+                return Err(fail("library context BindingId exceeds budget"));
+            }
+            Some(LibraryContextTarget::Binding {
+                binding: binding
+                    .parse()
+                    .map_err(|_| fail("library context requires BindingId"))?,
+            })
+        }
+        _ => {
+            return Err(fail(
+                "library context is Null or exactly {library.binding: BindingId}",
+            ));
+        }
+    })
+}
+
+pub fn context_value(binding: crate::BindingId) -> SemanticValue {
+    SemanticValue::Object(BTreeMap::from([(
+        "library.binding".parse().unwrap(),
+        SemanticValue::Text(binding.to_string()),
+    )]))
 }
 
 /// Updates only one node property. The import snapshot is borrowed and is never
@@ -1122,7 +1200,19 @@ pub(crate) fn validate_override_delta(
     {
         return Err(fail("library field edit cannot rebind a function"));
     }
+    if old.context_target != new.context_target {
+        if old.input_overrides != new.input_overrides
+            || old.parameter_overrides != new.parameter_overrides
+        {
+            return Err(fail("a context delta cannot change library data overrides"));
+        }
+        definition
+            .validate_library_context_target(new)
+            .map_err(|error| fail(error.to_string()))?;
+        return Ok(());
+    }
     let mut checked = NodeProperty::LibraryCall(LibraryCallProperty {
+        context_target: new.context_target,
         import: new.import,
         function_id: new.function_id.clone(),
         error_mode: new.error_mode,
@@ -1201,6 +1291,7 @@ pub(crate) fn same_contract(left: &CallableSpec, right: &CallableSpec) -> bool {
         && left.determinism == right.determinism
         && left.query_epoch == right.query_epoch
         && left.state_model == right.state_model
+        && left.host_context == right.host_context
         && ports(&left.inputs) == ports(&right.inputs)
         && ports(&left.outputs) == ports(&right.outputs)
         && parameters(&left.parameters) == parameters(&right.parameters)
@@ -1271,7 +1362,26 @@ pub(crate) fn resolve_call(
             .map_err(|e| e.to_string())?;
         overrides.insert(parameter.key.clone(), local);
     }
-    let call = if actual
+    let call = if actual.host_context.is_some() {
+        if !matches!(reference.implementation, ImplementationRef::Builtin { .. }) {
+            return Err("绑定对象上下文仅支持已注册的可信内置函数".into());
+        }
+        definition
+            .validate_library_context_target(property)
+            .map_err(|error| error.to_string())?;
+        let Some(blueprint_definition::LibraryContextTarget::Binding { binding }) =
+            property.context_target
+        else {
+            return Err("尚未配置对象绑定".into());
+        };
+        blueprint::CompiledLibraryCall::new_bound(
+            reference.clone(),
+            &entry.library,
+            &entry.reference.identity.contract_digest,
+            overrides,
+            binding,
+        )
+    } else if actual
         .inputs
         .iter()
         .chain(&actual.outputs)

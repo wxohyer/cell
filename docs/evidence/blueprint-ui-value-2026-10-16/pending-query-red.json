@@ -1,0 +1,32 @@
+{
+  "phase": "actual App regression red",
+  "label": "app-query-revoke-red-first",
+  "baseline": "76ab9662bd8a904be3579ceab0d2390b6d547771",
+  "exit": 101,
+  "source_equal": true,
+  "watched_roots": 42,
+  "real_cached_value": 0.25,
+  "after_actual_app_revoke": {
+    "prints": [
+      "0.5"
+    ],
+    "diagnostics": [],
+    "tasks": 0,
+    "state": "Running"
+  },
+  "failure": "typed Permission assertion; pending data demand incorrectly completed",
+  "compile_succeeded": true,
+  "test_result": {
+    "passed": 0,
+    "failed": 1
+  },
+  "repo_test_files": [
+    "app/cell_editor/src/ui/library_ui_value_tests.rs",
+    "app/cell_editor/src/ui/library_ui_value_tests/query_revoke.rs"
+  ],
+  "production_changes_by_this_agent": false,
+  "extra_hook": false,
+  "raw_log_sha256": "75544876882ac4449bcc5bb48f33e2cfa1f057c43aaf1b904ad84fd7a50e50fe",
+  "gate_meta_sha256": "0c9c5a6e30254a2b198798dd6e14cbbe2cc386538a2e52243dcc62a45e9a16fd",
+  "next": "Root production revoke invalidation fix; new committed-output/stale-generation test frozen but not yet run"
+}

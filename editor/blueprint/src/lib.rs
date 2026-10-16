@@ -139,3 +139,6 @@ mod program_adapter;
 pub mod type_authoring;
 
 pub mod library_authoring;
+
+#[cfg(test)]
+mod library_context_tests;

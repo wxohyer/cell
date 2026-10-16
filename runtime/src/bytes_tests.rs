@@ -64,6 +64,7 @@ fn binding(second: bool) -> Arc<CompiledLibraryCall> {
             determinism: CallableDeterminism::InputDeterministic,
             query_epoch: QueryEpoch::None,
             state_model: CallableStateModel::Invocation,
+            host_context: None,
             inputs: vec![field("input")],
             parameters: vec![],
             outputs: if second {

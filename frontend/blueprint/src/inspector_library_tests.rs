@@ -44,6 +44,7 @@ impl Fixture {
             description: String::new(),
             types: Vec::new(),
             functions: vec![CallableSpec {
+                host_context: None,
                 id: "sample".into(),
                 version: "1.0.0".into(),
                 name: "计算".into(),

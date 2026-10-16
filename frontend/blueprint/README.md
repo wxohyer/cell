@@ -400,3 +400,10 @@ Frontend 只输出请求，不维护作品正文或运行 Widget。控件名和�
 右侧高侧栏，避免运行中的固定底部高度挤掉现场区域；用户已有停靠偏好仍保留。
 两份当前格式新 QA 的作者字节及发布 HEAD 验收前后不变。Web 仅编译通过，
 既有 GPU 测试仍忽略，未声称浏览器或 GPU 像素验收通过。
+
+
+M6B2a 的 LibraryCall Inspector 增加“对象绑定”Reference selector，选择当前定义真实
+LocalTarget Binding，或清为空。选项保留 opaque selection key，沿原离散选择一次
+`SetProperty` / Project Command；打开后取消弹出层不改作者。Value/parameter 的连续输入
+仍使用原 Draft。运行模型或 Widget 当前值不成为选项或作者来源；具体 UI 类别、完整来源和
+授权分别由 owning Adapter、Compiler 与 Runtime 再核验。

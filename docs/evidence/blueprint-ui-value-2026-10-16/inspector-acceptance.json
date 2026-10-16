@@ -1,0 +1,25 @@
+{
+  "instance": {
+    "build": "cell_editor 0.1.0:363632304:1792141502851974270",
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/b2/native-app-v1/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "instance": "24694891-2e04-4aca-a6aa-f4a0ff3e651e",
+    "pid": 69326,
+    "protocol": 1,
+    "schema_id": "cell.automation_instance",
+    "socket": "/tmp/cell-editor-baseline-1-501/24694891-2e04-4aca-a6aa-f4a0ff3e651e.sock",
+    "started_unix_ms": 1792141539940
+  },
+  "project": "project:01a143e5-03c9-7f01-9af9-0b409c0ec259",
+  "asset": "asset:01a143f6-0a02-75e3-aada-462999126dd3",
+  "binding_confirm_document_revision_delta": 1,
+  "undo_full_semantic_snapshot_equal": true,
+  "redo_full_semantic_snapshot_equal": true,
+  "same_choice_query_equal": true,
+  "saved": {
+    "project_revision": 5,
+    "document_revision": 23,
+    "dirty": false
+  },
+  "projection_limitation": "original ui.attachment/behavior.attachment_record omitted metadata remains bounded; full raw Session body equality is tested separately, persisted source hashes checked separately",
+  "name_focus_attempt": "prior known unsupported target advertised actions=[]; no author action accepted, not counted as Draft coverage"
+}

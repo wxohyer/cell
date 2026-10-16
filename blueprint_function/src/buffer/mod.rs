@@ -93,6 +93,7 @@ pub struct CompletedOutputs {
 }
 pub fn task_spec(spec: &CallableSpec) -> NodeResult<()> {
     crate::native::require_non_named_contract(spec)?;
+    crate::native::require_no_host_context(spec)?;
     if spec.call_kind != CallableKind::Task
         || spec.effect != CallableEffect::Compute
         || !spec.capabilities.is_empty()

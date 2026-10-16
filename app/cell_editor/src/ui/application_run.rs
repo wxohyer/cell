@@ -1229,6 +1229,20 @@ impl CellEditor {
                 self.run_output.set_library_progress(None);
                 self.application_run_ui.diagnostic_display_stamp = None;
             }
+            let ui_access = live
+                .authorized
+                .then(|| {
+                    live.host
+                        .ui_value_snapshot(observation.run, observation.state)
+                })
+                .flatten();
+            if ui_access.is_some()
+                && self.application_run_ui.diagnostic_output_run != Some(observation.run)
+            {
+                self.application_run_ui.diagnostic_output_run = Some(observation.run);
+                show_diagnostic_console = true;
+            }
+            self.run_output.set_library_ui_access(ui_access);
             append_run_diagnostics(
                 &mut self.run_output,
                 &observation,
@@ -1912,5 +1926,45 @@ impl CellEditor {
             .set_library_progress(Some(live.host.diagnostic_snapshot(run, observation.state)));
         self.application_run_ui.request_runtime_progress();
         Ok(())
+    }
+}
+
+impl CellEditor {
+    /// Original current Run and generation are shared by GUI and Bridge controls.
+    pub(super) fn revoke_application_ui_value(
+        &mut self,
+        run: ::blueprint::RunId,
+        expected: u64,
+    ) -> Result<(), String> {
+        let mut shared = self.application_run_ui.shared.borrow_mut();
+        let live = shared.as_mut().ok_or("对象函数运行已结束")?;
+        let observation = live.run.observe();
+        if observation.run != run
+            || !matches!(observation.state, RunState::Running | RunState::Paused)
+        {
+            return Err("对象函数运行身份已改变".into());
+        }
+        let before = live.host.ui_value_snapshot(run, observation.state);
+        let revoked = live.host.revoke_ui_value(run, expected);
+        let after = live.host.ui_value_snapshot(run, observation.state);
+        // A pending data demand may already contain an authorized Query result.
+        // Recheck that demand on its next slice, without erasing committed values.
+        // Generation exhaustion also closes the grant before returning an error.
+        let changed = revoked.is_ok() || before != after;
+        let invalidated = changed.then(|| live.run.session_mut().notify_library_query_changed());
+        if changed {
+            self.run_output.set_library_ui_access(after);
+            self.application_run_ui.request_runtime_progress();
+        }
+        drop(shared);
+        if let Some(Err(error)) = invalidated {
+            // Revocation must remain effective even when a checked epoch cannot
+            // advance. Retire the original Run rather than resume a stale demand.
+            let message = format!("对象函数权限已撤销，查询缓存失效失败，运行已终止：{error}");
+            self.stop_application_run();
+            self.run_output.fail(&message);
+            return Err(message);
+        }
+        revoked.map_err(|error| error.to_string())
     }
 }

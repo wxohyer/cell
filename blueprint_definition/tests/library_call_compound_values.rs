@@ -757,6 +757,7 @@ fn complete_definition_sums_low_text_literal_structure_across_imports() {
         )]),
         parameter_overrides: BTreeMap::new(),
         error_mode: LibraryErrorMode::Propagate,
+        context_target: None,
     });
     node.dynamic_pins = node_signature(&combined, graph, &node, &[]).unwrap();
     node.pins = (0..node.dynamic_pins.len())

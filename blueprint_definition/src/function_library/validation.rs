@@ -271,6 +271,29 @@ impl CallableSpec {
         ] {
             budget.text(text, &path)?;
         }
+        if self.host_context.is_some() {
+            if self.call_kind != CallableKind::Function
+                || !matches!(self.effect, CallableEffect::Query | CallableEffect::Write)
+                || self.state_model != CallableStateModel::Invocation
+                || self
+                    .inputs
+                    .iter()
+                    .chain(&self.outputs)
+                    .any(|field| field.value_type != ScalarType::Number)
+                || self
+                    .parameters
+                    .iter()
+                    .any(|field| field.value_type != ScalarType::Number)
+            {
+                return Err(reject(
+                    LibraryErrorCode::InvalidSemantics,
+                    &path,
+                    "bound object context requires a Query/Write Function with Number fields and invocation state",
+                ));
+            }
+            budget.text("bound_object", &path)?;
+            budget.text("ui_widget", &path)?;
+        }
         let query_function =
             self.effect == CallableEffect::Query && self.call_kind == CallableKind::Function;
         if (self.query_epoch == QueryEpoch::HostEpoch) != query_function {
@@ -807,6 +830,7 @@ pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> 
     ) || function.call_kind != CallableKind::Task
         || function.effect != CallableEffect::Compute
         || !function.capabilities.is_empty()
+        || function.host_context.is_some()
     {
         return Err(reject(
             LibraryErrorCode::InvalidImplementation,

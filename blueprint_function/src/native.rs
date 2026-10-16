@@ -66,20 +66,69 @@ pub trait BoundScalarEffect: BoundScalarQuery {
         "cell.bound_scalar.write"
     }
 }
+/// Synchronous contexts share both the original value budget and the first
+/// bounded system failure. Business errors retain their existing local handling.
+struct SyncContextState {
+    budget: RefCell<ValueBudget>,
+    fatal: RefCell<Option<NodeError>>,
+    error_bytes: usize,
+}
+impl SyncContextState {
+    fn new(limits: InvocationLimits) -> Self {
+        Self {
+            budget: RefCell::new(ValueBudget::new(limits)),
+            fatal: RefCell::new(None),
+            error_bytes: limits.error_bytes,
+        }
+    }
+    fn check(&self) -> NodeResult<()> {
+        self.fatal.borrow().clone().map_or(Ok(()), Err)
+    }
+    fn error<T>(&self, mut error: NodeError) -> NodeResult<T> {
+        self.check()?;
+        // Inspect borrowed text lengths before any first-fault clone. Even a
+        // trusted Host can accidentally return a much larger diagnostic.
+        if error
+            .code()
+            .len()
+            .checked_add(error.message().len())
+            .and_then(|n| n.checked_add(error.field().map_or(0, str::len)))
+            .is_none_or(|n| n > self.error_bytes)
+        {
+            error = NodeError::sdk(
+                NodeErrorKind::BudgetExceeded,
+                "Host context error exceeds error budget",
+            );
+        }
+        if error.kind() != NodeErrorKind::Business {
+            *self.fatal.borrow_mut() = Some(error.clone());
+        }
+        Err(error)
+    }
+    fn run<T>(&self, operation: impl FnOnce() -> NodeResult<T>) -> NodeResult<T> {
+        self.check()?;
+        match operation() {
+            Ok(value) => Ok(value),
+            Err(error) => self.error(error),
+        }
+    }
+}
 pub struct QueryContext<'a> {
     host: &'a dyn BoundScalarQuery,
     declared: &'a [String],
-    budget: &'a RefCell<ValueBudget>,
+    state: &'a SyncContextState,
 }
 impl QueryContext<'_> {
     pub fn get_bound_value(&self) -> NodeResult<ScalarValue> {
-        operation_allowed(self.declared, self.host.read_capability())?;
-        self.budget.borrow_mut().begin_host_call()?;
-        let value = self.host.get_bound_value()?;
-        self.budget.borrow_mut().add("", &value)?;
-        value
-            .normalized()
-            .map_err(|error| NodeError::invalid_output(error.to_string()))
+        self.state.run(|| {
+            operation_allowed(self.declared, self.host.read_capability())?;
+            self.state.budget.borrow_mut().begin_host_call()?;
+            let value = self.host.get_bound_value()?;
+            self.state.budget.borrow_mut().add("", &value)?;
+            value
+                .normalized()
+                .map_err(|error| NodeError::invalid_output(error.to_string()))
+        })
     }
     pub fn state_epoch(&self) -> u64 {
         self.host.state_epoch()
@@ -88,32 +137,37 @@ impl QueryContext<'_> {
 pub struct EffectContext<'a> {
     host: &'a mut dyn BoundScalarEffect,
     declared: &'a [String],
-    budget: &'a RefCell<ValueBudget>,
+    state: &'a SyncContextState,
 }
 impl EffectContext<'_> {
     pub fn get_bound_value(&self) -> NodeResult<ScalarValue> {
-        operation_allowed(self.declared, self.host.read_capability())?;
-        self.budget.borrow_mut().begin_host_call()?;
-        let value = self.host.get_bound_value()?;
-        self.budget.borrow_mut().add("", &value)?;
-        value
-            .normalized()
-            .map_err(|error| NodeError::invalid_output(error.to_string()))
+        self.state.run(|| {
+            operation_allowed(self.declared, self.host.read_capability())?;
+            self.state.budget.borrow_mut().begin_host_call()?;
+            let value = self.host.get_bound_value()?;
+            self.state.budget.borrow_mut().add("", &value)?;
+            value
+                .normalized()
+                .map_err(|error| NodeError::invalid_output(error.to_string()))
+        })
     }
     pub fn state_epoch(&self) -> u64 {
         self.host.state_epoch()
     }
     pub fn set_bound_value(&mut self, value: ScalarValue) -> NodeResult<()> {
-        operation_allowed(self.declared, self.host.write_capability())?;
-        {
-            let mut budget = self.budget.borrow_mut();
-            budget.begin_host_call()?;
-            budget.add("", &value)?;
-        }
-        let value = value
-            .normalized()
-            .map_err(|error| NodeError::invalid_input(error.to_string()))?;
-        self.host.set_bound_value(value)
+        let state = self.state;
+        state.run(|| {
+            operation_allowed(self.declared, self.host.write_capability())?;
+            {
+                let mut budget = state.budget.borrow_mut();
+                budget.begin_host_call()?;
+                budget.add("", &value)?;
+            }
+            let value = value
+                .normalized()
+                .map_err(|error| NodeError::invalid_input(error.to_string()))?;
+            self.host.set_bound_value(value)
+        })
     }
 }
 
@@ -310,6 +364,16 @@ impl NativeLibrary {
         let mut registered = BTreeMap::new();
         let mut references = BTreeMap::new();
         for callable in callables {
+            if callable.spec.host_context.is_some()
+                && !matches!(
+                    callable.invoker,
+                    NativeInvoker::Query(_) | NativeInvoker::Effect(_)
+                )
+            {
+                return Err(NodeError::invalid_contract(
+                    "bound Host context requires the actual scalar Query/Effect Function adapter",
+                ));
+            }
             let correct = match callable.invoker {
                 NativeInvoker::TaskFactory(_) => {
                     !typed_profile
@@ -576,8 +640,8 @@ impl NativeLibrary {
                 "required capability is not granted for this call",
             ));
         }
-        let budget = RefCell::new(ValueBudget::new(limits));
-        let prepared = prepare_inputs(&callable.spec, arguments, &mut budget.borrow_mut())?;
+        let state = SyncContextState::new(limits);
+        let prepared = prepare_inputs(&callable.spec, arguments, &mut state.budget.borrow_mut())?;
         let result = match (callable.invoker, context) {
             (NativeInvoker::Compute(invoke), NativeCallContext::None) => invoke(&prepared),
             (NativeInvoker::Query(invoke), NativeCallContext::Query { host, .. }) => {
@@ -585,11 +649,11 @@ impl NativeLibrary {
                 let context = QueryContext {
                     host,
                     declared: &callable.spec.capabilities,
-                    budget: &budget,
+                    state: &state,
                 };
                 let result = invoke(&prepared, &context);
                 if host.state_epoch() != epoch {
-                    return Err(NodeError::context_unavailable(
+                    let _: NodeResult<()> = state.error(NodeError::context_unavailable(
                         "Host epoch changed during synchronous query",
                     ));
                 }
@@ -599,7 +663,7 @@ impl NativeLibrary {
                 let mut context = EffectContext {
                     host,
                     declared: &callable.spec.capabilities,
-                    budget: &budget,
+                    state: &state,
                 };
                 invoke(&prepared, &mut context)
             }
@@ -609,8 +673,11 @@ impl NativeLibrary {
                 ));
             }
         };
+        state
+            .check()
+            .map_err(|error| validate_error(&callable.spec, error, limits))?;
         let mut outputs = result.map_err(|error| validate_error(&callable.spec, error, limits))?;
-        validate_outputs(&callable.spec, &mut outputs, &mut budget.borrow_mut())?;
+        validate_outputs(&callable.spec, &mut outputs, &mut state.budget.borrow_mut())?;
         Ok(outputs)
     }
 }
@@ -826,6 +893,16 @@ pub(crate) fn require_non_named_contract(spec: &CallableSpec) -> NodeResult<()> 
     }) {
         return Err(NodeError::invalid_contract(
             "named fields require a typed SDK/profile",
+        ));
+    }
+    Ok(())
+}
+
+/// Existing guest/Wire/typed/buffer/owned-Task profiles cannot borrow Host objects.
+pub(crate) fn require_no_host_context(spec: &CallableSpec) -> NodeResult<()> {
+    if spec.host_context.is_some() {
+        return Err(NodeError::invalid_contract(
+            "this SDK/profile does not support a bound Host context",
         ));
     }
     Ok(())

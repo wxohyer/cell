@@ -157,6 +157,7 @@ fn template(with_input: bool, text_bytes: usize) -> Template {
             determinism: CallableDeterminism::InputDeterministic,
             query_epoch: QueryEpoch::None,
             state_model: CallableStateModel::Invocation,
+            host_context: None,
             inputs: if with_input {
                 vec![CallablePortSpec {
                     key: "probe".into(),

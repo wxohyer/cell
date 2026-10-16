@@ -182,6 +182,11 @@ pub enum RuntimeIntent {
         run: blueprint::RunId,
         expected_grant_generation: u64,
     },
+    #[serde(rename = "ui_value_revoke")]
+    RevokeUiValue {
+        run: blueprint::RunId,
+        expected_grant_generation: u64,
+    },
     Observe {
         #[serde(deserialize_with = "required_optional_run")]
         run: Option<blueprint::RunId>,
@@ -215,6 +220,7 @@ impl RuntimeIntent {
             Self::Resume { .. } => "run.resume",
             Self::Stop { .. } => "run.stop",
             Self::RevokeDiagnostics { .. } => "run.diagnostics.revoke",
+            Self::RevokeUiValue { .. } => "run.ui_value.revoke",
             Self::Observe { .. } => "run.observe",
             Self::UiObserve { .. } => "run.ui.observe",
             Self::UiPerform { .. } => "run.ui.perform",
@@ -234,7 +240,8 @@ impl RuntimeIntent {
             Self::Pause { run }
             | Self::Resume { run }
             | Self::Stop { run }
-            | Self::RevokeDiagnostics { run, .. } => Some(*run),
+            | Self::RevokeDiagnostics { run, .. }
+            | Self::RevokeUiValue { run, .. } => Some(*run),
             Self::Observe { run } => *run,
             Self::UiObserve { owner } | Self::UiPerform { owner, .. } => Some(owner.run),
             Self::Interfaces { instance } => Some(instance.owner.run),
@@ -246,6 +253,10 @@ impl RuntimeIntent {
         }
         let invalid_generation = match self {
             Self::RevokeDiagnostics {
+                expected_grant_generation,
+                ..
+            }
+            | Self::RevokeUiValue {
                 expected_grant_generation,
                 ..
             } => *expected_grant_generation == 0,

@@ -113,6 +113,7 @@ impl LibraryTypes {
                 },
             ],
             functions: vec![CallableSpec {
+                host_context: None,
                 id: "metadata_anchor".into(),
                 version: "1.0.0".into(),
                 name: "Descriptor anchor".into(),

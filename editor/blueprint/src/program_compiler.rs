@@ -906,6 +906,19 @@ pub fn compile_definition_with_types(
                 None
             };
             let kind = if let Some(call) = &library_call {
+                if let Some(binding) = call.context_target() {
+                    if program.required_bindings.get(&binding)
+                        != Some(&blueprint::CompiledBindingRequirement::Local {
+                            object_kind: blueprint::ObjectKind::UiWidget,
+                        })
+                    {
+                        return Err(ProgramCompileError {
+                            graph: Some(graph.id),
+                            node: Some(node.id),
+                            message: "函数对象绑定需要当前实例的 UiWidget LocalTarget".into(),
+                        });
+                    }
+                }
                 program.required_library_calls.push(call.clone());
                 Ok(if call.is_task() {
                     NodeKind::LibraryTask { call: call.clone() }

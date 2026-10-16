@@ -123,3 +123,29 @@ StatOverlay 组件5项通过，新增真实 Scene 回归覆盖父宽800和受限
 补修调用方 `cargo test --locked -p cell_eui_console --lib` 15通过，0失败；
 最终 `cell_editor + ui_showcase` wasm 检查再次通过。格式与文档检查通过。
 [补修前后数据、源码哈希及门禁](stat-width-supplement.json)；该补修作为独立阶段提交。
+
+## 解锁后的重建及当前 Native 阻塞
+
+用户已确认解锁，电脑控制工具的应用清单、AX 和窗口截图均恢复正常。
+按 `1889acb0` 加原待验收工作树补修重新执行正式打包，Release 构建9分00秒完成，
+深度严格签名校验通过；**这次包已经包含统计浮层补修**，替代上文较早包的版本边界。
+最新记录见 [重建包](unlocked-bundle-provenance.json)。
+
+另准备了只负责设置 QA 环境及重定向日志的外层启动器；内部保留完整签名的原 App，
+Editor 二进制 SHA-256 与正式 Release 逐字节一致，外层深度严格签名校验通过。
+见 [采样包记录](instrumented-native-provenance.json)。此启动器只在本机生成物目录，不修改正式源码。
+
+预验收实际观察：窗口已经显示，但正式 automation state 返回 `project:null, pending:true`；
+文件打开调用停在系统授权等待，macOS TCC 日志明确记录新应用对
+`kTCCServiceSystemPolicyRemovableVolumes` 的授权请求及 prompting。
+独立 QA 项目在 `/Volumes/App`，新 bundle 身份需要系统磁盘访问授权。
+已单独向用户说明权限范围比单个 QA 文件夹更广并请求确认，尚未替用户授予该权限。
+因此尚未产生有效的项目内滚动、材质切换或安静机器 Release 帧时间结果。
+
+重复的两个无窗口启动器已退出；尚未打开项目、没有作者写入的旧预验收实例 PID61680
+已通过活动监视器精确核对 PID 后退出，终止状态由进程表复核。原用户 Cell 窗口保留。
+最终采样必须启动新版本，不能复用上述旧进程。
+
+原待验收补修的独立只读复核未发现阻塞代码缺陷，见 [复核记录](pending-native-review.json)。
+这些源码继续保持未提交，直到真实 Native 交互验收完成。
+当前等待的是 macOS 磁盘访问授权，锁屏阻塞已解除；不把预验收启动和源码复核当成交互通过。

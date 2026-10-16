@@ -205,6 +205,11 @@ impl BehaviorIdentityMap {
                         {
                             *binding = mapped(&self.bindings, *binding)?;
                         }
+                        if let Some(LibraryContextTarget::PublicInterface { import }) =
+                            &mut property.context_target
+                        {
+                            *import = mapped(&self.imports, *import)?;
+                        }
                         for value in property
                             .input_overrides
                             .values_mut()

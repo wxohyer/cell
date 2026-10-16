@@ -6,6 +6,7 @@ use cell_blueprint_function::{HostContextObjectKind, HostContextSpec};
 pub(super) enum BoundLibraryKind {
     UiValue,
     SceneAnimator,
+    UiPublicProperty,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +27,13 @@ pub(crate) struct SceneAnimatorAccessSnapshot {
     pub read_enabled: bool,
     pub seek_enabled: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PublicNumberAccessSnapshot {
+    pub run: RunId,
+    pub generation: u64,
+    pub read_enabled: bool,
+    pub write_enabled: bool,
+}
 #[derive(Default)]
 struct Grant {
     generation: u64,
@@ -38,12 +46,19 @@ pub(super) struct ObjectLibraryAccess {
     run: Option<RunId>,
     ui: Grant,
     animator: Grant,
+    public_number: Grant,
 }
 impl BoundLibraryKind {
     fn capability(self, write: bool) -> &'static str {
         match (self, write) {
             (Self::UiValue, false) => crate::builtin_function_libraries::ui_value::READ,
             (Self::UiValue, true) => crate::builtin_function_libraries::ui_value::WRITE,
+            (Self::UiPublicProperty, false) => {
+                crate::builtin_function_libraries::ui_public_property::READ
+            }
+            (Self::UiPublicProperty, true) => {
+                crate::builtin_function_libraries::ui_public_property::WRITE
+            }
             (Self::SceneAnimator, false) => crate::builtin_function_libraries::scene_animator::READ,
             (Self::SceneAnimator, true) => crate::builtin_function_libraries::scene_animator::WRITE,
         }
@@ -53,6 +68,7 @@ impl BoundLibraryKind {
             LibraryCallErrorKind::Permission,
             match self {
                 Self::UiValue => "cell.builtin.ui_value_revoked",
+                Self::UiPublicProperty => "cell.builtin.ui_public_property_revoked",
                 Self::SceneAnimator => "cell.builtin.scene_animator_revoked",
             },
             "the exact object function capability was revoked for this Run",
@@ -80,6 +96,15 @@ impl BoundLibraryKind {
             {
                 Some(Self::SceneAnimator)
             }
+            Some(HostContextSpec::UiPublicPropertyNumber)
+                if crate::builtin_function_libraries::ui_public_property::authorize(
+                    &input.library_catalog,
+                    call,
+                )
+                .is_ok() =>
+            {
+                Some(Self::UiPublicProperty)
+            }
             _ => None,
         }
     }
@@ -102,12 +127,14 @@ impl ObjectLibraryAccess {
         match kind {
             BoundLibraryKind::UiValue => &self.ui,
             BoundLibraryKind::SceneAnimator => &self.animator,
+            BoundLibraryKind::UiPublicProperty => &self.public_number,
         }
     }
     fn grant_mut(&mut self, kind: BoundLibraryKind) -> &mut Grant {
         match kind {
             BoundLibraryKind::UiValue => &mut self.ui,
             BoundLibraryKind::SceneAnimator => &mut self.animator,
+            BoundLibraryKind::UiPublicProperty => &mut self.public_number,
         }
     }
     pub(super) fn bind_run(&mut self, run: RunId) -> Result<(), String> {
@@ -116,7 +143,7 @@ impl ObjectLibraryAccess {
             Some(_) => Ok(()),
             None => {
                 self.run = Some(run);
-                for grant in [&mut self.ui, &mut self.animator] {
+                for grant in [&mut self.ui, &mut self.animator, &mut self.public_number] {
                     grant.generation = 1;
                     grant.read = grant.available;
                     grant.write = grant.available;
@@ -188,6 +215,38 @@ impl ObjectLibraryAccess {
         access: SceneAnimatorAccess,
     ) -> Result<(), LibraryCallError> {
         self.revoke(BoundLibraryKind::SceneAnimator, run, expected, Some(access))
+    }
+    pub(super) fn revoke_public_number(
+        &mut self,
+        run: RunId,
+        expected: u64,
+        write: bool,
+    ) -> Result<(), LibraryCallError> {
+        self.revoke(
+            BoundLibraryKind::UiPublicProperty,
+            run,
+            expected,
+            Some(if write {
+                SceneAnimatorAccess::Seek
+            } else {
+                SceneAnimatorAccess::Read
+            }),
+        )
+    }
+    pub(super) fn public_number_snapshot(
+        &self,
+        run: RunId,
+        state: RunState,
+    ) -> Option<PublicNumberAccessSnapshot> {
+        let active = matches!(state, RunState::Running | RunState::Paused);
+        (self.public_number.available && self.run == Some(run)).then_some(
+            PublicNumberAccessSnapshot {
+                run,
+                generation: self.public_number.generation,
+                read_enabled: self.public_number.read && active,
+                write_enabled: self.public_number.write && active,
+            },
+        )
     }
     pub(super) fn ui_snapshot(&self, run: RunId, state: RunState) -> Option<UiValueAccessSnapshot> {
         (self.ui.available && self.run == Some(run)).then_some(UiValueAccessSnapshot {

@@ -1,0 +1,15 @@
+{
+  "instance": "3a28151b-8d07-4f3c-8139-48771f29e6c4",
+  "method": "run-interfaces",
+  "body": {
+    "instance": {
+      "generation": 1,
+      "instance": "bpinstance:01a1458f-ab34-7f42-bfdb-7a5c946d4e14",
+      "owner": {
+        "generation": 1,
+        "owner": "bpowner:01a1458f-ab32-7072-9297-788c07103129",
+        "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b"
+      }
+    }
+  }
+}

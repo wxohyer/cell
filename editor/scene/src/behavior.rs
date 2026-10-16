@@ -184,6 +184,15 @@ impl BehaviorHost<SceneBehaviorResource, SceneBehaviorTarget> for SceneBehaviorH
         }
         Ok(())
     }
+    fn is_ui_resource_binding(
+        &self,
+        _: blueprint_definition::BindingId,
+        resource: Option<&SceneBehaviorResource>,
+    ) -> bool {
+        resource.is_some_and(
+            |resource| matches!(&resource.kind, db::AssetKind::Custom(kind) if kind == "ui"),
+        )
+    }
     fn resource_from_value(
         &self,
         value: &SemanticValue,

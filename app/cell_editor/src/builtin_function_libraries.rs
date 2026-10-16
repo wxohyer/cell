@@ -9,6 +9,7 @@ use std::{
 pub(crate) mod diagnostic;
 mod numeric;
 pub(crate) mod scene_animator;
+pub(crate) mod ui_public_property;
 pub(crate) mod ui_value;
 
 #[blueprint_function(
@@ -176,6 +177,7 @@ pub(crate) fn catalog() -> &'static [blueprint_editor::LibraryCatalogEntry] {
             diagnostic::registered(),
             ui_value::registered(),
             scene_animator::registered(),
+            ui_public_property::registered(),
         ]
         .into_iter()
         .flat_map(|registered| {
@@ -211,6 +213,7 @@ fn registered_for(
         diagnostic::registered(),
         ui_value::registered(),
         scene_animator::registered(),
+        ui_public_property::registered(),
     ]
     .into_iter()
     .find(|library| library.spec().identity() == binding.reference().identity.library)
@@ -220,6 +223,9 @@ pub(crate) fn authorize(
     frozen: &[blueprint_editor::LibraryCatalogEntry],
     binding: &CompiledLibraryCall,
 ) -> Result<(), LibraryCallError> {
+    if binding.spec().host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
+        return ui_public_property::authorize(frozen, binding);
+    }
     if binding.is_task() {
         return diagnostic::authorize(frozen, binding);
     }
@@ -231,6 +237,9 @@ pub(crate) fn authorize(
             Some(HostContextSpec::BoundObject {
                 object_kind: HostContextObjectKind::Animator,
             }) => scene_animator::authorize(frozen, binding),
+            Some(HostContextSpec::UiPublicPropertyNumber) => {
+                ui_public_property::authorize(frozen, binding)
+            }
             None => unreachable!(),
         };
     }

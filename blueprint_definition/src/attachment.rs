@@ -169,9 +169,26 @@ impl<R> LibraryRequirements<R> {
             let Some(context) = function.host_context else {
                 continue;
             };
+            if let Some(LibraryContextTarget::PublicInterface { import }) = property.context_target
+            {
+                let imported = definition
+                    .imports
+                    .iter()
+                    .find(|i| i.id == import)
+                    .ok_or(DefinitionError::InvalidBinding)?;
+                if !matches!(
+                    self.bindings.get(&imported.binding),
+                    Some(BindingRequirement::Resource {
+                        resource_kind: ResourceKind::Ui,
+                        ..
+                    })
+                ) {
+                    return Err(DefinitionError::InvalidBinding);
+                }
+            }
             // B2b opens only a Scene receiver. A Prefab's ordinary Animator
             // requirements do not make its bound library contexts executable.
-            if context.object_kind() == ObjectKind::Animator
+            if context.bound_object_kind() == Some(ObjectKind::Animator)
                 && self.host_kind != LibraryHostKind::Scene
             {
                 return Err(DefinitionError::InvalidBinding);
@@ -180,7 +197,7 @@ impl<R> LibraryRequirements<R> {
                 && !matches!(
                     self.bindings.get(&binding),
                     Some(BindingRequirement::Local { object_kind })
-                        if *object_kind == context.object_kind()
+                        if Some(*object_kind) == context.bound_object_kind()
                 )
             {
                 return Err(DefinitionError::InvalidBinding);

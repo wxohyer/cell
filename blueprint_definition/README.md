@@ -167,3 +167,21 @@ Number 字段，三 guest profile 拒绝所有 Some 上下文，累计预算按�
 
 此实现切片的 Cargo、共享 wasm、正式作品与双端产品门由主测试中心统一运行；
 不能把本层新增枚举或测试源码视为 B2b 已验收。
+
+## B2c 公开 Number 属性合同（待集中验收）
+
+统一 `HostContextSpec::UiPublicPropertyNumber` 的 strict wire 为
+`{"kind":"ui_public_property_number"}`，`bound_object_kind()` 返回 `None`。
+它要求 Query Function 的零输入/单 Number 输出，或 Write Task 的单 Number 输入/零输出；
+参数与业务错误为空，能力分别为 `ui.public_property.read`、`ui.public_property.write`。
+旧 None、UiWidget、Animator 编码保持。Guest/raw/typed/buffer 仍拒绝任何 Host context。
+作者目标为 `LibraryContextTarget::PublicInterface { import }`，只重映射本 Definition 的 ImportId。
+它引用原公开 Property Number 签名，不授予运行权限，不将 Owner/Instance 写入作者值。
+此处是合同实现说明；编译、运行与双端作品验收由集中测试报告单独记录。
+
+公开属性的作者 `node_signature` 与 Core 共用 `LIBRARY_PUBLIC_TARGET_PIN`（`public_target`）。
+该 pin 固定为 Input Handle、`port=None`；即使目标尚未配置也保留，业务字段继续使用派生 PortId。
+已有同名 reserved role、伪造 PortId、错误类型或方向、重复 role 均拒绝。保存重读与复制保持 role，
+复制只重写本地 ImportId / BlueprintPinId，不改外国公开声明身份。
+公开目标的 import 必须引用 Resource binding；`LibraryRequirements` 还要求其真实资源类别为 UI，
+不接受 Local UiWidget、Scene、Prefab 或 Blueprint 资源要求。这些校验仍不代替 Runtime 端点授权。

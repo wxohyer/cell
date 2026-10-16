@@ -13,6 +13,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+#[path = "public_library_number.rs"]
+mod library_number;
+use library_number::LibraryPublicNumberTask;
+pub use library_number::{LibraryPublicNumberContext, LibraryPublicNumberTaskPermit};
 
 #[derive(Clone, Debug)]
 struct PublicEndpointPayload {
@@ -79,6 +83,7 @@ pub(crate) struct PublicRequest {
     pub target_scope: InvocationScope,
     pub caller_effect: Option<EffectCallId>,
     pub work: PublicWork,
+    pub library_origin: Option<HostTaskHandle>,
 }
 impl PublicRequest {
     pub(crate) fn is_synchronous(&self) -> bool {
@@ -96,14 +101,31 @@ pub(crate) struct PublicRegistry {
     pub requests: BTreeMap<TaskId, PublicRequest>,
     subscriptions: Vec<Subscription>,
     immediate: BTreeMap<HostTaskHandle, PublicEndpointLease>,
-    replies: BTreeMap<HostTaskHandle, Result<HostValues, String>>,
+    // Keep the original failure class until the actual receiving VM boundary.
+    // Library Tasks must never reconstruct Budget/Permission from Display text.
+    replies: BTreeMap<HostTaskHandle, RuntimeResult<HostValues>>,
     // false reserves a pending receipt; true means the original return is already
     // enqueued. Ownership survives delivery until the caller consumes or cancels it.
     tickets: BTreeMap<HostTaskHandle, bool>,
     pub(crate) sync_receipts: BTreeMap<HostTaskHandle, InvocationScope>,
+    pub(crate) library_number_tasks: BTreeMap<HostTaskHandle, LibraryPublicNumberTask>,
 }
 fn invalid(message: &str) -> RuntimeError {
     RuntimeError::new(RuntimeErrorKind::InvalidHandle, message)
+}
+fn public_library_error(error: RuntimeError) -> LibraryCallError {
+    if let Some(error) = error.library_error {
+        return *error;
+    }
+    LibraryCallError::new(
+        match error.kind {
+            RuntimeErrorKind::Budget => LibraryCallErrorKind::Budget,
+            RuntimeErrorKind::Stopped => LibraryCallErrorKind::Cancelled,
+            _ => LibraryCallErrorKind::Protocol,
+        },
+        "cell.library.public_property",
+        error.message,
+    )
 }
 pub(crate) fn port_type(ty: PinType) -> RuntimeResult<ValueType> {
     Ok(match ty {
@@ -140,7 +162,7 @@ fn lease_bytes(lease: &PublicEndpointLease) -> usize {
         )
 }
 
-fn reply_bytes(result: &Result<HostValues, String>) -> usize {
+fn reply_bytes(result: &RuntimeResult<HostValues>) -> usize {
     match result {
         Ok(values) => values
             .iter()
@@ -149,7 +171,26 @@ fn reply_bytes(result: &Result<HostValues, String>) -> usize {
                     .saturating_add(crate::events::value_bytes(value).unwrap_or(usize::MAX))
             })
             .fold(0usize, usize::saturating_add),
-        Err(message) => message.len(),
+        Err(error) => std::mem::size_of::<RuntimeError>()
+            .saturating_add(error.message.len())
+            .saturating_add(
+                error
+                    .scope
+                    .as_ref()
+                    .map_or(0, |_| std::mem::size_of::<InvocationScope>()),
+            )
+            .saturating_add(
+                error
+                    .source
+                    .as_ref()
+                    .map_or(0, |_| std::mem::size_of::<SourceLocation>()),
+            )
+            .saturating_add(
+                error
+                    .library_error
+                    .as_ref()
+                    .map_or(0, |error| error.retained_bytes()),
+            ),
     }
 }
 impl RunSession {
@@ -233,7 +274,7 @@ impl RunSession {
     fn queue_public_reply(
         &mut self,
         ticket: HostTaskHandle,
-        mut result: Result<HostValues, String>,
+        mut result: RuntimeResult<HostValues>,
     ) {
         let bytes = reply_bytes(&result);
         if bytes > self.limits.event_bytes
@@ -242,16 +283,20 @@ impl RunSession {
                 .saturating_add(bytes.saturating_sub(RECEIPT_RESERVE))
                 > self.limits.live_bytes
         {
-            result = Err("public completion exceeds allocation budget".into());
+            result = Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "public completion exceeds allocation budget",
+            ));
         }
-        if let Err(message) = &mut result {
-            let mut end = message
+        if let Err(error) = &mut result {
+            let mut end = error
+                .message
                 .len()
                 .min(RECEIPT_RESERVE.min(self.limits.event_bytes));
-            while !message.is_char_boundary(end) {
+            while !error.message.is_char_boundary(end) {
                 end -= 1;
             }
-            message.truncate(end);
+            error.message.truncate(end);
         }
         self.public.replies.insert(ticket, result);
     }
@@ -719,6 +764,93 @@ impl RunSession {
         )?;
         self.admit_single_value(lease.payload.caller, value)
     }
+    /// Private Number-only seam for trusted public-property library dispatch.
+    /// Inspect the real borrowed variable before copying anything. In particular,
+    /// a hostile Text value cannot cause an unbounded clone before type rejection.
+    pub(crate) fn public_ui_number(&self, lease: &PublicEndpointLease) -> RuntimeResult<f64> {
+        let variable = self.public_ui_number_variable(lease, false)?;
+        let record = self.instance(lease.payload.target)?;
+        let Some(Value::Float(number)) = record.variables.get(&variable) else {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::TypeMismatch,
+                "public UI property value is not Number",
+            ));
+        };
+        if !number.is_finite() {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::TypeMismatch,
+                "public UI property Number is not finite",
+            ));
+        }
+        Ok(*number)
+    }
+    fn public_ui_number_variable(
+        &self,
+        lease: &PublicEndpointLease,
+        writable: bool,
+    ) -> RuntimeResult<blueprint_definition::VariableId> {
+        if lease.payload.preparing_setter
+            || lease.payload.source.kind != ResourceKind::Ui
+            || lease.payload.definition_source.is_none()
+            || lease.payload.binding_owner.is_none()
+            || lease.payload.compiled_signature.is_none()
+        {
+            return Err(invalid(
+                "public UI property requires a complete Ready endpoint lease",
+            ));
+        }
+        let export = self.validate_endpoint(lease)?;
+        let target = self.instance(lease.payload.target)?;
+        let owner = self.owners.get(self.run, lease.payload.target.owner)?;
+        if owner.kind != OwnerKind::Ui || owner.state != OwnerState::Ready {
+            return Err(invalid("public UI property requires a Ready UI Owner"));
+        }
+        let Some(plan) = target.binding_plan.as_ref() else {
+            return Err(invalid(
+                "public UI property requires the actual target binding plan",
+            ));
+        };
+        if plan.endpoint_source != lease.payload.source
+            || Some(plan.definition_source) != lease.payload.definition_source
+            || Some(plan.binding_owner) != lease.payload.binding_owner
+            || target.source_resource != Some(plan.endpoint_source)
+        {
+            return Err(invalid(
+                "public UI property target plan differs from endpoint lease",
+            ));
+        }
+        let CompiledPublicImplementation::Property { variable } = export.implementation else {
+            return Err(invalid(
+                "public UI endpoint is not a variable-backed Property",
+            ));
+        };
+        let signature = lease.payload.compiled_signature.as_ref().unwrap();
+        if lease.payload.signature.kind != InterfaceKind::Property
+            || signature.outputs.len() != 1
+            || lease.payload.signature.outputs.len() != 1
+            || signature.outputs[0].ty != ValueType::Float
+            || lease.payload.signature.outputs[0].data_type != PinType::Number
+            || signature.outputs[0].id != lease.payload.signature.outputs[0].id
+            || signature.outputs[0].name != lease.payload.signature.outputs[0].name
+            || target.program.variables.get(&variable).map(|(ty, _)| ty) != Some(&ValueType::Float)
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::TypeMismatch,
+                "public UI property signature is not Number",
+            ));
+        }
+        if writable
+            && (signature.inputs.len() != 1
+                || lease.payload.signature.inputs.len() != 1
+                || signature.inputs[0].ty != ValueType::Float
+                || lease.payload.signature.inputs[0].data_type != PinType::Number
+                || signature.inputs[0].id != lease.payload.signature.inputs[0].id
+                || signature.inputs[0].name != lease.payload.signature.inputs[0].name)
+        {
+            return Err(invalid("public UI Number property is read-only"));
+        }
+        Ok(variable)
+    }
     #[cfg(test)]
     pub(crate) fn begin_public_request(
         &mut self,
@@ -927,6 +1059,7 @@ impl RunSession {
                 target_scope,
                 caller_effect,
                 work,
+                library_origin: None,
             },
         );
         self.public.tickets.insert(ticket, false);
@@ -956,12 +1089,19 @@ impl RunSession {
             .enqueue(target_scope.owner.owner, ReadyWork { task, resume: None });
         Ok(ticket)
     }
-    pub(crate) fn process_public_work(&mut self, task: TaskId) -> Option<RuntimeResult<()>> {
+    pub(crate) fn process_public_work(
+        &mut self,
+        task: TaskId,
+        host: &dyn HostDispatcher,
+    ) -> Option<RuntimeResult<()>> {
         if matches!(self.public.requests.get(&task)?.work, PublicWork::Vm) {
             return None;
         }
         let request = self.public.requests.remove(&task).unwrap();
         let result = (|| {
+            if let Some(original) = request.library_origin {
+                self.authorize_public_number_work(original, request.ticket, host)?;
+            }
             if request.caller_scope.instance != request.lease.payload.caller
                 || request.target_scope.instance != request.lease.payload.target
                 || request.caller_scope.run != self.run
@@ -982,10 +1122,11 @@ impl RunSession {
                 _ => Err(invalid("public work implementation changed")),
             }
         })();
-        let completion = result
-            .as_ref()
-            .map(|_| HostValues::new())
-            .map_err(ToString::to_string);
+        if let Some(original) = request.library_origin {
+            self.acknowledge_public_number_work(original, request.ticket, result);
+            return Some(Ok(()));
+        }
+        let completion = result.map(|_| HostValues::new());
         self.queue_public_reply(request.ticket, completion);
         self.flush_public_replies();
         Some(Ok(()))
@@ -998,25 +1139,22 @@ impl RunSession {
         let Some(request) = self.public.requests.remove(&task) else {
             return false;
         };
-        let output = result.and_then(|values| {
-            self.validate_endpoint(&request.lease)
-                .map_err(|e| e.to_string())?;
-            let values = self
-                .public_arguments(
+        let output = result
+            .map_err(|message| RuntimeError::new(RuntimeErrorKind::Host, message))
+            .and_then(|values| {
+                self.validate_endpoint(&request.lease)?;
+                let values = self.public_arguments(
                     request.lease.payload.target,
                     &request.lease.payload.signature,
                     &request.lease.payload.signature.outputs,
                     &values,
-                )
-                .map_err(|e| e.to_string())?;
-            let values = self
-                .admit_named_values(request.caller_scope.instance, values)
-                .map_err(|e| e.to_string())?;
-            Ok(values
-                .into_iter()
-                .map(|(port, value)| (port.to_string(), value))
-                .collect())
-        });
+                )?;
+                let values = self.admit_named_values(request.caller_scope.instance, values)?;
+                Ok(values
+                    .into_iter()
+                    .map(|(port, value)| (port.to_string(), value))
+                    .collect())
+            });
         self.queue_public_reply(request.ticket, output);
         self.flush_public_replies();
         true
@@ -1326,7 +1464,7 @@ impl RunSession {
         for ticket in pending {
             self.public.immediate.remove(&ticket);
             if !owners.contains(&ticket.instance.owner.owner) {
-                self.queue_public_reply(ticket, Err("Preparing public target closed".into()));
+                self.queue_public_reply(ticket, Err(invalid("Preparing public target closed")));
             }
         }
         let tasks = self
@@ -1343,13 +1481,27 @@ impl RunSession {
             if let Some(request) = self.public.requests.remove(&task) {
                 self.cancel_runtime_task(task, host);
                 if !owners.contains(&request.lease.payload.caller.owner.owner) {
-                    self.queue_public_reply(request.ticket, Err("public target closed".into()));
+                    if let Some(original) = request.library_origin {
+                        self.acknowledge_public_number_work(
+                            original,
+                            request.ticket,
+                            Err(invalid("public target closed")),
+                        );
+                    } else {
+                        self.queue_public_reply(
+                            request.ticket,
+                            Err(invalid("public target closed")),
+                        );
+                    }
                 }
             }
         }
         self.public
             .replies
             .retain(|ticket, _| !owners.contains(&ticket.instance.owner.owner));
+        self.public
+            .library_number_tasks
+            .retain(|_, record| !owners.contains(&record.scope.owner.owner));
         self.debug
             .cross_steps
             .retain(|_, step| !owners.contains(&step.caller.owner.owner));
@@ -1366,10 +1518,7 @@ impl RunSession {
     }
     pub(crate) fn finish_preparing_public_receipt(&mut self, ticket: HostTaskHandle) {
         if let Some(lease) = self.public.immediate.remove(&ticket) {
-            let result = self
-                .validate_endpoint(&lease)
-                .map(|_| HostValues::new())
-                .map_err(|error| error.to_string());
+            let result = self.validate_endpoint(&lease).map(|_| HostValues::new());
             self.queue_public_reply(ticket, result);
             self.flush_public_replies();
         }
@@ -1396,9 +1545,22 @@ impl RunSession {
                     .values()
                     .any(|value| self.public_value(value).is_err())
             {
-                result = Err("public completion contains a retired reference".into());
+                result = Err(invalid("public completion contains a retired reference"));
             }
-            match self.complete_host_task(ticket, result.clone()) {
+            // Route by the actual suspended VM, never by a caller-supplied flag.
+            // The original ticket/FIFO/backpressure gate remains authoritative.
+            let library = self
+                .scheduler
+                .host_tickets
+                .get(&ticket)
+                .and_then(|task| self.scheduler.tasks.get(task))
+                .is_some_and(|task| task.vm.suspended_library_call().is_some());
+            let completion = if library {
+                self.complete_library_task(ticket, result.clone().map_err(public_library_error))
+            } else {
+                self.complete_host_task(ticket, result.clone().map_err(|error| error.to_string()))
+            };
+            match completion {
                 Ok(()) => {}
                 Err(error) if error.kind == RuntimeErrorKind::Budget => {
                     self.public.tickets.insert(ticket, false);
@@ -1524,7 +1686,10 @@ mod tests {
                 Value::Str("x".repeat(512)),
             )])),
         );
-        assert!(session.public.replies[&ticket].is_err());
+        assert_eq!(
+            session.public.replies[&ticket].as_ref().unwrap_err().kind,
+            RuntimeErrorKind::Budget
+        );
         session.flush_public_replies();
         assert!(session.public.replies.is_empty());
         assert_eq!(session.public.tickets.get(&ticket), Some(&true));
@@ -1539,7 +1704,7 @@ mod tests {
             ..ticket
         };
         session.public.tickets.insert(retained, false);
-        session.queue_public_reply(retained, Err("failed".into()));
+        session.queue_public_reply(retained, Err(invalid("failed")));
         session
             .destroy_owner(instance.owner, &mut NullHost)
             .unwrap();
@@ -1579,3 +1744,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "public_number_tests.rs"]
+mod number_tests;

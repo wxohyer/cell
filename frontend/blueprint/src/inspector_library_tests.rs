@@ -591,6 +591,7 @@ fn animator_reference_choices_retire_changed_host_metadata_and_emit_one_real_sel
         )
         .unwrap()
         .with_library_bindings(Some(LibraryBindingContext {
+            public_ui_imports: Default::default(),
             host_kind: blueprint_editor::LibraryHostKind::Scene,
             bindings,
         }))

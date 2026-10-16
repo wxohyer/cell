@@ -663,7 +663,7 @@ impl EditorDocuments {
                             let metadata = snapshot.author_definition.clone().and_then(|definition| {
                                 blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata::new(
                                     context, definition, blueprint::builtin_operation_specs(),
-                                ).map_err(|error| log::warn!("UI 逻辑声明上下文拒绝: {error}")).ok()
+                                ).and_then(|metadata| metadata.with_library_bindings(snapshot.library_bindings.clone())).map_err(|error| log::warn!("UI 逻辑声明上下文拒绝: {error}")).ok()
                             });
                             match logic.set_author_metadata(metadata) {
                                 Ok(true) => record.blueprint_metadata_context = Some(context),
@@ -747,7 +747,7 @@ impl EditorDocuments {
                             let metadata = snapshot.author_definition.clone().and_then(|definition| {
                                 blueprint_editor_frontend::inspector_metadata::BlueprintInspectorMetadata::new(
                                     context, definition, blueprint::builtin_operation_specs(),
-                                ).map_err(|error| log::warn!("蓝图声明上下文拒绝: {error}")).ok()
+                                ).and_then(|metadata| metadata.with_library_bindings(snapshot.library_bindings.clone())).map_err(|error| log::warn!("蓝图声明上下文拒绝: {error}")).ok()
                             });
                             match views.set_author_metadata(metadata) {
                                 Ok(true) => record.blueprint_metadata_context = Some(context),

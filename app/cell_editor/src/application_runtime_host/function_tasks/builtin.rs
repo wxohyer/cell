@@ -427,6 +427,7 @@ impl FunctionTaskHost {
             ));
         }
         if self.builtin.has_call(scope, call)
+            || self.public_number.has_call(scope, call)
             || self
                 .pending
                 .values()
@@ -487,10 +488,10 @@ impl FunctionTaskHost {
         Ok(done)
     }
     pub(in crate::application_runtime_host) fn builtin_work_ready(&self) -> bool {
-        self.state == RunState::Running && self.builtin.has_work()
+        self.state == RunState::Running && (self.builtin.has_work() || self.public_number.len() > 0)
     }
     pub(in crate::application_runtime_host) fn has_pending_builtins(&self) -> bool {
-        self.builtin.len() > 0
+        self.builtin.len() > 0 || self.public_number.len() > 0
     }
     pub(in crate::application_runtime_host) fn revoke_builtins(&mut self) {
         self.builtin.revoke();

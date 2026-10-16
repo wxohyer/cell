@@ -1,0 +1,18 @@
+{
+  "instance": "e7c407c5-99d8-49e2-9c81-80add052b80a",
+  "method": "editor-ui-observe",
+  "body": {
+    "context": {
+      "asset": "asset:01a1457d-0be8-7222-a62c-bf7ed2948726",
+      "document_revision": 43,
+      "graph": {
+        "Definition": {
+          "definition": "bpdefinition:01a1457d-0d46-7083-bf74-e2271798c4ab",
+          "graph": "bpgraph:01a1457d-0d46-7083-bf74-e23ccf9cd709"
+        }
+      },
+      "project": "project:01a1457d-07a9-7c60-b4e5-17ece25e0a6e",
+      "project_revision": 4
+    }
+  }
+}

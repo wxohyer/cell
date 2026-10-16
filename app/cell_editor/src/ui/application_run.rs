@@ -1276,6 +1276,22 @@ impl CellEditor {
                 show_diagnostic_console = true;
             }
             self.run_output.set_library_animator_access(animator_access);
+            let public_access = live
+                .authorized
+                .then(|| {
+                    live.host
+                        .public_number_snapshot(observation.run, observation.state)
+                })
+                .flatten();
+            if public_access.is_some()
+                && self.application_run_ui.diagnostic_output_run != Some(observation.run)
+            {
+                self.application_run_ui.diagnostic_output_run = Some(observation.run);
+                show_diagnostic_console = true;
+            }
+            self.run_output
+                .set_library_public_number_access(public_access);
+
             append_run_diagnostics(
                 &mut self.run_output,
                 &observation,
@@ -2024,6 +2040,41 @@ impl CellEditor {
             // Revocation must remain effective even when a checked epoch cannot
             // advance. Retire the original Run rather than resume a stale demand.
             let message = format!("对象函数权限已撤销，查询缓存失效失败，运行已终止：{error}");
+            self.stop_application_run();
+            self.run_output.fail(&message);
+            return Err(message);
+        }
+        revoked.map_err(|error| error.to_string())
+    }
+}
+
+impl CellEditor {
+    pub(super) fn revoke_application_public_number(
+        &mut self,
+        run: ::blueprint::RunId,
+        expected: u64,
+        access: crate::application_runtime_host::PublicNumberAccess,
+    ) -> Result<(), String> {
+        let mut shared = self.application_run_ui.shared.borrow_mut();
+        let live = shared.as_mut().ok_or("公开属性函数运行已结束")?;
+        let observation = live.run.observe();
+        if observation.run != run
+            || !matches!(observation.state, RunState::Running | RunState::Paused)
+        {
+            return Err("公开属性函数运行身份已改变".into());
+        }
+        let before = live.host.public_number_snapshot(run, observation.state);
+        let revoked = live.host.revoke_public_number(run, expected, access);
+        let after = live.host.public_number_snapshot(run, observation.state);
+        let changed = revoked.is_ok() || before != after;
+        let invalidated = changed.then(|| live.run.session_mut().notify_library_query_changed());
+        if changed {
+            self.run_output.set_library_public_number_access(after);
+            self.application_run_ui.request_runtime_progress();
+        }
+        drop(shared);
+        if let Some(Err(error)) = invalidated {
+            let message = format!("公开属性函数权限已撤销，查询缓存失效失败，运行已终止：{error}");
             self.stop_application_run();
             self.run_output.fail(&message);
             return Err(message);

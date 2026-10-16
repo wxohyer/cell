@@ -163,3 +163,12 @@ B2b Animator 使用同一 Number-only Context 路径，种类来自标签而非 
 真实消费方编译用例同时覆盖 Animator 别名成功及 bool/f32、Task、buffer、typed、
 observations、Context 业务 Pin 与 guest 的拒绝；该新增源码仍待主测试中心执行。
 Scene-only Owner/endpoint 与精确发行授权由 Runtime/App 核验，不在宏层假造。
+
+## B2c 公开 Number 上下文（待集中验收）
+
+`host_context="ui_public_property_number"` 生成统一 unit `HostContextSpec::UiPublicPropertyNumber`。
+Read 沿用 `pure, call="function", reads="host"` 与首 `&QueryContext`。
+Write 明确使用 `impure, call="task"`、首 owned `OwnedTaskContext`，返回 `BlueprintTask<()>`，
+调用 `context.public_number_write(value)`。Writer 不声明 `reads="host"` 或 `observations=true`，
+不能混用 buffer/typed adapter。宏生成真实 `NativeInvoker::TaskFactory`，该上下文的任意 guest
+导出继续由统一 Host context seal 拒绝。Number 别名仍按解析后的 sealed scalar 类型验证。

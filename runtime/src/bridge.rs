@@ -565,6 +565,70 @@ impl Host for RuntimeHost<'_> {
         }
         Ok(ticket)
     }
+    fn library_public_function(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        target: RuntimeHandle,
+        arguments: NamedValues,
+    ) -> Result<NamedValues, LibraryCallError> {
+        self.library_preflight(scope, call, binding)?;
+        let args = self.public_library_arguments(scope, binding, arguments)?;
+        let import = binding
+            .public_context_import()
+            .ok_or_else(|| library_protocol("public Number import is absent"))?;
+        let lease = self
+            .session
+            .resolve_public_endpoint(scope.instance, import, target)
+            .map_err(public_runtime_error)?;
+        let context = self
+            .session
+            .public_number_context(scope, call, binding, &lease)?;
+        let result = self
+            .dispatcher
+            .library_public_number_function(scope, call, binding, args, &context)?;
+        let _credit = self
+            .session
+            .library_normalization_credit(scope.instance, binding, &result)
+            .map_err(public_runtime_error)?;
+        let outputs = binding.validate_outputs_in(
+            &self
+                .session
+                .instance(scope.instance)
+                .map_err(public_runtime_error)?
+                .program
+                .types,
+            result,
+            self.session.execution_limits.value_bytes,
+        )?;
+        self.session
+            .admit_named_values(scope.instance, outputs)
+            .map_err(public_runtime_error)
+    }
+    fn begin_library_public_task(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        target: RuntimeHandle,
+        arguments: NamedValues,
+    ) -> Result<HostTaskHandle, LibraryCallError> {
+        self.library_preflight(scope, call, binding)?;
+        let args = self.public_library_arguments(scope, binding, arguments)?;
+        // All receiver/capacity checks precede the actual SDK factory callback.
+        let capture = self
+            .session
+            .prepare_public_number_task_capture(scope, call, binding, target)?;
+        let ticket = self
+            .dispatcher
+            .begin_library_task(scope, call, binding, args)?;
+        if let Err(error) = self.session.capture_public_number_task(ticket, capture) {
+            self.dispatcher.cancel_task(scope, ticket);
+            return Err(error);
+        }
+        Ok(ticket)
+    }
     fn operation_spec(&self, op: HostOperation) -> Option<HostOperationSpec> {
         self.dispatcher.operation_spec(op)
     }
@@ -731,6 +795,8 @@ impl Host for RuntimeHost<'_> {
         Ok(ticket)
     }
     fn cancel_task(&mut self, scope: &InvocationScope, ticket: HostTaskHandle) {
+        self.session
+            .cancel_library_public_number_task(ticket, self.dispatcher);
         self.session.library_observations.remove_ticket(ticket);
         self.session.library_bytes_inputs.remove(&ticket);
         self.session.library_typed_inputs.remove(&ticket);
@@ -754,7 +820,49 @@ fn library_protocol(message: &str) -> LibraryCallError {
         message,
     )
 }
+fn public_runtime_error(error: RuntimeError) -> LibraryCallError {
+    LibraryCallError::new(
+        if error.kind == RuntimeErrorKind::Budget {
+            LibraryCallErrorKind::Budget
+        } else {
+            LibraryCallErrorKind::Protocol
+        },
+        "cell.library.public_number_runtime",
+        error.message,
+    )
+}
 impl RuntimeHost<'_> {
+    fn public_library_arguments(
+        &mut self,
+        scope: &InvocationScope,
+        binding: &CompiledLibraryCall,
+        arguments: NamedValues,
+    ) -> Result<NamedValues, LibraryCallError> {
+        let _credit = self
+            .session
+            .library_normalization_credit(scope.instance, binding, &arguments)
+            .map_err(public_runtime_error)?;
+        let args = binding.validate_inputs_in(
+            &self
+                .session
+                .instance(scope.instance)
+                .map_err(public_runtime_error)?
+                .program
+                .types,
+            arguments,
+            self.session.execution_limits.value_bytes,
+        )?;
+        let args = self
+            .session
+            .admit_named_values(scope.instance, args)
+            .map_err(public_runtime_error)?;
+        for value in args.values() {
+            self.session
+                .validate_value_for_instance(scope.instance, value)
+                .map_err(public_runtime_error)?;
+        }
+        Ok(args)
+    }
     fn library_preflight(
         &self,
         scope: &InvocationScope,

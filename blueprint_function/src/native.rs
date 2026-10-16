@@ -367,11 +367,13 @@ impl NativeLibrary {
             if callable.spec.host_context.is_some()
                 && !matches!(
                     callable.invoker,
-                    NativeInvoker::Query(_) | NativeInvoker::Effect(_)
+                    NativeInvoker::Query(_)
+                        | NativeInvoker::Effect(_)
+                        | NativeInvoker::TaskFactory(_)
                 )
             {
                 return Err(NodeError::invalid_contract(
-                    "bound Host context requires the actual scalar Query/Effect Function adapter",
+                    "Host context requires its actual scalar Query/Effect or restricted TaskFactory adapter",
                 ));
             }
             let correct = match callable.invoker {

@@ -138,6 +138,22 @@ pub trait HostDispatcher {
             "bound library context is not authorized",
         ))
     }
+    /// One borrowed, Runtime-resolved UI public Number variable. Default policy
+    /// denies access; the application must approve the exact frozen read grant.
+    fn library_public_number_function(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &CompiledLibraryCall,
+        _arguments: NamedValues,
+        _context: &crate::LibraryPublicNumberContext<'_>,
+    ) -> Result<NamedValues, LibraryCallError> {
+        Err(LibraryCallError::new(
+            LibraryCallErrorKind::Permission,
+            "cell.library.public_number_permission",
+            "public Number context is not authorized",
+        ))
+    }
     fn begin_library_task(
         &mut self,
         _scope: &InvocationScope,

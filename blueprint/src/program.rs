@@ -632,13 +632,21 @@ impl CompiledProgram {
                             .spec()
                             .host_context
                             .ok_or("bound library context metadata is missing")?
-                            .object_kind(),
+                            .bound_object_kind()
+                            .ok_or("expected bound object context")?,
                     })
                 {
                     return Err(
                         "bound library context differs from required local object kind".into(),
                     );
                 }
+            }
+            if let Some(import) = call.public_context_import() {
+                call.validate_public_signature(
+                    self.import_signatures
+                        .get(&import)
+                        .ok_or("public library import is missing")?,
+                )?;
             }
             call.preflight_parameter_projection(&self.types, Default::default())
                 .map_err(|e| e.to_string())?;
@@ -1448,13 +1456,22 @@ fn validate_library_error_graph<'a>(
                                 .spec()
                                 .host_context
                                 .ok_or("bound library context metadata is missing")?
-                                .object_kind(),
+                                .bound_object_kind()
+                                .ok_or("expected bound object context")?,
                         })
                     {
                         return Err(
                             "bound library context differs from required local object kind".into(),
                         );
                     }
+                }
+                if let Some(import) = call.public_context_import() {
+                    call.validate_public_signature(
+                        program
+                            .import_signatures
+                            .get(&import)
+                            .ok_or("public library import is missing")?,
+                    )?;
                 }
                 let mut outputs = call.output_types();
                 outputs.extend(call.error_output_types());
@@ -1904,6 +1921,34 @@ pub trait Host {
         _arguments: NamedValues,
     ) -> Result<HostTaskHandle, crate::LibraryCallError> {
         Err(crate::LibraryCallError::unavailable())
+    }
+    fn library_public_function(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &crate::CompiledLibraryCall,
+        _target: RuntimeHandle,
+        _arguments: NamedValues,
+    ) -> Result<NamedValues, crate::LibraryCallError> {
+        Err(crate::LibraryCallError::new(
+            crate::LibraryCallErrorKind::Permission,
+            "cell.library.public_context",
+            "public context is not authorized",
+        ))
+    }
+    fn begin_library_public_task(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &crate::CompiledLibraryCall,
+        _target: RuntimeHandle,
+        _arguments: NamedValues,
+    ) -> Result<HostTaskHandle, crate::LibraryCallError> {
+        Err(crate::LibraryCallError::new(
+            crate::LibraryCallErrorKind::Permission,
+            "cell.library.public_context",
+            "public context is not authorized",
+        ))
     }
     fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec>;
     fn state_epoch(&self, scope: &InvocationScope) -> u64;

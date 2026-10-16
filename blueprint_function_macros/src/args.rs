@@ -274,7 +274,10 @@ impl Parse for FunctionArgs {
                 }
                 "host_context" => {
                     let value = string(&meta)?;
-                    if !matches!(value.value().as_str(), "ui_widget" | "animator") {
+                    if !matches!(
+                        value.value().as_str(),
+                        "ui_widget" | "animator" | "ui_public_property_number"
+                    ) {
                         return Err(syn::Error::new_spanned(
                             value,
                             "host_context must be the explicit ui_widget or animator context",
@@ -390,13 +393,19 @@ impl Parse for FunctionArgs {
                 "compute Function cannot request host capabilities",
             ));
         }
-        if call == Call::Task && effect != Effect::Compute {
+        let public_writer = host_context
+            .as_ref()
+            .is_some_and(|s: &LitStr| s.value() == "ui_public_property_number")
+            && call == Call::Task
+            && effect == Effect::Write;
+        if call == Call::Task && effect != Effect::Compute && !public_writer {
             return Err(syn::Error::new(
                 Span::call_site(),
                 "M1 only generates compute Task descriptors; host tasks need a later executor",
             ));
         }
         if host_context.is_some()
+            && !public_writer
             && (buffer
                 || typed
                 || observations
@@ -407,6 +416,12 @@ impl Parse for FunctionArgs {
             return Err(syn::Error::new(
                 Span::call_site(),
                 "host_context requires a scalar Query/Write Function with reads=host",
+            ));
+        }
+        if public_writer && (buffer || typed || observations || host_reads) {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                "public writer requires owned Task context without borrowed reads or other adapters",
             ));
         }
         if observations

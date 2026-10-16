@@ -27,7 +27,11 @@ pub(super) fn decode_owner_graph(
         "cell.blueprint_library" => {
             let library =
                 blueprint_editor::library_document::decode_library(bytes).map_err(invalid)?;
-            project_definition(&library.definition, requested)
+            let mut projection = project_definition(&library.definition, requested)?;
+            projection.library_bindings = Some(
+                blueprint_editor::library_document::library_binding_context(&library),
+            );
+            Ok(projection)
         }
         "cell.blueprint" => {
             let document = blueprint_editor::decode_program(bytes).map_err(invalid)?;
@@ -45,6 +49,9 @@ pub(super) fn decode_owner_graph(
                 })),
             )?;
             projection.attachment_slot = Some(document.attachment.slot_id);
+            projection.library_bindings = Some(
+                blueprint_editor::program_document::library_binding_context(&document),
+            );
             Ok(projection)
         }
         "cell.ui" => {
@@ -67,6 +74,8 @@ pub(super) fn decode_owner_graph(
                 })?;
             let mut projection = project_definition(definition, requested)?;
             projection.attachment_slot = document.attachment.as_ref().map(|a| a.slot_id);
+            projection.library_bindings =
+                Some(ui_editor::behavior::library_binding_context(&document));
             Ok(projection)
         }
         "cell.scene" => {
@@ -333,6 +342,12 @@ mod reuse_projection_tests {
         let projected = decode_owner_graph("cell.blueprint", &bytes, None).unwrap();
         assert_eq!(projected.attachment_slot, Some(document.attachment.slot_id));
         assert_eq!(
+            projected.library_bindings,
+            Some(blueprint_editor::program_document::library_binding_context(
+                &document
+            ))
+        );
+        assert_eq!(
             projected.graph,
             GraphTarget::Definition {
                 definition: definition.id,
@@ -350,8 +365,102 @@ mod reuse_projection_tests {
         let projected = decode_owner_graph("cell.blueprint_library", &bytes, None).unwrap();
         assert_eq!(projected.definition.as_ref().unwrap().as_ref(), definition);
         assert!(projected.attachment_slot.is_none());
+        assert_eq!(
+            projected.library_bindings,
+            Some(blueprint_editor::library_document::library_binding_context(
+                &library
+            ))
+        );
         assert!(
             matches!(projected.graph, GraphTarget::Definition { definition: id, .. } if id == definition.id)
+        );
+    }
+
+    #[test]
+    fn public_ui_imports_share_the_original_author_projection_and_binding_field() {
+        use blueprint_editor::{
+            BindingDeclaration, BindingKind, InterfaceImport, InterfaceKind, PinType,
+            PortDeclaration, PublicInterfaceSignature, QualifiedInterface,
+        };
+        let mut ids = cell_id::SystemIdGenerator;
+        let asset: db::AssetId = ids.generate();
+        let adapter = blueprint_editor::BlueprintProjectAdapter::new();
+        let mut document =
+            blueprint_editor::decode_program(&adapter.create_document(asset).unwrap()).unwrap();
+        let binding = ids.generate();
+        let import = ids.generate();
+        let resource: db::AssetId = ids.generate();
+        let definition = document.attachment.inline_definition_mut().unwrap();
+        definition.bindings.push(BindingDeclaration {
+            id: binding,
+            name: "UI source".into(),
+            kind: BindingKind::Resource,
+        });
+        definition.imports.push(InterfaceImport {
+            id: import,
+            name: "Public number".into(),
+            binding,
+            signature: PublicInterfaceSignature {
+                declaration_source: None,
+                required_types: vec![],
+                required_import_types: vec![],
+                required_library_types: vec![],
+                qualified: QualifiedInterface {
+                    project: ids.generate::<db::ProjectId>().into_raw(),
+                    owner_asset: resource.into_raw(),
+                    definition: ids.generate(),
+                    export: ids.generate(),
+                },
+                kind: InterfaceKind::Property,
+                inputs: vec![],
+                outputs: vec![PortDeclaration {
+                    id: ids.generate(),
+                    name: "value".into(),
+                    data_type: PinType::Number,
+                }],
+            },
+        });
+        document.attachment.slot.resources.insert(
+            binding,
+            cell_project::ProjectDomainAssetReference {
+                asset: resource,
+                expected_kind: Some(db::AssetKind::Custom("ui".into())),
+                pinned_revision: None,
+            },
+        );
+        let encoded = blueprint_editor::encode_program(&document).unwrap();
+        let projected = decode_owner_graph("cell.blueprint", &encoded, None).unwrap();
+        let context = projected.library_bindings.as_ref().unwrap();
+        context
+            .validate(projected.definition.as_ref().unwrap())
+            .unwrap();
+        assert!(context.public_ui_imports.contains(&import));
+        assert_eq!(
+            projected.library_bindings,
+            Some(blueprint_editor::program_document::library_binding_context(
+                &document
+            ))
+        );
+        assert_eq!(
+            blueprint_editor::encode_program(&document).unwrap(),
+            encoded,
+            "readonly metadata cannot rewrite the author body"
+        );
+        document
+            .attachment
+            .slot
+            .resources
+            .get_mut(&binding)
+            .unwrap()
+            .expected_kind = Some(db::AssetKind::Blueprint);
+        let encoded = blueprint_editor::encode_program(&document).unwrap();
+        let projected = decode_owner_graph("cell.blueprint", &encoded, None).unwrap();
+        assert!(
+            !projected
+                .library_bindings
+                .unwrap()
+                .public_ui_imports
+                .contains(&import)
         );
     }
 

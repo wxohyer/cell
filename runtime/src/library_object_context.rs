@@ -114,7 +114,11 @@ impl RunSession {
             Some(HostContextSpec::BoundObject {
                 object_kind: HostContextObjectKind::Animator,
             }) => (OwnerKind::Scene, ResourceKind::Scene, ObjectKind::Animator),
-            None => return Err(protocol("bound object context is missing")),
+            Some(HostContextSpec::UiPublicPropertyNumber) | None => {
+                return Err(protocol(
+                    "bound object context is missing or belongs to a public endpoint",
+                ));
+            }
         };
         // First Animator slice is Scene-only. A Prefab can contain Animator
         // bindings, but neither its Owner nor its endpoint is admitted here.

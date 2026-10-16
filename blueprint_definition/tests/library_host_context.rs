@@ -359,7 +359,7 @@ fn animator_fixture() -> (BlueprintDefinition, BindingId) {
 fn animator_context_strict_wire_and_exact_object_category_are_explicit() {
     const RAW: &str = r#"{"kind":"bound_object","object_kind":"animator"}"#;
     let context: HostContextSpec = serde_json::from_str(RAW).unwrap();
-    assert_eq!(context.object_kind(), ObjectKind::Animator);
+    assert_eq!(context.bound_object_kind(), Some(ObjectKind::Animator));
     assert_eq!(HostContextObjectKind::Animator.wire_name(), "animator");
     assert_eq!(serde_json::to_string(&context).unwrap(), RAW);
     assert_eq!(
@@ -565,4 +565,303 @@ fn animator_definition_copy_preserves_kind_and_remaps_only_author_binding() {
         copied.slot.targets.get(&mapping.bindings[&binding]),
         Some(&17)
     );
+}
+
+#[test]
+fn public_number_context_is_strict_distinct_and_number_only() {
+    let raw = r#"{"kind":"ui_public_property_number"}"#;
+    let context: HostContextSpec = serde_json::from_str(raw).unwrap();
+    assert_eq!(context, HostContextSpec::UiPublicPropertyNumber);
+    assert_eq!(context.bound_object_kind(), None);
+    assert_eq!(serde_json::to_string(&context).unwrap(), raw);
+    for bad in [
+        r#"["ui_public_property_number"]"#,
+        r#"{"kind":"ui_public_property_number","kind":"ui_public_property_number"}"#,
+        r#"{"kind":"ui_public_property_number","object_kind":"ui_widget"}"#,
+        r#"{"kind":"ui_public_property_number","endpoint_context":{}}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<HostContextSpec>(bad).is_err(),
+            "{bad}"
+        );
+    }
+    let mut library = bound_library();
+    let read = &mut library.functions[0];
+    read.host_context = Some(context);
+    read.capabilities = vec!["ui.public_property.read".into()];
+    assert!(library.validate(Default::default()).is_ok());
+    let mut write = library.functions[0].clone();
+    write.id = "write_number".into();
+    write.effect = CallableEffect::Write;
+    write.call_kind = CallableKind::Task;
+    write.query_epoch = QueryEpoch::None;
+    write.capabilities = vec!["ui.public_property.write".into()];
+    write.inputs = std::mem::take(&mut write.outputs);
+    library.functions.push(write);
+    assert!(library.validate(Default::default()).is_ok());
+    library.functions[1].call_kind = CallableKind::Function;
+    assert!(library.validate(Default::default()).is_err());
+    library.functions[1].call_kind = CallableKind::Task;
+    library.functions[1].inputs[0].value_type = ScalarType::String;
+    assert!(library.validate(Default::default()).is_err());
+}
+
+fn refresh_public_library_node(definition: &mut BlueprintDefinition) {
+    let graph = definition.graphs[0].id;
+    let signature =
+        node_signature(definition, graph, &definition.graphs[0].data.nodes[0], &[]).unwrap();
+    let node = &mut definition.graphs[0].data.nodes[0];
+    node.pins = signature
+        .iter()
+        .map(|pin| NamespacedIdGenerator::new(*node.id.as_raw()).derive(format!("pin/{}", pin.id)))
+        .collect();
+    node.dynamic_pins = signature;
+}
+fn public_number_definition(write: bool) -> (BlueprintDefinition, BindingId, ImportId) {
+    let (mut definition, binding) = fixture();
+    definition.bindings[0].kind = BindingKind::Resource;
+    let function = &mut definition.library_imports[0].library.functions[0];
+    function.host_context = Some(HostContextSpec::UiPublicPropertyNumber);
+    function.capabilities = vec![
+        if write {
+            "ui.public_property.write"
+        } else {
+            "ui.public_property.read"
+        }
+        .into(),
+    ];
+    if write {
+        function.effect = CallableEffect::Write;
+        function.call_kind = CallableKind::Task;
+        function.query_epoch = QueryEpoch::None;
+        function.inputs = std::mem::take(&mut function.outputs);
+        function.inputs[0].key = "public_target".into(); // A business key cannot occupy the reserved Host role.
+    }
+    let mut ids = SequenceIdGenerator::new(99_400_000);
+    let import = ids.generate();
+    definition.imports.push(InterfaceImport {
+        id: import,
+        name: "UI Number Property".into(),
+        binding,
+        signature: PublicInterfaceSignature {
+            required_library_types: vec![],
+            required_import_types: vec![],
+            required_types: vec![],
+            declaration_source: None,
+            qualified: QualifiedInterface {
+                project: ids.next_raw(),
+                owner_asset: ids.next_raw(),
+                definition: ids.generate(),
+                export: ids.generate(),
+            },
+            kind: InterfaceKind::Property,
+            inputs: if write {
+                vec![PortDeclaration {
+                    id: ids.generate(),
+                    name: "Value".into(),
+                    data_type: PinType::Number,
+                }]
+            } else {
+                vec![]
+            },
+            outputs: vec![PortDeclaration {
+                id: ids.generate(),
+                name: "Value".into(),
+                data_type: PinType::Number,
+            }],
+        },
+    });
+    property_mut(&mut definition).context_target =
+        Some(LibraryContextTarget::PublicInterface { import });
+    refresh_public_library_node(&mut definition);
+    (definition, binding, import)
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn public_receiver_author_signature_survives_reopen_and_remains_outside_business_ports() {
+    for write in [false, true] {
+        let (definition, _, _) = public_number_definition(write);
+        definition.validate(Default::default()).unwrap();
+        let node = &definition.graphs[0].data.nodes[0];
+        let receiver = node
+            .dynamic_pins
+            .iter()
+            .find(|pin| pin.id.as_ref() == LIBRARY_PUBLIC_TARGET_PIN)
+            .unwrap();
+        assert_eq!(receiver.port, None);
+        assert_eq!(receiver.data_type, PinType::Handle);
+        assert_eq!(receiver.direction, PinDirection::Input);
+        assert_eq!(node.dynamic_pins.len(), if write { 4 } else { 2 });
+        assert_eq!(
+            node.dynamic_pins
+                .iter()
+                .filter(|pin| pin.port.is_some())
+                .count(),
+            1
+        );
+        if write {
+            let business = node
+                .dynamic_pins
+                .iter()
+                .find(|pin| pin.port.is_some())
+                .unwrap();
+            assert_eq!(business.direction, PinDirection::Input);
+            assert_eq!(business.data_type, PinType::Number);
+            assert_ne!(business.id.as_ref(), LIBRARY_PUBLIC_TARGET_PIN);
+        }
+        let raw = serde_json::to_vec(&definition).unwrap();
+        let restored: BlueprintDefinition = serde_json::from_slice(&raw).unwrap();
+        restored.validate(Default::default()).unwrap();
+        assert_eq!(restored, definition);
+        let mut unconfigured = definition.clone();
+        property_mut(&mut unconfigured).context_target = None;
+        unconfigured.validate(Default::default()).unwrap();
+        assert!(
+            unconfigured.graphs[0].data.nodes[0]
+                .dynamic_pins
+                .iter()
+                .any(|pin| pin.id.as_ref() == LIBRARY_PUBLIC_TARGET_PIN)
+        );
+    }
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn public_receiver_rejects_missing_forged_duplicate_or_reclassified_author_pin() {
+    let (definition, _, _) = public_number_definition(false);
+    let mut missing = definition.clone();
+    let node = &mut missing.graphs[0].data.nodes[0];
+    let index = node
+        .dynamic_pins
+        .iter()
+        .position(|pin| pin.id.as_ref() == LIBRARY_PUBLIC_TARGET_PIN)
+        .unwrap();
+    node.dynamic_pins.remove(index);
+    node.pins.remove(index);
+    assert!(missing.validate(Default::default()).is_err());
+    for mutation in 0..3 {
+        let mut bad = definition.clone();
+        let receiver = bad.graphs[0].data.nodes[0]
+            .dynamic_pins
+            .iter_mut()
+            .find(|pin| pin.id.as_ref() == LIBRARY_PUBLIC_TARGET_PIN)
+            .unwrap();
+        match mutation {
+            0 => receiver.port = Some(SequenceIdGenerator::new(99_900_000).generate()),
+            1 => receiver.data_type = PinType::Number,
+            _ => receiver.direction = PinDirection::Output,
+        }
+        assert!(bad.graphs[0].data.nodes[0].validate().is_err());
+        assert!(bad.validate(Default::default()).is_err());
+    }
+    let mut duplicate = definition.clone();
+    let node = &mut duplicate.graphs[0].data.nodes[0];
+    let mut forged = node.dynamic_pins[0].clone();
+    forged.port = Some(SequenceIdGenerator::new(99_900_001).generate());
+    node.dynamic_pins.push(forged);
+    node.pins
+        .push(SequenceIdGenerator::new(99_900_002).generate());
+    assert!(duplicate.validate(Default::default()).is_err());
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn public_number_target_requires_an_actual_resource_binding_and_ui_requirement() {
+    let (definition, binding, _) = public_number_definition(true);
+    let mut requirements = LibraryRequirements::<u64> {
+        host_kind: LibraryHostKind::Ui,
+        bindings: BTreeMap::from([(
+            binding,
+            BindingRequirement::Resource {
+                resource_kind: ResourceKind::Ui,
+                default: None,
+            },
+        )]),
+    };
+    requirements
+        .validate(&definition, Default::default())
+        .unwrap();
+    for resource_kind in [
+        ResourceKind::Scene,
+        ResourceKind::Prefab,
+        ResourceKind::Blueprint,
+    ] {
+        requirements.bindings.insert(
+            binding,
+            BindingRequirement::Resource {
+                resource_kind,
+                default: None,
+            },
+        );
+        assert!(
+            requirements
+                .validate(&definition, Default::default())
+                .is_err(),
+            "{resource_kind:?}"
+        );
+    }
+    requirements.bindings.insert(
+        binding,
+        BindingRequirement::Local {
+            object_kind: ObjectKind::UiWidget,
+        },
+    );
+    assert!(
+        requirements
+            .validate(&definition, Default::default())
+            .is_err()
+    );
+    let mut local = definition.clone();
+    local.bindings[0].kind = BindingKind::LocalTarget;
+    assert!(
+        local
+            .validate_library_context_target(property(&local))
+            .is_err()
+    );
+    let mut missing = definition.clone();
+    missing.bindings.clear();
+    assert!(
+        missing
+            .validate_library_context_target(property(&missing))
+            .is_err()
+    );
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn public_number_copy_remaps_only_local_import_and_preserves_reserved_receiver_role() {
+    let (definition, binding, import) = public_number_definition(true);
+    let foreign = definition.imports[0].signature.qualified;
+    let original_pin = definition.graphs[0].data.nodes[0].pins[1];
+    let embedded = EmbeddedBehavior {
+        definition,
+        slot: BehaviorSlot {
+            targets: BTreeMap::<BindingId, u64>::new(),
+            resources: BTreeMap::from([(binding, 7u64)]),
+            initial_values: Default::default(),
+        },
+    };
+    embedded.validate(Default::default()).unwrap();
+    let mut ids = SequenceIdGenerator::new(99_950_000);
+    let mut mapping =
+        BehaviorIdentityMap::for_namespace(ids.next_raw(), &embedded.definition).unwrap();
+    let copied = mapping.apply(&embedded).unwrap();
+    assert_eq!(
+        property(&copied.definition).context_target,
+        Some(LibraryContextTarget::PublicInterface {
+            import: mapping.imports[&import]
+        })
+    );
+    assert_eq!(copied.definition.imports[0].signature.qualified, foreign);
+    let receiver = &copied.definition.graphs[0].data.nodes[0].dynamic_pins[1];
+    assert_eq!(receiver.id.as_ref(), LIBRARY_PUBLIC_TARGET_PIN);
+    assert_eq!(receiver.port, None);
+    assert_eq!(receiver.data_type, PinType::Handle);
+    assert_ne!(
+        copied.definition.graphs[0].data.nodes[0].pins[1],
+        original_pin
+    );
+    assert_eq!(
+        copied.slot.resources.get(&mapping.bindings[&binding]),
+        Some(&7u64)
+    );
+    mapping.imports.remove(&import);
+    assert!(mapping.apply(&embedded).is_err());
 }

@@ -279,3 +279,18 @@ SDK 不解析 Scene Binding、Prefab、clip 或 Owner，不凭 `animator.get_pha
 Some，guest 无新 imports。SDK trait Host 回归仅证明原调用边界，不能替代真实
 Animator phase/seek、Scene Owner/endpoint、撤权及 Native/Web 作品验收。
 新增测试和宏 consumer 尚待主测试中心在整合源码上运行。
+
+## B2c 公开 Number 属性 Task（待集中验收）
+
+`OwnedTaskContext::public_number_write(value)` 返回真实 `BlueprintTask<()>`。
+只有精确 Number 输入、零参数/输出/业务错误、`ui.public_property.write` 能力的
+`UiPublicPropertyNumber` Write Task 可注册该 executor。它经过真实 `TaskFactory`、输入预算、
+共享首 fatal 与取消 ledger。工厂返回不发请求的 Task 在完成时拒绝，不能作为空成功 writer。
+
+Host driver 调用 `NativeTask::poll` 后，使用 `take_public_number_write_request()` 一次取得
+已计费的 Number；没有 receiver、lease 或 Runtime 状态进入 SDK。请求等待期间 poll 保持
+Pending 且不重复耗工作单位。Runtime 原目标 FIFO 产生 typed ack 后，driver 成功时调用
+`complete_public_number_write(Ok(()))`，失败时调用 `reject_public_number_write` 的闭合
+`PublicNumberWriteFailure`；下一 poll 才产生最终结果。重复、提前、取消后的 ack 拒绝且不能
+恢复成功。导出请求占一次 Host call 与 8 bytes；请求发出和 ack 消费各占一个工作单位。
+Runtime 的正式权限、完整来源、Ready UI、FIFO、回执和取消验收不由该 SDK 接缝代替。

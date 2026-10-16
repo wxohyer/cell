@@ -29,6 +29,25 @@ fn exec() -> PinDefinition {
 fn then(key: &str) -> PinDefinition {
     pin(key, "继续", PinType::Flow, PinDirection::Output, None)
 }
+fn library_public_target_pin(
+    callable_pins: &[PinDefinition],
+) -> Result<PinDefinition, DefinitionError> {
+    if callable_pins
+        .iter()
+        .any(|pin| pin.id.as_ref() == LIBRARY_PUBLIC_TARGET_PIN)
+    {
+        return Err(DefinitionError::InvalidDeclaration(
+            "reserved public library receiver role collides with a callable pin".into(),
+        ));
+    }
+    Ok(pin(
+        LIBRARY_PUBLIC_TARGET_PIN,
+        "公开属性目标",
+        PinType::Handle,
+        PinDirection::Input,
+        None,
+    ))
+}
 fn library_error_pins(
     callable_pins: &[PinDefinition],
 ) -> Result<Vec<PinDefinition>, DefinitionError> {
@@ -74,6 +93,22 @@ mod library_error_identity_tests {
         );
         assert!(library_error_pins(&[success]).is_err());
         assert_eq!(library_error_pins(&[]).unwrap().len(), 3);
+    }
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    fn reserved_public_receiver_rejects_even_a_port_backed_collision() {
+        let receiver = library_public_target_pin(&[]).unwrap();
+        assert_eq!(receiver.port, None);
+        assert_eq!(receiver.data_type, PinType::Handle);
+        assert_eq!(receiver.direction, PinDirection::Input);
+        let fake = pin(
+            LIBRARY_PUBLIC_TARGET_PIN,
+            "Business",
+            PinType::Number,
+            PinDirection::Input,
+            Some(library_error_port_id("code").unwrap()),
+        );
+        assert!(library_public_target_pin(&[fake]).is_err());
     }
 }
 fn ports(values: &[PortDeclaration], direction: PinDirection) -> Vec<PinDefinition> {
@@ -223,6 +258,10 @@ pub fn node_signature(
                     None,
                 ));
                 result.extend(error_pins);
+            }
+            if spec.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
+                let receiver = library_public_target_pin(&result)?;
+                result.insert(usize::from(has_flow), receiver);
             }
         }
         NodeProperty::Collection(p) => {

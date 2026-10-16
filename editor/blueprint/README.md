@@ -224,7 +224,7 @@ Library 文档的 UiWidget requirements 同时用于完整和稀疏路径验证�
 
 ## Scene Animator 函数对象上下文（B2b，待集成验收）
 
-Editor 按 `HostContextSpec::object_kind()` 的确切类别核验 LibraryCall 绑定；Animator 只接受
+Editor 按 `HostContextSpec::bound_object_kind()` 返回的确切类别核验 BoundObject LibraryCall 绑定；Animator 只接受
 Scene 编译端点，Prefab、UI、standalone/utility 不代替 Scene。Library 的抽象 Local requirement
 同样必须是 Animator 且 host 为 Scene；具体 Scene slot 从完整 entity/component 引用核验真实组件类别。
 完整 reducer 与稀疏 action/delta、同选 no-op 继续复用原 Project 路径，不建立新的写入或历史。
@@ -234,3 +234,29 @@ Inspector 的可选只读 `LibraryBindingContext` 跟随完整作者 EditContext
 类别可选择，不按名字、普通 Component 或 Entity 猜目标。原 UiWidget 无新投影时保留既有行为。
 类别投影参与原 metadata epoch，换来源后旧 opaque key 失效；显示名消歧不改变真实 BindingId 或选项顺序。
 本分支仅完成实现和静态检查，Cargo、正式 App/Native/Web 验收由集成测试中心执行。
+
+## UI 公开 Number 函数上下文（M6B2c）
+
+`HostContextSpec::UiPublicPropertyNumber` 没有 ObjectKind。作者节点先创建未配置占位，
+仍可保存；正式编译明确拒绝缺少上下文。选定上下文复用 `blueprint.library_context`，值为
+`Null` 或严格单字段 `{library.import: ImportId}`，指向当前 Definition 已声明的 UI Resource
+公开 Property Number 导入。原 `{library.binding: BindingId}` 只服务真实 BoundObject 分支，
+保留 UiWidget 与 Scene Animator 两道类别／来源校验；caller 不因调用 UI 属性而改变宿主类别。
+
+Inspector 的“公开 Number 属性”选项从 owning Adapter 的只读 `public_ui_imports` 投影生成，
+保留完整导入合同与原作者租约。写 Task 不列出只读属性；缺少可信来源时只允许清空，
+不接受 UUID 文本。Project Command、无窗口调用与 GUI 使用同一 reducer、稀疏 delta、
+无变化证明、Diff 和 Undo/Redo，目标切换不改节点 Pin、连线或业务参数。
+UI／Scene embedded working state 在动作与 delta 回放时都检查 immutable shell 的真实 UI
+资源类别；Standalone 和 Library 分别检查实例资源或抽象 ResourceKind::Ui 合同。
+
+编译使用 Core 的 `new_public_property`，只保留准确的 public ImportId。
+`public_target` 是 Definition 保留的 Handle 输入，经原 UiCreate 等接收者数据流连入，
+资源 Binding 只证明公开合同来源，不充当运行实例。完整冻结签名继续走既有 import 归一化、
+精确来源与公开合同核验；Shared UI 的代码来源可为 BlueprintLibrary，不把代码资产类型
+误当实际 UI 端点类别。SDK 的标量输入／参数不会出现接收者 Handle。
+
+作者回归位于 `library_context_tests`：覆盖公共 import 选择、Draft 准备后取消、稀疏 Diff、
+同选零差异、Undo/Redo、新 working state 编解码重开、缺失可信元数据、只读拒写与未配置编译拒绝。
+该代码切片的 Cargo、实际 ProjectSession 端到端与 Native/Web 验收由中心集成统一执行；
+源码回归稿不代表实际应用验收通过。

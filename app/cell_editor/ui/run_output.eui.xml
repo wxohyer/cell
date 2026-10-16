@@ -6,6 +6,8 @@
     <Button id="run-output-clear" class="run-output-action" text="清空记录"/>
     <SizeBox id="run-output-revoke-slot" padding="0" slot-cross-align="stretch"/>
     <SizeBox id="run-output-ui-access-slot" padding="0" slot-cross-align="stretch"/>
+    <SizeBox id="run-output-public-read-slot" padding="0" slot-cross-align="stretch"/>
+    <SizeBox id="run-output-public-write-slot" padding="0" slot-cross-align="stretch"/>
     <SizeBox id="run-output-animator-read-slot" padding="0" slot-cross-align="stretch"/>
     <SizeBox id="run-output-animator-seek-slot" padding="0" slot-cross-align="stretch"/>
   </HBox>

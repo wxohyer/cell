@@ -1898,10 +1898,40 @@ impl ProgramInvocation {
                         ),
                     ));
                 }
-                if evaluation.inputs.len() != binding.inputs().len() {
+                let public_target = if binding.public_context_import().is_some() {
+                    match evaluation
+                        .inputs
+                        .get(blueprint_definition::LIBRARY_PUBLIC_TARGET_PIN)
+                    {
+                        Some(Value::Handle(
+                            target @ (RuntimeHandle::Owner(_) | RuntimeHandle::Instance(_)),
+                        )) => Some(*target),
+                        _ => {
+                            return Err(self.record_library_error(
+                                binding,
+                                crate::LibraryCallError::new(
+                                    crate::LibraryCallErrorKind::Input,
+                                    "cell.library.public_target",
+                                    "public_target requires an actual Owner or Instance handle",
+                                ),
+                            ));
+                        }
+                    }
+                } else {
+                    None
+                };
+                let business_inputs: std::collections::BTreeMap<_, _> = evaluation
+                    .inputs
+                    .iter()
+                    .filter(|(key, _)| {
+                        !(public_target.is_some()
+                            && key.as_str() == blueprint_definition::LIBRARY_PUBLIC_TARGET_PIN)
+                    })
+                    .collect();
+                if business_inputs.len() != binding.inputs().len() {
                     return Err("library input set differs from frozen ports".into());
                 }
-                for key in evaluation.inputs.keys() {
+                for key in business_inputs.keys() {
                     let id = key
                         .parse::<PortId>()
                         .map_err(|_| "library input requires stable PortId")?;
@@ -1909,7 +1939,7 @@ impl ProgramInvocation {
                         return Err("library input has unknown port".into());
                     }
                 }
-                for (key, value) in &evaluation.inputs {
+                for (key, value) in &business_inputs {
                     let id = key.parse::<PortId>().expect("validated stable port");
                     binding
                         .validate_input_ref_in(
@@ -1934,15 +1964,14 @@ impl ProgramInvocation {
                     )
                 })?;
                 let args_values =
-                    self.canonical_borrowed_iter(evaluation.inputs.iter().map(|(key, value)| {
+                    self.canonical_borrowed_iter(business_inputs.iter().map(|(&key, &value)| {
                         let id = key.parse::<PortId>().expect("validated stable port");
                         (
                             binding.input_value_type(&id).expect("validated port"),
                             value,
                         )
                     }))?;
-                let args = evaluation
-                    .inputs
+                let args = business_inputs
                     .keys()
                     .map(|key| key.parse::<PortId>().expect("validated stable port"))
                     .zip(args_values)
@@ -1966,9 +1995,17 @@ impl ProgramInvocation {
                 }
                 if binding.is_task() {
                     host.invocation_retained_bytes(&self.scope, self.retained_bytes());
-                    let ticket = host
-                        .begin_library_task(&self.scope, &call, binding, args)
-                        .map_err(|e| self.record_library_error(binding, e))?;
+                    let ticket = match public_target {
+                        Some(target) => host.begin_library_public_task(
+                            &self.scope,
+                            &call,
+                            binding,
+                            target,
+                            args,
+                        ),
+                        None => host.begin_library_task(&self.scope, &call, binding, args),
+                    }
+                    .map_err(|e| self.record_library_error(binding, e))?;
                     if ticket.instance != self.scope.instance {
                         host.cancel_task(&self.scope, ticket);
                         return Err(self.record_library_error(
@@ -1999,9 +2036,13 @@ impl ProgramInvocation {
                     self.capture_debug_wait(host, &call)?;
                     return Ok(());
                 }
-                let outputs = host
-                    .library_function(&self.scope, &call, binding, args)
-                    .map_err(|e| self.record_library_error(binding, e))?;
+                let outputs = match public_target {
+                    Some(target) => {
+                        host.library_public_function(&self.scope, &call, binding, target, args)
+                    }
+                    None => host.library_function(&self.scope, &call, binding, args),
+                }
+                .map_err(|e| self.record_library_error(binding, e))?;
                 let outputs = binding
                     .validate_outputs_in(&self.program.types, outputs, self.limits.value_bytes)
                     .map_err(|e| self.record_library_error(binding, e))?;

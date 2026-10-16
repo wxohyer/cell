@@ -1407,7 +1407,7 @@ fn set_property_action() -> SemanticActionDescriptor {
             SemanticParameter {
                 name: semantic_name("blueprint.property_value"),
                 label: "值".into(),
-                description: Some("For blueprint.library_input/library_parameter use exactly {library.field: typed PortId/FieldId text, library.value: exact scalar, typed behavior AuthorValue object, or Null to reset}. Field identity must belong to this function. For blueprint.library_context use Null or exactly {library.binding: existing LocalTarget BindingId text}; only declared bound UI context is accepted.".into()),
+                description: Some("For blueprint.library_input/library_parameter use exactly {library.field: typed PortId/FieldId text, library.value: exact scalar, typed behavior AuthorValue object, or Null to reset}. Field identity must belong to this function. For blueprint.library_context use Null, exactly {library.binding: existing LocalTarget BindingId text}, or exactly {library.import: existing UI Resource public Number Property ImportId text}; the owning definition and host validate the complete retained declaration.".into()),
                 schema: SemanticValueSchema {
                     required: true,
                     ..SemanticValueSchema::default()

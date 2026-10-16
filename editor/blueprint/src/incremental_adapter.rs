@@ -61,13 +61,38 @@ impl Document {
         self.definition()
             .validate_library_context_target(call)
             .map_err(|error| invalid(error.to_string()))?;
+        if let Some(blueprint_definition::LibraryContextTarget::PublicInterface { import }) =
+            call.context_target
+        {
+            let binding = self
+                .definition()
+                .imports
+                .iter()
+                .find(|candidate| candidate.id == import)
+                .ok_or_else(|| invalid("public library context import missing"))?
+                .binding;
+            let valid = match self {
+                Self::Program(document) => document.attachment.slot.resources.get(&binding).is_some_and(|resource|
+                    matches!(&resource.expected_kind, Some(db::AssetKind::Custom(kind)) if kind == "ui")),
+                Self::Library(document) => matches!(document.requirements.bindings.get(&binding), Some(blueprint_definition::BindingRequirement::Resource { resource_kind: blueprint_definition::ResourceKind::Ui, .. })),
+                // Embedded shell verifies its immutable resource metadata independently.
+                Self::Definition(_) => true,
+            };
+            if !valid {
+                return Err(invalid(
+                    "public library context requires a UI resource declaration",
+                ));
+            }
+        }
         if let Self::Library(document) = self {
             let (_, spec, _) = self
                 .definition()
                 .library_callable(call)
                 .map_err(|error| invalid(error.to_string()))?;
-            if let Some(context) = spec.host_context {
-                let expected = context.object_kind();
+            if let Some(expected) = spec
+                .host_context
+                .and_then(|context| context.bound_object_kind())
+            {
                 if expected == blueprint_definition::ObjectKind::Animator
                     && document.requirements.host_kind
                         != blueprint_definition::LibraryHostKind::Scene

@@ -85,7 +85,12 @@ impl HostDispatcher for BoundHost {
         assert_eq!(context.object().owner, scope.owner);
         assert_eq!(
             context.object().kind,
-            binding.spec().host_context.unwrap().object_kind()
+            binding
+                .spec()
+                .host_context
+                .unwrap()
+                .bound_object_kind()
+                .unwrap()
         );
         assert_eq!(context.source().kind, context.object().kind);
         assert_eq!(

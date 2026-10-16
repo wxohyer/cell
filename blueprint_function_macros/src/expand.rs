@@ -43,16 +43,26 @@ pub(crate) fn function_with_sdk(
     let static_const = generated_ident(name, "__cell_blueprint_static_");
     let buffer_const = generated_ident(name, "__cell_blueprint_buffer_");
     let observations_const = generated_ident(name, "__cell_blueprint_observations_");
-    let observations = args.observations;
+    let observations = args.observations
+        || (args
+            .host_context
+            .as_ref()
+            .is_some_and(|s| s.value() == "ui_public_property_number")
+            && args.call == Call::Task
+            && args.effect == Effect::Write);
     let host_context_flag = generated_ident(name, "__cell_blueprint_host_context_");
     let has_host_context = args.host_context.is_some();
     let host_context = if let Some(kind) = &args.host_context {
-        let kind = match kind.value().as_str() {
-            "ui_widget" => quote!(#sdk::HostContextObjectKind::UiWidget),
-            "animator" => quote!(#sdk::HostContextObjectKind::Animator),
-            _ => return Err(syn::Error::new_spanned(kind, "unknown bound Host context")),
-        };
-        quote!(::std::option::Option::Some(#sdk::HostContextSpec::BoundObject{object_kind:#kind}))
+        if kind.value() == "ui_public_property_number" {
+            quote!(::std::option::Option::Some(#sdk::HostContextSpec::UiPublicPropertyNumber))
+        } else {
+            let kind = match kind.value().as_str() {
+                "ui_widget" => quote!(#sdk::HostContextObjectKind::UiWidget),
+                "animator" => quote!(#sdk::HostContextObjectKind::Animator),
+                _ => return Err(syn::Error::new_spanned(kind, "unknown bound Host context")),
+            };
+            quote!(::std::option::Option::Some(#sdk::HostContextSpec::BoundObject{object_kind:#kind}))
+        }
     } else {
         quote!(::std::option::Option::None)
     };

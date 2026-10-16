@@ -16,6 +16,7 @@ use native as platform;
 
 mod buffer;
 pub(super) mod builtin;
+mod public_number;
 mod typed;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -63,6 +64,7 @@ pub(super) struct FunctionTaskHost {
     backend: Option<platform::Backend>,
     pending: BTreeMap<HostTaskHandle, Pending>,
     builtin: builtin::BuiltinTasks,
+    pub(in crate::application_runtime_host) public_number: public_number::PublicNumberTasks,
     retained: usize,
     state: RunState,
     debug_scope: Option<InvocationScope>,
@@ -78,6 +80,7 @@ impl FunctionTaskHost {
             backend: None,
             pending: BTreeMap::new(),
             builtin: Default::default(),
+            public_number: Default::default(),
             retained: 0,
             state: RunState::Preparing,
             debug_scope: None,
@@ -113,7 +116,7 @@ impl FunctionTaskHost {
             .any(|pending| pending.task.as_ref().is_some_and(|task| task.is_finished()))
     }
     pub(super) fn len(&self) -> usize {
-        self.pending.len() + self.builtin.len()
+        self.pending.len() + self.builtin.len() + self.public_number.len()
     }
     pub(super) fn authorize(&self, binding: &CompiledLibraryCall) -> Result<(), LibraryCallError> {
         self.libraries.resolve(binding).map(|_| ())
@@ -126,7 +129,10 @@ impl FunctionTaskHost {
             RunState::Stopped | RunState::Faulted | RunState::Completed
         ) {
             self.close();
-        } else if previous != state && state == RunState::Running && self.builtin.len() > 0 {
+        } else if previous != state
+            && state == RunState::Running
+            && (self.builtin.len() > 0 || self.public_number.len() > 0)
+        {
             self.notify_progress();
         }
     }
@@ -170,6 +176,7 @@ impl FunctionTaskHost {
             ));
         }
         if self.builtin.has_call(scope, call)
+            || self.public_number.has_call(scope, call)
             || self
                 .pending
                 .values()
@@ -490,6 +497,12 @@ impl FunctionTaskHost {
         ticket: HostTaskHandle,
         disposition: CancelDisposition,
     ) {
+        if disposition == CancelDisposition::CancelWork
+            && self.public_number.remove(Some(scope), ticket)
+        {
+            self.retained -= RESULT_RESERVATION;
+            return;
+        }
         if disposition == CancelDisposition::CancelWork && self.builtin.cancel(scope, ticket) {
             self.retained -= RESULT_RESERVATION;
             return;
@@ -514,6 +527,7 @@ impl FunctionTaskHost {
     }
     pub(super) fn retire_owner(&mut self, owner: OwnerHandle) {
         self.retained -= self.builtin.retire_owner(owner) * RESULT_RESERVATION;
+        self.retained -= self.public_number.retire_owner(owner) * RESULT_RESERVATION;
         let tickets = self
             .pending
             .iter()
@@ -536,6 +550,7 @@ impl FunctionTaskHost {
     }
     fn close(&mut self) {
         self.builtin.close();
+        self.public_number.close();
         for pending in self.pending.values_mut() {
             if let Some(typed) = &mut pending.typed {
                 typed.cancel();

@@ -8,6 +8,13 @@ use cell_semantics::{SemanticRef, SemanticValue};
 pub enum NoLocalTarget {}
 pub struct StandaloneBehaviorHost;
 impl BehaviorHost<ProjectDomainAssetReference, NoLocalTarget> for StandaloneBehaviorHost {
+    fn is_ui_resource_binding(
+        &self,
+        _: BindingId,
+        resource: Option<&ProjectDomainAssetReference>,
+    ) -> bool {
+        resource.is_some_and(|resource| matches!(&resource.expected_kind, Some(db::AssetKind::Custom(kind)) if kind == "ui"))
+    }
     fn local_from_reference(&self, _: &SemanticRef) -> Result<NoLocalTarget, ProjectCommandError> {
         Err(ProjectCommandError::new(
             ProjectErrorCode::Unsupported,

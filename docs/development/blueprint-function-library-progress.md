@@ -2,11 +2,12 @@
 
 > 2026-10-11 开始实施；分支 `codex/blueprint-function-library`，起点 `5730aef2`。
 > 用户已批准按阶段实现、测试、运行、同步文档并提交，全部完成后统一检查。
-> 当前结论（2026-10-16）：M0–M5 已完成分阶段验收。用户随后确认继续 M6 五类全部能力、
+> 当前结论（2026-10-17）：M0–M5 已完成分阶段验收。用户随后确认继续 M6 五类全部能力、
 > 逐版验收；用户已批准方案，从 M6A 开始实施，整份路线图未完成。
 > M6A compute Task 捕获、Inspector Bridge 和 M6B1 受控诊断 Task 已完成双端验收；
 > M6B2a 已完成同Owner UI数值绑定、正式授权与双端实际验收；最终全量原红和修后模块结果分列；
-> B2b 已完成分层回归、Native/Web v3 实际运行与保存冷重开；B2c、M6C–M6E 正并行开发与集中验收，M6整体保持开放。
+> B2b 已完成分层回归、Native/Web v3 实际运行与保存冷重开；B2c 已完成本版双端功能运行与保存冷开，
+> Web作者操作/Query限制与Native未知同正文事务另列；M6C–M6E 正集中验收，M6整体保持开放。
 > 下方按阶段保留当时的待办/失败状态，后续验收不会改写这些历史记录。
 
 ## 2026-10-13 基线同步
@@ -816,3 +817,20 @@ Core212+integration13、Definition128、SDK119/macros9通过；同一复合命�
 Nativev3实际打印0.25/0→3.4413818679749966/3.1913818679749966；read授权1→2，旧代次seek拒绝、当前代次seek→3。Stop前后完整Query相等。绑定A→B为D47→48；Undo/Redo/Undo+Save后P6/D47，全节点回初始。Model/Prefab实际预览再回Logic三选项/A；新进程冷开完整Query相等、SaveValidated与popup取消零改变。Webv3实际打印0.25/0→2.2516699796542525/2.0016699796542525；保存冷开显示9nodes/10wires/A、Delay2、Scene三实体clean。Web截图不扩称完整Session历史相等。
 
 v1→v2有17路径变化，v2→v3有生产editor_documents.rs与绑定回归两文件变化，最终按v3复验。Web build仅监399个App文件，Native/Bridge监8626；重叠hash相等，不扩大Web监视范围。构建后仅格式registry新增两处登记，Rust未变，但该清单include_str进入产品，故v3产品与新登记静态门分列。原unsupported/stale观察失败和后续fresh成功均保留，不作无证事后归因。
+
+## 2026-10-17 M6B2c 公开 UI Number（本版双端功能出口通过）
+
+可信公开Number Query/Write Task、完整公开import与Owner/Instance目标、原FIFO/typed回执及
+独立read/write撤权已实现。Definition16、SDK1/macros7、Core214、Runtime262、Editor97、
+Frontend268/2ignored通过；App8含6功能、1SDKfactory与1默认导出no-op，另显式QAexport1、
+metadata3、revokePolicy1、B2b绑定3通过。wasm all-targets及Native/Bridge/Web v1构建通过，
+各原gate source_equal=true，原红轮和修补保留，未代表完整App全量绿。
+
+Native已实测同选/取消零作者变化、清空import与Undo/Redo/Undo+Save后69节点恢复；
+同Run两个不同Owner child实际值42.5/0，预撤write为0/0，预撤read为42.5/0且保留原撤权诊断；
+旧代次拒绝、新Run重置、各Stop后Root/Child fullQuery精确不变。Native首次冷开P4/D43 Root/Child fullQuery exact、冷Save0/0 seq0已完成；后续未知同正文
+事务P4→P5保留且不归因，freshP5独立popup取消的fullQuery/history精确不变。Web31files
+已正式导入，正向42.5/0、预撤read/write均实显原撤权诊断；Web缺完整Query，不推断负向值。
+Web Save后reload并选择确切Project，冷开13nodes/18wires，新Run再实际42.5/0，
+本版双端功能运行/保存冷开通过。Web同选/UndoRedo未做、无完整作者Query，Native及共享
+自动化作者证据分列；M6整体仍开放。证据：[B2c](../evidence/blueprint-ui-public-number-2026-10-17/README.md)。

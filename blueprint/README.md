@@ -433,3 +433,12 @@ setter暴露半配置call。新target为私有字段，只提供只读getter，�
 Core保留原有wasm测试fixture.list的dead_code warning。Runtime的13个新增实际plan/VM回归
 包含新constructor完整性和真实plan／冻结程序接入；两条program验证入口均增加目标校验，
 这些结果不代替App和双端作品验收。
+
+## B2c 公开 Number 属性调用（待集中验收）
+
+`CompiledLibraryCall::new_public_property` 原子冻结原 ImportId 与单一 Host context。
+`public_context_import()` 只读返回导入身份；普通与有界 Program 校验均验证 Property Number 签名。
+`input_types()` 包含独立 `public_target: Handle` Host pin，业务 `inputs()` 不包含该 pin。
+VM 只接收真实 Owner/Instance，抽出 receiver 后才验证业务元组，并分别调用
+`Host::library_public_function` / `begin_library_public_task`。默认实现拒绝授权。
+Runtime 继续拥有完整来源、lease、Ready UI、原目标 FIFO 与 typed 回执校验；Core 不读 Widget。

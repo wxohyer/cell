@@ -407,3 +407,9 @@ LocalTarget Binding，或清为空。选项保留 opaque selection key，沿原�
 `SetProperty` / Project Command；打开后取消弹出层不改作者。Value/parameter 的连续输入
 仍使用原 Draft。运行模型或 Widget 当前值不成为选项或作者来源；具体 UI 类别、完整来源和
 授权分别由 owning Adapter、Compiler 与 Runtime 再核验。
+
+M6B2c 的同一 LibraryContext selector 也支持 UI 公开 Number 属性，选项只来自 owning
+Adapter 已核验的 `LibraryBindingContext.public_ui_imports`，携带原 Definition ImportId。
+标签为“公开 Number 属性”，未配置与清空仍使用 Null；只读属性不出现在写 Task 选项中。
+接收者保持画布保留 Handle pin 的实际数据连线，Inspector 不读 Widget 当前值或制造运行实例。
+选择沿原 opaque key、revision lease 与正式 Command 队列；同选不写，取消不产生作者历史。

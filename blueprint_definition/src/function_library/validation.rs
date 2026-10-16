@@ -294,6 +294,35 @@ impl CallableSpec {
             budget.text("bound_object", &path)?;
             budget.text(object_kind.wire_name(), &path)?;
         }
+        if self.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
+            let read = self.effect == CallableEffect::Query
+                && self.call_kind == CallableKind::Function
+                && self.inputs.is_empty()
+                && self.outputs.len() == 1
+                && self.capabilities == ["ui.public_property.read"];
+            let write = self.effect == CallableEffect::Write
+                && self.call_kind == CallableKind::Task
+                && self.inputs.len() == 1
+                && self.outputs.is_empty()
+                && self.capabilities == ["ui.public_property.write"];
+            if !(read || write)
+                || !self.parameters.is_empty()
+                || !self.errors.is_empty()
+                || self
+                    .inputs
+                    .iter()
+                    .chain(&self.outputs)
+                    .any(|p| p.value_type != ScalarType::Number)
+                || self.state_model != CallableStateModel::Invocation
+            {
+                return Err(reject(
+                    LibraryErrorCode::InvalidSemantics,
+                    &path,
+                    "public Number context requires an exact read Function or write Task contract",
+                ));
+            }
+            budget.text("ui_public_property_number", &path)?;
+        }
         let query_function =
             self.effect == CallableEffect::Query && self.call_kind == CallableKind::Function;
         if (self.query_epoch == QueryEpoch::HostEpoch) != query_function {

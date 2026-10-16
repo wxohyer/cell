@@ -102,18 +102,55 @@ impl HostContextObjectKind {
     }
 }
 
-strict_tagged_enum! {
-/// A declaration only. Runtime resolves the target and the Host grants access.
+/// A declaration only. Public endpoints have no object category.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum HostContextSpec {
-    BoundObject => "bound_object" { object_kind: HostContextObjectKind },
+    BoundObject { object_kind: HostContextObjectKind },
+    UiPublicPropertyNumber,
 }
+impl<'de> serde::Deserialize<'de> for HostContextSpec {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, Visitor};
+        struct Context;
+        impl<'de> Visitor<'de> for Context {
+            type Value = HostContextSpec;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("strict Host context object")
+            }
+            fn visit_map<M: MapAccess<'de>>(self, mut m: M) -> Result<Self::Value, M::Error> {
+                let (mut kind, mut object_kind) = (None, None);
+                while let Some(key) = m.next_key::<String>()? {
+                    match key.as_str() {
+                        "kind" if kind.is_none() => kind = Some(m.next_value::<String>()?),
+                        "object_kind" if object_kind.is_none() => {
+                            object_kind = Some(m.next_value::<HostContextObjectKind>()?)
+                        }
+                        "kind" => return Err(M::Error::duplicate_field("kind")),
+                        "object_kind" => return Err(M::Error::duplicate_field("object_kind")),
+                        _ => return Err(M::Error::unknown_field(&key, &["kind", "object_kind"])),
+                    }
+                }
+                match kind.as_deref() {
+                    Some("bound_object") => Ok(HostContextSpec::BoundObject {
+                        object_kind: object_kind
+                            .ok_or_else(|| M::Error::missing_field("object_kind"))?,
+                    }),
+                    Some("ui_public_property_number") if object_kind.is_none() => {
+                        Ok(HostContextSpec::UiPublicPropertyNumber)
+                    }
+                    _ => Err(M::Error::custom("invalid Host context shape")),
+                }
+            }
+        }
+        d.deserialize_map(Context)
+    }
 }
-
 impl HostContextSpec {
-    pub const fn object_kind(self) -> crate::ObjectKind {
+    pub const fn bound_object_kind(self) -> Option<crate::ObjectKind> {
         match self {
-            Self::BoundObject { object_kind } => object_kind.object_kind(),
+            Self::BoundObject { object_kind } => Some(object_kind.object_kind()),
+            Self::UiPublicPropertyNumber => None,
         }
     }
 }

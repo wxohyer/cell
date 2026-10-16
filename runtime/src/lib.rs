@@ -47,7 +47,10 @@ mod instance;
 mod public;
 mod public_slot;
 pub use host_events::{HostEventRoute, InstanceObservation};
-pub use public::{PublicCallObservation, PublicEndpointLease};
+pub use public::{
+    LibraryPublicNumberContext, LibraryPublicNumberTaskPermit, PublicCallObservation,
+    PublicEndpointLease,
+};
 mod close;
 pub use close::CloseReport;
 

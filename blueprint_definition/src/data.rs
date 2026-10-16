@@ -106,6 +106,14 @@ impl NodeData {
             {
                 return Err(DefinitionError::InvalidNode(self.id));
             }
+            if self.template == NodeTemplate::LibraryCall
+                && pin.id.as_ref() == LIBRARY_PUBLIC_TARGET_PIN
+                && (pin.direction != PinDirection::Input
+                    || pin.data_type != PinType::Handle
+                    || pin.port.is_some())
+            {
+                return Err(DefinitionError::InvalidNode(self.id));
+            }
         }
         let finite = match &self.property {
             NodeProperty::Float(value) => value.is_finite(),

@@ -105,6 +105,14 @@ struct State {
     observation_bytes: usize,
     work_units: u64,
     outbox: Vec<TaskObservation>,
+    public_write: Option<PublicNumberWriteState>,
+    public_write_issued: bool,
+}
+#[derive(Clone, Copy)]
+enum PublicNumberWriteState {
+    Queued(f64),
+    Dispatched,
+    Acknowledged,
 }
 /// Owned but not constructible by function authors. Clones retain the same
 /// call identity, cancellation, sticky failure, byte budget and event counter.
@@ -213,6 +221,18 @@ impl OwnedTaskContext {
         });
         Ok(())
     }
+    /// Request one public Number write. The receiver and endpoint lease remain
+    /// in Runtime; this task cannot complete before its typed acknowledgement.
+    pub fn public_number_write(self, value: f64) -> BlueprintTask<()> {
+        BlueprintTask {
+            context: self,
+            fold: Box::new(PublicNumberWriteWork {
+                value,
+                completed: false,
+            }),
+            progress: None,
+        }
+    }
     pub fn finite_fold<S: 'static, O: BlueprintOutputs + 'static>(
         self,
         total: u64,
@@ -271,6 +291,52 @@ where
     fn finish(&mut self) -> O {
         (self.finish.take().unwrap())(self.state.take().unwrap())
     }
+}
+struct PublicNumberWriteWork {
+    value: f64,
+    completed: bool,
+}
+impl Work<()> for PublicNumberWriteWork {
+    fn completed(&self) -> u64 {
+        u64::from(self.completed)
+    }
+    fn total(&self) -> u64 {
+        1
+    }
+    fn step(&mut self, c: &OwnedTaskContext) -> NodeResult<()> {
+        c.check()?;
+        let mut s = c.0.borrow_mut();
+        if matches!(s.public_write, Some(PublicNumberWriteState::Acknowledged)) {
+            s.public_write = None;
+            self.completed = true;
+            return Ok(());
+        }
+        if s.public_write_issued
+            || !s.declared.contains("ui.public_property.write")
+            || !self.value.is_finite()
+        {
+            drop(s);
+            return c.fail(NodeError::invalid_contract(
+                "public write requires one finite Number request and declared capability",
+            ));
+        }
+        let admitted = s
+            .budget
+            .begin_host_call()
+            .and_then(|_| s.budget.add_bytes(8));
+        if let Err(e) = admitted {
+            drop(s);
+            return c.fail(e);
+        }
+        s.public_write_issued = true;
+        s.public_write = Some(PublicNumberWriteState::Queued(if self.value == 0.0 {
+            0.0
+        } else {
+            self.value
+        }));
+        Ok(())
+    }
+    fn finish(&mut self) {}
 }
 pub struct BlueprintTask<O: BlueprintOutputs> {
     context: OwnedTaskContext,
@@ -352,6 +418,12 @@ impl<O: BlueprintOutputs> Run for Runner<O> {
             if let Err(e) = c.check() {
                 return (work, Some(Err(e)));
             }
+            if matches!(
+                c.0.borrow().public_write,
+                Some(PublicNumberWriteState::Queued(_) | PublicNumberWriteState::Dispatched)
+            ) {
+                return (work, None);
+            }
             let done = self.fold.completed();
             let total = self.fold.total();
             // ceil(k*total/32) thresholds, de-duplicated for totals below 32.
@@ -373,6 +445,16 @@ impl<O: BlueprintOutputs> Run for Runner<O> {
             (work, None)
         }
     }
+}
+/// Closed typed failures accepted from the trusted public-write bridge.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PublicNumberWriteFailure {
+    PermissionDenied,
+    BudgetExceeded,
+    Cancelled,
+    ContextUnavailable,
+    InvalidInput,
+    Protocol,
 }
 pub enum NativeTaskPoll {
     Pending {
@@ -404,6 +486,19 @@ impl NativeTask {
                 )),
             };
         }
+        if let Err(e) = self.context.check() {
+            self.consumed = true;
+            return NativeTaskPoll::Ready {
+                work_units: 0,
+                result: Err(e),
+            };
+        }
+        if matches!(
+            self.context.0.borrow().public_write,
+            Some(PublicNumberWriteState::Queued(_) | PublicNumberWriteState::Dispatched)
+        ) {
+            return NativeTaskPoll::Pending { work_units: 0 };
+        }
         let max = max_work_units.min(self.context.0.borrow().limits.max_units_per_poll);
         let (work, result) = match self.context.check() {
             Err(e) => (0, Some(Err(e))),
@@ -416,6 +511,16 @@ impl NativeTask {
         // A caught local system failure and cancellation still win over Ok.
         if let Err(e) = self.context.check() {
             result = Err(e);
+        }
+        if self
+            .spec
+            .as_ref()
+            .is_some_and(|s| s.host_context == Some(HostContextSpec::UiPublicPropertyNumber))
+            && !self.context.0.borrow().public_write_issued
+        {
+            result = self.context.fail(NodeError::invalid_contract(
+                "public writer completed without issuing its actual request",
+            ));
         }
         let mut s = self.context.0.borrow_mut();
         if let Some(spec) = &self.spec {
@@ -436,12 +541,104 @@ impl NativeTask {
             result,
         }
     }
+    /// Drains a single bounded candidate after the actual factory and poll.
+    pub fn take_public_number_write_request(&mut self) -> Option<f64> {
+        if self.consumed || self.context.check().is_err() {
+            return None;
+        }
+        let mut s = self.context.0.borrow_mut();
+        match s.public_write {
+            Some(PublicNumberWriteState::Queued(value)) => {
+                s.public_write = Some(PublicNumberWriteState::Dispatched);
+                Some(value)
+            }
+            _ => None,
+        }
+    }
+    /// Accept exactly one typed acknowledgement for a dispatched candidate.
+    pub fn complete_public_number_write(&mut self, result: NodeResult<()>) -> NodeResult<()> {
+        self.context.check()?;
+        if self.consumed
+            || !matches!(
+                self.context.0.borrow().public_write,
+                Some(PublicNumberWriteState::Dispatched)
+            )
+        {
+            return self.context.fail(NodeError::invalid_contract(
+                "public write acknowledgement is absent, duplicate or late",
+            ));
+        }
+        if let Err(e) = result {
+            let limits = self.context.0.borrow().limits.invocation;
+            let error = validate_error(
+                self.spec
+                    .as_ref()
+                    .expect("dispatched request has an accepted factory"),
+                e,
+                limits,
+            );
+            return self.context.fail(error);
+        }
+        self.context.0.borrow_mut().public_write = Some(PublicNumberWriteState::Acknowledged);
+        Ok(())
+    }
+    /// Preserves system classification without converting a Runtime error to
+    /// a business error or parsing its display text.
+    pub fn reject_public_number_write(
+        &mut self,
+        failure: PublicNumberWriteFailure,
+    ) -> NodeResult<()> {
+        let (kind, message) = match failure {
+            PublicNumberWriteFailure::PermissionDenied => (
+                NodeErrorKind::PermissionDenied,
+                "public write permission denied",
+            ),
+            PublicNumberWriteFailure::BudgetExceeded => (
+                NodeErrorKind::BudgetExceeded,
+                "public write budget exceeded",
+            ),
+            PublicNumberWriteFailure::Cancelled => {
+                (NodeErrorKind::Cancelled, "public write cancelled")
+            }
+            PublicNumberWriteFailure::ContextUnavailable => (
+                NodeErrorKind::ContextUnavailable,
+                "public write endpoint unavailable",
+            ),
+            PublicNumberWriteFailure::InvalidInput => {
+                (NodeErrorKind::InvalidInput, "public write input rejected")
+            }
+            PublicNumberWriteFailure::Protocol => (
+                NodeErrorKind::InvalidContract,
+                "public write protocol rejected",
+            ),
+        };
+        self.complete_public_number_write(Err(NodeError::sdk(kind, message)))
+    }
     /// Taking candidates does not refund host calls, bytes, or event sequence.
     pub fn drain_observations(&mut self) -> Vec<TaskObservation> {
         std::mem::take(&mut self.context.0.borrow_mut().outbox)
     }
 }
 pub(crate) fn require_task_spec(spec: &CallableSpec) -> NodeResult<()> {
+    if spec.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
+        crate::native::require_scalar_contract(spec)?;
+        if spec.call_kind == CallableKind::Task
+            && spec.effect == CallableEffect::Write
+            && spec.query_epoch == QueryEpoch::None
+            && spec.state_model == CallableStateModel::Invocation
+            && spec.inputs.len() == 1
+            && spec.inputs[0].value_type == ScalarType::Number
+            && spec.outputs.is_empty()
+            && spec.parameters.is_empty()
+            && spec.errors.is_empty()
+            && spec.capabilities == ["ui.public_property.write"]
+        {
+            return Ok(());
+        }
+        return Err(NodeError::invalid_contract(
+            "public Number writer requires the exact restricted Task contract",
+        ));
+    }
     crate::native::require_no_host_context(spec)?;
     crate::native::require_scalar_contract(spec)?;
     if spec.call_kind != CallableKind::Task
@@ -478,6 +675,8 @@ pub(crate) fn start(
         observation_bytes: 0,
         work_units: 0,
         outbox: Vec::new(),
+        public_write: None,
+        public_write_issued: false,
     })));
     context.check()?;
     let result = factory(&inputs, context.clone());
@@ -507,6 +706,8 @@ mod tests {
             observation_bytes: 0,
             work_units: 0,
             outbox: Vec::new(),
+            public_write: None,
+            public_write_issued: false,
         })))
     }
     #[test]

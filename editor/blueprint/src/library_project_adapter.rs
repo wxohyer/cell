@@ -18,6 +18,19 @@ struct LibraryHost<'a> {
     library: &'a library_document::LibraryDocument,
 }
 impl BehaviorHost<cell_project::ProjectDomainAssetReference, BindingId> for LibraryHost<'_> {
+    fn is_ui_resource_binding(
+        &self,
+        binding: BindingId,
+        _: Option<&cell_project::ProjectDomainAssetReference>,
+    ) -> bool {
+        matches!(
+            self.library.requirements.bindings.get(&binding),
+            Some(BindingRequirement::Resource {
+                resource_kind: ResourceKind::Ui,
+                ..
+            })
+        )
+    }
     fn library_host_kind(&self) -> Option<blueprint_definition::LibraryHostKind> {
         Some(self.library.requirements.host_kind)
     }

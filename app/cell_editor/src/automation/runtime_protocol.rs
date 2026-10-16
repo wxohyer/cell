@@ -193,6 +193,12 @@ pub enum RuntimeIntent {
         expected_grant_generation: u64,
         access: crate::application_runtime_host::SceneAnimatorAccess,
     },
+    #[serde(rename = "public_number_revoke")]
+    RevokePublicNumber {
+        run: blueprint::RunId,
+        expected_grant_generation: u64,
+        access: crate::application_runtime_host::PublicNumberAccess,
+    },
     Observe {
         #[serde(deserialize_with = "required_optional_run")]
         run: Option<blueprint::RunId>,
@@ -228,6 +234,7 @@ impl RuntimeIntent {
             Self::RevokeDiagnostics { .. } => "run.diagnostics.revoke",
             Self::RevokeUiValue { .. } => "run.ui_value.revoke",
             Self::RevokeSceneAnimator { .. } => "run.scene_animator.revoke",
+            Self::RevokePublicNumber { .. } => "run.public_number.revoke",
             Self::Observe { .. } => "run.observe",
             Self::UiObserve { .. } => "run.ui.observe",
             Self::UiPerform { .. } => "run.ui.perform",
@@ -249,7 +256,8 @@ impl RuntimeIntent {
             | Self::Stop { run }
             | Self::RevokeDiagnostics { run, .. }
             | Self::RevokeUiValue { run, .. }
-            | Self::RevokeSceneAnimator { run, .. } => Some(*run),
+            | Self::RevokeSceneAnimator { run, .. }
+            | Self::RevokePublicNumber { run, .. } => Some(*run),
             Self::Observe { run } => *run,
             Self::UiObserve { owner } | Self::UiPerform { owner, .. } => Some(owner.run),
             Self::Interfaces { instance } => Some(instance.owner.run),
@@ -265,6 +273,10 @@ impl RuntimeIntent {
                 ..
             }
             | Self::RevokeUiValue {
+                expected_grant_generation,
+                ..
+            }
+            | Self::RevokePublicNumber {
                 expected_grant_generation,
                 ..
             }

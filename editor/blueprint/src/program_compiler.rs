@@ -892,7 +892,7 @@ pub fn compile_definition_with_types(
                 if let NodeProperty::LibraryCall(property) = &node.property
                     && let Ok((_, spec, _)) = definition.library_callable(property)
                     && spec.host_context.is_some_and(|context| {
-                        context.object_kind() == blueprint::ObjectKind::Animator
+                        context.bound_object_kind() == Some(blueprint::ObjectKind::Animator)
                     })
                     && !matches!(module, CompileModuleKind::Scene)
                 {
@@ -919,8 +919,11 @@ pub fn compile_definition_with_types(
                 None
             };
             let kind = if let Some(call) = &library_call {
-                if let Some(context) = call.spec().host_context {
-                    let expected = context.object_kind();
+                if let Some(expected) = call
+                    .spec()
+                    .host_context
+                    .and_then(|context| context.bound_object_kind())
+                {
                     if let Some(binding) = call.context_target()
                         && program.required_bindings.get(&binding)
                             != Some(&blueprint::CompiledBindingRequirement::Local {
@@ -932,6 +935,28 @@ pub fn compile_definition_with_types(
                             node: Some(node.id),
                             message: format!("函数对象绑定需要当前实例的 {expected:?} LocalTarget"),
                         });
+                    }
+                }
+                if let Some(import_id) = call.public_context_import() {
+                    let import = definition
+                        .imports
+                        .iter()
+                        .find(|import| import.id == import_id)
+                        .ok_or_else(|| error("公开属性 import 不属于当前定义"))?;
+                    if !matches!(
+                        program.required_bindings.get(&import.binding),
+                        Some(blueprint::CompiledBindingRequirement::Resource {
+                            resource_kind: blueprint::ResourceKind::Ui
+                        })
+                    ) {
+                        return Err(error("公开属性上下文需要 UI Resource import"));
+                    }
+                    // The actual endpoint is the UI Resource binding above. Shared
+                    // behavior may keep its code in a BlueprintLibrary source.
+                    // The existing import loop normalized and checked the whole
+                    // frozen CompiledPublicSignature against the author projection.
+                    if !input.imports.contains_key(&import_id) {
+                        return Err(error("公开属性缺少完整冻结接口合同"));
                     }
                 }
                 program.required_library_calls.push(call.clone());

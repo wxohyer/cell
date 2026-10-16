@@ -666,6 +666,7 @@ fn authorize_delegation(
                 | "run.diagnostics.revoke"
                 | "run.ui_value.revoke"
                 | "run.scene_animator.revoke"
+                | "run.public_number.revoke"
                 | "run.cancel_start"
                 | "run.ui.perform"
                 | "resource.function_package.prepare"
@@ -719,7 +720,11 @@ mod delegation_tests {
     fn object_function_revocation_is_delegated_only_to_current_write_enabled_project() {
         let scope: ScopePath = "project/p1".parse().unwrap();
         let view = [requirement("asset.view", "project/p1/asset/scene")];
-        for operation in ["run.ui_value.revoke", "run.scene_animator.revoke"] {
+        for operation in [
+            "run.ui_value.revoke",
+            "run.scene_animator.revoke",
+            "run.public_number.revoke",
+        ] {
             assert!(
                 crate::automation::runtime_schema::inputs()
                     .iter()

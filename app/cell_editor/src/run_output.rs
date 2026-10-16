@@ -48,6 +48,8 @@ pub(crate) struct RunOutputPanel {
     ui_access: LibraryUiAccessView,
     animator_read_access: LibraryUiAccessView,
     animator_seek_access: LibraryUiAccessView,
+    public_read_access: LibraryUiAccessView,
+    public_write_access: LibraryUiAccessView,
     diagnostics_button: Option<(WidgetId, RunId, u64)>,
     diagnostics_button_enabled: bool,
     retired_diagnostics_buttons: VecDeque<(WidgetId, RunId, u64)>,
@@ -106,6 +108,14 @@ impl RunOutputPanel {
                     "撤销动画定位权限",
                     "动画定位权限已结束",
                 ),
+                public_read_access: LibraryUiAccessView::with_labels(
+                    "撤销公开属性读取权限",
+                    "公开属性读取权限已结束",
+                ),
+                public_write_access: LibraryUiAccessView::with_labels(
+                    "撤销公开属性写入权限",
+                    "公开属性写入权限已结束",
+                ),
                 diagnostics_button: None,
                 diagnostics_button_enabled: false,
                 retired_diagnostics_buttons: VecDeque::new(),
@@ -153,6 +163,8 @@ impl RunOutputPanel {
             || self.ui_access.needs_frame()
             || self.animator_read_access.needs_frame()
             || self.animator_seek_access.needs_frame()
+            || self.public_read_access.needs_frame()
+            || self.public_write_access.needs_frame()
     }
     pub(crate) fn log_source(&self) -> WidgetId {
         self.template.id("run-output-log").unwrap()
@@ -170,6 +182,8 @@ impl RunOutputPanel {
         self.ui_access.needs_frame()
             || self.animator_read_access.needs_frame()
             || self.animator_seek_access.needs_frame()
+            || self.public_read_access.needs_frame()
+            || self.public_write_access.needs_frame()
     }
     pub(crate) fn library_progress_frame_due(&self) -> bool {
         self.library_progress.frame_due(web_time::Instant::now())
@@ -215,6 +229,42 @@ impl RunOutputPanel {
                 self.animator_seek_access
                     .take()
                     .map(|(run, generation)| (run, generation, SceneAnimatorAccess::Seek))
+            })
+    }
+    pub(crate) fn set_library_public_number_access(
+        &mut self,
+        snapshot: Option<crate::application_runtime_host::PublicNumberAccessSnapshot>,
+    ) {
+        self.public_read_access.set(snapshot.map(|s| {
+            crate::application_runtime_host::UiValueAccessSnapshot {
+                run: s.run,
+                generation: s.generation,
+                enabled: s.read_enabled,
+            }
+        }));
+        self.public_write_access.set(snapshot.map(|s| {
+            crate::application_runtime_host::UiValueAccessSnapshot {
+                run: s.run,
+                generation: s.generation,
+                enabled: s.write_enabled,
+            }
+        }));
+    }
+    pub(crate) fn take_library_public_number_revoke(
+        &mut self,
+    ) -> Option<(
+        RunId,
+        u64,
+        crate::application_runtime_host::PublicNumberAccess,
+    )> {
+        use crate::application_runtime_host::PublicNumberAccess;
+        self.public_read_access
+            .take()
+            .map(|(run, generation)| (run, generation, PublicNumberAccess::Read))
+            .or_else(|| {
+                self.public_write_access
+                    .take()
+                    .map(|(run, generation)| (run, generation, PublicNumberAccess::Write))
             })
     }
     pub(crate) fn take_library_ui_revoke(&mut self) -> Option<(RunId, u64)> {
@@ -293,6 +343,8 @@ impl RunOutputPanel {
         self.ui_access.set(None);
         self.animator_read_access.set(None);
         self.animator_seek_access.set(None);
+        self.public_read_access.set(None);
+        self.public_write_access.set(None);
         if let Some(run) = self.active_run.take() {
             self.publish(
                 RunOutputKind::Session,
@@ -390,6 +442,8 @@ impl RunOutputPanel {
         if self.ui_access.handle(action)
             || self.animator_read_access.handle(action)
             || self.animator_seek_access.handle(action)
+            || self.public_read_access.handle(action)
+            || self.public_write_access.handle(action)
         {
             return true;
         }
@@ -449,6 +503,16 @@ impl RunOutputPanel {
         self.animator_seek_access.sync(
             ui,
             self.template.id("run-output-animator-seek-slot").unwrap(),
+            style_source,
+        );
+        self.public_read_access.sync(
+            ui,
+            self.template.id("run-output-public-read-slot").unwrap(),
+            style_source,
+        );
+        self.public_write_access.sync(
+            ui,
+            self.template.id("run-output-public-write-slot").unwrap(),
             style_source,
         );
         let log_id = self.log_source();

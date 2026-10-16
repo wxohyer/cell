@@ -23,6 +23,7 @@ struct Guard {
     graphs: BTreeSet<SemanticRef>,
     variables: BTreeMap<SemanticRef, (PinType, bool)>,
     interfaces: BTreeSet<SemanticRef>,
+    public_ui_imports: BTreeSet<blueprint_editor::ImportId>,
     library_contexts: BTreeMap<SemanticRef, blueprint_definition::ObjectKind>,
     binding_kinds: BTreeMap<blueprint_definition::BindingId, blueprint_definition::ObjectKind>,
     is_prefab: bool,
@@ -42,6 +43,7 @@ impl Guard {
             graphs: BTreeSet::new(),
             variables: BTreeMap::new(),
             interfaces: BTreeSet::new(),
+            public_ui_imports: BTreeSet::new(),
             library_contexts: BTreeMap::new(),
             binding_kinds,
             is_prefab,
@@ -58,11 +60,13 @@ impl Guard {
             for node in &graph.data.nodes {
                 if let NodeProperty::LibraryCall(call) = &node.property
                     && let Ok((_, spec, _)) = definition.library_callable(call)
-                    && let Some(context) = spec.host_context
+                    && let Some(expected) = spec
+                        .host_context
+                        .and_then(|context| context.bound_object_kind())
                 {
                     guard.library_contexts.insert(
                         blueprint_editor::node_semantic_ref(asset.into_raw(), target, node.id),
-                        context.object_kind(),
+                        expected,
                     );
                 }
                 guard.nodes.insert(blueprint_editor::node_semantic_ref(
@@ -107,6 +111,14 @@ impl Guard {
         reference: &SemanticRef,
         context: Option<blueprint_definition::LibraryContextTarget>,
     ) -> Result<(), ProjectCommandError> {
+        if let Some(blueprint_definition::LibraryContextTarget::PublicInterface { import }) =
+            context
+            && !self.public_ui_imports.contains(&import)
+        {
+            return Err(invalid(
+                "public library context requires a UI resource declaration",
+            ));
+        }
         if let Some(expected) = self.library_contexts.get(reference) {
             if *expected == blueprint_definition::ObjectKind::Animator && self.is_prefab {
                 return Err(invalid(
@@ -441,7 +453,8 @@ fn open_host(
         return Err(invalid("inline Scene/Prefab attachment wire path missing"));
     }
     let kinds = crate::library_binding_context(scene, document.prefab())?;
-    let guard = Guard::new(asset, &definition, kinds.bindings, document.prefab());
+    let mut guard = Guard::new(asset, &definition, kinds.bindings, document.prefab());
+    guard.public_ui_imports = kinds.public_ui_imports;
     let shell = Arc::new(SceneShell {
         validated_host: Arc::new(document),
         wire,

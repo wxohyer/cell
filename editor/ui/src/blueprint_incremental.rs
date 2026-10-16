@@ -25,6 +25,7 @@ struct Guard {
     graphs: BTreeSet<SemanticRef>,
     variables: BTreeMap<SemanticRef, (PinType, bool)>,
     interfaces: BTreeSet<SemanticRef>,
+    public_ui_imports: BTreeSet<blueprint_editor::ImportId>,
 }
 impl Guard {
     fn new(asset: AssetId, definition: &BlueprintDefinition) -> Self {
@@ -36,6 +37,7 @@ impl Guard {
             graphs: BTreeSet::new(),
             variables: BTreeMap::new(),
             interfaces: BTreeSet::new(),
+            public_ui_imports: BTreeSet::new(),
         };
         for graph in &definition.graphs {
             let target = GraphTarget::Definition {
@@ -101,6 +103,37 @@ impl Guard {
             return Err(invalid(
                 "embedded Blueprint target is outside its frozen attachment scope",
             ));
+        }
+        Ok(())
+    }
+    fn context(
+        &self,
+        context: Option<blueprint_definition::LibraryContextTarget>,
+    ) -> Result<(), ProjectCommandError> {
+        if let Some(blueprint_definition::LibraryContextTarget::PublicInterface { import }) =
+            context
+            && !self.public_ui_imports.contains(&import)
+        {
+            return Err(invalid(
+                "public library context requires a UI resource declaration",
+            ));
+        }
+        Ok(())
+    }
+    fn action(
+        &self,
+        definition: DefinitionId,
+        request: &SemanticActionRequest,
+    ) -> Result<(), ProjectCommandError> {
+        self.target(definition, &request.target)?;
+        if blueprint_editor::function_library::is_context_request(request) {
+            let value = request
+                .arguments
+                .get(&"blueprint.property_value".parse().unwrap())
+                .ok_or_else(|| invalid("library context value missing"))?;
+            self.context(blueprint_editor::function_library::parse_context_target(
+                value,
+            )?)?;
         }
         Ok(())
     }
@@ -193,6 +226,12 @@ impl Guard {
                         (&before, &after),
                         (NodeProperty::LibraryCall(_), NodeProperty::LibraryCall(_))
                     );
+                    if let (NodeProperty::LibraryCall(before), NodeProperty::LibraryCall(after)) =
+                        (&before, &after)
+                    {
+                        self.context(before.context_target)?;
+                        self.context(after.context_target)?;
+                    }
                     if ((!literal(&before) || !literal(&after)) && !library)
                         || std::mem::discriminant(&before) != std::mem::discriminant(&after)
                     {
@@ -306,7 +345,7 @@ impl EmbeddedBlueprintHost for UiShell {
         definition: DefinitionId,
         request: &SemanticActionRequest,
     ) -> Result<(), ProjectCommandError> {
-        self.guard.target(definition, &request.target)
+        self.guard.action(definition, request)
     }
     fn validate_delta(
         &self,
@@ -357,7 +396,8 @@ pub(crate) fn open(
     if wire.pointer("/attachment/source/definition").is_none() {
         return Err(invalid("inline UI attachment wire path missing"));
     }
-    let guard = Guard::new(asset, &definition);
+    let mut guard = Guard::new(asset, &definition);
+    guard.public_ui_imports = crate::behavior::library_binding_context(&document).public_ui_imports;
     let shell = Arc::new(UiShell {
         _validated_host: Arc::new(document),
         wire,

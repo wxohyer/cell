@@ -543,7 +543,15 @@
             ],
             "properties": {
               "host_context": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "bound_object"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
               }
             }
           },
@@ -616,6 +624,111 @@
                     "query_epoch": {
                       "const": "none"
                     }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "host_context"
+            ],
+            "properties": {
+              "host_context": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "ui_public_property_number"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parameters": {
+                "maxItems": 0
+              },
+              "errors": {
+                "maxItems": 0
+              },
+              "state_model": {
+                "const": "invocation"
+              },
+              "inputs": {
+                "type": "array",
+                "items": {
+                  "properties": {
+                    "value_type": {
+                      "const": "number"
+                    }
+                  }
+                }
+              },
+              "outputs": {
+                "type": "array",
+                "items": {
+                  "properties": {
+                    "value_type": {
+                      "const": "number"
+                    }
+                  }
+                }
+              }
+            },
+            "oneOf": [
+              {
+                "properties": {
+                  "effect": {
+                    "const": "query"
+                  },
+                  "call_kind": {
+                    "const": "function"
+                  },
+                  "query_epoch": {
+                    "const": "host_epoch"
+                  },
+                  "inputs": {
+                    "maxItems": 0
+                  },
+                  "outputs": {
+                    "minItems": 1,
+                    "maxItems": 1
+                  },
+                  "capabilities": {
+                    "const": [
+                      "ui.public_property.read"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "effect": {
+                    "const": "write"
+                  },
+                  "call_kind": {
+                    "const": "task"
+                  },
+                  "query_epoch": {
+                    "const": "none"
+                  },
+                  "inputs": {
+                    "minItems": 1,
+                    "maxItems": 1
+                  },
+                  "outputs": {
+                    "maxItems": 0
+                  },
+                  "capabilities": {
+                    "const": [
+                      "ui.public_property.write"
+                    ]
                   }
                 }
               }
@@ -929,22 +1042,38 @@
       ]
     },
     "host_context": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "bound_object"
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "bound_object"
+            },
+            "object_kind": {
+              "enum": [
+                "ui_widget",
+                "animator"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "object_kind"
+          ]
         },
-        "object_kind": {
-          "enum": [
-            "ui_widget",
-            "animator"
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "ui_public_property_number"
+            }
+          },
+          "required": [
+            "kind"
           ]
         }
-      },
-      "required": [
-        "kind",
-        "object_kind"
       ]
     }
   }

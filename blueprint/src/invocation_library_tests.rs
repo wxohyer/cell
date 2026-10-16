@@ -1,5 +1,8 @@
 use super::*;
-use crate::{CompiledLibraryCall, LibraryCallError, LibraryCallErrorKind};
+use crate::{
+    CompiledLibraryCall, CompiledPublicSignature, DefinitionSourceKey, LibraryCallError,
+    LibraryCallErrorKind,
+};
 use blueprint_definition::function_library::*;
 
 #[path = "invocation_library_capture_tests.rs"]
@@ -101,6 +104,7 @@ struct LibraryHost {
     fail: bool,
     boundary: bool,
     cancelled: usize,
+    public_calls: usize,
 }
 impl Host for LibraryHost {
     fn variable_get(&mut self, _: &InvocationScope, _: VariableId) -> Result<Value, String> {
@@ -184,6 +188,44 @@ impl Host for LibraryHost {
             self.epoch += 1;
         }
         Ok(output)
+    }
+    fn library_public_function(
+        &mut self,
+        scope: &InvocationScope,
+        _: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        target: RuntimeHandle,
+        args: NamedValues,
+    ) -> Result<NamedValues, LibraryCallError> {
+        assert_eq!(target, RuntimeHandle::Owner(scope.owner));
+        assert!(
+            args.is_empty(),
+            "receiver must never enter business arguments"
+        );
+        self.public_calls += 1;
+        Ok(binding
+            .outputs()
+            .keys()
+            .map(|id| (*id, Value::Float(4.0)))
+            .collect())
+    }
+    fn begin_library_public_task(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        target: RuntimeHandle,
+        args: NamedValues,
+    ) -> Result<HostTaskHandle, LibraryCallError> {
+        assert_eq!(target, RuntimeHandle::Owner(scope.owner));
+        assert_eq!(
+            args.len(),
+            1,
+            "only Number business input may cross the SDK boundary"
+        );
+        assert_eq!(args.values().next(), Some(&Value::Float(7.0)));
+        self.public_calls += 1;
+        self.begin_library_task(scope, call, binding, args)
     }
     fn begin_library_task(
         &mut self,
@@ -656,4 +698,280 @@ fn business_error_field_is_validated_before_diagnostic_truncation() {
     assert_eq!(error.kind, LibraryCallErrorKind::Protocol);
     assert_eq!(error.code, "cell.library.undeclared_error");
     assert_eq!(error.field, None);
+}
+
+fn public_number_fixture(write: bool) -> (CompiledProgram, EntryKey, PortId) {
+    use blueprint_definition::{
+        ImportId, InterfaceKind, PinType, PortDeclaration, PublicInterfaceSignature,
+        QualifiedInterface,
+    };
+    let mut ids = cell_id::SystemIdGenerator;
+    let import: ImportId = ids.generate();
+    let port = CallablePortSpec {
+        key: "value".into(),
+        name: "Value".into(),
+        value_type: ScalarType::Number,
+        default: None,
+        constraints: ScalarConstraints::None,
+    };
+    let library = LibrarySpec {
+        schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
+        schema_version: 1,
+        id: "org.cell.ui_public_property".into(),
+        namespace: "687ec3d2-3de6-4ea6-927f-0d2310deef29".parse().unwrap(),
+        version: "1.0.0".into(),
+        name: "Public Number".into(),
+        description: String::new(),
+        types: vec![],
+        functions: vec![CallableSpec {
+            id: if write { "write_number" } else { "read_number" }.into(),
+            version: "1.0.0".into(),
+            name: "Number".into(),
+            category: "UI".into(),
+            description: String::new(),
+            effect: if write {
+                CallableEffect::Write
+            } else {
+                CallableEffect::Query
+            },
+            call_kind: if write {
+                CallableKind::Task
+            } else {
+                CallableKind::Function
+            },
+            determinism: CallableDeterminism::Unspecified,
+            query_epoch: if write {
+                QueryEpoch::None
+            } else {
+                QueryEpoch::HostEpoch
+            },
+            state_model: CallableStateModel::Invocation,
+            host_context: Some(HostContextSpec::UiPublicPropertyNumber),
+            inputs: if write { vec![port.clone()] } else { vec![] },
+            outputs: if write { vec![] } else { vec![port] },
+            parameters: vec![],
+            errors: vec![],
+            capabilities: vec![
+                if write {
+                    "ui.public_property.write"
+                } else {
+                    "ui.public_property.read"
+                }
+                .into(),
+            ],
+        }],
+    };
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let reference = ExactCallableRef {
+        identity: CallableIdentity {
+            library: library.identity(),
+            function_id: library.functions[0].id.clone(),
+            contract_version: "1.0.0".into(),
+            contract_digest: digest.clone(),
+        },
+        implementation: ImplementationRef::Builtin {
+            implementation_release: "cell-ui-public-property-1".into(),
+            targets: vec![LibraryTarget::Native, LibraryTarget::Web],
+        },
+    };
+    assert!(
+        CompiledLibraryCall::new(reference.clone(), &library, &digest, Default::default()).is_err()
+    );
+    let call = Arc::new(
+        CompiledLibraryCall::new_public_property(
+            reference,
+            &library,
+            &digest,
+            Default::default(),
+            import,
+        )
+        .unwrap(),
+    );
+    assert_eq!(call.public_context_import(), Some(import));
+    assert_eq!(
+        call.input_types().get("public_target"),
+        Some(&ValueType::Handle)
+    );
+    assert_eq!(call.inputs().len(), usize::from(write));
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("start", NodeKind::BeginPlay));
+    graph.add_node(Node::new("receiver", NodeKind::OwnerValue));
+    graph.add_node(Node::new(
+        "call",
+        if write {
+            NodeKind::LibraryTask { call: call.clone() }
+        } else {
+            NodeKind::LibraryFunction { call: call.clone() }
+        },
+    ));
+    graph
+        .connect("receiver", "out", "call", "public_target")
+        .unwrap();
+    let result: PortId = ids.generate();
+    graph.add_node(Node::new(
+        "return",
+        NodeKind::Return {
+            outputs: if write {
+                BTreeMap::new()
+            } else {
+                BTreeMap::from([(result.to_string(), ValueType::Float)])
+            },
+        },
+    ));
+    if write {
+        constant(&mut graph, "number", Value::Float(7.0));
+        graph
+            .connect(
+                "number",
+                "out",
+                "call",
+                &call.inputs().keys().next().unwrap().to_string(),
+            )
+            .unwrap();
+        graph.connect_execution("start", "then", "call").unwrap();
+        graph
+            .connect_execution("call", "completed", "return")
+            .unwrap();
+    } else {
+        graph
+            .connect(
+                "call",
+                &call.outputs().keys().next().unwrap().to_string(),
+                "return",
+                &result.to_string(),
+            )
+            .unwrap();
+        graph.connect_execution("start", "then", "return").unwrap();
+    }
+    let (mut p, key) = program(
+        graph,
+        "start",
+        if write {
+            vec![]
+        } else {
+            vec![EntryPort {
+                id: result,
+                name: "result".into(),
+                ty: ValueType::Float,
+            }]
+        },
+    );
+    let definition = ids.generate();
+    let resource = ids.next_raw();
+    let input: PortId = ids.generate();
+    let output: PortId = ids.generate();
+    let raw = PublicInterfaceSignature {
+        required_library_types: vec![],
+        required_import_types: vec![],
+        required_types: vec![],
+        declaration_source: None,
+        qualified: QualifiedInterface {
+            project: p.owner.project,
+            owner_asset: resource,
+            definition,
+            export: ids.generate(),
+        },
+        kind: InterfaceKind::Property,
+        inputs: if write {
+            vec![PortDeclaration {
+                id: input,
+                name: "value".into(),
+                data_type: PinType::Number,
+            }]
+        } else {
+            vec![]
+        },
+        outputs: vec![PortDeclaration {
+            id: output,
+            name: "value".into(),
+            data_type: PinType::Number,
+        }],
+    };
+    let frozen = FrozenResourceRef {
+        project: p.owner.project,
+        resource,
+        kind: ResourceKind::Ui,
+        version: ResourceVersion::Published {
+            revision: ids.next_raw(),
+        },
+    };
+    p.imports.insert(
+        import,
+        CompiledInterfaceImport {
+            resource: frozen,
+            signature: raw.clone(),
+        },
+    );
+    p.import_signatures.insert(
+        import,
+        CompiledPublicSignature {
+            declaration: raw,
+            definition_source: DefinitionSourceKey {
+                resource: frozen,
+                definition,
+            },
+            inputs: if write {
+                vec![EntryPort {
+                    id: input,
+                    name: "value".into(),
+                    ty: ValueType::Float,
+                }]
+            } else {
+                vec![]
+            },
+            outputs: vec![EntryPort {
+                id: output,
+                name: "value".into(),
+                ty: ValueType::Float,
+            }],
+            type_sources: Default::default(),
+            library_type_sources: Default::default(),
+        },
+    );
+    p.required_library_calls.push(call);
+    (p, key, result)
+}
+#[test]
+fn public_library_receiver_is_host_only_and_import_signature_is_required() {
+    let (p, key, result) = public_number_fixture(false);
+    assert!(p.validate().is_ok());
+    let mut host = LibraryHost::default();
+    let mut invocation = vm(p.clone(), key);
+    assert_eq!(
+        complete(&mut invocation, &mut host, 3),
+        InvocationState::Completed(BTreeMap::from([(result, Value::Float(4.0))]))
+    );
+    assert_eq!(host.public_calls, 1);
+    assert_eq!(host.calls, 0);
+    let mut bad = p.clone();
+    bad.import_signatures.clear();
+    assert!(bad.validate().is_err());
+    let mut bad = p;
+    bad.import_signatures.values_mut().next().unwrap().outputs[0].ty = ValueType::Str;
+    assert!(bad.validate().is_err());
+}
+#[test]
+fn public_library_writer_uses_distinct_task_hook_and_waits_for_typed_resume() {
+    let (p, key, _) = public_number_fixture(true);
+    assert!(p.validate().is_ok());
+    let mut host = LibraryHost::default();
+    let mut invocation = vm(p, key);
+    let InvocationState::Suspended(Suspension::HostTask { ticket }) =
+        complete(&mut invocation, &mut host, 3)
+    else {
+        panic!("writer must wait")
+    };
+    assert_eq!(host.public_calls, 1);
+    assert_eq!(host.tasks, 1);
+    assert_eq!(host.calls, 0);
+    invocation
+        .resume(ResumePayload::LibraryTask {
+            ticket,
+            result: Ok(Default::default()),
+        })
+        .unwrap();
+    assert_eq!(
+        complete(&mut invocation, &mut host, 3),
+        InvocationState::Completed(Default::default())
+    );
 }

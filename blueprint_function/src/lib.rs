@@ -16,7 +16,7 @@ pub mod typed;
 pub mod wire;
 pub use task::{
     BlueprintTask, BlueprintTaskReturn, NativeTask, NativeTaskPoll, OwnedTaskContext,
-    TaskCancellation, TaskLimits, TaskObservation, TaskObservationKind,
+    PublicNumberWriteFailure, TaskCancellation, TaskLimits, TaskObservation, TaskObservationKind,
 };
 
 pub mod definition {

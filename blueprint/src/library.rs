@@ -107,6 +107,7 @@ impl std::error::Error for LibraryCallError {}
 pub struct CompiledLibraryCall {
     error_mode: LibraryErrorMode,
     context_target: Option<blueprint_definition::BindingId>,
+    public_context_import: Option<blueprint_definition::ImportId>,
     reference: ExactCallableRef,
     spec: CallableSpec,
     inputs: BTreeMap<PortId, CallablePortSpec>,
@@ -126,7 +127,15 @@ impl CompiledLibraryCall {
         verified_digest: &str,
         overrides: BTreeMap<String, blueprint_definition::AuthorValue>,
     ) -> Result<Self, LibraryCallError> {
-        Self::new_with_source(reference, library, verified_digest, overrides, None, None)
+        Self::new_with_source(
+            reference,
+            library,
+            verified_digest,
+            overrides,
+            None,
+            None,
+            None,
+        )
     }
     pub fn new_typed(
         reference: ExactCallableRef,
@@ -141,6 +150,7 @@ impl CompiledLibraryCall {
             verified_digest,
             overrides,
             Some(source),
+            None,
             None,
         )
     }
@@ -160,7 +170,29 @@ impl CompiledLibraryCall {
             overrides,
             None,
             Some(target),
+            None,
         )
+    }
+    /// Atomically bind a public Number declaration. The actual receiver stays a Host pin.
+    pub fn new_public_property(
+        reference: ExactCallableRef,
+        library: &LibrarySpec,
+        verified_digest: &str,
+        overrides: BTreeMap<String, blueprint_definition::AuthorValue>,
+        import: blueprint_definition::ImportId,
+    ) -> Result<Self, LibraryCallError> {
+        Self::new_with_source(
+            reference,
+            library,
+            verified_digest,
+            overrides,
+            None,
+            None,
+            Some(import),
+        )
+    }
+    pub fn public_context_import(&self) -> Option<blueprint_definition::ImportId> {
+        self.public_context_import
     }
     pub fn context_target(&self) -> Option<blueprint_definition::BindingId> {
         self.context_target
@@ -172,6 +204,7 @@ impl CompiledLibraryCall {
         overrides: BTreeMap<String, blueprint_definition::AuthorValue>,
         type_source: Option<std::sync::Arc<crate::LibraryTypeSource>>,
         context_target: Option<blueprint_definition::BindingId>,
+        public_context_import: Option<blueprint_definition::ImportId>,
     ) -> Result<Self, LibraryCallError> {
         let bad = |message: String| {
             LibraryCallError::new(
@@ -188,17 +221,21 @@ impl CompiledLibraryCall {
             .iter()
             .find(|f| f.id == reference.identity.function_id)
             .expect("validated function");
-        match (&spec.host_context, context_target) {
-            (None, None) => {}
+        match (&spec.host_context, context_target, public_context_import) {
+            (None, None, None) => {}
             (
                 Some(HostContextSpec::BoundObject {
                     object_kind: HostContextObjectKind::UiWidget | HostContextObjectKind::Animator,
                 }),
                 Some(_),
+                None,
             ) if type_source.is_none()
                 && matches!(reference.implementation, ImplementationRef::Builtin { .. })
                 && spec.call_kind == CallableKind::Function
                 && matches!(spec.effect, CallableEffect::Query | CallableEffect::Write) => {}
+            (Some(HostContextSpec::UiPublicPropertyNumber), None, Some(_))
+                if type_source.is_none()
+                    && matches!(reference.implementation, ImplementationRef::Builtin { .. }) => {}
             _ => {
                 return Err(bad(
                     "bound context requires one scalar Builtin Function target".into(),
@@ -282,7 +319,7 @@ impl CompiledLibraryCall {
         };
         let context = blueprint_definition::AuthorTypeContext::Library(&library.types);
         let mut retained = binding_spec_bytes(spec)?;
-        if context_target.is_some() {
+        if context_target.is_some() || public_context_import.is_some() {
             retained = retained.saturating_add(
                 std::mem::size_of::<blueprint_definition::BindingId>()
                     + std::mem::size_of::<HostContextSpec>()
@@ -365,6 +402,7 @@ impl CompiledLibraryCall {
         let call = Self {
             error_mode: LibraryErrorMode::Propagate,
             context_target,
+            public_context_import,
             reference,
             spec: spec.clone(),
             inputs,
@@ -585,11 +623,39 @@ impl CompiledLibraryCall {
         self.type_source.as_ref()
     }
     pub fn input_types(&self) -> BTreeMap<String, ValueType> {
-        self.resolved_inputs
+        let mut types: BTreeMap<String, ValueType> = self
+            .resolved_inputs
             .iter()
             .map(|(id, ty)| (id.to_string(), ty.clone()))
-            .collect()
+            .collect();
+        if self.public_context_import.is_some() {
+            types.insert(
+                blueprint_definition::LIBRARY_PUBLIC_TARGET_PIN.into(),
+                ValueType::Handle,
+            );
+        }
+        types
     }
+    pub(crate) fn validate_public_signature(
+        &self,
+        signature: &crate::CompiledPublicSignature,
+    ) -> Result<(), String> {
+        if self.public_context_import.is_none() {
+            return Ok(());
+        }
+        if signature.declaration.kind != blueprint_definition::InterfaceKind::Property
+            || signature.outputs.len() != 1
+            || signature.outputs[0].ty != ValueType::Float
+            || (self.is_write()
+                && (signature.inputs.len() != 1 || signature.inputs[0].ty != ValueType::Float))
+        {
+            return Err(
+                "public Number library context differs from imported Property signature".into(),
+            );
+        }
+        Ok(())
+    }
+
     pub fn output_types(&self) -> BTreeMap<String, ValueType> {
         self.resolved_outputs
             .iter()

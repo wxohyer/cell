@@ -1,0 +1,89 @@
+{
+  "schema_id": "cell.automation_cli_reply",
+  "schema_version": 1,
+  "value": {
+    "operation": "e628a11a-a425-4966-a156-ef53bd411648",
+    "receipt": {
+      "result": {
+        "changes": [
+          {
+            "after_author_revision": 43,
+            "asset": "asset:01a1457d-0be8-7222-a62c-bf7ed2948726",
+            "before_author_revision": 44,
+            "change": "semantic",
+            "diff": {
+              "changes": [
+                {
+                  "after": {
+                    "kind": "text",
+                    "value": "{\"kind\":\"library_call\",\"value\":{\"context_target\":{\"import\":\"bpimport:01a1457d-100b-7781-9f26-d795fdaa406f\",\"kind\":\"public_interface\"},\"function_id\":\"read_number\",\"import\":\"bplibraryimport:01a1457d-249d-7881-93d7-454113629549\",\"input_overrides\":{},\"parameter_overrides\":{}}}"
+                  },
+                  "before": {
+                    "kind": "text",
+                    "value": "{\"kind\":\"library_call\",\"value\":{\"function_id\":\"read_number\",\"import\":\"bplibraryimport:01a1457d-249d-7881-93d7-454113629549\",\"input_overrides\":{},\"parameter_overrides\":{}}}"
+                  },
+                  "change": "property_changed",
+                  "property": "behavior.node_property",
+                  "target": {
+                    "identity": {
+                      "document": "01a1457d-0be8-7222-a62c-bf7ed2948726",
+                      "identity": "document_path",
+                      "path": "behavior/bpdefinition:01a1457d-0d46-7083-bf74-e2271798c4ab/graphs/bpgraph:01a1457d-0d46-7083-bf74-e23ccf9cd709/nodes/bpnode:01a1457d-2993-7461-877c-2da7e939d085"
+                    },
+                    "kind": "blueprint.node"
+                  }
+                },
+                {
+                  "after": {
+                    "kind": "text",
+                    "value": "{\"kind\":\"library_call\",\"value\":{\"import\":\"bplibraryimport:01a1457d-249d-7881-93d7-454113629549\",\"function_id\":\"read_number\",\"context_target\":{\"kind\":\"public_interface\",\"import\":\"bpimport:01a1457d-100b-7781-9f26-d795fdaa406f\"},\"input_overrides\":{},\"parameter_overrides\":{}}}"
+                  },
+                  "before": {
+                    "kind": "text",
+                    "value": "{\"kind\":\"library_call\",\"value\":{\"import\":\"bplibraryimport:01a1457d-249d-7881-93d7-454113629549\",\"function_id\":\"read_number\",\"input_overrides\":{},\"parameter_overrides\":{}}}"
+                  },
+                  "change": "property_changed",
+                  "property": "blueprint.value",
+                  "target": {
+                    "identity": {
+                      "document": "01a1457d-0be8-7222-a62c-bf7ed2948726",
+                      "identity": "document_path",
+                      "path": "behavior/bpdefinition:01a1457d-0d46-7083-bf74-e2271798c4ab/graphs/bpgraph:01a1457d-0d46-7083-bf74-e23ccf9cd709/nodes/bpnode:01a1457d-2993-7461-877c-2da7e939d085"
+                    },
+                    "kind": "blueprint.node"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "asset": "asset:01a1457d-0be8-7222-a62c-bf7ed2948726",
+            "change": "working_copy_changed",
+            "dirty": false
+          }
+        ],
+        "command_id": "projectcmd:01a14586-615a-7a33-91af-00d8b1879a86",
+        "diagnostics": [],
+        "from": {
+          "seq": 1,
+          "session": "projectedit:01a14584-5b2c-7ba3-9ee1-a331990abb06"
+        },
+        "history": {
+          "can_redo": true,
+          "can_undo": false,
+          "redo_len": 1,
+          "undo_len": 0
+        },
+        "published_revision": 3,
+        "status": "accepted_in_session",
+        "to": {
+          "seq": 2,
+          "session": "projectedit:01a14584-5b2c-7ba3-9ee1-a331990abb06"
+        }
+      },
+      "state": "completed"
+    },
+    "runtime_preparation": null,
+    "session_generation": 1
+  }
+}

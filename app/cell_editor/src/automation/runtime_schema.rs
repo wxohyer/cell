@@ -49,6 +49,15 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
     let run = typed_id::<blueprint::RunId>();
     let mut tools = vec![
         (
+            "run.public_number.revoke",
+            "Revoke only read or write of the exact current Run public Number grant generation. Write grant required; no author mutation.",
+            object(
+                json!({"run":run,"expected_grant_generation":{"type":"integer","minimum":1},"access":{"enum":["read","write"]}}),
+                &["run", "expected_grant_generation", "access"],
+            ),
+            false,
+        ),
+        (
             "run.scene_animator.revoke",
             "Revoke only read or seek of the exact current Run Scene Animator grant generation. Does not change author state. Write grant required.",
             object(
@@ -199,6 +208,10 @@ mod tests {
                 "run.scene_animator.revoke",
                 json!({"run":owner.run,"expected_grant_generation":1,"access":"read"}),
             ),
+            (
+                "run.public_number.revoke",
+                json!({"run":owner.run,"expected_grant_generation":1,"access":"write"}),
+            ),
             ("run.observe", json!({"run":null})),
             ("run.ui.observe", json!({"owner":owner})),
             (
@@ -229,8 +242,19 @@ mod tests {
             "run.diagnostics.revoke",
             "run.ui_value.revoke",
             "run.scene_animator.revoke",
+            "run.public_number.revoke",
         ] {
             assert!(super::super::runtime_protocol::tool_request(name, json!({})).is_err());
+        }
+        for args in [
+            json!({"run":owner.run,"expected_grant_generation":1,"access":"seek"}),
+            json!({"run":owner.run,"expected_grant_generation":0,"access":"read"}),
+            json!({"run":owner.run,"expected_grant_generation":1,"access":"read","target":"untrusted"}),
+        ] {
+            assert!(
+                super::super::runtime_protocol::tool_request("run.public_number.revoke", args)
+                    .is_err()
+            );
         }
         assert!(super::super::runtime_protocol::tool_request("run.host_rpc", json!({})).is_err());
         assert!(

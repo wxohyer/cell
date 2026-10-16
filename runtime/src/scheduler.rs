@@ -389,6 +389,7 @@ impl RunSession {
         ticket: HostTaskHandle,
         result: Result<HostValues, LibraryCallError>,
     ) -> RuntimeResult<LibraryTaskCompletionOutcome> {
+        self.public_number_completion_allowed(ticket, result.is_ok())?;
         // A Named completion's map/String normalization is a real allocation.
         // Reserve before building PortId projections, using the actual suspended
         // scope and frozen binding; FIFO-full leaves the original ticket intact.
@@ -565,6 +566,7 @@ impl RunSession {
         library_error: Option<LibraryCallError>,
         library: bool,
     ) {
+        self.public.library_number_tasks.remove(&ticket);
         self.library_observations.remove_ticket(ticket);
         self.library_bytes_inputs.remove(&ticket);
         self.library_typed_inputs.remove(&ticket);
@@ -834,7 +836,7 @@ impl RunSession {
                         work.task
                     }
                 };
-            if let Some(result) = self.process_public_work(task_id) {
+            if let Some(result) = self.process_public_work(task_id, host) {
                 self.scheduler.active.remove(&owner);
                 report.steps += 1;
                 if let Err(error) = result {

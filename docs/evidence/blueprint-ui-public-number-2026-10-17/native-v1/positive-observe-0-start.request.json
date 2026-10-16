@@ -1,0 +1,7 @@
+{
+  "instance": "3a28151b-8d07-4f3c-8139-48771f29e6c4",
+  "method": "run-observe",
+  "body": {
+    "run": "bprun:01a1458a-f4e2-79e0-9b99-910868571dfb"
+  }
+}

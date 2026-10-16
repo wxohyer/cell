@@ -6,7 +6,8 @@
 > [M6B1 受控诊断 Task](blueprint-function-library-m6b1-plan.md)已完成双端验收，见
 > [本版证据](../evidence/blueprint-diagnostic-task-2026-10-16/README.md)。
 > [M6B2a 真实 UI 对象绑定](blueprint-function-library-m6b2-plan.md)已完成双端实际验收，见[证据](../evidence/blueprint-ui-value-2026-10-16/README.md)，
-> B2b Scene Animator 已完成双端实际验收与保存冷重开；B2c、M6C–M6E 继续并行开发和中心验收，M6整体未完成。
+> B2b Scene Animator 已完成双端实际验收与保存冷重开；B2c 已完成本版双端功能运行/保存冷开，
+> Web作者证据限制与Native未知同正文事务单列；M6C–M6E 继续中心验收，M6整体未完成。
 > 总设计见[统一设计](../architecture/blueprint-function-library-design.md)，历史验收见
 > [阶段进展](blueprint-function-library-progress.md)。本方案涉及运行语义与格式，先审查再实施。
 
@@ -182,4 +183,10 @@ fuel/截止、输入输出 transport、错误和诊断、Run/Owner/授权/类型
 本页尚未批准依赖引擎替换、整个 Blueprint VM 移到 Worker、任意文件/网络能力、跨调用
 持久状态或宽松格式迁移。若独立探针要求这些重大变化，先给出证据与替代设计，不暗中扩展。
 
-用户已按仓库重大架构规则确认五类范围及本方案。M6A compute Task显式捕获、M6B1诊断及M6B2a可信UiWidget已验收；M6B2b Scene Animator已完成分层回归和Native/Web v3实际运行、保存冷重开，实现与精选证据同次提交。B2c及M6C–M6E多个子版已交并行开发候选，尚未完成各自中心验收，不能沿用旧文案概括为“尚未实现”，也不能把候选提交写成已通过。每版编译、测试、实际运行、文档和提交结果追加到阶段进展。
+用户已按仓库重大架构规则确认五类范围及本方案。M6A compute Task显式捕获、M6B1诊断及M6B2a可信UiWidget已验收；M6B2b Scene Animator已完成分层回归和Native/Web v3实际运行、保存冷重开。
+
+B2a、B2b保持各自已完成的双端范围。B2c公开UI Number实现、分层机器门及Native/Bridge/Web
+v1构建已通过，Native实际作者、正负运行与首次冷重开已留证；Web已正式导入、正向42.5/0
+及两项撤权诊断实际留图，Save/reload选择确切项目冷开并新Run42.5/0，本版双端功能运行与
+保存冷开通过。Web同选/UndoRedo未做且无完整作者Query，Native另有未知同正文事务保留不归因。
+M6C–M6E组合候选已并行交付，中心编译/运行/双端验收分别推进；M6整体保持开放。 每版编译、测试、实际运行、文档和提交结果追加到阶段进展。

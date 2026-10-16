@@ -1,0 +1,17 @@
+{
+  "instance": "3a28151b-8d07-4f3c-8139-48771f29e6c4",
+  "method": "query",
+  "body": {
+    "query": {
+      "schema_version": 1,
+      "asset": "asset:01a1457d-0be8-7222-a62c-bf7ed2948726",
+      "query": {
+        "scope": null,
+        "kinds": [],
+        "include_descendants": true,
+        "cursor": null,
+        "limit": null
+      }
+    }
+  }
+}

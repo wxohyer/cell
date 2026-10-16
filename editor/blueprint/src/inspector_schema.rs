@@ -604,6 +604,8 @@ pub struct InspectorContext {
 pub struct LibraryBindingContext {
     pub host_kind: blueprint_definition::LibraryHostKind,
     pub bindings: std::collections::BTreeMap<crate::BindingId, blueprint_definition::ObjectKind>,
+    /// Exact imports whose owning resource contract was verified as UI.
+    pub public_ui_imports: std::collections::BTreeSet<crate::ImportId>,
 }
 impl LibraryBindingContext {
     pub fn validate(&self, definition: &crate::BlueprintDefinition) -> Result<(), String> {
@@ -613,6 +615,19 @@ impl LibraryBindingContext {
             .filter(|binding| binding.kind == crate::BindingKind::LocalTarget)
             .map(|binding| binding.id)
             .collect::<std::collections::BTreeSet<_>>();
+        if self.public_ui_imports.len() > crate::DefinitionLimits::default().declarations
+            || self.public_ui_imports.iter().any(|id| {
+                !definition.imports.iter().any(|import| {
+                    import.id == *id
+                        && definition.bindings.iter().any(|binding| {
+                            binding.id == import.binding
+                                && binding.kind == crate::BindingKind::Resource
+                        })
+                })
+            })
+        {
+            return Err("公开属性 UI import 投影不属于当前定义".into());
+        }
         if self.bindings.len() > crate::DefinitionLimits::default().declarations
             || self.bindings.keys().any(|id| !declared.contains(id))
         {
@@ -890,21 +905,39 @@ fn library_fields(
         });
     }
     if spec.host_context.is_some() {
+        let public = spec.host_context
+            == Some(crate::function_library_contract::HostContextSpec::UiPublicPropertyNumber);
         let label = property
             .context_target
-            .and_then(|target| {
-                let blueprint_definition::LibraryContextTarget::Binding { binding } = target;
-                ctx.definition
+            .and_then(|target| match target {
+                blueprint_definition::LibraryContextTarget::Binding { binding } => ctx
+                    .definition
                     .bindings
                     .iter()
                     .find(|candidate| candidate.id == binding)
-                    .map(|candidate| candidate.name.clone())
+                    .map(|candidate| candidate.name.clone()),
+                blueprint_definition::LibraryContextTarget::PublicInterface { import } => ctx
+                    .definition
+                    .imports
+                    .iter()
+                    .find(|candidate| candidate.id == import)
+                    .map(|candidate| candidate.name.clone()),
             })
-            .unwrap_or_else(|| "未配置对象绑定".into());
+            .unwrap_or_else(|| {
+                if public {
+                    "未配置公开属性".into()
+                } else {
+                    "未配置对象绑定".into()
+                }
+            });
         rows.push(FieldSpec {
             field: Field::LibraryContext,
             key: Field::LibraryContext.key(),
-            label: "对象绑定".into(),
+            label: if public {
+                "公开 Number 属性".into()
+            } else {
+                "对象绑定".into()
+            },
             editor: FieldEditorKind::Reference,
             value: label,
         });
@@ -1386,7 +1419,38 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
             if library_context(node, ctx).is_ok_and(|(_, _, spec, _)| spec.host_context.is_some()) {
                 let (_, _, spec, _) =
                     library_context(node, ctx).expect("validated library context");
-                let expected = spec.host_context.expect("context callable").object_kind();
+                let context = spec.host_context.expect("context callable");
+                let Some(expected) = context.bound_object_kind() else {
+                    result.push(ReferenceChoice {
+                        label: "未配置公开属性".into(),
+                        value: V::Null,
+                    });
+                    for (index, import) in d.imports.iter().enumerate() {
+                        if !ctx
+                            .library_bindings
+                            .as_ref()
+                            .is_some_and(|source| source.public_ui_imports.contains(&import.id))
+                        {
+                            continue;
+                        }
+                        let mut candidate = match &node.property {
+                            P::LibraryCall(call) => call.clone(),
+                            _ => continue,
+                        };
+                        candidate.context_target = Some(
+                            blueprint_definition::LibraryContextTarget::PublicInterface {
+                                import: import.id,
+                            },
+                        );
+                        if d.validate_library_context_target(&candidate).is_ok() {
+                            result.push(ReferenceChoice {
+                                label: format!("{}. {}", index + 1, import.name),
+                                value: crate::function_library::public_context_value(import.id),
+                            });
+                        }
+                    }
+                    return result;
+                };
                 let supported = expected != blueprint_definition::ObjectKind::Animator
                     || ctx.library_bindings.as_ref().is_some_and(|source| {
                         source.host_kind == blueprint_definition::LibraryHostKind::Scene
@@ -1771,9 +1835,13 @@ pub fn field_value(
     match field {
         Field::LibraryContext => library_context(node, ctx).ok().map(|(call, _, _, _)| {
             call.context_target
-                .map(|target| {
-                    let blueprint_definition::LibraryContextTarget::Binding { binding } = target;
-                    crate::function_library::context_value(binding)
+                .map(|target| match target {
+                    blueprint_definition::LibraryContextTarget::Binding { binding } => {
+                        crate::function_library::context_value(binding)
+                    }
+                    blueprint_definition::LibraryContextTarget::PublicInterface { import } => {
+                        crate::function_library::public_context_value(import)
+                    }
                 })
                 .unwrap_or(V::Null)
         }),

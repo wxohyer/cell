@@ -66,8 +66,16 @@ M6B2b 组合根接入 `org.cell.scene_animator` / `cell-scene-animator-1` 的“
 当前 Run/授权代次 helper，`access` 必须为 `read` 或 `seek`。App 正式来源回归与可选 QA 项目导出
 配方见[Scene Animator 对象函数](docs/scene-animator-library.md)；编译、测试与双端实际验收待中心集成记录。
 
+M6B2c 组合根接入 `org.cell.ui_public_property` / `cell-ui-public-property-1` 的“读取公开数值”与
+“设置公开数值”。作者选择正式 UI Resource 的完整公开 Property import，`public_target` 接真实
+Owner/Instance Handle；上下文为独立 `UiPublicPropertyNumber`。读取使用实际 SDK Query wrapper，
+设置使用真实 SDK Task 工厂、原 Runtime 目标 FIFO、类型化回执和原 continuation。输出面板与
+Bridge 分别撤销本次 Run 的 read/write 权限，运行变量不写作者或 Undo。正式作者流程、边界、
+回归与可选 QA 导出见[UI 公开 Number 函数库](docs/ui-public-property-library.md)；中心编译与双端
+实际验收仍单独记录。
+
 蓝图 Self 仍是行为 Instance handle；对象上下文要求真实 UiWidget 或 Animator，不按名字、整数
-或 Self 推断对象。公开属性保留既有类型化 Host 节点，后继 B2 切片逐版接入函数库。
+或 Self 推断对象。公开属性上下文保留原完整接口身份与真实 receiver，不构造 ObjectKind。
 项目外部函数包已支持 scalar、buffer、
 typed 三种正式 Task profile，导入、精确来源、复合参数编辑与执行授权见
 [项目函数库](docs/function-libraries.md)。

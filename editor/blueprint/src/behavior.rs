@@ -26,6 +26,11 @@ pub trait BehaviorHost<R, L> {
         None
     }
 
+    /// Author resource contract only; this never resolves a runtime receiver.
+    fn is_ui_resource_binding(&self, _binding: BindingId, _resource: Option<&R>) -> bool {
+        false
+    }
+
     fn host_operation_specs(&self) -> Vec<blueprint::HostOperationSpec> {
         blueprint::builtin_operation_specs()
     }
@@ -136,8 +141,28 @@ pub fn validate_behavior_parts<R, L>(
                 let (_, spec, _) = definition
                     .library_callable(call)
                     .map_err(definition_error)?;
-                if let Some(context) = spec.host_context {
-                    let expected = context.object_kind();
+                if let Some(blueprint_definition::LibraryContextTarget::PublicInterface {
+                    import,
+                }) = call.context_target
+                {
+                    let declaration = definition
+                        .imports
+                        .iter()
+                        .find(|candidate| candidate.id == import)
+                        .ok_or_else(|| failure("public library context import missing"))?;
+                    if !host.is_ui_resource_binding(
+                        declaration.binding,
+                        slot.resources.get(&declaration.binding),
+                    ) {
+                        return Err(failure(
+                            "public library context requires a UI resource declaration",
+                        ));
+                    }
+                }
+                if let Some(expected) = spec
+                    .host_context
+                    .and_then(|context| context.bound_object_kind())
+                {
                     if expected == ObjectKind::Animator
                         && host.library_host_kind()
                             != Some(blueprint_definition::LibraryHostKind::Scene)

@@ -590,3 +590,33 @@ state 的原规则，但可能已改模型的失败也全局失效。外部 Scen
 binding-kind 校验。Host 是受控标量 test double；这些测试不代替真实 AnimatorPlayback/clip、
 Scene Host、App grant 或 Native/Web 作者作品验收。此次开发 worktree 未运行 Cargo，所有
 编译/测试由主调度测试中心统一执行；下游需要先整合新增 Animator metadata/helper。
+
+## UI 公开 Number 函数与真实 Write Task（M6B2c，待中心验证）
+
+`UiPublicPropertyNumber` 使用实际 Owner/Instance 的保留 `public_target` Handle Pin，
+经本实例冻结的 ImportId 与完整公开端点 lease 定位变量；它与 BoundObject、Object 和
+PublicSlot 权威分开。Query 只借用真实 Ready UI 行为实例的 Number 变量，先核实完整
+endpoint/code/version/slot/signature/generation 与 finite，再复制 f64；不先 clone 任意值。
+`LibraryPublicNumberContext` 只在同步 Host callback 中借用当前 Session，SDK QueryContext
+只能获得该有界标量。Query 缓存使用原全局 query epoch；写变量与撤权通知仍走原失效入口。
+
+Write 必须是真实 SDK TaskFactory。原 VM dispatch 先捕获真实端点和冻结 callable，Host
+创建原 SDK Task 与 ticket；VM Suspended 后才能签一次 opaque `LibraryPublicNumberTaskPermit`。
+应用先 `revalidate_library_public_number_task`，SDK `poll`/`take_public_number_write_request`
+发出一次标量请求，再 `submit_library_public_number_write` 排入原目标 Owner FIFO。
+运行前再次核对原 caller/ticket/source、完整端点与当前 Host 授权；准备时授权不延续为永久写权。
+
+FIFO 完成产生结构化 ack，经 `take_library_public_number_write_ack` 一次移交 SDK；只有
+SDK `complete_public_number_write`/闭合 typed rejection 后再次 poll Ready，应用才交付原
+`complete_library_task`。成功完成必须已消费 success ack；系统失败不会变成 Business。
+已经产生的失败 ack 可在撤权或目标退役后交付，不能因此重新执行效果。Paused 不派发新
+请求、不运行目标 FIFO；原 typed 完成候选仍遵守既有队列接纳规则。
+
+SDK 终态失败退役尚未执行的 setter，即使最终 completion FIFO 满也不留旧效果。
+取消、Caller 退役与 Stop 清理关联票据；Permit 的共享预算守卫保持到实际持有者 drop。
+Target 退役给原 SDK Task 结构化失败。原公共节点仅在旧 Host 完成边界转换为文本；内部
+公共回执、Number FIFO 和 LibraryTask 完成保留错误分类，不解析 Display 还原权限或预算。
+
+该独立源码切片的 `public::number_tests` 包含 12 项 Runtime/真实 SDK 回归；本工作区未执行
+Cargo、Native/Web 应用或视觉验收。中心测试、App grant/driver 与正式作者作品双端保存重开
+仍是后续独立门禁，不能据此宣称 B2c 已完成。

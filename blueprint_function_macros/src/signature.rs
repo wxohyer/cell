@@ -26,6 +26,13 @@ pub(crate) fn validate(args: &FunctionArgs, function: &ItemFn) -> syn::Result<Si
             "Blueprint functions must be synchronous safe nongeneric Rust free functions",
         ));
     }
+    let owned_task = args.observations
+        || (args
+            .host_context
+            .as_ref()
+            .is_some_and(|s| s.value() == "ui_public_property_number")
+            && args.call == Call::Task
+            && args.effect == Effect::Write);
     let mut parameters = vec![];
     let mut context = false;
     for (index, argument) in signature.inputs.iter().enumerate() {
@@ -47,7 +54,7 @@ pub(crate) fn validate(args: &FunctionArgs, function: &ItemFn) -> syn::Result<Si
                 "parameter attributes and reference/destructuring patterns are unsupported; use inputs/parameters metadata",
             ));
         }
-        if args.observations && index == 0 {
+        if owned_task && index == 0 {
             if matches!(&*argument.ty, Type::Reference(_)) {
                 return Err(syn::Error::new_spanned(
                     argument,
@@ -98,7 +105,7 @@ pub(crate) fn validate(args: &FunctionArgs, function: &ItemFn) -> syn::Result<Si
             parameters.push((pattern.ident.clone(), (*argument.ty).clone()));
         }
     }
-    if args.observations && !context {
+    if owned_task && !context {
         return Err(syn::Error::new_spanned(
             signature,
             "observations requires first owned OwnedTaskContext",

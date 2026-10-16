@@ -8,6 +8,9 @@ use crate::*;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Reserved Host receiver role. It is not a business PortId or author value.
+pub const LIBRARY_PUBLIC_TARGET_PIN: &str = "public_target";
+
 const CONTEXT_BINDING_TEXT_BYTES: usize = "bpbinding:".len() + 36;
 
 /// Author-selected handling of declared business errors, independent of the callable ABI.
@@ -149,6 +152,7 @@ strict_tagged_enum! {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum LibraryContextTarget {
     Binding => "binding" { binding: BindingId },
+    PublicInterface => "public_interface" { import: ImportId },
 }
 }
 
@@ -303,6 +307,9 @@ impl LibraryImport {
             if let Some(HostContextSpec::BoundObject { object_kind }) = function.host_context {
                 bytes = bytes.saturating_add("bound_object".len() + object_kind.wire_name().len());
             }
+            if function.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
+                bytes = bytes.saturating_add("ui_public_property_number".len());
+            }
             for text in [
                 &function.id,
                 &function.version,
@@ -449,18 +456,46 @@ impl BlueprintDefinition {
             return Ok(());
         }
         let (_, spec, _) = self.library_callable(property)?;
-        let Some(LibraryContextTarget::Binding { binding }) = property.context_target else {
-            return Ok(());
-        };
-        if spec.host_context.is_none() {
-            return Err(invalid(
-                "library call without Host context cannot select an object binding",
-            ));
-        }
-        if !self.bindings.iter().any(|declaration| {
-            declaration.id == binding && declaration.kind == BindingKind::LocalTarget
-        }) {
-            return Err(DefinitionError::InvalidBinding);
+        match property.context_target {
+            None => {}
+            Some(LibraryContextTarget::Binding { binding }) => {
+                if spec
+                    .host_context
+                    .and_then(HostContextSpec::bound_object_kind)
+                    .is_none()
+                    || !self
+                        .bindings
+                        .iter()
+                        .any(|d| d.id == binding && d.kind == BindingKind::LocalTarget)
+                {
+                    return Err(DefinitionError::InvalidBinding);
+                }
+            }
+            Some(LibraryContextTarget::PublicInterface { import }) => {
+                if spec.host_context != Some(HostContextSpec::UiPublicPropertyNumber) {
+                    return Err(DefinitionError::InvalidBinding);
+                }
+                let imported = self
+                    .imports
+                    .iter()
+                    .find(|i| i.id == import)
+                    .ok_or(DefinitionError::InvalidBinding)?;
+                if !self.bindings.iter().any(|binding| {
+                    binding.id == imported.binding && binding.kind == BindingKind::Resource
+                }) {
+                    return Err(DefinitionError::InvalidBinding);
+                }
+                let signature = &imported.signature;
+                if signature.kind != InterfaceKind::Property
+                    || signature.outputs.len() != 1
+                    || signature.outputs[0].data_type != PinType::Number
+                    || (spec.effect == CallableEffect::Write
+                        && (signature.inputs.len() != 1
+                            || signature.inputs[0].data_type != PinType::Number))
+                {
+                    return Err(DefinitionError::InvalidBinding);
+                }
+            }
         }
         Ok(())
     }

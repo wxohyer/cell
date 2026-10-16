@@ -69,6 +69,26 @@ pub fn library_binding_context(
         } else {
             LibraryHostKind::Scene
         },
+        public_ui_imports: scene
+            .attachment
+            .as_ref()
+            .and_then(|attachment| {
+                attachment
+                    .inline_definition()
+                    .map(|definition| (attachment, definition))
+            })
+            .map(|(attachment, definition)| {
+                definition
+                    .imports
+                    .iter()
+                    .filter(|import| {
+                        attachment.slot.resources.get(&import.binding).is_some_and(|resource|
+                    matches!(&resource.kind, AssetKind::Custom(kind) if kind == "ui"))
+                    })
+                    .map(|import| import.id)
+                    .collect()
+            })
+            .unwrap_or_default(),
         bindings,
     })
 }

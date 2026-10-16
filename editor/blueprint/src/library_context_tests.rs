@@ -547,9 +547,11 @@ fn compile_bound_call_uses_declared_target_and_rejects_missing_kind_catalog_or_e
         ),
     ]);
     let unconfigured = compile(&f, &f.document, &[f.entry.clone()], &bindings).unwrap_err();
-    assert!(
-        unconfigured.message.contains("尚未配置对象绑定"),
-        "{unconfigured:?}"
+    assert_eq!(unconfigured.graph, Some(f.document.definition.graphs[0].id));
+    assert_eq!(unconfigured.node, Some(f.node));
+    assert_eq!(
+        unconfigured.message,
+        "尚未配置函数 Host 上下文（对象绑定或公开属性）"
     );
     let mut document = f.document.clone();
     set_target(&mut document, f.node, Some(f.second));
@@ -1085,6 +1087,7 @@ fn animator_library_context_is_typed_scene_only_in_compile_and_inspector() {
         definition: Arc::new(document.definition.clone()),
         host_specs: vec![],
         library_bindings: Some(inspector_schema::LibraryBindingContext {
+            public_ui_imports: Default::default(),
             host_kind: LibraryHostKind::Scene,
             bindings: BTreeMap::from([
                 (f.first, ObjectKind::Animator),
@@ -1156,4 +1159,253 @@ fn animator_abstract_context_full_sparse_cancel_noop_and_inverse_preserve_exact_
     let bad = request(&f, 0, context_value(f.instance));
     assert!(state.prepare_action(f.asset, 0, &bad).is_err());
     assert_eq!(state.encode(), bytes);
+}
+
+/// Author-only fixture: the complete foreign interface is frozen compile input;
+/// no runtime receiver is manufactured from its resource binding.
+fn public_property_fixture(write: bool) -> (Fixture, ImportId) {
+    let mut f = fixture();
+    let mut library = (*f.entry.library).clone();
+    let spec = &mut library.functions[0];
+    spec.host_context = Some(HostContextSpec::UiPublicPropertyNumber);
+    spec.parameters.clear();
+    spec.inputs.clear();
+    spec.outputs.clear();
+    if write {
+        spec.effect = CallableEffect::Write;
+        spec.call_kind = CallableKind::Task;
+        spec.query_epoch = QueryEpoch::None;
+        spec.capabilities = vec!["ui.public_property.write".into()];
+        spec.inputs.push(CallablePortSpec {
+            key: "value".into(),
+            name: "数值".into(),
+            value_type: ScalarType::Number,
+            default: None,
+            constraints: ScalarConstraints::None,
+        });
+    } else {
+        spec.effect = CallableEffect::Query;
+        spec.call_kind = CallableKind::Function;
+        spec.query_epoch = QueryEpoch::HostEpoch;
+        spec.capabilities = vec!["ui.public_property.read".into()];
+        spec.outputs.push(CallablePortSpec {
+            key: "value".into(),
+            name: "数值".into(),
+            value_type: ScalarType::Number,
+            default: None,
+            constraints: ScalarConstraints::None,
+        });
+    }
+    let function_id = spec.id.clone();
+    f.entry.reference.identity.contract_digest =
+        cell_blueprint_function::contract_digest(&library, &function_id).unwrap();
+    f.entry.library = Arc::new(library);
+    let definition = &mut f.document.definition;
+    definition.library_imports.clear();
+    definition.graphs[0].data = Default::default();
+    let graph = definition.graphs[0].id;
+    f.node = create_call(definition, graph, f.entry.clone(), [40., 30.]).unwrap();
+    let import = cell_id::SystemIdGenerator.generate();
+    let output = PortDeclaration {
+        id: cell_id::SystemIdGenerator.generate(),
+        name: "value".into(),
+        data_type: PinType::Number,
+    };
+    definition.imports.push(InterfaceImport {
+        id: import,
+        name: "真实 UI 公开变量".into(),
+        binding: f.resource,
+        signature: PublicInterfaceSignature {
+            required_library_types: vec![],
+            required_import_types: vec![],
+            declaration_source: None,
+            required_types: vec![],
+            qualified: QualifiedInterface {
+                project: cell_id::SystemIdGenerator.next_raw(),
+                owner_asset: cell_id::SystemIdGenerator.next_raw(),
+                definition: cell_id::SystemIdGenerator.generate(),
+                export: cell_id::SystemIdGenerator.generate(),
+            },
+            kind: InterfaceKind::Property,
+            inputs: if write {
+                vec![PortDeclaration {
+                    id: cell_id::SystemIdGenerator.generate(),
+                    ..output.clone()
+                }]
+            } else {
+                vec![]
+            },
+            outputs: vec![output],
+        },
+    });
+    f.document.validate(Default::default()).unwrap();
+    (f, import)
+}
+
+#[test]
+fn public_property_context_uses_exact_import_formal_delta_noop_undo_and_codec_reopen() {
+    let (f, import) = public_property_fixture(true);
+    let (bytes, state) = working(&f);
+    let action = request(&f, 0, public_context_value(import));
+    let prepared = state.prepare_action(f.asset, 0, &action).unwrap().unwrap();
+    assert_eq!(
+        state.encode(),
+        bytes,
+        "cancelled preparation keeps original author bytes"
+    );
+    assert!(!prepared.diff.changes.is_empty());
+    assert!(
+        serde_json::to_string(&prepared.diff)
+            .unwrap()
+            .contains(&import.to_string())
+    );
+    let applied = state.transition(&prepared.delta, false).unwrap();
+    let decoded = library_document::decode_library(&applied.encode()).unwrap();
+    let NodeProperty::LibraryCall(call) = &decoded.definition.graphs[0].data.nodes[0].property
+    else {
+        panic!()
+    };
+    assert_eq!(
+        call.context_target,
+        Some(LibraryContextTarget::PublicInterface { import })
+    );
+    assert_eq!(
+        decoded.definition.graphs[0].data.nodes[0].pins,
+        node(&f).pins
+    );
+    assert_eq!(decoded.definition.imports, f.document.definition.imports);
+    let unchanged = applied
+        .prepare_action(f.asset, 1, &request(&f, 1, public_context_value(import)))
+        .unwrap()
+        .unwrap();
+    assert!(unchanged.diff.changes.is_empty());
+    assert!(unchanged.reverse_diff.changes.is_empty());
+    let undone = applied.transition(&prepared.delta, true).unwrap();
+    assert_eq!(undone.encode(), bytes);
+    let redone = undone.transition(&prepared.delta, false).unwrap();
+    assert_eq!(redone.encode(), applied.encode());
+    // A newly opened author state carries exactly the same selected import and pin identities.
+    let reopened =
+        crate::program_adapter::incremental::open_library(f.asset, &redone.encode(), vec![])
+            .unwrap()
+            .unwrap();
+    assert_eq!(reopened.encode(), redone.encode());
+}
+
+#[test]
+fn public_property_inspector_needs_ui_resource_metadata_and_rejects_readonly_write() {
+    let (mut f, import) = public_property_fixture(true);
+    let graph = f.document.definition.graphs[0].id;
+    let editor = BlueprintEditor::from_graph_data(&f.document.definition.graphs[0].data).unwrap();
+    let author = editor.node(f.node).unwrap();
+    let mut context = inspector_schema::InspectorContext {
+        document: f.asset.into_raw(),
+        graph: GraphTarget::Definition {
+            definition: f.document.definition.id,
+            graph,
+        },
+        definition: Arc::new(f.document.definition.clone()),
+        host_specs: vec![],
+        library_bindings: None,
+    };
+    let choices =
+        inspector_schema::choices(author, inspector_schema::Field::LibraryContext, &context);
+    assert_eq!(choices.len(), 1);
+    context.library_bindings = Some(library_document::library_binding_context(&f.document));
+    let choices =
+        inspector_schema::choices(author, inspector_schema::Field::LibraryContext, &context);
+    assert!(
+        choices
+            .iter()
+            .any(|choice| choice.value == public_context_value(import))
+    );
+    assert!(
+        !choices
+            .iter()
+            .any(|choice| choice.value == context_value(f.first))
+    );
+    f.document.definition.imports[0].signature.inputs.clear();
+    context.definition = Arc::new(f.document.definition.clone());
+    assert_eq!(
+        inspector_schema::choices(author, inspector_schema::Field::LibraryContext, &context).len(),
+        1
+    );
+    let (bytes, state) = working(&f);
+    assert!(
+        state
+            .prepare_action(f.asset, 0, &request(&f, 0, public_context_value(import)))
+            .is_err()
+    );
+    assert_eq!(state.encode(), bytes);
+    assert!(
+        state
+            .prepare_action(f.asset, 0, &request(&f, 0, context_value(f.first)))
+            .is_err()
+    );
+}
+
+#[test]
+fn public_property_placeholder_compilation_rejects_missing_import_context() {
+    let (f, _) = public_property_fixture(false);
+    let result = resolve_call(
+        &f.document.definition,
+        node(&f),
+        &[f.entry.clone()],
+        &BTreeMap::new(),
+    );
+    assert!(result.unwrap_err().contains("尚未配置"));
+}
+
+#[test]
+fn public_property_compiled_call_keeps_receiver_handle_outside_scalar_parameters_and_copy_remaps_import()
+ {
+    let (mut f, import) = public_property_fixture(false);
+    let NodeProperty::LibraryCall(property) =
+        &mut f.document.definition.graphs[0].data.nodes[0].property
+    else {
+        panic!()
+    };
+    property.context_target = Some(LibraryContextTarget::PublicInterface { import });
+    let compiled = resolve_call(
+        &f.document.definition,
+        node(&f),
+        &[f.entry.clone()],
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    assert_eq!(compiled.public_context_import(), Some(import));
+    assert_eq!(compiled.context_target(), None);
+    assert_eq!(
+        compiled.input_types().get("public_target"),
+        Some(&blueprint::ValueType::Handle)
+    );
+    assert!(compiled.spec().inputs.is_empty());
+    assert!(compiled.spec().parameters.is_empty());
+    let source: EmbeddedBehavior<cell_project::ProjectDomainAssetReference, BindingId> =
+        EmbeddedBehavior {
+            definition: f.document.definition.clone(),
+            slot: BehaviorSlot::default(),
+        };
+    let map = BehaviorIdentityMap::for_namespace(
+        cell_id::SystemIdGenerator.next_raw(),
+        &source.definition,
+    )
+    .unwrap();
+    let copied = map.apply(&source).unwrap();
+    let NodeProperty::LibraryCall(property) = &copied.definition.graphs[0].data.nodes[0].property
+    else {
+        panic!()
+    };
+    assert_eq!(
+        property.context_target,
+        Some(LibraryContextTarget::PublicInterface {
+            import: map.imports[&import]
+        })
+    );
+    assert_eq!(
+        copied.definition.imports[0].signature,
+        f.document.definition.imports[0].signature
+    );
+    assert_ne!(copied.definition.imports[0].id, import);
+    assert_ne!(copied.definition.imports[0].binding, f.resource);
 }

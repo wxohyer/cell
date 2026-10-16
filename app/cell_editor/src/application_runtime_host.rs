@@ -22,11 +22,14 @@ mod blueprint_children;
 mod function_tasks;
 mod library_diagnostics_host;
 mod library_object_access;
+mod library_public_number;
 mod library_scene_animator;
 mod library_ui_value;
 pub(crate) use library_object_access::{
-    SceneAnimatorAccess, SceneAnimatorAccessSnapshot, UiValueAccessSnapshot,
+    PublicNumberAccessSnapshot, SceneAnimatorAccess, SceneAnimatorAccessSnapshot,
+    UiValueAccessSnapshot,
 };
+pub(crate) use library_public_number::PublicNumberAccess;
 
 /// Product dispatch registration used by static release checks as well as runs.
 /// This describes the shipped Native/Web adapters, without granting execution.
@@ -261,6 +264,7 @@ impl ApplicationRuntimeHost {
         self.function_tasks
             .synchronize_gate(session.observe().state);
         self.drain_builtin_diagnostics(session)?;
+        self.drain_public_number_tasks(session)?;
         self.function_tasks.drain(session)
     }
     pub(crate) fn pump(&mut self, session: &mut RunSession) -> Result<(), String> {
@@ -752,6 +756,9 @@ impl HostDispatcher for ApplicationRuntimeHost {
                         Some(cell_blueprint_function::HostContextSpec::BoundObject {
                             object_kind: cell_blueprint_function::HostContextObjectKind::Animator,
                         }) => self.authorize_scene_animator(scope, binding),
+                        Some(cell_blueprint_function::HostContextSpec::UiPublicPropertyNumber) => {
+                            self.authorize_public_number(scope, binding)
+                        }
                         None => unreachable!(),
                     }
                 } else {
@@ -818,12 +825,25 @@ impl HostDispatcher for ApplicationRuntimeHost {
             Some(cell_blueprint_function::HostContextSpec::BoundObject {
                 object_kind: cell_blueprint_function::HostContextObjectKind::Animator,
             }) => self.invoke_scene_animator(scope, call, binding, arguments, context),
-            None => Err(LibraryCallError::new(
-                LibraryCallErrorKind::Permission,
-                "cell.library.object_context",
-                "function declares no bound object context",
-            )),
+            Some(cell_blueprint_function::HostContextSpec::UiPublicPropertyNumber) | None => {
+                Err(LibraryCallError::new(
+                    LibraryCallErrorKind::Permission,
+                    "cell.library.object_context",
+                    "function declares no bound object context",
+                ))
+            }
         }
+    }
+
+    fn library_public_number_function(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        arguments: NamedValues,
+        context: &cell_runtime::LibraryPublicNumberContext<'_>,
+    ) -> Result<NamedValues, LibraryCallError> {
+        self.invoke_public_number(scope, call, binding, arguments, context)
     }
 
     fn begin_library_task(
@@ -838,6 +858,13 @@ impl HostDispatcher for ApplicationRuntimeHost {
             binding.reference().implementation,
             cell_blueprint_function::ImplementationRef::Builtin { .. }
         ) {
+            if binding.spec().host_context
+                == Some(cell_blueprint_function::HostContextSpec::UiPublicPropertyNumber)
+            {
+                return self
+                    .function_tasks
+                    .begin_public_number(scope, call, binding, arguments);
+            }
             self.authorize_library_observations(scope, call, binding)?;
             return self
                 .function_tasks

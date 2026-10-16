@@ -993,7 +993,8 @@ pub(crate) fn validate_context_edit_target(
         .validate_library_context_target(call)
         .map_err(|error| fail(error.to_string()))
 }
-/// Decode only the existing author BindingId value; callers still validate owner and category.
+/// Decode an existing exact author declaration identity. The owning Definition and
+/// domain adapter validate the binding/import and complete retained contract.
 pub fn parse_context_target(
     value: &SemanticValue,
 ) -> Result<Option<blueprint_definition::LibraryContextTarget>, ProjectCommandError> {
@@ -1001,26 +1002,45 @@ pub fn parse_context_target(
     Ok(match value {
         SemanticValue::Null => None,
         SemanticValue::Object(fields) if fields.len() == 1 => {
-            let Some(SemanticValue::Text(binding)) =
-                fields.get(&"library.binding".parse().unwrap())
-            else {
-                return Err(fail("library context requires a typed BindingId"));
-            };
-            if binding.len() > 128 {
-                return Err(fail("library context BindingId exceeds budget"));
+            if let Some(SemanticValue::Text(id)) = fields.get(&"library.binding".parse().unwrap()) {
+                if id.len() > 128 {
+                    return Err(fail("library context BindingId exceeds budget"));
+                }
+                Some(LibraryContextTarget::Binding {
+                    binding: id
+                        .parse()
+                        .map_err(|_| fail("library context requires BindingId"))?,
+                })
+            } else if let Some(SemanticValue::Text(id)) =
+                fields.get(&"library.import".parse().unwrap())
+            {
+                if id.len() > 128 {
+                    return Err(fail("library context ImportId exceeds budget"));
+                }
+                Some(LibraryContextTarget::PublicInterface {
+                    import: id
+                        .parse()
+                        .map_err(|_| fail("library context requires ImportId"))?,
+                })
+            } else {
+                return Err(fail(
+                    "library context requires a typed BindingId or ImportId",
+                ));
             }
-            Some(LibraryContextTarget::Binding {
-                binding: binding
-                    .parse()
-                    .map_err(|_| fail("library context requires BindingId"))?,
-            })
         }
         _ => {
             return Err(fail(
-                "library context is Null or exactly {library.binding: BindingId}",
+                "library context is Null or exactly {library.binding: BindingId} or {library.import: ImportId}",
             ));
         }
     })
+}
+
+pub fn public_context_value(import: crate::ImportId) -> SemanticValue {
+    SemanticValue::Object(BTreeMap::from([(
+        "library.import".parse().unwrap(),
+        SemanticValue::Text(import.to_string()),
+    )]))
 }
 
 pub fn context_value(binding: crate::BindingId) -> SemanticValue {
@@ -1370,18 +1390,27 @@ pub(crate) fn resolve_call(
         definition
             .validate_library_context_target(property)
             .map_err(|error| error.to_string())?;
-        let Some(blueprint_definition::LibraryContextTarget::Binding { binding }) =
-            property.context_target
-        else {
-            return Err("尚未配置对象绑定".into());
-        };
-        blueprint::CompiledLibraryCall::new_bound(
-            reference.clone(),
-            &entry.library,
-            &entry.reference.identity.contract_digest,
-            overrides,
-            binding,
-        )
+        match property.context_target {
+            Some(blueprint_definition::LibraryContextTarget::Binding { binding }) => {
+                blueprint::CompiledLibraryCall::new_bound(
+                    reference.clone(),
+                    &entry.library,
+                    &entry.reference.identity.contract_digest,
+                    overrides,
+                    binding,
+                )
+            }
+            Some(blueprint_definition::LibraryContextTarget::PublicInterface { import }) => {
+                blueprint::CompiledLibraryCall::new_public_property(
+                    reference.clone(),
+                    &entry.library,
+                    &entry.reference.identity.contract_digest,
+                    overrides,
+                    import,
+                )
+            }
+            None => return Err("尚未配置函数 Host 上下文（对象绑定或公开属性）".into()),
+        }
     } else if actual
         .inputs
         .iter()

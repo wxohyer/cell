@@ -49,6 +49,7 @@ pub struct NativeBufferOutput {
     pub module_digest: String,
     outputs: CompletedOutputs,
     control: Vec<u8>,
+    status: i32,
     pub timings: NativeTimings,
     pub stats: NativeBufferStats,
     // The app's physical copy reservations survive until transport data drops.
@@ -56,6 +57,9 @@ pub struct NativeBufferOutput {
     _output_budget: TransportBudget,
 }
 impl NativeBufferOutput {
+    pub(crate) fn candidate_status(&self) -> i32 {
+        self.status
+    }
     pub fn outputs(&self) -> &CompletedOutputs {
         &self.outputs
     }
@@ -118,6 +122,7 @@ pub(super) struct BufferJob {
     output_counter: Arc<AtomicUsize>,
     _execution_lease: Option<Box<dyn Send>>,
     output_lease: Option<Box<dyn Send>>,
+    raw_business_candidate: bool,
     // Must drop last: all input and reservation fields retire before receipt.
     _receipt: ExitReceipt,
 }
@@ -140,6 +145,25 @@ impl NativeBackend {
         host: HostCall,
         execution_lease: Box<dyn Send>,
         output_lease: Box<dyn Send>,
+    ) -> Result<NativeBufferTask, NativeError> {
+        self.submit_buffer_mode(verified, entry, host, execution_lease, output_lease, false)
+    }
+    pub(crate) fn submit_child_buffer_candidate(
+        &self,
+        verified: Arc<ValidatedModule>,
+        entry: u32,
+        host: HostCall,
+    ) -> Result<NativeBufferTask, NativeError> {
+        self.submit_buffer_mode(verified, entry, host, Box::new(()), Box::new(()), true)
+    }
+    fn submit_buffer_mode(
+        &self,
+        verified: Arc<ValidatedModule>,
+        entry: u32,
+        host: HostCall,
+        execution_lease: Box<dyn Send>,
+        output_lease: Box<dyn Send>,
+        raw_business_candidate: bool,
     ) -> Result<NativeBufferTask, NativeError> {
         self.check_open()?;
         if verified.section().profile != crate::section::BUFFER_PROFILE
@@ -175,6 +199,7 @@ impl NativeBackend {
             output_counter: self.inner.buffer_outputs.clone(),
             _execution_lease: Some(execution_lease),
             output_lease: Some(output_lease),
+            raw_business_candidate,
             _receipt: ExitReceipt(exited.clone()),
         }))?;
         Ok(NativeBufferTask { completion, exited })
@@ -627,14 +652,25 @@ fn execute_buffer(
     let fuel_consumed = BUFFER_EXECUTION_FUEL.saturating_sub(store.get_fuel().unwrap_or(0));
     let mut state = store.into_data();
     state.stats.output_capacity_bytes = state.host.observation().2;
-    let outputs = state
-        .completed
-        .take()
-        .ok_or_else(|| NativeError::new(NativeErrorKind::Abi, "buffer guest did not complete"))??;
+    let outputs =
+        match state.completed.take().ok_or_else(|| {
+            NativeError::new(NativeErrorKind::Abi, "buffer guest did not complete")
+        })? {
+            Ok(outputs) => outputs,
+            Err(error)
+                if job.raw_business_candidate
+                    && status == 1
+                    && error.kind == NativeErrorKind::Business =>
+            {
+                CompletedOutputs::default()
+            }
+            Err(error) => return Err(error),
+        };
     Ok(NativeBufferOutput {
         module_digest: job.verified.digest().into(),
         outputs,
         control: state.control,
+        status,
         timings: NativeTimings {
             queue,
             preparation: prepared.info.elapsed,

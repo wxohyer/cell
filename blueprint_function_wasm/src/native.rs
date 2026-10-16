@@ -110,8 +110,14 @@ pub struct NativeOutput {
     /// Exact validated guest bytes, useful for a same-byte Native/Web probe.
     pub wire: Vec<u8>,
     pub timings: NativeTimings,
+    status: i32,
     _call_lease: Option<CallerLease>,
     _staging: StagingPermit,
+}
+impl NativeOutput {
+    pub(crate) fn candidate_status(&self) -> i32 {
+        self.status
+    }
 }
 #[derive(Clone, Debug)]
 pub struct PreparationInfo {
@@ -300,6 +306,20 @@ pub struct NativeTypedTask {
     inner: NativeTask,
     retired: Arc<CompletionNotification>,
 }
+/// Crate-private child transport candidate. Unlike the public legacy API it
+/// preserves a fully validated Business response's original bytes and status.
+pub(crate) struct NativeCandidateTask {
+    inner: NativeTask,
+    retired: Arc<CompletionNotification>,
+}
+impl NativeCandidateTask {
+    pub(crate) fn try_recv(&self) -> Option<Result<NativeOutput, NativeError>> {
+        self.retired
+            .is_ready()
+            .then(|| self.inner.try_recv())
+            .flatten()
+    }
+}
 impl NativeTypedTask {
     pub fn set_completion_waker(&self, wake: Option<NativeCompletionWaker>) {
         self.retired.set_waker(wake);
@@ -404,6 +424,7 @@ struct TaskJob {
     admitted: Instant,
     typed_staging: Option<Arc<AtomicUsize>>,
     call_lease: Option<CallerLease>,
+    raw_business_candidate: bool,
     // Declared last: receipt follows Store execution and all owned job fields.
     _retirement: Option<TaskRetirement>,
 }
@@ -594,6 +615,7 @@ impl NativeBackend {
             admitted: Instant::now(),
             typed_staging: None,
             call_lease: None,
+            raw_business_candidate: false,
             _retirement: None,
         }))?;
         Ok(NativeTask { completion })
@@ -657,9 +679,65 @@ impl NativeBackend {
             admitted: Instant::now(),
             typed_staging: Some(self.inner.typed_staging.clone()),
             call_lease,
+            raw_business_candidate: false,
             _retirement: Some(TaskRetirement(retired.clone())),
         }))?;
         Ok(NativeTypedTask {
+            inner: NativeTask { completion },
+            retired,
+        })
+    }
+    pub(crate) fn submit_child_candidate(
+        &self,
+        verified: Arc<ValidatedModule>,
+        entry: u32,
+        request: Vec<u8>,
+    ) -> Result<NativeCandidateTask, NativeError> {
+        self.check_open()?;
+        let typed = match verified.section().profile.as_str() {
+            crate::section::PROFILE => false,
+            crate::section::TYPED_PROFILE => true,
+            _ => {
+                return Err(NativeError::new(
+                    NativeErrorKind::Abi,
+                    "child scalar ABI profile differs",
+                ));
+            }
+        };
+        let spec = callable(&verified, entry)?;
+        if typed {
+            if request.capacity() > 2 * 1024 * 1024 {
+                return Err(NativeError::new(
+                    NativeErrorKind::Budget,
+                    "typed request capacity exceeds bound",
+                ));
+            }
+            cell_blueprint_function::typed::wire::decode_request(
+                &verified.section().library,
+                spec,
+                &request,
+                Default::default(),
+            )
+            .map_err(NativeError::wire)?;
+        } else {
+            wire::decode_request(spec, &request, Default::default()).map_err(NativeError::wire)?;
+        }
+        let completion = Arc::new(Completion::new());
+        register(&self.inner.task_controls, &completion);
+        completion.bind_queue(&self.inner.tasks);
+        let retired = Arc::new(CompletionNotification::new());
+        self.inner.tasks.push(Work::Scalar(TaskJob {
+            verified,
+            entry,
+            request,
+            completion: completion.clone(),
+            admitted: Instant::now(),
+            typed_staging: typed.then(|| self.inner.typed_staging.clone()),
+            call_lease: None,
+            raw_business_candidate: true,
+            _retirement: Some(TaskRetirement(retired.clone())),
+        }))?;
+        Ok(NativeCandidateTask {
             inner: NativeTask { completion },
             retired,
         })
@@ -1317,13 +1395,32 @@ fn execute(
             status,
             &bytes,
             Default::default(),
-        )
-        .map_err(NativeError::wire)?;
-        (OwnedOutputs::default(), Some(output))
+        );
+        let output = match output {
+            Ok(output) => Some(output),
+            Err(error)
+                if job.raw_business_candidate
+                    && status == 1
+                    && error.kind() == NodeErrorKind::Business =>
+            {
+                None
+            }
+            Err(error) => return Err(NativeError::wire(error)),
+        };
+        (OwnedOutputs::default(), output)
     } else {
         (
-            wire::decode_response(spec, status, &bytes, wire::WireLimits::default())
-                .map_err(NativeError::wire)?,
+            match wire::decode_response(spec, status, &bytes, wire::WireLimits::default()) {
+                Ok(output) => output,
+                Err(error)
+                    if job.raw_business_candidate
+                        && status == 1
+                        && error.kind() == NodeErrorKind::Business =>
+                {
+                    OwnedOutputs::default()
+                }
+                Err(error) => return Err(NativeError::wire(error)),
+            },
             None,
         )
     };
@@ -1344,6 +1441,7 @@ fn execute(
             cache_hit: prepared.info.cache_hit,
             fuel_consumed,
         },
+        status,
         _call_lease: job.call_lease.take(),
         _staging: permit,
     })

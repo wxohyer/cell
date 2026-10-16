@@ -1,0 +1,31 @@
+{
+  "label": "c2-final-docs",
+  "cwd": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/c2-real-profiles/Cell",
+  "argv": [
+    "python3",
+    "scripts/check_docs.py"
+  ],
+  "start_utc": "2026-10-16T15:18:04.280437+00:00",
+  "elapsed_seconds": 1.6297500420041615,
+  "exit": 1,
+  "head": "814090996ffb64ce43d741ec2a264fe6e5d81c88",
+  "source_equal": true,
+  "log_sha256": "27a847627d8b0d3888f61bdabe41e8adba577f902dcea918a7ef9525b33a2197",
+  "metadata_kind": "extracted summary; full original source maps preserved at original_receipt_path",
+  "original_receipt_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c2-final-docs.json",
+  "original_receipt_sha256": "c9f099d7d945284d07efaf4442e45aee7e58f61ae45bfaf65d45440bef8fc9c4",
+  "source_maps": {
+    "before": {
+      "files": 8612,
+      "canonical_manifest_sha256": "92621749dabce96d5d5af200348c873c99191ae64ab895a901bfa6f7a1e7ad9e"
+    },
+    "after": {
+      "files": 8612,
+      "canonical_manifest_sha256": "92621749dabce96d5d5af200348c873c99191ae64ab895a901bfa6f7a1e7ad9e"
+    }
+  },
+  "test_counts": [],
+  "binary_counts": {},
+  "raw_log_gzip_sha256": "95b0c207dac28dc1441c3891349e522b5637ed53d1d292a0728339dde63863ab",
+  "raw_log_gzip_bytes": 156
+}

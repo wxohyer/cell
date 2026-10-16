@@ -1,0 +1,473 @@
+//! Real three-profile child adapter over the single parent process supervisor.
+//! Only the parent validates candidates against its original immutable module.
+use crate::{
+    ValidatedModule,
+    native::{NativeBackend, NativeError, NativeErrorKind},
+    process::{self, Admission, ProcessError, ProcessOutput, ProcessTask, Request, Supervisor},
+    process_protocol as p,
+};
+use cell_blueprint_function::{
+    NodeError, NodeErrorKind, OwnedOutputs,
+    buffer::{self, BufferLimits, HostCall},
+    typed, wire,
+};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    io::{self, Read, Write},
+    sync::Arc,
+    thread,
+    time::Duration,
+};
+
+fn spec(
+    module: &ValidatedModule,
+    entry: u32,
+) -> io::Result<&cell_blueprint_function::CallableSpec> {
+    let binding = module
+        .section()
+        .entries
+        .iter()
+        .find(|e| e.entry_key == entry)
+        .ok_or_else(|| p::invalid("entry missing"))?;
+    module
+        .section()
+        .library
+        .functions
+        .iter()
+        .find(|s| s.id == binding.function_id)
+        .ok_or_else(|| p::invalid("callable missing"))
+}
+fn protocol(message: &'static str) -> ProcessError {
+    ProcessError {
+        kind: process::ErrorKind::Protocol,
+        message,
+    }
+}
+/// Caller supplies original admission and both already-reserved parent credit guards.
+/// IPC copies and parsed outputs must be included in those original reservations.
+pub struct ProcessBackend {
+    supervisor: Supervisor,
+}
+impl ProcessBackend {
+    pub fn new(supervisor: Supervisor) -> Self {
+        Self { supervisor }
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit(
+        &self,
+        admission: Admission,
+        nonce: [u8; 16],
+        module: Arc<ValidatedModule>,
+        entry: u32,
+        package_digest: [u8; 32],
+        source: [u8; 48],
+        request_wire: Vec<u8>,
+        inputs: BTreeMap<u32, Vec<u8>>,
+        execution_credit: Box<dyn Send>,
+        output_credit: Box<dyn Send>,
+    ) -> Result<ProcessCall, ProcessError> {
+        let callable = spec(&module, entry).map_err(|_| protocol("exact entry missing"))?;
+        let (control, payloads, output_bytes, output_slots) =
+            match module.section().profile.as_str() {
+                crate::section::PROFILE => {
+                    if !inputs.is_empty() {
+                        return Err(protocol("scalar payloads forbidden"));
+                    }
+                    wire::decode_request(callable, &request_wire, Default::default())
+                        .map_err(|_| protocol("invalid scalar request"))?;
+                    (request_wire, inputs, 0, 0)
+                }
+                crate::section::TYPED_PROFILE => {
+                    if !inputs.is_empty() || request_wire.capacity() > 1024 * 1024 {
+                        return Err(protocol("typed raw wire budget exceeded"));
+                    }
+                    typed::wire::decode_request(
+                        &module.section().library,
+                        callable,
+                        &request_wire,
+                        Default::default(),
+                    )
+                    .map_err(|_| protocol("invalid typed request"))?;
+                    (
+                        Vec::new(),
+                        BTreeMap::from([(1, request_wire)]),
+                        1024 * 1024,
+                        1,
+                    )
+                }
+                crate::section::BUFFER_PROFILE => {
+                    let lengths = inputs
+                        .iter()
+                        .map(|(slot, bytes)| (*slot, bytes.len()))
+                        .collect();
+                    buffer::validate_request_lengths(
+                        callable,
+                        &request_wire,
+                        &lengths,
+                        BufferLimits::default(),
+                    )
+                    .map_err(|_| protocol("invalid buffer request"))?;
+                    (request_wire, inputs, 16 * 1024 * 1024, 256)
+                }
+                _ => return Err(protocol("unsupported profile")),
+            };
+        let request = Request::new(
+            nonce,
+            module.clone(),
+            entry,
+            package_digest,
+            source,
+            control,
+        )?
+        .with_payload_slots(payloads, output_bytes, output_slots)?;
+        let task = self
+            .supervisor
+            .launch(admission, request, execution_credit, output_credit)?;
+        Ok(ProcessCall {
+            module,
+            entry,
+            task,
+        })
+    }
+}
+pub enum CheckedOutcome {
+    Scalar(OwnedOutputs),
+    Typed(typed::OwnedOutputs),
+    Buffer(buffer::CompletedControl),
+    Business(NodeError),
+}
+/// Cannot detach raw payloads from the transport guard; it survives FIFO retry.
+pub struct ValidatedProcessOutput {
+    outcome: CheckedOutcome,
+    transport: ProcessOutput,
+}
+impl ValidatedProcessOutput {
+    pub fn outcome(&self) -> &CheckedOutcome {
+        &self.outcome
+    }
+    pub fn control(&self) -> &[u8] {
+        self.transport.control()
+    }
+    pub fn payloads(&self) -> &BTreeMap<u32, Vec<u8>> {
+        self.transport.payloads()
+    }
+    pub fn pid(&self) -> u32 {
+        self.transport.pid()
+    }
+}
+pub struct ProcessCall {
+    module: Arc<ValidatedModule>,
+    entry: u32,
+    task: ProcessTask,
+}
+impl ProcessCall {
+    pub fn cancel(&self) {
+        self.task.cancel();
+    }
+    pub fn phase(&self) -> process::Phase {
+        self.task.phase()
+    }
+    pub fn pid(&self) -> Option<u32> {
+        self.task.pid()
+    }
+    /// Once-only actual-reap receipt. Backpressure callers retain this same output.
+    pub fn try_recv(&self) -> Option<Result<ValidatedProcessOutput, ProcessError>> {
+        self.task.try_recv().map(|result| {
+            result.and_then(|transport| {
+                let callable =
+                    spec(&self.module, self.entry).map_err(|_| protocol("exact entry missing"))?;
+                let status = transport.status();
+                let outcome = match self.module.section().profile.as_str() {
+                    crate::section::PROFILE if transport.payloads().is_empty() => check(
+                        wire::decode_response(
+                            callable,
+                            status,
+                            transport.control(),
+                            Default::default(),
+                        ),
+                        CheckedOutcome::Scalar,
+                    )?,
+                    crate::section::TYPED_PROFILE
+                        if status == 1 && transport.payloads().is_empty() =>
+                    {
+                        check(
+                            typed::wire::decode_response(
+                                &self.module.section().library,
+                                callable,
+                                status,
+                                transport.control(),
+                                Default::default(),
+                            ),
+                            CheckedOutcome::Typed,
+                        )?
+                    }
+                    crate::section::TYPED_PROFILE
+                        if transport.control().is_empty()
+                            && transport.payloads().len() == 1
+                            && transport.payloads().contains_key(&1) =>
+                    {
+                        check(
+                            typed::wire::decode_response(
+                                &self.module.section().library,
+                                callable,
+                                status,
+                                &transport.payloads()[&1],
+                                Default::default(),
+                            ),
+                            CheckedOutcome::Typed,
+                        )?
+                    }
+                    crate::section::BUFFER_PROFILE => {
+                        let lengths = transport
+                            .payloads()
+                            .iter()
+                            .map(|(slot, bytes)| (*slot, bytes.len()))
+                            .collect();
+                        check(
+                            buffer::validate_completed_lengths(
+                                callable,
+                                status,
+                                transport.control(),
+                                &lengths,
+                                Default::default(),
+                            ),
+                            CheckedOutcome::Buffer,
+                        )?
+                    }
+                    _ => return Err(protocol("candidate profile shape differs")),
+                };
+                Ok(ValidatedProcessOutput { outcome, transport })
+            })
+        })
+    }
+}
+fn check<T>(
+    result: Result<T, NodeError>,
+    success: impl FnOnce(T) -> CheckedOutcome,
+) -> Result<CheckedOutcome, ProcessError> {
+    match result {
+        Ok(value) => Ok(success(value)),
+        Err(error) if error.kind() == NodeErrorKind::Business => {
+            Ok(CheckedOutcome::Business(error))
+        }
+        Err(_) => Err(protocol("parent rejected candidate Wire/contract")),
+    }
+}
+
+/// Dedicated binary entry. No guest-selected paths, CLI, Runtime issuer or grants.
+pub fn helper_main() -> io::Result<()> {
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    let (kind, nonce, bytes) = p::read_frame(&mut input)?;
+    if kind != p::Kind::Job {
+        return Err(p::invalid("expected Job"));
+    }
+    let job = p::JobHeader::decode(&bytes)?;
+    p::write_frame(&mut output, p::Kind::Ready, nonce, &bytes)?;
+    let result = run_child(&mut input, &mut output, nonce, job);
+    if let Err(error) = result {
+        // System failures remain system failures. Business only travels full Wire.
+        let tag: u16 = match error.kind {
+            NativeErrorKind::Budget | NativeErrorKind::Fuel => 2,
+            NativeErrorKind::Trap => 3,
+            NativeErrorKind::Deadline | NativeErrorKind::PreparationDeadline => 4,
+            _ => 1,
+        };
+        p::write_frame(&mut output, p::Kind::Failed, nonce, &tag.to_le_bytes())?;
+    }
+    Ok(())
+}
+fn native_protocol(error: impl std::fmt::Display) -> NativeError {
+    NativeError {
+        kind: NativeErrorKind::Abi,
+        message: error.to_string(),
+        node_error: None,
+    }
+}
+fn frame(
+    input: &mut impl Read,
+    expected: p::Kind,
+    nonce: [u8; 16],
+) -> Result<Vec<u8>, NativeError> {
+    let (kind, got, body) = p::read_frame(input).map_err(native_protocol)?;
+    if kind != expected || got != nonce {
+        return Err(native_protocol("input frame identity/order differs"));
+    }
+    Ok(body)
+}
+fn send(
+    output: &mut impl Write,
+    kind: p::Kind,
+    nonce: [u8; 16],
+    bytes: &[u8],
+) -> Result<(), NativeError> {
+    p::write_frame(output, kind, nonce, bytes).map_err(native_protocol)
+}
+fn send_payload(
+    output: &mut impl Write,
+    nonce: [u8; 16],
+    slot: u32,
+    bytes: &[u8],
+) -> Result<(), NativeError> {
+    if bytes.is_empty() {
+        return send(
+            output,
+            p::Kind::OutputChunk,
+            nonce,
+            &p::chunk_body(slot, 0, 0, &[]).map_err(native_protocol)?,
+        );
+    }
+    for (index, chunk) in bytes.chunks(p::MAX_CONTROL - 12).enumerate() {
+        let body = p::chunk_body(
+            slot,
+            (index * (p::MAX_CONTROL - 12)) as u32,
+            bytes.len() as u32,
+            chunk,
+        )
+        .map_err(native_protocol)?;
+        send(output, p::Kind::OutputChunk, nonce, &body)?;
+    }
+    Ok(())
+}
+fn run_child(
+    input: &mut impl Read,
+    output: &mut impl Write,
+    nonce: [u8; 16],
+    job: p::JobHeader,
+) -> Result<(), NativeError> {
+    let module = frame(input, p::Kind::Module, nonce)?;
+    if module.len() != job.module_bytes as usize
+        || <[u8; 32]>::from(Sha256::digest(&module)) != job.module_digest
+    {
+        return Err(native_protocol("module exact digest/length differs"));
+    }
+    let module = Arc::new(ValidatedModule::validate(module.into()).map_err(native_protocol)?);
+    let expected = match job.profile {
+        p::Profile::Scalar => crate::section::PROFILE,
+        p::Profile::Typed => crate::section::TYPED_PROFILE,
+        p::Profile::Buffer => crate::section::BUFFER_PROFILE,
+    };
+    if module.section().profile != expected {
+        return Err(native_protocol("module profile differs"));
+    }
+    let callable = spec(&module, job.entry).map_err(native_protocol)?;
+    let control = frame(input, p::Kind::Control, nonce)?;
+    if control.len() != job.control_bytes as usize {
+        return Err(native_protocol("control length differs"));
+    }
+    let mut payloads = p::Payloads::default();
+    loop {
+        let (kind, got, body) = p::read_frame(&mut *input).map_err(native_protocol)?;
+        if got != nonce {
+            return Err(native_protocol("input nonce differs"));
+        }
+        if kind == p::Kind::InputsEnd && body.is_empty() {
+            break;
+        }
+        if kind != p::Kind::InputChunk {
+            return Err(native_protocol("expected input chunk"));
+        }
+        payloads
+            .ingest(&body, job.input_bytes as usize, job.input_slots as usize)
+            .map_err(native_protocol)?;
+    }
+    if !payloads.complete()
+        || payloads.values().len() != job.input_slots as usize
+        || payloads.values().values().map(Vec::len).sum::<usize>() != job.input_bytes as usize
+    {
+        return Err(native_protocol("incomplete input payload"));
+    }
+    let mut payloads = payloads.into_values();
+    let backend = NativeBackend::new()?;
+    let preparation = backend.prepare(module.clone())?;
+    loop {
+        if let Some(result) = preparation.try_recv() {
+            result?;
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    send(output, p::Kind::Prepared, nonce, &[])?;
+    if job.profile == p::Profile::Buffer {
+        let host = HostCall::from_wire(callable, &control, payloads, BufferLimits::default())
+            .map_err(native_protocol)?;
+        let task = backend.submit_child_buffer_candidate(module.clone(), job.entry, host)?;
+        let candidate = loop {
+            if let Some(result) = task.try_recv() {
+                break result?;
+            }
+            thread::sleep(Duration::from_millis(1));
+        };
+        let status = candidate.candidate_status();
+        if status == 0 {
+            // Native already strictly checked this bounded control. Recover original
+            // sparse slot identities without copying payloads or rewriting control.
+            let control: serde_json::Value =
+                serde_json::from_slice(candidate.control()).map_err(native_protocol)?;
+            let mut lengths = BTreeMap::new();
+            for (key, value) in &candidate.outputs().buffers {
+                let slot = control["outputs"][key]["slot"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| native_protocol("validated buffer slot missing"))?;
+                lengths.insert(slot, value.len());
+            }
+            let checked = buffer::validate_completed_lengths(
+                callable,
+                status,
+                candidate.control(),
+                &lengths,
+                Default::default(),
+            )
+            .map_err(native_protocol)?;
+            for (key, (slot, _)) in checked.buffers {
+                send_payload(output, nonce, slot, &candidate.outputs().buffers[&key])?;
+            }
+        }
+        send(
+            output,
+            if status == 1 {
+                p::Kind::CandidateStatus1
+            } else {
+                p::Kind::Candidate
+            },
+            nonce,
+            candidate.control(),
+        )?;
+    } else {
+        let request = if job.profile == p::Profile::Typed {
+            if !control.is_empty() || payloads.len() != 1 {
+                return Err(native_protocol("typed input shape differs"));
+            }
+            payloads
+                .remove(&1)
+                .ok_or_else(|| native_protocol("typed slot1 missing"))?
+        } else {
+            if !payloads.is_empty() {
+                return Err(native_protocol("scalar payload forbidden"));
+            }
+            control
+        };
+        let task = backend.submit_child_candidate(module, job.entry, request)?;
+        let candidate = loop {
+            if let Some(result) = task.try_recv() {
+                break result?;
+            }
+            thread::sleep(Duration::from_millis(1));
+        };
+        let status = candidate.candidate_status();
+        let terminal = if status == 1 {
+            p::Kind::CandidateStatus1
+        } else {
+            p::Kind::Candidate
+        };
+        if job.profile == p::Profile::Typed && status == 0 {
+            send_payload(output, nonce, 1, &candidate.wire)?;
+            send(output, terminal, nonce, &[])?;
+        } else {
+            send(output, terminal, nonce, &candidate.wire)?;
+        }
+    }
+    Ok(())
+}

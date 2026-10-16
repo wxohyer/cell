@@ -148,3 +148,12 @@ NativeTypedOutput保留，错误或取消在真实job退出后drop。原始reply
 先销毁Store再解析候选，避免guest最大32MiB与DTO/JSON最大36MiB解析峰值叠加。
 fuel、原deadline和取消状态在Store数据中保留，退出后仍检查迟到结果；编译cache/RSS
 继续采用原边界。Native scalar也在回复复制后退出Store，旧真实ABI/lifecycle回归通过。
+
+## 显式 Native 子进程候选适配
+
+`native-process-profiles` 提供正式专用 `cell-function-runner` 和三 profile
+`real_profiles::ProcessBackend`，复用 [C1 唯一监督器](docs/native-process-c1.md)，
+由父保留精确合同、授权与原信用，在实际退出后重验候选。主树 C1 基线上的联合门
+fault6/0、实际 Wasmtime helper8/0、旧 Native API 三专项及 shared/Web wasm 编译已通过；
+它不切换现有 App 后端。实现边界、完整业务错误、typed/buffer 分块与阶段证据见
+[三 profile 子进程适配](docs/native-process-profiles.md)。

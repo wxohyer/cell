@@ -74,6 +74,10 @@ launcher 独立线程处理可能卡住的 OS spawn/exec，父监督线程保持
 成功 exit status 与 stdout/stderr 完整 EOF 后交付。execution guard 与 job slot 实际回收后才释放，
 output guard 跟随候选。Drop task 请求取消，Drop supervisor 不阻塞调用线程，后台仍负有回收责任。
 
+父循环使用非阻塞 I/O 与最多 5 ms 的 `poll` 等待自身管道就绪；每轮有界处理后重新检查原
+wall/cancel，不在每次部分 socket 写入后固定休眠。这样小 socket 缓冲不会人为限制合法大输入
+吞吐；原准备 10 秒、总计 12 秒及 Prepared 后至多 2 秒的截止均不增加。
+
 内核不可中断 spawn/wait 无法保证 2 秒内硬回收。取消后回收超过 2 秒，phase 进入 ReapOverdue，
 监督器永久 fail-closed，拒绝新 job；原 slot、execution/output guards 一直保留到实际退出。
 `try_recv` 此时保持 Pending，不能伪造退出回执。最终成功回收也不自动解除隔离。只在 primary

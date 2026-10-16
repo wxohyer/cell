@@ -23,3 +23,6 @@ pub mod web;
 pub mod process;
 /// C1 framing is shared and carries no execution/authorization authority.
 pub mod process_protocol;
+
+#[cfg(all(unix, not(target_arch = "wasm32"), feature = "native-process-profiles"))]
+pub mod real_profiles;

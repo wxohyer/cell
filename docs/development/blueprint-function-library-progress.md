@@ -844,3 +844,14 @@ exit0/source_equal=true。[范围与证据](../evidence/blueprint-native-process
 生命周期但不执行 Wasmtime；原独立整合只静态验证的记录仍属历史，不代替本次实跑。
 未切换 App backend，未验收产品发行、GUI、Linux 或完整 OS sandbox；C1 切片完成不等于
 整个 M6C 完成。完整 docs/依赖/格式静态门另按最终提交源记录，不由这三个门推断。
+
+## 2026-10-17 M6C2 真实三 profile helper 阶段收口
+
+在正式 C1 `a4f13357` 上整合 scalar/typed/buffer 专用 Wasmtime 子进程及父端完整候选重验。
+主树联合门 fault peer6/0、实际 helper8/0，旧 API native_backend 8/0/0ignored、native_typed 4/0/0ignored、native_buffer 6/0/0ignored，
+以及 shared/Web wasm library 编译通过，三个门均 exit0/source_equal=true。
+[阶段证据](../evidence/blueprint-native-process-c2-2026-10-16/README.md)保留原开发树 SDK 引用/
+导入编译红、6/2 运行红、sender 诊断、readiness/capacity 修补和新主树实际结果；不将两轮
+重叠 fault6 相加。原独立整合未调用 Cargo 的记录保留为历史，不替代本次新依赖闭包验证。
+C2 执行器切片完成；App 默认后端未切换，App 发行/GUI/Linux/OS sandbox 与完整 M6C
+收口仍未验收。最终文档/依赖/格式静态门由 Root 随提交源另行记录。

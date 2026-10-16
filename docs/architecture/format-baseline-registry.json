@@ -4747,6 +4747,16 @@
       "count": 2,
       "review": "nested_dto_or_third_party",
       "families": []
+    },
+    {
+      "owner": "blueprint_function_wasm/src/real_profiles.rs",
+      "function": "run_child",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_already_strictly_validated_buffer_completed_control; bounded_64KiB_native_candidate_recover_sparse_output_slot_ids_then_validate_completed_lengths_again_before_chunk_send_no_new_authority_or_format",
+      "families": [
+        "cell.buffer_wire"
+      ]
     }
   ]
 }

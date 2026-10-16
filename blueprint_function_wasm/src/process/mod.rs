@@ -914,7 +914,48 @@ fn supervise(
             failure = Some(error(ErrorKind::Protocol, "child exit left transport open"));
             break;
         }
-        thread::sleep(TICK);
+        // Sleep only until an owned transport can progress. A fixed sleep after
+        // every partial socket write throttles valid large inputs on small OS
+        // buffers enough to consume the unchanged preparation deadline.
+        let mut pending = [
+            libc::pollfd {
+                fd: if failure.is_none() && sender.part < 7 && (sender.part != 2 || ready) {
+                    owned.input.as_raw_fd()
+                } else {
+                    -1
+                },
+                events: libc::POLLOUT,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: if stdout_eof {
+                    -1
+                } else {
+                    owned.stdout.as_raw_fd()
+                },
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: if stderr_eof {
+                    -1
+                } else {
+                    owned.stderr.as_raw_fd()
+                },
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        let polled = unsafe {
+            libc::poll(
+                pending.as_mut_ptr(),
+                pending.len() as libc::nfds_t,
+                TICK.as_millis() as i32,
+            )
+        };
+        if polled < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            failure.get_or_insert(error(ErrorKind::Io, "transport readiness wait failed"));
+        }
     }
     if shared.cancel.load(Ordering::Acquire) {
         failure = Some(error(ErrorKind::Cancelled, "process job cancelled"));

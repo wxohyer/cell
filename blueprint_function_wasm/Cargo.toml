@@ -11,6 +11,7 @@ default = ["native-backend", "web-backend"]
 native-backend = ["dep:wasmtime"]
 web-backend = ["dep:wasm-bindgen", "dep:js-sys"]
 native-process = ["dep:libc"]
+native-process-profiles = ["native-process", "native-backend"]
 process-fault-peer = ["native-process"]
 
 [dependencies]
@@ -58,3 +59,8 @@ required-features = ["native-backend"]
 name = "cell-function-fault-peer"
 path = "src/bin/cell-function-fault-peer.rs"
 required-features = ["process-fault-peer"]
+
+[[bin]]
+name = "cell-function-runner"
+path = "src/bin/cell-function-runner.rs"
+required-features = ["native-process-profiles"]

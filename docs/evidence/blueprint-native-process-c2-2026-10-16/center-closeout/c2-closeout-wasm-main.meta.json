@@ -1,0 +1,41 @@
+{
+  "label": "c2-closeout-wasm-main",
+  "cwd": "/Volumes/App/worktrees/09ff/Cell",
+  "argv": [
+    "cargo",
+    "check",
+    "--locked",
+    "--offline",
+    "-p",
+    "cell_blueprint_function_wasm",
+    "--no-default-features",
+    "--features",
+    "web-backend,native-process-profiles,process-fault-peer",
+    "--target",
+    "wasm32-unknown-unknown",
+    "--lib"
+  ],
+  "start_utc": "2026-10-16T17:24:10.862187+00:00",
+  "elapsed_seconds": 17.95367608399829,
+  "exit": 0,
+  "head": "a4f13357cdeb1ebbff1b515600d2a15694670977",
+  "source_equal": true,
+  "log_sha256": "bd08dd468650dd17f0069fb1a6b28f9523ba37d5f2b101e48da6ba1966610086",
+  "metadata_kind": "extracted summary; full original source maps preserved at original_receipt_path",
+  "original_receipt_path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/center/logs/c2-closeout-wasm-main.json",
+  "original_receipt_sha256": "8a387d5be96b1cacdb0506f1695e42d81fa93a59f88952d29a0c957447a81573",
+  "source_maps": {
+    "before": {
+      "files": 8974,
+      "canonical_manifest_sha256": "01c804d391627c5fc971b7400cfd3f7b964e38be76240f1ca7d856e6dab1676a"
+    },
+    "after": {
+      "files": 8974,
+      "canonical_manifest_sha256": "01c804d391627c5fc971b7400cfd3f7b964e38be76240f1ca7d856e6dab1676a"
+    }
+  },
+  "test_counts": [],
+  "binary_counts": {},
+  "raw_log_gzip_sha256": "ede1680b896a6768e1f3b6290b33c287104de5de89f5993f97485af330e557ee",
+  "raw_log_gzip_bytes": 160
+}

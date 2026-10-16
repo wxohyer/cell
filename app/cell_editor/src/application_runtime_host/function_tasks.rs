@@ -15,6 +15,7 @@ mod native;
 use native as platform;
 
 mod buffer;
+pub(super) mod builtin;
 mod typed;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -61,17 +62,22 @@ pub(super) struct FunctionTaskHost {
     libraries: Arc<PreparedFunctionLibraries>,
     backend: Option<platform::Backend>,
     pending: BTreeMap<HostTaskHandle, Pending>,
+    builtin: builtin::BuiltinTasks,
     retained: usize,
     state: RunState,
     debug_scope: Option<InvocationScope>,
 }
 impl FunctionTaskHost {
+    pub(super) fn pending_external_len(&self) -> usize {
+        self.pending.len()
+    }
     pub(super) fn new(libraries: Arc<PreparedFunctionLibraries>) -> Self {
         Self {
             wake: None,
             libraries,
             backend: None,
             pending: BTreeMap::new(),
+            builtin: Default::default(),
             retained: 0,
             state: RunState::Preparing,
             debug_scope: None,
@@ -91,7 +97,7 @@ impl FunctionTaskHost {
                 work.set_completion_waker(wake.clone());
             }
         }
-        if !self.pending.is_empty() {
+        if self.len() != 0 {
             self.notify_progress();
         }
     }
@@ -107,18 +113,21 @@ impl FunctionTaskHost {
             .any(|pending| pending.task.as_ref().is_some_and(|task| task.is_finished()))
     }
     pub(super) fn len(&self) -> usize {
-        self.pending.len()
+        self.pending.len() + self.builtin.len()
     }
     pub(super) fn authorize(&self, binding: &CompiledLibraryCall) -> Result<(), LibraryCallError> {
         self.libraries.resolve(binding).map(|_| ())
     }
     pub(super) fn synchronize_gate(&mut self, state: RunState) {
+        let previous = self.state;
         self.state = state;
         if matches!(
             state,
             RunState::Stopped | RunState::Faulted | RunState::Completed
         ) {
             self.close();
+        } else if previous != state && state == RunState::Running && self.builtin.len() > 0 {
+            self.notify_progress();
         }
     }
     pub(super) fn debug_enter(&mut self, scope: InvocationScope) {
@@ -153,17 +162,18 @@ impl FunctionTaskHost {
                 "run does not permit this task",
             ));
         }
-        if self.pending.len() >= TASK_LIMIT || self.retained > RETAINED_LIMIT - RESULT_RESERVATION {
+        if self.len() >= TASK_LIMIT || self.retained > RETAINED_LIMIT - RESULT_RESERVATION {
             return Err(failure(
                 LibraryCallErrorKind::Budget,
                 "staging",
                 "external task retention slots are full",
             ));
         }
-        if self
-            .pending
-            .values()
-            .any(|pending| pending.scope == *scope && pending.call == *call)
+        if self.builtin.has_call(scope, call)
+            || self
+                .pending
+                .values()
+                .any(|pending| pending.scope == *scope && pending.call == *call)
         {
             return Err(failure(
                 LibraryCallErrorKind::Protocol,
@@ -480,6 +490,10 @@ impl FunctionTaskHost {
         ticket: HostTaskHandle,
         disposition: CancelDisposition,
     ) {
+        if disposition == CancelDisposition::CancelWork && self.builtin.cancel(scope, ticket) {
+            self.retained -= RESULT_RESERVATION;
+            return;
+        }
         // Scalar tasks are invocation owned, never Application service work.
         if disposition == CancelDisposition::CancelWork
             && self.pending.get(&ticket).is_some_and(|p| p.scope == *scope)
@@ -499,6 +513,7 @@ impl FunctionTaskHost {
         }
     }
     pub(super) fn retire_owner(&mut self, owner: OwnerHandle) {
+        self.retained -= self.builtin.retire_owner(owner) * RESULT_RESERVATION;
         let tickets = self
             .pending
             .iter()
@@ -520,6 +535,7 @@ impl FunctionTaskHost {
         }
     }
     fn close(&mut self) {
+        self.builtin.close();
         for pending in self.pending.values_mut() {
             if let Some(typed) = &mut pending.typed {
                 typed.cancel();

@@ -85,6 +85,9 @@ mod hierarchy;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/hierarchy_tests.rs"]
 mod hierarchy_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/library_diagnostic_tests.rs"]
+mod library_diagnostic_tests;
 #[path = "ui/material_author.rs"]
 mod material_author;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -3295,7 +3298,10 @@ impl EuiApplication for CellEditor {
         }
         self.application_run_ui
             .scene_tasks
-            .set_completion_waker(Some(runtime_wake));
+            .set_completion_waker(Some(runtime_wake.clone()));
+        self.application_run_ui
+            .authorization_retry
+            .set_waker(runtime_wake);
         self.application_run_ui
             .tasks
             .set_completion_waker(Some(wake.clone()));
@@ -3329,13 +3335,16 @@ impl EuiApplication for CellEditor {
         if self.application_run_ui.take_runtime_progress() {
             self.service_application_runtime_progress();
         }
-        // Runtime notifications service only the original zero-time continuation.
-        // Do not turn them into advance_frame (which consumes wall-clock input delta).
+        // Computation receipts service only the original zero-time continuation.
+        // An accepted, due diagnostic projection can separately request a normal
+        // UI frame; ordinary Console traffic keeps its previous scheduling.
         project_changed
             || prepared
             || breakpoints_changed
             || breakpoint_canvas_changed
             || trace_changed
+            || (self.application_run_ui.diagnostic_output_run.is_some()
+                && self.run_output.library_progress_frame_due())
     }
     fn retire_gpu_receipts(&mut self) -> bool {
         #[cfg(feature = "pathtrace")]
@@ -4127,6 +4136,14 @@ impl EuiApplication for CellEditor {
                 continue;
             }
             if self.run_output.handle_action(action) {
+                if let Some((run, generation)) = self.run_output.take_library_diagnostics_revoke() {
+                    let status = self
+                        .revoke_application_library_diagnostics(run, generation)
+                        .map_or_else(|error| error, |_| "此运行的日志与进度权限已撤销".to_owned());
+                    self.with_workbench_mut(|workbench| {
+                        workbench.chrome_mut().status_left = status
+                    });
+                }
                 self.run_output.sync(&mut self.declarative);
                 changed = true;
                 continue;

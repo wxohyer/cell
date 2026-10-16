@@ -14,12 +14,54 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 struct CaptureHost {
     tickets: Vec<HostTaskHandle>,
     cancelled: usize,
+    observations_allowed: bool,
+    reject_observation_delivery: bool,
+    observations: Vec<(EffectCallId, SourceLocation, LibraryObservation)>,
+    calls: Vec<EffectCallId>,
 }
 impl HostDispatcher for CaptureHost {
+    fn authorize_library_call(
+        &self,
+        _: &InvocationScope,
+        binding: &CompiledLibraryCall,
+    ) -> Result<(), LibraryCallError> {
+        if binding.spec().capabilities.is_empty() || self.observations_allowed {
+            Ok(())
+        } else {
+            Err(crate::library_observations::observation_permission())
+        }
+    }
+    fn authorize_library_observations(
+        &self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        _: &CompiledLibraryCall,
+    ) -> Result<(), LibraryCallError> {
+        if self.observations_allowed {
+            Ok(())
+        } else {
+            Err(crate::library_observations::observation_permission())
+        }
+    }
+    fn publish_library_observation(
+        &mut self,
+        _: &InvocationScope,
+        call: &EffectCallId,
+        source: &SourceLocation,
+        observation: LibraryObservation,
+    ) -> Result<(), LibraryCallError> {
+        if self.reject_observation_delivery {
+            return Err(crate::library_observations::observation_permission());
+        }
+        self.observations
+            .push((call.clone(), source.clone(), observation));
+        Ok(())
+    }
+
     fn begin_library_task(
         &mut self,
         scope: &InvocationScope,
-        _: &EffectCallId,
+        call: &EffectCallId,
         _: &CompiledLibraryCall,
         _: NamedValues,
     ) -> Result<HostTaskHandle, LibraryCallError> {
@@ -28,6 +70,7 @@ impl HostDispatcher for CaptureHost {
             task: cell_id::SystemIdGenerator.generate(),
             generation: 1,
         };
+        self.calls.push(call.clone());
         self.tickets.push(ticket);
         Ok(ticket)
     }
@@ -84,6 +127,14 @@ fn fixture_with_execution(
     ready_items: usize,
     execution: ExecutionLimits,
 ) -> Fixture {
+    fixture_with_capabilities(capture, ready_items, execution, vec![])
+}
+fn fixture_with_capabilities(
+    capture: bool,
+    ready_items: usize,
+    execution: ExecutionLimits,
+    capabilities: Vec<String>,
+) -> Fixture {
     let mut ids = SequenceIdGenerator::new(206_100_000);
     let library = LibrarySpec {
         schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
@@ -114,7 +165,7 @@ fn fixture_with_execution(
                 default: None,
                 constraints: ScalarConstraints::None,
             }],
-            capabilities: vec![],
+            capabilities,
             errors: vec![CallableErrorSpec {
                 code: "test.capture.rejected".into(),
                 name: "Rejected".into(),
@@ -166,7 +217,15 @@ fn fixture_with_execution(
             outputs: BTreeMap::from([(result.to_string(), ValueType::Str)]),
         },
     ));
-    graph.connect_execution("call", "completed", "ok").unwrap();
+    if !call.spec().capabilities.is_empty() {
+        for (from, to) in [("call", "second"), ("second", "third")] {
+            graph.add_node(Node::new(to, NodeKind::LibraryTask { call: call.clone() }));
+            graph.connect_execution(from, "completed", to).unwrap();
+        }
+        graph.connect_execution("third", "completed", "ok").unwrap();
+    } else {
+        graph.connect_execution("call", "completed", "ok").unwrap();
+    }
     graph
         .connect(
             "call",
@@ -193,6 +252,20 @@ fn fixture_with_execution(
             .unwrap();
     }
     let graph_id = ids.generate();
+    if !call.spec().capabilities.is_empty() {
+        for node in ["call", "second", "third"] {
+            program.sources.nodes.insert(
+                (graph_id, node.into()),
+                SourceLocation {
+                    owner: source,
+                    graph: graph_id,
+                    node: Some(ids.generate()),
+                    pin: None,
+                    port: None,
+                },
+            );
+        }
+    }
     let key = EntryKey::Task(ids.generate());
     program.graphs.insert(graph_id, Arc::new(graph));
     program.entries.insert(
@@ -209,7 +282,10 @@ fn fixture_with_execution(
         },
     );
     program.required_library_calls.push(call.clone());
-    let mut host = CaptureHost::default();
+    let mut host = CaptureHost {
+        observations_allowed: true,
+        ..Default::default()
+    };
     let mut session = RunSession::new(
         RunLimits {
             ready_items,
@@ -466,5 +542,566 @@ fn capture_runtime_preparation_budget_mapping_accepts_only_exact_internal_errors
         )
         .kind,
         RuntimeErrorKind::Protocol
+    );
+}
+
+fn observation_fixture(ready_items: usize) -> Fixture {
+    fixture_with_capabilities(
+        false,
+        ready_items,
+        ExecutionLimits::default(),
+        vec![
+            LIBRARY_LOG_CAPABILITY.into(),
+            LIBRARY_PROGRESS_CAPABILITY.into(),
+        ],
+    )
+}
+fn observation_log(sequence: u64) -> LibraryObservation {
+    LibraryObservation {
+        sequence,
+        kind: LibraryObservationKind::Log {
+            message: "bounded log".into(),
+        },
+    }
+}
+#[test]
+fn library_observation_real_suspension_source_ordinal_and_current_authorization() {
+    let mut f = observation_fixture(128);
+    let ticket = f.start();
+    let permit = f
+        .session
+        .prepare_library_observation_permit(ticket, &f.host)
+        .unwrap();
+    assert_eq!(permit.scope().instance, f.instance);
+    assert_eq!(permit.ticket(), ticket);
+    f.session
+        .accept_library_observation(&permit, observation_log(1), &mut f.host)
+        .unwrap();
+    assert_eq!(f.host.observations[0].0, f.host.calls[0]);
+    assert_eq!(
+        f.host.observations[0].1,
+        f.session.scheduler.tasks[&permit.scope().task]
+            .vm
+            .source_location()
+            .unwrap()
+    );
+    assert!(
+        f.session
+            .accept_library_observation(&permit, observation_log(1), &mut f.host)
+            .is_err()
+    );
+    f.host.observations_allowed = false;
+    assert_eq!(
+        f.session
+            .accept_library_observation(&permit, observation_log(2), &mut f.host)
+            .unwrap_err()
+            .kind,
+        LibraryCallErrorKind::Permission
+    );
+    assert_eq!(
+        f.session
+            .prepare_library_observation_permit(ticket, &f.host)
+            .unwrap_err()
+            .kind,
+        LibraryCallErrorKind::Permission
+    );
+    assert_eq!(f.host.observations.len(), 1);
+    assert!(
+        f.session
+            .prepare_library_observation_permit(ticket, &NullHost)
+            .is_err()
+    );
+}
+#[test]
+fn library_observation_paused_existing_permit_stop_and_completion_lifetime() {
+    let mut f = observation_fixture(128);
+    let ticket = f.start();
+    let permit = f
+        .session
+        .prepare_library_observation_permit(ticket, &f.host)
+        .unwrap();
+    f.session.pause().unwrap();
+    assert!(
+        f.session
+            .prepare_library_observation_permit(ticket, &f.host)
+            .is_err()
+    );
+    f.session
+        .accept_library_observation(&permit, observation_log(1), &mut f.host)
+        .unwrap();
+    assert_eq!(
+        f.session.scheduler.host_tickets.get(&ticket),
+        Some(&permit.scope().task)
+    );
+    f.session
+        .complete_library_task(ticket, Ok(f.success()))
+        .unwrap();
+    assert!(
+        f.session
+            .accept_library_observation(&permit, observation_log(2), &mut f.host)
+            .is_err()
+    );
+    let mut second = observation_fixture(128);
+    let ticket = second.start();
+    let permit = second
+        .session
+        .prepare_library_observation_permit(ticket, &second.host)
+        .unwrap();
+    second.session.stop(&mut second.host);
+    assert!(
+        second
+            .session
+            .accept_library_observation(&permit, observation_log(1), &mut second.host)
+            .is_err()
+    );
+    assert_eq!(second.session.library_observations.bytes(), 0);
+}
+#[test]
+fn library_observation_call_budget_and_payload_progress_validation_are_typed() {
+    let mut f = observation_fixture(128);
+    let ticket = f.start();
+    let permit = f
+        .session
+        .prepare_library_observation_permit(ticket, &f.host)
+        .unwrap();
+    assert_eq!(
+        f.session
+            .accept_library_observation(
+                &permit,
+                LibraryObservation {
+                    sequence: 1,
+                    kind: LibraryObservationKind::Log {
+                        message: "x".repeat(4097)
+                    }
+                },
+                &mut f.host
+            )
+            .unwrap_err()
+            .kind,
+        LibraryCallErrorKind::Budget
+    );
+    f.session
+        .accept_library_observation(
+            &permit,
+            LibraryObservation {
+                sequence: 1,
+                kind: LibraryObservationKind::Progress {
+                    completed: 1,
+                    total: 8,
+                    label: "work".into(),
+                },
+            },
+            &mut f.host,
+        )
+        .unwrap();
+    assert!(
+        f.session
+            .accept_library_observation(
+                &permit,
+                LibraryObservation {
+                    sequence: 2,
+                    kind: LibraryObservationKind::Progress {
+                        completed: 0,
+                        total: 8,
+                        label: "work".into()
+                    }
+                },
+                &mut f.host
+            )
+            .is_err()
+    );
+    for sequence in 2..=64 {
+        f.session
+            .accept_library_observation(&permit, observation_log(sequence), &mut f.host)
+            .unwrap();
+    }
+    assert_eq!(
+        f.session
+            .accept_library_observation(&permit, observation_log(65), &mut f.host)
+            .unwrap_err()
+            .kind,
+        LibraryCallErrorKind::Budget
+    );
+    assert_eq!(f.host.observations.len(), 64);
+}
+
+fn observation_next_call(f: &mut Fixture, ticket: HostTaskHandle) -> HostTaskHandle {
+    let before = f.host.tickets.len();
+    f.session
+        .complete_library_task(ticket, Ok(f.success()))
+        .unwrap();
+    for _ in 0..20 {
+        f.session.tick(Duration::ZERO, &mut f.host).unwrap();
+        if f.host.tickets.len() > before {
+            return f.host.tickets[before];
+        }
+    }
+    panic!("next real VM LibraryCall did not suspend");
+}
+#[test]
+fn library_observation_invocation_budget_survives_next_library_node() {
+    let mut f = observation_fixture(128);
+    let mut ticket = f.start();
+    for _ in 0..2 {
+        let permit = f
+            .session
+            .prepare_library_observation_permit(ticket, &f.host)
+            .unwrap();
+        for sequence in 1..=64 {
+            f.session
+                .accept_library_observation(&permit, observation_log(sequence), &mut f.host)
+                .unwrap();
+        }
+        ticket = observation_next_call(&mut f, ticket);
+    }
+    let permit = f
+        .session
+        .prepare_library_observation_permit(ticket, &f.host)
+        .unwrap();
+    assert_eq!(
+        f.session
+            .accept_library_observation(&permit, observation_log(1), &mut f.host)
+            .unwrap_err()
+            .kind,
+        LibraryCallErrorKind::Budget
+    );
+    assert_eq!(f.host.observations.len(), 128);
+}
+#[test]
+fn library_observation_owner_and_run_cumulative_budgets_survive_completed_invocations() {
+    let mut f = observation_fixture(128);
+    for owner_index in 0..4 {
+        if owner_index > 0 {
+            let program = f.session.instance(f.instance).unwrap().program.clone();
+            let owner = f.session.create_owner(OwnerKind::Ui, None).unwrap();
+            f.instance = f
+                .session
+                .register_instance(owner, program, Default::default(), &mut f.host)
+                .unwrap();
+            f.session.mount_owner(owner, &mut f.host).unwrap();
+        }
+        for _ in 0..8 {
+            let mut ticket = f.start();
+            for _ in 0..2 {
+                let permit = f
+                    .session
+                    .prepare_library_observation_permit(ticket, &f.host)
+                    .unwrap();
+                for sequence in 1..=64 {
+                    f.session
+                        .accept_library_observation(&permit, observation_log(sequence), &mut f.host)
+                        .unwrap();
+                }
+                ticket = observation_next_call(&mut f, ticket);
+            }
+            f.session
+                .complete_library_task(ticket, Ok(f.success()))
+                .unwrap();
+            f.drain();
+        }
+        let ticket = f.start();
+        let permit = f
+            .session
+            .prepare_library_observation_permit(ticket, &f.host)
+            .unwrap();
+        assert_eq!(
+            f.session
+                .accept_library_observation(&permit, observation_log(1), &mut f.host)
+                .unwrap_err()
+                .kind,
+            LibraryCallErrorKind::Budget
+        );
+        f.session
+            .cancel_runtime_task(permit.scope().task, &mut f.host);
+    }
+    let program = f.session.instance(f.instance).unwrap().program.clone();
+    let owner = f.session.create_owner(OwnerKind::Ui, None).unwrap();
+    f.instance = f
+        .session
+        .register_instance(owner, program, Default::default(), &mut f.host)
+        .unwrap();
+    f.session.mount_owner(owner, &mut f.host).unwrap();
+    let ticket = f.start();
+    let permit = f
+        .session
+        .prepare_library_observation_permit(ticket, &f.host)
+        .unwrap();
+    assert_eq!(
+        f.session
+            .accept_library_observation(&permit, observation_log(1), &mut f.host)
+            .unwrap_err()
+            .kind,
+        LibraryCallErrorKind::Budget
+    );
+    assert_eq!(f.host.observations.len(), 4096);
+}
+#[test]
+fn library_observation_full_completion_fifo_preserves_permit_without_duplicate_delivery() {
+    let mut f = observation_fixture(1);
+    let first = f.start();
+    let second = f.start();
+    let permit = f
+        .session
+        .prepare_library_observation_permit(second, &f.host)
+        .unwrap();
+    f.session
+        .accept_library_observation(&permit, observation_log(1), &mut f.host)
+        .unwrap();
+    f.session.pause().unwrap();
+    f.session
+        .complete_library_task(first, Ok(f.success()))
+        .unwrap();
+    assert_eq!(
+        f.session
+            .complete_library_task(second, Ok(f.success()))
+            .unwrap_err()
+            .kind,
+        RuntimeErrorKind::Budget
+    );
+    assert!(
+        f.session
+            .accept_library_observation(&permit, observation_log(1), &mut f.host)
+            .is_err()
+    );
+    f.session
+        .accept_library_observation(&permit, observation_log(2), &mut f.host)
+        .unwrap();
+    assert_eq!(f.host.observations.len(), 2);
+    assert_eq!(
+        f.session.scheduler.host_tickets.get(&second),
+        Some(&permit.scope().task)
+    );
+}
+#[test]
+fn library_observation_owner_retirement_and_foreign_ticket_reject_candidates() {
+    let mut f = observation_fixture(128);
+    let ticket = f.start();
+    let permit = f
+        .session
+        .prepare_library_observation_permit(ticket, &f.host)
+        .unwrap();
+    let mut foreign = ticket;
+    foreign.generation += 1;
+    assert!(
+        f.session
+            .prepare_library_observation_permit(foreign, &f.host)
+            .is_err()
+    );
+    f.session
+        .destroy_owner(f.instance.owner, &mut f.host)
+        .unwrap();
+    assert!(
+        f.session
+            .accept_library_observation(&permit, observation_log(1), &mut f.host)
+            .is_err()
+    );
+    assert_eq!(f.session.library_observations.bytes(), 0);
+}
+
+#[test]
+fn library_observation_delivery_failure_is_charged_and_cannot_replay_sequence() {
+    let mut f = observation_fixture(128);
+    let ticket = f.start();
+    let permit = f
+        .session
+        .prepare_library_observation_permit(ticket, &f.host)
+        .unwrap();
+    f.host.reject_observation_delivery = true;
+    assert!(
+        f.session
+            .accept_library_observation(&permit, observation_log(1), &mut f.host)
+            .is_err()
+    );
+    f.host.reject_observation_delivery = false;
+    assert!(
+        f.session
+            .accept_library_observation(&permit, observation_log(1), &mut f.host)
+            .is_err()
+    );
+    for sequence in 2..=64 {
+        f.session
+            .accept_library_observation(&permit, observation_log(sequence), &mut f.host)
+            .unwrap();
+    }
+    assert_eq!(
+        f.session
+            .accept_library_observation(&permit, observation_log(65), &mut f.host)
+            .unwrap_err()
+            .kind,
+        LibraryCallErrorKind::Budget
+    );
+    assert_eq!(f.host.observations.len(), 63);
+}
+
+#[test]
+fn library_observation_byte_budget_and_foreign_run_do_not_reset_call_authority() {
+    let mut f = observation_fixture(128);
+    let ticket = f.start();
+    let permit = f
+        .session
+        .prepare_library_observation_permit(ticket, &f.host)
+        .unwrap();
+    let mut accepted = 0;
+    for sequence in 1..=64 {
+        let candidate = LibraryObservation {
+            sequence,
+            kind: LibraryObservationKind::Log {
+                message: "x".repeat(4096),
+            },
+        };
+        match f
+            .session
+            .accept_library_observation(&permit, candidate, &mut f.host)
+        {
+            Ok(()) => accepted += 1,
+            Err(error) => {
+                assert_eq!(error.kind, LibraryCallErrorKind::Budget);
+                break;
+            }
+        }
+    }
+    assert!(
+        accepted > 0 && accepted < 64,
+        "byte ceiling must precede event ceiling"
+    );
+    assert_eq!(f.host.observations.len(), accepted);
+    let mut foreign = observation_fixture(128);
+    foreign.start();
+    assert!(
+        foreign
+            .session
+            .accept_library_observation(
+                &permit,
+                observation_log(accepted as u64 + 1),
+                &mut foreign.host
+            )
+            .is_err()
+    );
+    assert!(foreign.host.observations.is_empty());
+}
+
+#[test]
+fn library_completion_outcome_reports_actual_runtime_value_budget_failure() {
+    let mut f = fixture_with_execution(
+        false,
+        8,
+        ExecutionLimits {
+            value_bytes: 1,
+            ..Default::default()
+        },
+    );
+    let ticket = f.start();
+    // The backend result is Ok, but the actual receiver's budget rejects it.
+    let outcome = f
+        .session
+        .complete_library_task_with_outcome(ticket, Ok(f.success()))
+        .unwrap();
+    assert_eq!(outcome.error_kind, Some(LibraryCallErrorKind::Budget));
+    assert!(!f.session.scheduler.host_tickets.contains_key(&ticket));
+    assert!(
+        matches!(f.session.scheduler.ready.values().flat_map(|queue|queue.iter()).next().unwrap().resume.as_ref(),Some(ResumePayload::LibraryTask {result:Err(error),..}) if error.kind==LibraryCallErrorKind::Budget)
+    );
+    f.drain();
+    let error = f
+        .session
+        .observe()
+        .diagnostics
+        .last()
+        .unwrap()
+        .library_error
+        .clone()
+        .unwrap();
+    assert_eq!(error.kind, LibraryCallErrorKind::Budget);
+    assert!(f.session.scheduler.completed.is_empty());
+}
+#[test]
+fn library_completion_outcome_is_returned_only_after_original_fifo_admits_result() {
+    let mut f = fixture(false, 1);
+    let first = f.start();
+    let second = f.start();
+    f.session.pause().unwrap();
+    assert_eq!(
+        f.session
+            .complete_library_task_with_outcome(first, Ok(f.success()))
+            .unwrap()
+            .error_kind,
+        None
+    );
+    let malformed = BTreeMap::from([(
+        f.call.outputs().keys().next().unwrap().to_string(),
+        Value::Int(1),
+    )]);
+    assert_eq!(
+        f.session
+            .complete_library_task_with_outcome(second, Ok(malformed.clone()))
+            .unwrap_err()
+            .kind,
+        RuntimeErrorKind::Budget
+    );
+    assert!(f.session.scheduler.host_tickets.contains_key(&second));
+    assert_eq!(f.host.tickets.len(), 2);
+    f.session.resume().unwrap();
+    f.session.tick(Duration::ZERO, &mut f.host).unwrap();
+    let outcome = f
+        .session
+        .complete_library_task_with_outcome(second, Ok(malformed))
+        .unwrap();
+    assert_eq!(outcome.error_kind, Some(LibraryCallErrorKind::Output));
+    assert!(!f.session.scheduler.host_tickets.contains_key(&second));
+    assert!(
+        f.session
+            .complete_library_task_with_outcome(second, Ok(f.success()))
+            .is_err()
+    );
+    f.drain();
+    assert_eq!(f.host.tickets.len(), 2);
+}
+#[test]
+fn library_observation_poll_revalidation_checks_pause_revocation_and_consumed_ticket() {
+    let mut f = observation_fixture(128);
+    let ticket = f.start();
+    let permit = f
+        .session
+        .prepare_library_observation_permit(ticket, &f.host)
+        .unwrap();
+    f.session
+        .revalidate_library_observation_permit(&permit, &f.host)
+        .unwrap();
+    f.session.pause().unwrap();
+    assert!(
+        f.session
+            .revalidate_library_observation_permit(&permit, &f.host)
+            .is_err()
+    );
+    f.session
+        .accept_library_observation(&permit, observation_log(1), &mut f.host)
+        .unwrap();
+    f.session.resume().unwrap();
+    f.session
+        .revalidate_library_observation_permit(&permit, &f.host)
+        .unwrap();
+    f.host.observations_allowed = false;
+    assert_eq!(
+        f.session
+            .revalidate_library_observation_permit(&permit, &f.host)
+            .unwrap_err()
+            .kind,
+        LibraryCallErrorKind::Permission
+    );
+    f.host.observations_allowed = true;
+    f.session
+        .complete_library_task(ticket, Ok(f.success()))
+        .unwrap();
+    // VM has not resumed yet, but original ticket has already been consumed.
+    assert!(
+        f.session.scheduler.tasks[&permit.scope().task]
+            .vm
+            .suspended_library_call()
+            .is_some()
+    );
+    assert!(
+        f.session
+            .revalidate_library_observation_permit(&permit, &f.host)
+            .is_err()
     );
 }

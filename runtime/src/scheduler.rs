@@ -33,6 +33,12 @@ pub struct TaskCompletion {
     pub scope: InvocationScope,
     pub values: NamedValues,
 }
+/// The actual normalized result accepted into the original completion FIFO.
+/// This is admission, not a claim that the VM has resumed or completed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LibraryTaskCompletionOutcome {
+    pub error_kind: Option<LibraryCallErrorKind>,
+}
 #[derive(Default)]
 pub(crate) struct Scheduler {
     pub tasks: BTreeMap<TaskId, RuntimeTask>,
@@ -373,6 +379,16 @@ impl RunSession {
         ticket: HostTaskHandle,
         result: Result<HostValues, LibraryCallError>,
     ) -> RuntimeResult<()> {
+        self.complete_library_task_with_outcome(ticket, result)
+            .map(|_| ())
+    }
+    /// Return only the result normalized by this Runtime and actually admitted
+    /// to the FIFO. Queue-full or other rejection returns no success receipt.
+    pub fn complete_library_task_with_outcome(
+        &mut self,
+        ticket: HostTaskHandle,
+        result: Result<HostValues, LibraryCallError>,
+    ) -> RuntimeResult<LibraryTaskCompletionOutcome> {
         // A Named completion's map/String normalization is a real allocation.
         // Reserve before building PortId projections, using the actual suspended
         // scope and frozen binding; FIFO-full leaves the original ticket intact.
@@ -453,7 +469,9 @@ impl RunSession {
             Ok(values) => (Ok(values), None),
             Err(error) => (Err(error.to_string()), Some(error)),
         };
-        self.complete_task(ticket, result, error, true)
+        let error_kind = error.as_ref().map(|error| error.kind);
+        self.complete_task(ticket, result, error, true)?;
+        Ok(LibraryTaskCompletionOutcome { error_kind })
     }
     fn complete_task(
         &mut self,
@@ -547,6 +565,7 @@ impl RunSession {
         library_error: Option<LibraryCallError>,
         library: bool,
     ) {
+        self.library_observations.remove_ticket(ticket);
         self.library_bytes_inputs.remove(&ticket);
         self.library_typed_inputs.remove(&ticket);
         self.scheduler.host_tickets.remove(&ticket);
@@ -601,6 +620,7 @@ impl RunSession {
                 )
             })?;
         let source = record.vm.source_location();
+        self.library_observations.retire_task(scope.task);
         let mut task = self.scheduler.tasks.remove(&scope.task).unwrap();
         self.retain_debug_terminal(&task, DebugTargetState::Faulted, Some(&message));
         let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
@@ -836,6 +856,7 @@ impl RunSession {
                 continue;
             };
             if self.instance(task.scope.instance).is_err() {
+                self.library_observations.retire_task(task_id);
                 self.scheduler.active.remove(&owner);
                 self.finish_public_vm(task_id, Err("public target is no longer live".into()));
                 continue;
@@ -898,6 +919,7 @@ impl RunSession {
                     };
                     let registration = self.register_suspension(task_id, &task, reason);
                     if let Err(error) = registration {
+                        self.library_observations.retire_task(task_id);
                         self.retain_debug_terminal(
                             &task,
                             DebugTargetState::Faulted,
@@ -918,6 +940,7 @@ impl RunSession {
                     }
                 }
                 InvocationState::Completed(values) => {
+                    self.library_observations.retire_task(task_id);
                     self.library_bytes_inputs
                         .retain(|_, input| input.scope.task != task_id);
                     self.library_typed_inputs
@@ -962,6 +985,7 @@ impl RunSession {
                     }
                 }
                 InvocationState::Cancelled => {
+                    self.library_observations.retire_task(task_id);
                     self.library_bytes_inputs
                         .retain(|_, input| input.scope.task != task_id);
                     self.library_typed_inputs
@@ -971,6 +995,7 @@ impl RunSession {
                     self.finish_public_vm(task_id, Err("public callee cancelled".into()));
                 }
                 InvocationState::Faulted(message) => {
+                    self.library_observations.retire_task(task_id);
                     self.library_bytes_inputs
                         .retain(|_, input| input.scope.task != task_id);
                     self.library_typed_inputs
@@ -1101,6 +1126,7 @@ impl RunSession {
             .collect::<BTreeSet<_>>();
         // Cancellation uses the still-live scope before invalidating the instance.
         for id in &tasks {
+            self.library_observations.retire_task(*id);
             if let Some(mut task) = self.scheduler.tasks.remove(id) {
                 let mut bridge = RuntimeHost {
                     session: self,
@@ -1171,6 +1197,7 @@ impl RunSession {
         }
     }
     pub(crate) fn cancel_runtime_task(&mut self, id: TaskId, host: &mut dyn HostDispatcher) {
+        self.library_observations.retire_task(id);
         self.retain_debug_task_cancellation(id);
         self.debug.cross_steps.remove(&id);
         self.debug
@@ -1237,6 +1264,7 @@ impl RunSession {
         self.scheduler
             .completed
             .retain(|completion| !ids.contains(&completion.scope.owner.owner));
+        self.library_observations.retire_owners(ids);
         self.library_bytes_inputs
             .retain(|_, input| !ids.contains(&input.scope.owner.owner));
         self.library_typed_inputs
@@ -1269,6 +1297,7 @@ impl RunSession {
                 .map(|waiter| waiter.task),
         );
         for id in tasks {
+            self.library_observations.retire_task(id);
             if let Some(mut task) = self.scheduler.tasks.remove(&id) {
                 let mut bridge = RuntimeHost {
                     session: self,
@@ -1332,6 +1361,7 @@ impl RunSession {
         for owner in roots {
             let _ = self.close_owner(owner, host);
         }
+        self.library_observations = Default::default();
         self.library_types.clear();
         self.bytes.retire();
         self.scheduler.completed.clear();

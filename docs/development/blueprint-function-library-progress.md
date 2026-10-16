@@ -4,7 +4,8 @@
 > 用户已批准按阶段实现、测试、运行、同步文档并提交，全部完成后统一检查。
 > 当前结论（2026-10-16）：M0–M5 已完成分阶段验收。用户随后确认继续 M6 五类全部能力、
 > 逐版验收；用户已批准方案，从 M6A 开始实施，整份路线图未完成。
-> M6A compute Task 捕获与 Inspector Bridge 支持切片已验收；M6B–M6E 尚未实施。
+> M6A compute Task 捕获、Inspector Bridge 和 M6B1 受控诊断 Task 已完成双端验收；
+> M6B2 正式对象能力及 M6C–M6E 仍待逐版实施，M6 整体保持开放。
 > 下方按阶段保留当时的待办/失败状态，后续验收不会改写这些历史记录。
 
 ## 2026-10-13 基线同步
@@ -730,3 +731,45 @@ App 又重跑一次。所有生成物在 `/Volumes/App/codex/cell/blueprint-func
 
 本版是 M6A 后的验收支持切片，不计作 M6B–M6E 完成。下一版按已批准方案开始 M6B 的
 有界日志/进度和可信内置绑定，再推进 Native 子进程、外部业务 Host、同步 Function 与复用。
+
+
+## 2026-10-16 M6B1 有界诊断与可信内置分片 Task
+
+本版已完成实现、测试和 Native/Web 实际验收；
+[精选证据](../evidence/blueprint-diagnostic-task-2026-10-16/README.md)记录最终源码、原始门、
+真实按钮操作与保存重开。该结论只覆盖诊断/进度和确切可信内置计算，不关闭整个 M6B。
+
+SDK 增加 owned Context 与有限 fold Task，取消、系统 fatal、Host 次数和字节预算共用一次
+调用状态。Runtime 从原真实 Suspended 调用签发 opaque permit，逐候选核验来源、能力、
+序号和累计配额；App 只批准 `org.cell.diagnostic` 的确切发行。前后 drain 共享 8192 units、
+每 poll 最多 256，2ms 是软停止边界，不能抢占可信 Rust callback。
+
+进度只读显示真实完成轮数，暂停不计算；100% 等待输出接纳和最终成功分开。撤权按钮
+与 Bridge 使用同一当前 Run/授权代次入口。验收修复 toolbar padding 导致 Button 超出祖先
+命中区、进度滚动容器裁字、独立 Cancel 未终结进度行，以及真实 Session 读争用消耗最后
+继续通知的问题。Busy 后的只读 worker 只请求重新核准，不授予执行；Stop 后的实际迟到
+回执不能恢复旧 Run。真实 pointer Down/Up、同 Session 确定性读争用及取消回归保留。
+
+| 验证层 | 本版最终结果 |
+| --- | --- |
+| SDK/Runtime | SDK/macros Native **110/0**、实际 Chrome **9/0**；Runtime **224/0**。Native-only fixture cfg 后专项与 wasm all-targets 通过，生产源码冻结不变。各专项不叠加。 |
+| App | 最终全 lib **1216 passed / 0 failed / 52 ignored**，测试 372.63s；真实 Output pointer/几何 **17/0** 已包含在全量门。忽略项未执行，原警告保留。 |
+| 编译 | App wasm all-targets、Runtime wasm lib、SDK wasm all-targets、Native v3 包、Web v3 产品与 Bridge CLI 均通过；记录前后源码一致。 |
+| Native 运行/视觉 | 最终新进程自然完成默认 65,536 轮，tasks/waiting/fault=0，完整进度与参考 c73…bb5c 可见。真实百万轮暂停后点击撤权，授权 1→2/false，恢复得到 `cell.builtin.diagnostic_revoked`，无本次完成日志/digest；完整作者查询不变。 |
+| Native 保存重开 | 正式输入 Reset 清除百万轮 override 并 Save，完整 attachment 字节恢复原默认正文；PR5/doc7 为有意编辑产生的新修订。退出、新进程冷开后完整 Query 等于此已保存基线，默认计算与 Stop 后全文仍相等。 |
+| Web 实际窗口 | 正式 UI 创建三节点三线、设置 main、保存；最终产品冷开默认计算成功。百万轮暂停于 31,250，实际点击撤权并恢复得到相同权限码；Reset/Save 后 cold reload 重开仍为 Cell/65,536，新的默认 Run 再次实际 completed 并打印相同摘要。截图不等于 Web 全量作者 Query 相等。 |
+
+历史失败均保留：较早 App 候选有一次 debug 超时但未捕获足够状态，不作精确事后归因；
+独立确定性读争用已从红验证为绿。旧 v2 的裁字和未命中撤权不计作通过。Native 一次保存后
+Bridge Start 返回已知拒绝且 Observe 证实无 Run，随后正式启动成功；未把脱敏错误猜成具体原因。
+验收中的一次 Undo 针对 Save 历史而未清输入 override，已 Redo 后用正式 Reset 恢复；
+不以该次失败断言替代最终完整 attachment 与冷重开检查。
+
+全部可控生成物在 `/Volumes/App/codex/cell/blueprint-function-library/m6/b1/`。
+后继按已批准顺序推进 M6B2 的真实绑定/公开属性/UI/Scene 值能力、M6C、外部 Host、M6D/M6E。
+
+
+B1 最终格式门另补上版 Bridge 的序列化审计库存，74格式族/78头通过；此清单以
+include_str! 编译进发现结果。故在无执行/解析源码变化的前提下另建 Native/Web v4，
+422个含登记的产品观察文件前后相等。Native 的实际完整清单等于审阅源，两个平台新包
+均冷开相同作品并自然完成默认计算、打印参考摘要；v3 的完整按钮验收证据仍独立保留。

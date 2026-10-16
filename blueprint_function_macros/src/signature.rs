@@ -47,7 +47,15 @@ pub(crate) fn validate(args: &FunctionArgs, function: &ItemFn) -> syn::Result<Si
                 "parameter attributes and reference/destructuring patterns are unsupported; use inputs/parameters metadata",
             ));
         }
-        if let Type::Reference(reference) = &*argument.ty {
+        if args.observations && index == 0 {
+            if matches!(&*argument.ty, Type::Reference(_)) {
+                return Err(syn::Error::new_spanned(
+                    argument,
+                    "observations requires first owned OwnedTaskContext",
+                ));
+            }
+            context = true;
+        } else if let Type::Reference(reference) = &*argument.ty {
             let Type::Path(path) = &*reference.elem else {
                 return Err(syn::Error::new_spanned(
                     reference,
@@ -89,6 +97,12 @@ pub(crate) fn validate(args: &FunctionArgs, function: &ItemFn) -> syn::Result<Si
             validate_owned_type(&argument.ty)?;
             parameters.push((pattern.ident.clone(), (*argument.ty).clone()));
         }
+    }
+    if args.observations && !context {
+        return Err(syn::Error::new_spanned(
+            signature,
+            "observations requires first owned OwnedTaskContext",
+        ));
     }
     if args.buffer && !context {
         return Err(syn::Error::new_spanned(

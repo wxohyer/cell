@@ -85,6 +85,35 @@ message、field，检查文本预算与字段归属；未知业务码变为受�
 失败不产生默认成功输出，效果已经发生时不声称回滚。原生 Function 必须是可信、短时且有界的代码；
 本 SDK 不对任意原生 Rust 代码提供抢占或客体隔离。
 
+## 可信内置有限 Task（M6B1 SDK）
+
+`observations=true` 显式选择 owned Task adapter，仅用于 scalar compute Task；第一个参数为
+`OwnedTaskContext`，返回 `BlueprintTask<O>`，O 仍为 sealed `BlueprintOutputs`，可为
+`NodeResult<T>`、tuple 或 Rust 别名。Context 不进入 Pin，也没有公开构造器/Default。
+`NativeLibrary::start_task_exact` 校验完整引用、当前目标、全部当前 grants 和标量输入后调用短时
+factory。这个 SDK 入口不签发 Runtime permit，也不授予外部代码运行权限。
+
+`ctx.finite_fold(total,state,step,finish)` 只接受 1..1,000,000 总量；`NativeTask::poll` 每次最多
+256 units（宿主可收紧），`work_units` 表示本次真实执行的 step 次数，成功 step 后才推进
+completed。返回 Pending、只出现一次的 Ready、随后 Consumed；零额度不执行 step/finish。
+Context clone 保留同 call 身份、累计工作/值/Host-call 预算、取消与 sticky fatal；factory 返回
+其他 call 的 Task 或提前 poll 未正式接纳的 driver 均拒绝，捕获局部系统错误后返回 Ok 也不成功。
+`TaskCancellation` 只能取消，不能复位；取消使用系统 `NodeErrorKind::Cancelled`。
+
+诊断仅 `cell.diagnostic.log`、`cell.diagnostic.progress`，声明与宿主当前 grants 同时必需。
+`log` 限 4096 UTF-8 字节，`with_progress(label)` 限 256 字节；进度自动从真实成功完成量派生，
+初始零和最多 32 个里程碑，不能提交任意百分比。每 call 最多 64 events / 64 KiB，计费先于复制，
+并与输入/最终输出共用 InvocationLimits 的累计字节和 64 次 Host-call 上限。
+`drain_observations` 只取候选，不退款、重置序号或授予 Source/Run/Owner 权威；Runtime 必须另行
+接纳每个候选。100% 只表示计算步骤已完成，不能替代最终输出接纳。
+
+旧同步 Function、guest/raw/Wire、buffer 和 typed 执行入口保持原边界，不能导出这种 owned Task。
+泛型 Rust step 无法被本 SDK 抢占，也没有 heap/硬实时沙箱；只适合受信、已审计且短时有界的
+内置算法。App 第一版单独批准 SHA-256 32 字节状态，不因此开放任意 Rust 插件。
+[finite_task 示例](examples/finite_task.rs)真实分片计算 65,536 轮 SHA-256，核对独立循环参考与实际
+单位/观测数；运行入口为 `cargo run --locked -p cell_blueprint_function --example finite_task`。
+这层 SDK 验证不代表 Runtime、实际编辑器双端运行或保存重开已经完成。
+
 ## 摘要与验证
 
 `canonical_contract_bytes` 按契约固定投影剔除展示元数据、规范排序稳定集合、归一标量，

@@ -42,6 +42,8 @@ pub(crate) fn function_with_sdk(
     let id_const = generated_ident(name, "__cell_blueprint_id_");
     let static_const = generated_ident(name, "__cell_blueprint_static_");
     let buffer_const = generated_ident(name, "__cell_blueprint_buffer_");
+    let observations_const = generated_ident(name, "__cell_blueprint_observations_");
+    let observations = args.observations;
     // Every local name includes an extra prefix before the original identifier,
     // so even a function named __cell_inputs cannot be shadowed by its wrapper.
     let invoke_name = generated_ident(name, "__cell_invoke_");
@@ -63,7 +65,13 @@ pub(crate) fn function_with_sdk(
         .map(|category| quote!(#category))
         .unwrap_or_else(|| quote!(#category_name));
     let description = LitStr::new(&signature::description(&item), name.span());
-    let output_type = &shape.output;
+    let resolved_output: Type = if observations {
+        let ty = &shape.output;
+        syn::parse_quote!(<#ty as #sdk::BlueprintTaskReturn>::Output)
+    } else {
+        shape.output.clone()
+    };
+    let output_type = &resolved_output;
     let output_count = args.outputs.len();
     let buffer = args.buffer;
     let outputs_trait = if buffer {
@@ -76,7 +84,9 @@ pub(crate) fn function_with_sdk(
     } else {
         quote!(#sdk::PreparedInputs)
     };
-    let owned_type = if buffer {
+    let owned_type = if observations {
+        quote!(#sdk::NativeTask)
+    } else if buffer {
         quote!(#sdk::buffer::OwnedOutputs)
     } else {
         quote!(#sdk::OwnedOutputs)
@@ -214,7 +224,12 @@ pub(crate) fn function_with_sdk(
         .as_ref()
         .map(|category| quote!(::std::option::Option::Some(#category)))
         .unwrap_or_else(|| quote!(::std::option::Option::None));
-    let (context_arg, invoker) = if buffer {
+    let (context_arg, invoker) = if observations {
+        (
+            quote!(, #context_name: #sdk::OwnedTaskContext),
+            quote!(#sdk::NativeInvoker::TaskFactory(#invoke_name)),
+        )
+    } else if buffer {
         (
             quote!(, #context_name: &mut #sdk::buffer::BufferContext<'_>),
             quote!(#sdk::NativeInvoker::BufferCompute(#invoke_name)),
@@ -237,6 +252,11 @@ pub(crate) fn function_with_sdk(
     } else {
         quote!(#(#values),*)
     };
+    let adapt_return = if observations {
+        quote!(::std::result::Result::Ok(#sdk::BlueprintTaskReturn::into_native(__cell_result, &[#(#output_keys),*])))
+    } else {
+        quote!(#owned_type::from_return(__cell_result, &[#(#output_keys),*]))
+    };
     Ok(quote! {
         #item
 
@@ -247,6 +267,9 @@ pub(crate) fn function_with_sdk(
         #(#cfg)*
         #[doc(hidden)]#[allow(non_upper_case_globals)]
         #visibility const #buffer_const:bool=#buffer;
+        #(#cfg)*
+        #[doc(hidden)]#[allow(non_upper_case_globals)]
+        #visibility const #observations_const:bool=#observations;
 
         #(#cfg)*
         #[doc(hidden)]
@@ -261,7 +284,7 @@ pub(crate) fn function_with_sdk(
 
         #(#cfg)*
         const _: () = {
-            assert!(<#output_type as #outputs_trait>::TYPES.len() == #output_count,
+            ::std::assert!(<#output_type as #outputs_trait>::TYPES.len() == #output_count,
                 "Blueprint output count does not match the resolved Rust return type");
             #(#assertions)*
         };
@@ -271,7 +294,7 @@ pub(crate) fn function_with_sdk(
         #visibility fn #helper(#library_name: &str, #category_name: &str) -> #sdk::NativeCallable {
             fn #invoke_name(#inputs_name: &#prepared_type #context_arg) -> #sdk::NodeResult<#owned_type> {
                 let __cell_result = #name(#call_args);
-                #owned_type::from_return(__cell_result, &[#(#output_keys),*])
+                #adapt_return
             }
             #sdk::NativeCallable::new(#sdk::CallableSpec {
                 id: ::std::string::String::from(#id), version: ::std::string::String::from(#version),
@@ -476,6 +499,10 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
         .iter()
         .map(|path| helper_path(path, "__cell_blueprint_buffer_"))
         .collect::<Vec<_>>();
+    let observation_flags = functions
+        .iter()
+        .map(|path| helper_path(path, "__cell_blueprint_observations_"))
+        .collect::<Vec<_>>();
     let guest_exports = if guest {
         let descriptors = functions
             .iter()
@@ -522,13 +549,19 @@ pub(crate) fn library_with_sdk(args: LibraryArgs, sdk: TokenStream) -> syn::Resu
                 while i < a.len() { if a[i] != b[i] { return false; } i += 1; }
                 true
             }
-            let __cell_flags:&[bool]=&[#(#buffer_flags),*];let mut __cell_flag_i=0;while __cell_flag_i<__cell_flags.len(){assert!(__cell_flags[__cell_flag_i]==#buffer_profile,"function context and library profile must match");__cell_flag_i+=1;}
+            let __cell_observations:&[bool]=&[#(#observation_flags),*];
+            let mut __cell_observation_i=0;
+            while __cell_observation_i<__cell_observations.len() {
+                ::std::assert!(!#guest || !__cell_observations[__cell_observation_i],"owned observation Tasks cannot be guest exports");
+                __cell_observation_i+=1;
+            }
+            let __cell_flags:&[bool]=&[#(#buffer_flags),*];let mut __cell_flag_i=0;while __cell_flag_i<__cell_flags.len(){::std::assert!(__cell_flags[__cell_flag_i]==#buffer_profile,"function context and library profile must match");__cell_flag_i+=1;}
             let __cell_ids: &[&str] = &[#(#ids),*];
             let mut i = 0;
             while i < __cell_ids.len() {
                 let mut j = i + 1;
                 while j < __cell_ids.len() {
-                    assert!(!__cell_same_id(__cell_ids[i], __cell_ids[j]), "duplicate exported Blueprint function ID");
+                    ::std::assert!(!__cell_same_id(__cell_ids[i], __cell_ids[j]), "duplicate exported Blueprint function ID");
                     j += 1;
                 }
                 i += 1;

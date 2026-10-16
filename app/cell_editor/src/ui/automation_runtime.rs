@@ -463,7 +463,7 @@ impl CellEditor {
                 "reserved":region.reserved.map(RuntimeOwnerRef::from),
             })).collect::<Vec<_>>();
         Ok(
-            json!({"run":observation.run,"state":format!("{:?}",observation.state).to_lowercase(),"source_stale":observation.source_stale,"active_seconds":observation.active_time.as_secs_f64(),"owners":owners,"instances":instances,"ui":ui,"regions":regions,"audio":live.host.scene_host.observe_audio(),"tasks":observation.tasks,"waiting":observation.waiting,"service_waits":observation.service_waits,"queued_events":observation.queued_events,"faulted_instances":observation.faulted_instances,"diagnostics":observation.diagnostics.iter().map(|e|json!({"kind":format!("{:?}",e.kind).to_lowercase(),"message_redacted":true})).collect::<Vec<_>>(),"author_history_changed":false}),
+            json!({"run":observation.run,"state":format!("{:?}",observation.state).to_lowercase(),"source_stale":observation.source_stale,"active_seconds":observation.active_time.as_secs_f64(),"owners":owners,"instances":instances,"ui":ui,"regions":regions,"audio":live.host.scene_host.observe_audio(),"library_diagnostics":{"grant_generation":live.host.diagnostic_grant_generation(),"enabled":live.host.diagnostic_enabled() && matches!(observation.state,cell_runtime::RunState::Running | cell_runtime::RunState::Paused)},"tasks":observation.tasks,"waiting":observation.waiting,"service_waits":observation.service_waits,"queued_events":observation.queued_events,"faulted_instances":observation.faulted_instances,"diagnostics":observation.diagnostics.iter().map(|e|json!({"kind":format!("{:?}",e.kind).to_lowercase(),"message_redacted":true})).collect::<Vec<_>>(),"author_history_changed":false}),
         )
     }
     pub(super) fn automation_runtime_poll(&self, sequence: u64) -> Reply {
@@ -593,6 +593,16 @@ impl CellEditor {
             RuntimeIntent::Stop { .. } => {
                 self.stop_application_run();
                 Ok(json!({"run":current,"state":"stopped","author_history_changed":false}))
+            }
+            RuntimeIntent::RevokeDiagnostics {
+                run,
+                expected_grant_generation,
+            } => {
+                self.revoke_application_library_diagnostics(run, expected_grant_generation)
+                    .map_err(runtime_error)?;
+                Ok(
+                    json!({"run":run,"diagnostic_grant_generation":expected_grant_generation.saturating_add(1),"revoked":true,"author_history_changed":false}),
+                )
             }
             RuntimeIntent::Observe { .. } => self.runtime_observation(),
             RuntimeIntent::Interfaces { instance } => {

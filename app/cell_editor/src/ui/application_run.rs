@@ -607,6 +607,7 @@ impl CellEditor {
             .view
             .is_some_and(|view| self.declarative.runtime().scene().focused_widget() == Some(view));
         self.application_run_ui.deferred_start_input = None;
+        self.application_run_ui.authorization_retry.clear();
         for (_, request) in self.application_run_ui.scene_read_queue.drain(..) {
             request.context.cancellation.cancel();
         }
@@ -807,6 +808,33 @@ impl CellEditor {
     }
     /// Consume preparation receipts independently of visible frames; never tick the VM or clock.
     pub(super) fn service_application_run_preparation(&mut self) -> bool {
+        if let Some((key, result)) = self.application_run_ui.authorization_retry.poll() {
+            let current = self
+                .application_run_ui
+                .shared
+                .borrow()
+                .as_ref()
+                .is_some_and(|live| {
+                    live.run.observe().run == key.run
+                        && live.run.observe().state == RunState::Running
+                        && self.application_run_ui.bound_session_generation
+                            == Some(key.session_generation)
+                        && self.project_controller.application_session_generation()
+                            == key.session_generation
+                        && live.host.has_pending_builtins()
+                });
+            if current {
+                if let Err(error) = result {
+                    self.stop_application_run();
+                    self.run_output
+                        .fail(&format!("运行授权重试任务失败：{error}"));
+                } else {
+                    // The read result is only a wake. The ordinary continuation
+                    // below reauthorizes the current source before any work.
+                    self.application_run_ui.request_runtime_progress();
+                }
+            }
+        }
         let before = (
             self.application_run_ui
                 .preparing
@@ -899,7 +927,7 @@ impl CellEditor {
             .shared
             .borrow()
             .is_some()
-            .then(|| self.project_controller.application_run_source());
+            .then(|| self.project_controller.application_run_install_source());
         let mut visible_diagnostic = self
             .application_run_ui
             .shared
@@ -951,17 +979,49 @@ impl CellEditor {
             }
         }
         let mut authorization_error = None;
+        let mut authorization_retry = None;
+        let mut show_diagnostic_console = false;
         let mut shared = self.application_run_ui.shared.borrow_mut();
         if let Some(live) = shared.as_mut() {
             // Preparation only queues startup. Late notifications cannot take
             // its first time slice, but receipts still drain while debug-paused.
             let may_advance = presentation || live.run.has_started_normal_tick();
             live.authorized = false;
+            let mut temporarily_unavailable = source.as_ref().is_some_and(|source| {
+                source.as_ref().is_err_and(|error| {
+                    matches!(
+                        error.code(),
+                        cell_project::ProjectSessionErrorCode::Busy
+                            | cell_project::ProjectSessionErrorCode::RevisionConflict
+                    )
+                })
+            });
+            if let Some(Err(error)) = &source
+                && !temporarily_unavailable
+            {
+                authorization_error = Some(format!("运行来源授权已失效：{error}"));
+            }
             if let Some(Ok((session, revision, _))) = &source {
-                if *revision != live.run.frozen_input().project_revision
-                    || session.author_cursor().ok() != Some(live.run.frozen_input().author_cursor)
-                {
+                if *revision != live.run.frozen_input().project_revision {
                     live.run.source_changed();
+                }
+                match session.author_cursor() {
+                    Ok(cursor) if cursor != live.run.frozen_input().author_cursor => {
+                        live.run.source_changed()
+                    }
+                    Ok(_) => {}
+                    Err(error)
+                        if matches!(
+                            error.code(),
+                            cell_project::ProjectSessionErrorCode::Busy
+                                | cell_project::ProjectSessionErrorCode::RevisionConflict
+                        ) =>
+                    {
+                        temporarily_unavailable = true
+                    }
+                    Err(error) => {
+                        authorization_error = Some(format!("运行作者授权已失效：{error}"))
+                    }
                 }
                 let assets = live
                     .run
@@ -977,14 +1037,52 @@ impl CellEditor {
                     &assets,
                     *revision,
                 ) {
-                    Ok(()) => live.authorized = true,
+                    Ok(()) if !temporarily_unavailable && authorization_error.is_none() => {
+                        live.authorized = true
+                    }
+                    Ok(()) => {}
                     Err(error)
                         if matches!(
                             error.code(),
                             cell_project::ProjectSessionErrorCode::Busy
                                 | cell_project::ProjectSessionErrorCode::RevisionConflict
-                        ) => {}
+                        ) =>
+                    {
+                        temporarily_unavailable = true
+                    }
                     Err(error) => authorization_error = Some(format!("运行授权已失效：{error}")),
+                }
+            }
+            if live.authorized {
+                self.application_run_ui.authorization_retry.clear();
+            } else if temporarily_unavailable
+                && authorization_error.is_none()
+                && live.run.observe().state == RunState::Running
+                && live.host.has_pending_builtins()
+            {
+                // A genuine suspended builtin exists (possibly from explicit
+                // debug execution), so this never bootstraps ordinary startup.
+                if let Some(generation) = self.application_run_ui.bound_session_generation {
+                    authorization_retry = Some((
+                        crate::application_run_authorization_retry::RetryKey {
+                            run: live.run.observe().run,
+                            session_generation: generation,
+                        },
+                        live.run.frozen_input().project,
+                        source
+                            .as_ref()
+                            .and_then(|s| s.as_ref().ok())
+                            .map(|(_, revision, _)| *revision)
+                            .unwrap_or(live.run.frozen_input().project_revision),
+                        live.run
+                            .frozen_input()
+                            .assets
+                            .keys()
+                            .map(|k| k.asset)
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .into_iter()
+                            .collect::<Vec<_>>(),
+                    ));
                 }
             }
             if !live.authorized {
@@ -996,6 +1094,10 @@ impl CellEditor {
                 live.platform = Default::default();
                 live.flush_input = false;
             }
+            // Unrelated project authorization must not consume the algorithm's
+            // soft time allowance. Both completion drains still share this one
+            // budget, including trusted factory setup and subsequent slices.
+            live.host.begin_library_advance();
             if live.authorized
                 && matches!(
                     live.run.observe().state,
@@ -1094,13 +1196,38 @@ impl CellEditor {
                 }
             }
             let observation = live.run.observe();
-            if !presentation
-                && may_advance
+            if may_advance
                 && live.authorized
                 && observation.state == RunState::Running
-                && (observation.ready_items > 0 || observation.queued_events > 0)
+                && ((!presentation
+                    && (observation.ready_items > 0 || observation.queued_events > 0))
+                    || live.host.builtin_work_ready())
             {
                 self.application_run_ui.request_runtime_progress();
+            }
+            let display_enabled = live.host.diagnostic_enabled()
+                && matches!(observation.state, RunState::Running | RunState::Paused);
+            let stamp = (
+                observation.run,
+                live.host.diagnostic_generation(),
+                live.host.diagnostic_grant_generation(),
+                display_enabled,
+            );
+            if live.authorized && self.application_run_ui.diagnostic_display_stamp != Some(stamp) {
+                let snapshot = live
+                    .host
+                    .diagnostic_snapshot(observation.run, observation.state);
+                if !snapshot.rows.is_empty()
+                    && self.application_run_ui.diagnostic_output_run != Some(observation.run)
+                {
+                    self.application_run_ui.diagnostic_output_run = Some(observation.run);
+                    show_diagnostic_console = true;
+                }
+                self.run_output.set_library_progress(Some(snapshot));
+                self.application_run_ui.diagnostic_display_stamp = Some(stamp);
+            } else if !live.authorized {
+                self.run_output.set_library_progress(None);
+                self.application_run_ui.diagnostic_display_stamp = None;
             }
             append_run_diagnostics(
                 &mut self.run_output,
@@ -1150,6 +1277,23 @@ impl CellEditor {
             }
         }
         drop(shared);
+        if let Some((key, project, revision, assets)) = authorization_retry
+            && let Some(session) = self
+                .project_controller
+                .application_authorization_retry_source(project, key.session_generation)
+            && let Err(error) = self
+                .application_run_ui
+                .authorization_retry
+                .request(key, session, project, revision, assets)
+        {
+            self.stop_application_run();
+            self.run_output
+                .fail(&format!("运行授权重试派发失败：{error}"));
+        }
+        if show_diagnostic_console {
+            self.show_run_output();
+            self.refresh_ui_test_layer_context();
+        }
         if !self.application_run_ui.scene_tasks.is_pending() {
             while let Some((run, request)) = self.application_run_ui.scene_read_queue.pop_front() {
                 if request.context.cancellation.is_cancelled() {
@@ -1393,6 +1537,8 @@ impl CellEditor {
         self.run_output
             .register_runtime_sources(run_id, &input.frozen);
         self.run_output.begin(run_id, &label);
+        self.application_run_ui.diagnostic_output_run = None;
+        self.application_run_ui.diagnostic_display_stamp = None;
         *self.application_run_ui.shared.borrow_mut() = Some(LiveApplicationUi {
             run,
             host,
@@ -1741,4 +1887,30 @@ async fn read_run_cursor(
     crate::run_input::read_with_backoff(context, || std::future::ready(session.author_cursor()))
         .await
         .map_err(|error| error.to_string())
+}
+
+impl CellEditor {
+    /// GUI and Bridge revoke the same current Run capability. This only
+    /// reduces runtime authority; it never writes or undoes author content.
+    pub(super) fn revoke_application_library_diagnostics(
+        &mut self,
+        run: ::blueprint::RunId,
+        expected_generation: u64,
+    ) -> Result<(), String> {
+        let mut shared = self.application_run_ui.shared.borrow_mut();
+        let live = shared.as_mut().ok_or("运行已结束，未撤销其他运行的权限")?;
+        let observation = live.run.observe();
+        if observation.run != run
+            || !matches!(observation.state, RunState::Running | RunState::Paused)
+        {
+            return Err("运行身份已改变，未撤销其他运行的权限".into());
+        }
+        live.host
+            .revoke_diagnostics(expected_generation)
+            .map_err(|error| error.to_string())?;
+        self.run_output
+            .set_library_progress(Some(live.host.diagnostic_snapshot(run, observation.state)));
+        self.application_run_ui.request_runtime_progress();
+        Ok(())
+    }
 }

@@ -1,0 +1,16 @@
+{
+  "instance": {
+    "build": "cell_editor 0.1.0:362700176:1792132038439366475",
+    "executable": "/Volumes/App/codex/cell/blueprint-function-library/m6/b1/native-app-v3/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+    "instance": "688b59bf-7b6f-4382-9400-5829f3eedd96",
+    "pid": 44577,
+    "protocol": 1,
+    "schema_id": "cell.automation_instance",
+    "socket": "/tmp/cell-editor-baseline-1-501/688b59bf-7b6f-4382-9400-5829f3eedd96.sock",
+    "started_unix_ms": 1792133566621
+  },
+  "complete_query_equals_saved_restored_baseline": true,
+  "project_revision": 5,
+  "document_revision": 7,
+  "dirty": false
+}

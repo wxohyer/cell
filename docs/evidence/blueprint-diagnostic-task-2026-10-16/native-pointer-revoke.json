@@ -1,0 +1,224 @@
+{
+  "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90",
+  "revoked_by_actual_CUA_pointer": true,
+  "before_resume": {
+    "active_seconds": 0.116021669,
+    "audio": {
+      "device": "Running",
+      "listener_available": true,
+      "sources": []
+    },
+    "author_history_changed": false,
+    "diagnostics": [],
+    "faulted_instances": 0,
+    "instances": [
+      {
+        "faulted": false,
+        "handle": {
+          "generation": 1,
+          "instance": "bpinstance:01a14379-a671-7a13-ba67-0de9cc8f1713",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a14379-a670-7441-acdc-8377b8e85db5",
+            "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90"
+          }
+        },
+        "owner_state": "ready",
+        "queued_events": 0,
+        "source": {
+          "asset": "asset:01a1433d-a547-76e1-bdd2-a0d0a087bec4",
+          "definition": "bpdefinition:3fe6a55b-50e3-566d-9c92-a6c3d3e51f0f",
+          "project": "project:01a14325-7c7e-7232-aeb7-f9c9aa4557d4"
+        },
+        "tasks": 1,
+        "waiting": 0
+      }
+    ],
+    "library_diagnostics": {
+      "enabled": false,
+      "grant_generation": 2
+    },
+    "owners": [
+      {
+        "handle": {
+          "generation": 1,
+          "owner": "bpowner:01a14379-a670-7441-acdc-8377b8e85db5",
+          "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90"
+        },
+        "instances": [
+          {
+            "generation": 1,
+            "instance": "bpinstance:01a14379-a671-7a13-ba67-0de9cc8f1713",
+            "owner": {
+              "generation": 1,
+              "owner": "bpowner:01a14379-a670-7441-acdc-8377b8e85db5",
+              "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90"
+            }
+          }
+        ],
+        "kind": "application",
+        "parent": null,
+        "state": "ready"
+      }
+    ],
+    "queued_events": 0,
+    "regions": [
+      {
+        "available": true,
+        "generation": 3,
+        "name": "left",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90",
+        "size": {
+          "height": 581.0,
+          "width": 720.0
+        }
+      },
+      {
+        "available": true,
+        "generation": 2,
+        "name": "main",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90",
+        "size": {
+          "height": 581.0,
+          "width": 1440.0
+        }
+      },
+      {
+        "available": true,
+        "generation": 3,
+        "name": "right",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90",
+        "size": {
+          "height": 581.0,
+          "width": 720.0
+        }
+      }
+    ],
+    "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90",
+    "service_waits": 0,
+    "source_stale": false,
+    "state": "paused",
+    "tasks": 1,
+    "ui": [],
+    "waiting": 0
+  },
+  "final": {
+    "active_seconds": 0.116021669,
+    "audio": {
+      "device": "Running",
+      "listener_available": true,
+      "sources": []
+    },
+    "author_history_changed": false,
+    "diagnostics": [
+      {
+        "kind": "host",
+        "message_redacted": true
+      }
+    ],
+    "faulted_instances": 0,
+    "instances": [
+      {
+        "faulted": false,
+        "handle": {
+          "generation": 1,
+          "instance": "bpinstance:01a14379-a671-7a13-ba67-0de9cc8f1713",
+          "owner": {
+            "generation": 1,
+            "owner": "bpowner:01a14379-a670-7441-acdc-8377b8e85db5",
+            "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90"
+          }
+        },
+        "owner_state": "ready",
+        "queued_events": 0,
+        "source": {
+          "asset": "asset:01a1433d-a547-76e1-bdd2-a0d0a087bec4",
+          "definition": "bpdefinition:3fe6a55b-50e3-566d-9c92-a6c3d3e51f0f",
+          "project": "project:01a14325-7c7e-7232-aeb7-f9c9aa4557d4"
+        },
+        "tasks": 0,
+        "waiting": 0
+      }
+    ],
+    "library_diagnostics": {
+      "enabled": false,
+      "grant_generation": 2
+    },
+    "owners": [
+      {
+        "handle": {
+          "generation": 1,
+          "owner": "bpowner:01a14379-a670-7441-acdc-8377b8e85db5",
+          "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90"
+        },
+        "instances": [
+          {
+            "generation": 1,
+            "instance": "bpinstance:01a14379-a671-7a13-ba67-0de9cc8f1713",
+            "owner": {
+              "generation": 1,
+              "owner": "bpowner:01a14379-a670-7441-acdc-8377b8e85db5",
+              "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90"
+            }
+          }
+        ],
+        "kind": "application",
+        "parent": null,
+        "state": "ready"
+      }
+    ],
+    "queued_events": 0,
+    "regions": [
+      {
+        "available": true,
+        "generation": 4,
+        "name": "left",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90",
+        "size": {
+          "height": 865.0,
+          "width": 568.0
+        }
+      },
+      {
+        "available": true,
+        "generation": 3,
+        "name": "main",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90",
+        "size": {
+          "height": 865.0,
+          "width": 1136.0
+        }
+      },
+      {
+        "available": true,
+        "generation": 4,
+        "name": "right",
+        "occupant": null,
+        "reserved": null,
+        "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90",
+        "size": {
+          "height": 865.0,
+          "width": 568.0
+        }
+      }
+    ],
+    "run": "bprun:01a14379-a670-7441-acdc-83684e86eb90",
+    "service_waits": 0,
+    "source_stale": false,
+    "state": "completed",
+    "tasks": 0,
+    "ui": [],
+    "waiting": 0
+  },
+  "complete_author_query_equal": true
+}

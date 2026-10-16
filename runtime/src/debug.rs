@@ -673,6 +673,7 @@ impl RunSession {
                 DebugTargetState::Waiting
             }
             InvocationState::Completed(values) => {
+                self.library_observations.retire_task(id);
                 self.retain_debug_terminal(&task, DebugTargetState::Completed, None);
                 self.scheduler.active.remove(&owner);
                 let return_step = self.debug.cross_steps.remove(&id);
@@ -714,6 +715,7 @@ impl RunSession {
                 });
             }
             InvocationState::Cancelled => {
+                self.library_observations.retire_task(id);
                 self.retain_debug_terminal(&task, DebugTargetState::Cancelled, None);
                 self.scheduler.active.remove(&owner);
                 self.finish_public_vm(id, Err("selected task cancelled".into()));
@@ -726,6 +728,7 @@ impl RunSession {
                 });
             }
             InvocationState::Faulted(message) => {
+                self.library_observations.retire_task(id);
                 self.retain_debug_terminal(&task, DebugTargetState::Faulted, Some(message));
                 self.scheduler.active.remove(&owner);
                 let return_step = self.debug.cross_steps.remove(&id);

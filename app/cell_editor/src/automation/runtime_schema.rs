@@ -49,6 +49,15 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
     let run = typed_id::<blueprint::RunId>();
     let mut tools = vec![
         (
+            "run.diagnostics.revoke",
+            "Revoke only the exact current Run diagnostic grant generation. Does not change author state or transfer authority to another run. Write grant required.",
+            object(
+                json!({"run":run,"expected_grant_generation":{"type":"integer","minimum":1}}),
+                &["run", "expected_grant_generation"],
+            ),
+            false,
+        ),
+        (
             "run.cancel_start",
             "Cancel only the exact observed preparation sequence. Does not restart or cancel an unrelated run. Start still reports its original cancellation result; ack is never cancellation. Write grant required.",
             object(
@@ -160,6 +169,10 @@ mod tests {
             ("run.pause", json!({"run":owner.run})),
             ("run.resume", json!({"run":owner.run})),
             ("run.stop", json!({"run":owner.run})),
+            (
+                "run.diagnostics.revoke",
+                json!({"run":owner.run,"expected_grant_generation":1}),
+            ),
             ("run.observe", json!({"run":null})),
             ("run.ui.observe", json!({"owner":owner})),
             (
@@ -187,6 +200,7 @@ mod tests {
             "run.ui.observe",
             "run.ui.perform",
             "run.interfaces",
+            "run.diagnostics.revoke",
         ] {
             assert!(super::super::runtime_protocol::tool_request(name, json!({})).is_err());
         }

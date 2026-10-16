@@ -37,7 +37,19 @@ Agent/CLI 使用相同操作和当前图完整 SemanticRef。作者保存精确�
 编译器从组合根冻结目录核验真实实现；运行使用实际 SDK wrapper，不执行节点保存的描述文本。
 `PreparedRunInput` 保存此次运行的函数目录，编译 fingerprint 纳入精确引用，活动运行不追随作者升级。
 
-当前生产目录只提供 compute Function。SDK/Runtime 的 Query/Effect 能力不等于 UI 上下文目标已经
+生产目录另提供 `org.cell.diagnostic` / `cell-diagnostic-1` 的“分片 SHA-256 迭代”compute Task。
+seed 最多 4096 UTF-8 字节，迭代轮数 1..1,000,000，默认 65,536；先计算 seed 的 SHA-256，
+再对固定 32 字节摘要迭代，输出 64 字符 hex。进度来自实际迭代次数，“计算完成，等待输出接纳”
+与 Runtime 的“输出已接纳”分开显示。首条进度打开现有输出面板一次，最多 8 行、每秒 10 次投影；
+暂停不运行工厂或分片，停止、Owner 退休及本次运行撤权取消工作。独立调试取消保留原完成计数并
+显示“已取消”，不终结同次 invocation 中其他已接纳调用。输出面板“撤销诊断授权”
+及 Bridge `run.diagnostics.revoke` 共用当前 Run 和授权代次检查，不写作品或持久权限。
+诊断能力只授权此确切可信内置发行，不开放旧外包 profile 的 imports。Rust 分片是可信协作计算，
+不提供任意 Rust 回调的抢占或堆内存沙箱。实施范围与验收门见
+[M6B1 方案](../../docs/development/blueprint-function-library-m6b1-plan.md)及
+[双端验收](../../docs/evidence/blueprint-diagnostic-task-2026-10-16/README.md)。
+
+SDK/Runtime 的 Query/Effect 能力不等于 UI 上下文目标已经
 接入函数库；蓝图 Self 是行为 Instance handle，而 UI 值操作要求真实 UiWidget object handle。
 因此 UI/Scene 查询和修改继续使用现有类型化 Host 节点，不把名字、整数或 Self 伪装成控件对象。
 生产库的受控 Handle/Binding 上下文按独立需求接入。项目外部函数包已支持 scalar、buffer、

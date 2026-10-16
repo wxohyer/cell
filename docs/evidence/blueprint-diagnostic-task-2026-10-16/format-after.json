@@ -1,0 +1,11 @@
+{
+  "argv": [
+    "python3",
+    "scripts/check_format_baseline.py"
+  ],
+  "started_utc": "2026-10-16T07:00:30.059769+00:00",
+  "elapsed_seconds": 4.6912312080021366,
+  "exit": 0,
+  "registry_sha256": "b10aace0e687004cbfcda617bcaa90c4239b31e16e1707dfe82167a05b4e1a0d",
+  "log_sha256": "596ae2bd220568e2958bedf2eb733d45cccda2d77d9499fa06c0ef7c62b1ad26"
+}

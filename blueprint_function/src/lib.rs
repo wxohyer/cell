@@ -11,8 +11,13 @@ mod native;
 mod scalar;
 mod static_author;
 pub use static_author::StaticAuthorValue;
+pub mod task;
 pub mod typed;
 pub mod wire;
+pub use task::{
+    BlueprintTask, BlueprintTaskReturn, NativeTask, NativeTaskPoll, OwnedTaskContext,
+    TaskCancellation, TaskLimits, TaskObservation, TaskObservationKind,
+};
 
 pub mod definition {
     pub use blueprint_definition::function_library::*;

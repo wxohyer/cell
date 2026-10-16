@@ -91,6 +91,25 @@ pub trait HostDispatcher {
             ))
         }
     }
+    /// Current central policy must approve this exact suspended call, not guest metadata.
+    fn authorize_library_observations(
+        &self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &CompiledLibraryCall,
+    ) -> Result<(), LibraryCallError> {
+        Err(crate::library_observations::observation_permission())
+    }
+    /// Receives an already validated and charged candidate. Default is fail closed.
+    fn publish_library_observation(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _source: &SourceLocation,
+        _observation: crate::LibraryObservation,
+    ) -> Result<(), LibraryCallError> {
+        Err(crate::library_observations::observation_permission())
+    }
     fn library_function(
         &mut self,
         _scope: &InvocationScope,

@@ -23,7 +23,9 @@ Query 宿主外部状态改变后，在下一 VM slice 前调用 `notify_library
 业务错误分类、code、冻结实现和实际 SourceLocation，不依赖解析错误字符串。
 
 真实 SDK 的 compute/query/write 经 RunSession/RuntimeHost 的测试与 Task 受控回执测试分开。
-本阶段没有 Native 后台库执行器、外部 WASM/Worker、作者节点或导入 GUI；这些仍需后续集成验收。
+Native／Web 后端、作者节点和导入 GUI 由应用组合根拥有，完成状态与实际验收见
+[函数库 M6 方案](../docs/development/blueprint-function-library-m6-plan.md)及其各版证据；
+Runtime 的票据／预算测试不替代这些应用验收。
 
 ## 启动与所有权
 
@@ -476,3 +478,52 @@ typed Task 的 Runtime 捕获现在包括输入和参数两组。先按实际 Pr
 两组；App 不再从 binding 另行深复制参数。旧 `take_library_task_typed_inputs` 同样消耗
 整次领取，不能随后再次领取参数。领取前再次复核 proof，Owner 关闭、停止和迟到 ticket
 沿原生命周期拒绝；原 FIFO 背压、冻结输出及最终信用归还规则保持。
+
+## 受控库 Task 的日志与进度
+
+声明 `cell.diagnostic.log`／`cell.diagnostic.progress` 的 compute Task 在原 Host 已授权后，
+由 Runtime 捕获真实 `EffectCallId`（包括 evaluation ordinal），保留有界私有记录。普通空 capability
+Task 不建立该记录。Host begin 只排队；应用在借用 Host Task driver 之外，调用
+`prepare_library_observation_permit(ticket, host)`。只有原 ticket 已登记、VM 真正 Suspended
+于同一冻结 LibraryCall、Run Running、Owner Ready、实例仍有效且中央 Host 策略当前批准时，
+才签发不可构造／不可反序列化的 `LibraryObservationPermit`。重复签发共用同一真实 call，
+不能重置累计计费。
+
+`accept_library_observation(&permit, candidate, host)` 重新核验上述身份、冻结来源、单调序号、
+已声明能力与当前授权。默认 Host 两个诊断 hook 均拒绝。日志和进度是 owned DTO，正文长度
+分别限制为 4096／256 UTF-8 字节；进度总量固定且 completed 不回退。原运行消息与新候选共享
+冻结 SourceLocation 和分配预算校验；不按字符串推断权限或 Budget 分类。
+
+累计默认额度为每 call 64 条／64 KiB、invocation 128 条／128 KiB、Owner 1024 条／1 MiB、
+Run 4096 条／4 MiB。实际接纳先扣所有层级额度，再交给 Host；显示清空、后续节点或接收失败
+均不退款，不重发已接纳序号。Budget 始终是系统错误。调用完成只退休 call，invocation／Owner
+在其原生命周期结束时清理；Run 总量持续至 Run 结束。
+
+Paused 禁止签新 permit，已经生成的有界候选可按原 permit 接纳而不恢复 VM。完成 FIFO 满时，
+原 ticket 仍有效，候选序号防止重复日志；算法与结果交付由应用分开保留。Stop、Owner 退出、
+取消、完成或当前授权撤销后拒绝迟到候选。此协议不授予 Widget／Project 作者写能力，也不
+构成任意 Rust callback 的抢占或内存沙箱。
+
+2026-10-16 M6B1 Runtime 层定向验证：新增真实 VM 回归 9 项通过，完整
+`cargo test --locked --offline -p cell_runtime --lib` 221 项通过，
+`cargo check --locked --offline -p cell_runtime --target wasm32-unknown-unknown --lib` 通过。
+新增回归覆盖实际 effect identity/source、默认拒绝／当前撤权、Paused 已有候选、Stop／Owner
+退出、foreign ticket／Run、单调序号／进度、call 字节／条数、跨节点 invocation 与跨调用 Owner／Run
+累计、满 completion FIFO 和接收失败不退款。首轮复用的旧 fixture 缺少 SourceMap 导致 9 项拒绝；
+只在新诊断 fixture 中补齐冻结来源后通过，生产协议保持缺失来源即拒绝。应用组合根、实际
+Native／Chrome 展示、正式作品保存重开仍由本版应用验收单独完成。
+
+M6B1 整合追加：`revalidate_library_observation_permit(&permit, host)` 复用正式接纳前的私有
+身份／冻结来源检查，并重新执行当前 Host 授权；它明确要求 Running，供应用在下一次 poll 前
+核准旧 permit，不重签、也不重置计费。Paused 仍可走 accept 接收已生成候选。
+
+`complete_library_task_with_outcome` 返回 `LibraryTaskCompletionOutcome.error_kind`，描述由
+实际 receiving program／ExecutionLimits 验证并已进入原 FIFO 的规范化结果。原后端返回 Ok
+仍可能在此转为 Budget／Output；展示不能根据原候选推断成功。FIFO 满或任何未接纳错误不
+返回 outcome、不消费原 ticket。原 `complete_library_task` 保留原签名并委托新入口，现有调用方
+行为不变；outcome 表示队列接纳，不宣称 VM 已恢复或整个任务已完成。
+
+2026-10-16 追加验证：新低 value_bytes、满 FIFO outcome、poll 前重核真实 VM 回归 3 项通过；
+`library_` 聚焦 43 项通过，完整 Runtime lib 224 项通过，wasm32 生产 lib 检查通过。三项门的
+Runtime 源码前后 SHA 一致；首轮即通过，无新增编译错误或失败重试。旧 221 项结果保留为追加前
+快照，实际 App 输出状态与唤醒修复仍需组合根独立验收。

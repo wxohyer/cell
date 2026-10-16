@@ -155,57 +155,23 @@ impl Host for RuntimeHost<'_> {
                 "runtime message batch has foreign effect identity or exceeds count budget".into(),
             );
         }
-        let program = &self
-            .session
-            .instance(scope.instance)
-            .map_err(|error| error.to_string())?
-            .program;
         let mut bytes = 0usize;
         for message in &messages {
             message.validate()?;
-            if message.scope != *scope
-                || message.call != *call
-                || message.source.owner != program.owner
-            {
-                return Err("runtime message scope/effect/source identity mismatch".into());
+            if message.scope != *scope || message.call != *call {
+                return Err("runtime message scope/effect identity mismatch".into());
             }
-            let graph = program
-                .graphs
-                .get(&message.source.graph)
-                .ok_or("runtime message source graph is unknown")?;
-            if !graph.nodes.contains_key(&call.node) {
-                return Err("runtime message source node is unknown".into());
-            }
-            let expected = program
-                .sources
-                .nodes
-                .get(&(message.source.graph, call.node.clone()))
-                .cloned()
-                .unwrap_or(SourceLocation {
-                    owner: program.owner,
-                    graph: message.source.graph,
-                    node: None,
-                    pin: None,
-                    port: None,
-                });
-            if message.source != expected {
-                return Err("runtime message source location differs from frozen program".into());
-            }
+            self.session
+                .validate_runtime_message_source(scope, call, &message.source)
+                .map_err(|error| error.to_string())?;
             bytes = bytes
                 .checked_add(message.byte_len())
                 .and_then(|total| total.checked_add(std::mem::size_of::<RuntimeMessage>()))
                 .ok_or("runtime message batch size overflow")?;
         }
-        if bytes > self.session.limits.event_bytes
-            || self
-                .session
-                .live_bytes()
-                .saturating_add(self.session.inflight_bytes(scope))
-                .saturating_add(bytes)
-                > self.session.limits.live_bytes
-        {
-            return Err("runtime message whole batch exceeds allocation budget".into());
-        }
+        self.session
+            .validate_runtime_message_allocation(scope, bytes)
+            .map_err(|error| error.to_string())?;
         if messages.is_empty() {
             return Ok(());
         }
@@ -518,6 +484,17 @@ impl Host for RuntimeHost<'_> {
         } else {
             None
         };
+        let observations = binding.spec().capabilities.iter().any(|capability| {
+            capability == LIBRARY_LOG_CAPABILITY || capability == LIBRARY_PROGRESS_CAPABILITY
+        });
+        if observations {
+            if binding.spec().effect
+                != blueprint_definition::function_library::CallableEffect::Compute
+            {
+                return Err(library_protocol("observations require a compute Task"));
+            }
+            self.session.reserve_library_observation_call(scope, call)?;
+        }
         let ticket = self
             .dispatcher
             .begin_library_task(scope, call, binding, args)?;
@@ -530,6 +507,15 @@ impl Host for RuntimeHost<'_> {
         {
             self.dispatcher.cancel_task(scope, ticket);
             return Err(library_protocol("library task reused a live ticket"));
+        }
+        if observations {
+            if let Err(error) = self
+                .session
+                .capture_library_observation_call(ticket, *scope, call, binding)
+            {
+                self.dispatcher.cancel_task(scope, ticket);
+                return Err(error);
+            }
         }
         if let Some(input) = input {
             self.session.library_bytes_inputs.insert(ticket, input);
@@ -678,6 +664,7 @@ impl Host for RuntimeHost<'_> {
         Ok(ticket)
     }
     fn cancel_task(&mut self, scope: &InvocationScope, ticket: HostTaskHandle) {
+        self.session.library_observations.remove_ticket(ticket);
         self.session.library_bytes_inputs.remove(&ticket);
         self.session.library_typed_inputs.remove(&ticket);
         if self

@@ -42,9 +42,14 @@ fn input(context: &DataContext<'_>) -> DataValue {
 #[test]
 fn compiled_raw_guest_direct_typed_wire_and_complete_output_agree() {
     let guest = blueprint_guest_library().unwrap();
-    let raw =
-        cell_blueprint_function::typed::raw::decode_raw_library(blueprint_guest_record()).unwrap();
-    assert_eq!(guest.spec(), &raw.library);
+    // The raw-record accessor is intentionally exported only for Native tooling.
+    // The remaining direct guest / Wire comparison is still checked on wasm.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let raw = cell_blueprint_function::typed::raw::decode_raw_library(blueprint_guest_record())
+            .unwrap();
+        assert_eq!(guest.spec(), &raw.library);
+    }
     let library = guest.spec();
     let spec = &library.functions[0];
     let context = DataContext::new(library).unwrap();

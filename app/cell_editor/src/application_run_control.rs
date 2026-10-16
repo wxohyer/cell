@@ -88,6 +88,10 @@ pub(crate) struct ApplicationRunUi {
     pub event_once_paused: Option<web_time::Instant>,
     pub event_once_steps: u64,
     pub diagnostic_cursor: u64,
+    /// A diagnostic run opens its existing Console at most once.
+    pub diagnostic_output_run: Option<blueprint::RunId>,
+    pub diagnostic_display_stamp: Option<(blueprint::RunId, u64, u64, bool)>,
+    pub authorization_retry: crate::application_run_authorization_retry::AuthorizationRetry,
     pub waiting_scene_presentation: bool,
     pub previous_focus: Option<eui::WidgetId>,
     pub previous_focus_action: Option<(db::AssetId, crate::titlebar_toolbar::PrimaryAction)>,
@@ -130,6 +134,9 @@ impl Default for ApplicationRunUi {
             event_once_paused: None,
             event_once_steps: 0,
             diagnostic_cursor: 0,
+            diagnostic_output_run: None,
+            diagnostic_display_stamp: None,
+            authorization_retry: Default::default(),
             waiting_scene_presentation: false,
             previous_focus: None,
             previous_focus_action: None,
@@ -194,7 +201,7 @@ impl ApplicationRunUi {
                 matches!(
                     live.run.observe().state,
                     cell_runtime::RunState::Running | cell_runtime::RunState::Paused
-                ) && live.host.pending_library_tasks() > 0
+                ) && live.host.pending_external_library_tasks() > 0
                     || live.run.observe().state == cell_runtime::RunState::Running
                         && (live.run.observe().tasks > 0
                             || live.run.observe().queued_events > 0

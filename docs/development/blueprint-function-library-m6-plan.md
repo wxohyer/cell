@@ -2,7 +2,10 @@
 
 > 日期：2026-10-15。基线 `39fff1666dc8cd613632e152ae2abcb89384308d`。
 > 用户已要求五类全部推进、逐版验收，并已批准本方案“按方案实施，从 M6A 开始”。
-> 当前 M6A 的 compute Task 显式捕获切片已实现并通过双端验收；M6B–M6E 未实现，M6 整体未完成。
+> 当前 M6A 的 compute Task 显式捕获切片已实现并通过双端验收；
+> [M6B1 受控诊断 Task](blueprint-function-library-m6b1-plan.md)已完成双端验收，见
+> [本版证据](../evidence/blueprint-diagnostic-task-2026-10-16/README.md)。
+> M6B2 及 M6C–M6E 待逐版实施，M6 整体未完成。
 > 总设计见[统一设计](../architecture/blueprint-function-library-design.md)，历史验收见
 > [阶段进展](blueprint-function-library-progress.md)。本方案涉及运行语义与格式，先审查再实施。
 
@@ -179,5 +182,5 @@ fuel/截止、输入输出 transport、错误和诊断、Run/Owner/授权/类型
 持久状态或宽松格式迁移。若独立探针要求这些重大变化，先给出证据与替代设计，不暗中扩展。
 
 用户已按仓库重大架构规则确认五类范围及本方案。M6A 的 compute Task 显式捕获切片已完成，
-证据见[本版验收](../evidence/blueprint-function-library-m6a-2026-10-15/README.md)，其余阶段未实现；
+证据见[本版验收](../evidence/blueprint-function-library-m6a-2026-10-15/README.md)，M6B1 诊断切片亦已验收，M6B2 及 M6C–M6E 尚未实现；
 每个阶段的真实结果再追加到阶段进展，不能把本计划或批准当作完成收据。

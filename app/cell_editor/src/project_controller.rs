@@ -845,6 +845,18 @@ impl ProjectController {
                 .as_ref()
                 .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, source))
     }
+    /// Clone the existing session only for a paced, readonly availability probe.
+    /// Its future completion is never a freeze or execution authorization.
+    pub(crate) fn application_authorization_retry_source(
+        &self,
+        project: ProjectId,
+        generation: u64,
+    ) -> Option<ProjectSessionHandle> {
+        (self.session_binding_generation == generation
+            && self.current_project_id() == Some(project))
+        .then(|| self.session.clone())
+        .flatten()
+    }
     /// Typed install preflight over the already open unique session.
     pub(crate) fn application_run_install_source(
         &self,

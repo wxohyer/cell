@@ -52,6 +52,21 @@ compound derive/typed raw/Wire 待 M4C；本阶段不把 Struct/Enum/Vec 自动�
 标签不会自动证明 Rust 函数体的传递副作用。compute Function 必须 deterministic，宿主查询
 需要完整 Host epoch；同步 Native Function 调用始终拒绝 `call=task`。
 
+## Owned 诊断 Task
+
+显式 `observations=true` 只用于 scalar `pure,call="task"`。首参数必须是实际 owned
+`OwnedTaskContext`（别名可用），返回 `BlueprintTask<O>`；宏通过 sealed
+`BlueprintTaskReturn::Output` 的真实关联类型获取输出合同，不解析返回类型拼写。
+O 继续受 `BlueprintOutputs` 白名单和完整输出槽数约束，包括 `NodeResult` 与 tuple 别名。
+宏生成 `NativeInvoker::TaskFactory`，只有 SDK 独立 `start_task_exact` 可正式接纳 driver；
+原 Function、borrowed Context、typed、buffer 和 guest 导出明确拒绝此标签。
+
+仅允许显式 `cell.diagnostic.log` / `cell.diagnostic.progress` capabilities；标签不授予权限。
+函数体用 `ctx.finite_fold(total,state,step,finish).with_progress(label)`，没有自报百分比 API。
+进度、取消、sticky fatal、累计预算和单次 Ready 由同一 SDK call 状态管理。
+真实 Rust consumer 回归包含 SDK 重命名、Context/Task/NodeResult tuple 别名、错误 output、
+错误能力/上下文与 guest/profile 拒绝；旧 raw ABI 黄金保持独立验证。
+
 ## 显式 guest 导出
 
 M2 为库表增加可选 `guest: true`（默认 false）。此模式要求显式 exports 全部是无 Host 能力的

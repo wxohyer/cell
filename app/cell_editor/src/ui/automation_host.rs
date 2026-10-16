@@ -621,6 +621,7 @@ fn authorize_delegation(
                 | "run.pause"
                 | "run.resume"
                 | "run.stop"
+                | "run.diagnostics.revoke"
                 | "run.cancel_start"
                 | "run.ui.perform"
                 | "resource.function_package.prepare"

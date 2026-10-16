@@ -6,6 +6,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+pub(crate) mod diagnostic;
 mod numeric;
 
 #[blueprint_function(
@@ -167,23 +168,27 @@ pub(crate) fn registered() -> &'static NativeLibrary {
 pub(crate) fn catalog() -> &'static [blueprint_editor::LibraryCatalogEntry] {
     static CATALOG: OnceLock<Vec<blueprint_editor::LibraryCatalogEntry>> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        [registered(), numeric::registered()]
-            .into_iter()
-            .flat_map(|registered| {
-                let library = Arc::new(registered.spec().clone());
-                library
-                    .functions
-                    .iter()
-                    .map(|function| blueprint_editor::LibraryCatalogEntry {
-                        package_source: None,
-                        library: library.clone(),
-                        reference: registered
-                            .exact_ref(&function.id)
-                            .expect("registered function reference"),
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+        [
+            registered(),
+            numeric::registered(),
+            diagnostic::registered(),
+        ]
+        .into_iter()
+        .flat_map(|registered| {
+            let library = Arc::new(registered.spec().clone());
+            library
+                .functions
+                .iter()
+                .map(|function| blueprint_editor::LibraryCatalogEntry {
+                    package_source: None,
+                    library: library.clone(),
+                    reference: registered
+                        .exact_ref(&function.id)
+                        .expect("registered function reference"),
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
     })
 }
 fn unavailable(message: &str) -> LibraryCallError {
@@ -196,15 +201,22 @@ fn unavailable(message: &str) -> LibraryCallError {
 fn registered_for(
     binding: &CompiledLibraryCall,
 ) -> Result<&'static NativeLibrary, LibraryCallError> {
-    [registered(), numeric::registered()]
-        .into_iter()
-        .find(|library| library.spec().identity() == binding.reference().identity.library)
-        .ok_or_else(|| unavailable("function library identity has no registered code"))
+    [
+        registered(),
+        numeric::registered(),
+        diagnostic::registered(),
+    ]
+    .into_iter()
+    .find(|library| library.spec().identity() == binding.reference().identity.library)
+    .ok_or_else(|| unavailable("function library identity has no registered code"))
 }
 pub(crate) fn authorize(
     frozen: &[blueprint_editor::LibraryCatalogEntry],
     binding: &CompiledLibraryCall,
 ) -> Result<(), LibraryCallError> {
+    if binding.is_task() {
+        return diagnostic::authorize(frozen, binding);
+    }
     if binding.spec().effect != CallableEffect::Compute
         || binding.is_task()
         || !binding.spec().capabilities.is_empty()
@@ -290,6 +302,7 @@ pub(crate) fn sdk_error(error: NodeError) -> LibraryCallError {
         NodeErrorKind::InvalidOutput => LibraryCallErrorKind::Output,
         NodeErrorKind::BudgetExceeded => LibraryCallErrorKind::Budget,
         NodeErrorKind::PermissionDenied => LibraryCallErrorKind::Permission,
+        NodeErrorKind::Cancelled => LibraryCallErrorKind::Cancelled,
         NodeErrorKind::UnsupportedCall | NodeErrorKind::ContextUnavailable => {
             LibraryCallErrorKind::Unavailable
         }
@@ -412,6 +425,7 @@ mod tests {
         assert_eq!(
             catalog().len(),
             6 + numeric::registered().spec().functions.len()
+                + diagnostic::registered().spec().functions.len()
         );
         assert_eq!(
             run(

@@ -205,6 +205,91 @@ fn original_still_callable() { assert_eq!(pair(0.5).unwrap(),(0.5,1)); }
         String::from_utf8_lossy(&output.stderr)
     );
 
+    let owned_good = r#"
+use renamed_sdk::{blueprint_function,blueprint_library};
+type Context=renamed_sdk::OwnedTaskContext;
+type Output=renamed_sdk::NodeResult<(i64,String)>;
+type Task=renamed_sdk::BlueprintTask<Output>;
+#[blueprint_function(id="task",version="1.0.0",pure,call="task",observations=true,
+    capabilities("cell.diagnostic.progress"),outputs(value(id="value"),text(id="text")))]
+fn task(ctx:Context)->Task {ctx.finite_fold(2,0,|_,s,_|{*s+=1;Ok(())},|s|Ok((s,"ok".into()))).with_progress("rounds")}
+blueprint_library!{id:"org.example.task",namespace:"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",version:"1.0.0",functions:[task]}
+"#;
+    let output = compile(
+        &directory,
+        &dependencies,
+        &sdk,
+        "owned_task_aliases",
+        owned_good,
+    );
+    assert!(
+        output.status.success(),
+        "owned Task alias consumer failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for (name, source, expected) in [
+        (
+            "owned_task_function",
+            owned_good
+                .replace("call=\"task\"", "call=\"function\",deterministic")
+                .replace("capabilities(\"cell.diagnostic.progress\"),", ""),
+            "observations requires scalar compute Task",
+        ),
+        (
+            "owned_task_typed",
+            owned_good.replace("observations=true", "observations=true,typed=true"),
+            "observations requires scalar compute Task",
+        ),
+        (
+            "owned_task_buffer",
+            owned_good.replace("observations=true", "observations=true,buffer=true"),
+            "observations requires scalar compute Task",
+        ),
+        (
+            "owned_task_wrong_capability",
+            owned_good.replace("cell.diagnostic.progress", "cell.bound_scalar.read"),
+            "observations requires scalar compute Task",
+        ),
+        (
+            "owned_task_borrowed",
+            owned_good.replace("ctx:Context", "ctx:&Context"),
+            "first owned OwnedTaskContext",
+        ),
+        (
+            "owned_task_wrong_context",
+            owned_good.replace(
+                "type Context=renamed_sdk::OwnedTaskContext",
+                "type Context=i64",
+            ),
+            "mismatched types",
+        ),
+        (
+            "owned_task_wrong_outputs",
+            owned_good.replace(
+                "type Output=renamed_sdk::NodeResult<(i64,String)>",
+                "type Output=Vec<u8>",
+            ),
+            "BlueprintOutputs",
+        ),
+        (
+            "owned_task_guest",
+            owned_good.replace(
+                "version:\"1.0.0\",functions",
+                "version:\"1.0.0\",guest:true,functions",
+            ),
+            "owned observation Tasks cannot be guest exports",
+        ),
+    ] {
+        let output = compile(&directory, &dependencies, &sdk, name, &source);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{name} unexpectedly compiled");
+        assert!(
+            errors.contains(expected),
+            "{name}: expected {expected}, got {errors}"
+        );
+        fs::write(directory.join(format!("{name}.stderr.log")), &output.stderr).unwrap();
+    }
+
     let guest_good = r#"
 use renamed_sdk::{blueprint_function,blueprint_library};
 type Scalar=f64;

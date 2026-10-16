@@ -34,6 +34,7 @@ pub(crate) struct FunctionArgs {
     pub deterministic: bool,
     pub buffer: bool,
     pub typed: bool,
+    pub observations: bool,
     pub inputs: Vec<Field>,
     pub parameters: Vec<Field>,
     pub outputs: Vec<Field>,
@@ -207,6 +208,7 @@ impl Parse for FunctionArgs {
         let mut deterministic = false;
         let mut buffer = false;
         let mut typed = false;
+        let mut observations = false;
         let (mut inputs, mut parameters, mut outputs) = (vec![], vec![], vec![]);
         let (mut capabilities, mut errors) = (vec![], vec![]);
         for meta in metas(input)? {
@@ -267,6 +269,21 @@ impl Parse for FunctionArgs {
                             ));
                         }
                     });
+                }
+                "observations" => {
+                    if let Meta::NameValue(value) = &meta
+                        && let Expr::Lit(ExprLit {
+                            lit: Lit::Bool(value),
+                            ..
+                        }) = &value.value
+                    {
+                        observations = value.value;
+                    } else {
+                        return Err(syn::Error::new_spanned(
+                            meta,
+                            "observations requires explicit true or false",
+                        ));
+                    }
                 }
                 "typed" => {
                     if let Meta::NameValue(value) = &meta
@@ -367,6 +384,24 @@ impl Parse for FunctionArgs {
                 "M1 only generates compute Task descriptors; host tasks need a later executor",
             ));
         }
+        if observations
+            && (buffer
+                || typed
+                || host_reads
+                || effect != Effect::Compute
+                || call != Call::Task
+                || capabilities.iter().any(|v| {
+                    !matches!(
+                        v.value().as_str(),
+                        "cell.diagnostic.log" | "cell.diagnostic.progress"
+                    )
+                }))
+        {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                "observations requires scalar compute Task and only diagnostic capabilities",
+            ));
+        }
         if buffer
             && (effect != Effect::Compute
                 || call != Call::Task
@@ -412,6 +447,7 @@ impl Parse for FunctionArgs {
             deterministic,
             buffer,
             typed,
+            observations,
             inputs,
             parameters,
             outputs,

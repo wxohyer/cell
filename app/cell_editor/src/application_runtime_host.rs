@@ -20,6 +20,7 @@ use std::{
 #[path = "application_runtime_host/blueprint.rs"]
 mod blueprint_children;
 mod function_tasks;
+mod library_diagnostics_host;
 
 /// Product dispatch registration used by static release checks as well as runs.
 /// This describes the shipped Native/Web adapters, without granting execution.
@@ -48,6 +49,8 @@ impl Deref for RuntimeOutput {
 pub(crate) struct ApplicationRuntimeHost {
     input: Arc<PreparedRunInput>,
     function_tasks: function_tasks::FunctionTaskHost,
+    diagnostics: crate::library_diagnostics::DiagnosticState,
+    builtin_advance: crate::library_diagnostics::BuiltinAdvanceBudget,
     pub(crate) scene_preview: bool,
     ui: RuntimeUiHost,
     pub(crate) scene_host: RuntimeSceneHost,
@@ -79,6 +82,8 @@ impl ApplicationRuntimeHost {
         scene_host.validate_camera_pose_drivers()?;
         Ok(Self {
             function_tasks: function_tasks::FunctionTaskHost::new(input.function_libraries.clone()),
+            diagnostics: Default::default(),
+            builtin_advance: Default::default(),
             input,
             scene_preview: false,
             ui,
@@ -103,8 +108,12 @@ impl ApplicationRuntimeHost {
     pub(crate) fn library_receipt_ready_for_test(&self) -> bool {
         self.function_tasks.scalar_receipt_ready_for_test()
     }
+    #[cfg(test)]
     pub(crate) fn pending_library_tasks(&self) -> usize {
         self.function_tasks.len()
+    }
+    pub(crate) fn pending_external_library_tasks(&self) -> usize {
+        self.function_tasks.pending_external_len()
     }
     pub(crate) fn take_outputs(&mut self) -> Vec<RuntimeOutput> {
         self.message_bytes = 0;
@@ -178,6 +187,7 @@ impl ApplicationRuntimeHost {
             .collect::<Vec<_>>();
         for owner in closed {
             self.function_tasks.retire_owner(owner);
+            self.diagnostics.retire_owner(owner);
             self.scene_host.retire_owner(owner);
             self.owners.remove(&owner);
         }
@@ -242,6 +252,7 @@ impl ApplicationRuntimeHost {
     ) -> Result<(), String> {
         self.function_tasks
             .synchronize_gate(session.observe().state);
+        self.drain_builtin_diagnostics(session)?;
         self.function_tasks.drain(session)
     }
     pub(crate) fn pump(&mut self, session: &mut RunSession) -> Result<(), String> {
@@ -769,7 +780,35 @@ impl HostDispatcher for ApplicationRuntimeHost {
         arguments: NamedValues,
     ) -> Result<HostTaskHandle, LibraryCallError> {
         self.authorize_library_call(scope, binding)?;
+        if matches!(
+            binding.reference().implementation,
+            cell_blueprint_function::ImplementationRef::Builtin { .. }
+        ) {
+            self.authorize_library_observations(scope, call, binding)?;
+            return self
+                .function_tasks
+                .begin_builtin(scope, call, binding, arguments);
+        }
         self.function_tasks.begin(scope, call, binding, arguments)
+    }
+
+    fn authorize_library_observations(
+        &self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+    ) -> Result<(), LibraryCallError> {
+        self.authorize_builtin_diagnostics(scope, call, binding)
+    }
+
+    fn publish_library_observation(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        source: &SourceLocation,
+        observation: cell_runtime::LibraryObservation,
+    ) -> Result<(), LibraryCallError> {
+        self.publish_builtin_diagnostic(scope, call, source, observation)
     }
 
     fn debug_step_enter(&mut self, scope: &InvocationScope) -> Result<(), String> {
@@ -810,40 +849,8 @@ impl HostDispatcher for ApplicationRuntimeHost {
         call: &EffectCallId,
         messages: Vec<RuntimeMessage>,
     ) -> Result<(), String> {
-        if messages.is_empty() {
-            return Ok(());
-        }
-        let origin = self.output_source(scope.owner)?;
-        let bytes = messages
-            .iter()
-            .try_fold(0usize, |n, m| {
-                n.checked_add(m.byte_len())?
-                    .checked_add(std::mem::size_of::<RuntimeOutput>())?
-                    .checked_add(origin.display_name.len())
-            })
-            .ok_or("运行消息容量溢出")?;
-        if self
-            .messages
-            .len()
-            .checked_add(messages.len())
-            .is_none_or(|n| n > 256)
-            || self
-                .message_bytes
-                .checked_add(bytes)
-                .is_none_or(|n| n > 1024 * 1024)
-            || messages
-                .iter()
-                .any(|m| &m.scope != scope || &m.call != call || m.validate().is_err())
-        {
-            return Err("运行消息超出显示预算或来源不匹配".into());
-        }
-        self.message_bytes += bytes;
-        self.messages
-            .extend(messages.into_iter().map(|message| RuntimeOutput {
-                message,
-                origin: origin.clone(),
-            }));
-        Ok(())
+        self.publish_bounded_runtime_messages(scope, call, messages)
+            .map_err(|error| error.message)
     }
     fn task_lifetime(
         &self,
@@ -858,7 +865,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
         ticket: HostTaskHandle,
         disposition: cell_runtime::CancelDisposition,
     ) {
-        self.function_tasks.cancel(scope, ticket, disposition);
+        self.cancel_function_task(scope, ticket, disposition);
         self.blueprint_pending
             .retain(|p| !(p.identity.scope == *scope && p.identity.ticket == Some(ticket)));
         self.ui
@@ -902,6 +909,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
         }
     }
     fn retire_owner(&mut self, owner: OwnerHandle) {
+        self.diagnostics.retire_owner(owner);
         self.function_tasks.retire_owner(owner);
         self.retire_blueprint(owner);
         self.ui.retire_owner(owner);
@@ -966,8 +974,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
         }
     }
     fn cancel_task(&mut self, scope: &InvocationScope, ticket: HostTaskHandle) {
-        self.function_tasks
-            .cancel(scope, ticket, cell_runtime::CancelDisposition::CancelWork);
+        self.cancel_function_task(scope, ticket, cell_runtime::CancelDisposition::CancelWork);
         self.blueprint_pending
             .retain(|p| !(p.identity.scope == *scope && p.identity.ticket == Some(ticket)));
         self.ui.cancel_task(scope, ticket);

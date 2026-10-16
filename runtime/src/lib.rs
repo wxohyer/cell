@@ -13,7 +13,12 @@ pub use debug_inspection::{
     DebugVariableSite,
 };
 mod clock;
+mod library_observations;
 mod library_types;
+pub use library_observations::{
+    LIBRARY_LOG_CAPABILITY, LIBRARY_PROGRESS_CAPABILITY, LibraryObservation,
+    LibraryObservationKind, LibraryObservationPermit,
+};
 mod limits;
 pub use clock::{ClockError, FakeClock, RuntimeClock};
 pub use library_types::LibraryTypeClosureCandidate;
@@ -55,7 +60,7 @@ pub use session::{RunObservation, RunSession, RunState, TickReport};
 
 mod bridge;
 mod scheduler;
-pub use scheduler::TaskCompletion;
+pub use scheduler::{LibraryTaskCompletionOutcome, TaskCompletion};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;

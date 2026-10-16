@@ -132,6 +132,7 @@ pub enum NativeCallContext<'a> {
 #[derive(Clone, Copy)]
 pub enum NativeInvoker {
     Compute(fn(&PreparedInputs) -> NodeResult<OwnedOutputs>),
+    TaskFactory(fn(&PreparedInputs, crate::OwnedTaskContext) -> NodeResult<crate::NativeTask>),
     TypedCompute(crate::typed::TypedInvoker),
     BufferCompute(
         for<'a> fn(
@@ -310,6 +311,11 @@ impl NativeLibrary {
         let mut references = BTreeMap::new();
         for callable in callables {
             let correct = match callable.invoker {
+                NativeInvoker::TaskFactory(_) => {
+                    !typed_profile
+                        && !buffer_profile
+                        && crate::task::require_task_spec(&callable.spec).is_ok()
+                }
                 NativeInvoker::TypedCompute(_) => {
                     typed_profile
                         && callable.spec.effect == CallableEffect::Compute
@@ -370,6 +376,66 @@ impl NativeLibrary {
             callables: registered,
             references,
         })
+    }
+
+    /// Starts a trusted owned Task. The caller supplies current grants; this is
+    /// neither a runtime permit nor an external-code isolation boundary.
+    pub fn start_task_exact(
+        &self,
+        reference: &ExactCallableRef,
+        arguments: CallArguments,
+        capabilities: &BTreeSet<String>,
+        limits: crate::TaskLimits,
+        cancellation: crate::TaskCancellation,
+    ) -> NodeResult<crate::NativeTask> {
+        require_untyped_library(&self.spec)?;
+        let id = &reference.identity.function_id;
+        if self.references.get(id) != Some(reference) {
+            return Err(NodeError::sdk(
+                NodeErrorKind::IdentityMismatch,
+                "Task exact reference differs from registration",
+            ));
+        }
+        let current = if cfg!(target_arch = "wasm32") {
+            LibraryTarget::Web
+        } else {
+            LibraryTarget::Native
+        };
+        let ImplementationRef::Builtin { targets, .. } = &reference.implementation else {
+            unreachable!()
+        };
+        if !targets.contains(&current) {
+            return Err(NodeError::sdk(
+                NodeErrorKind::UnsupportedCall,
+                "Task target unavailable",
+            ));
+        }
+        let callable = &self.callables[id];
+        crate::task::require_task_spec(&callable.spec)?;
+        let NativeInvoker::TaskFactory(factory) = callable.invoker else {
+            return Err(NodeError::sdk(
+                NodeErrorKind::UnsupportedCall,
+                "Task requires owned TaskFactory",
+            ));
+        };
+        if callable
+            .spec
+            .capabilities
+            .iter()
+            .any(|c| !capabilities.contains(c))
+        {
+            return Err(NodeError::sdk(
+                NodeErrorKind::PermissionDenied,
+                "Task capability is not currently granted",
+            ));
+        }
+        crate::task::start(
+            callable.spec.clone(),
+            arguments,
+            limits,
+            cancellation,
+            factory,
+        )
     }
 
     pub fn invoke_buffer_task_exact(
@@ -587,7 +653,7 @@ impl ValueBudget {
             limits,
         }
     }
-    fn begin_host_call(&mut self) -> NodeResult<()> {
+    pub(crate) fn begin_host_call(&mut self) -> NodeResult<()> {
         if self.host_calls >= self.limits.host_calls {
             return Err(NodeError::sdk(
                 NodeErrorKind::BudgetExceeded,
@@ -595,6 +661,19 @@ impl ValueBudget {
             ));
         }
         self.host_calls += 1;
+        Ok(())
+    }
+    pub(crate) fn add_bytes(&mut self, bytes: usize) -> NodeResult<()> {
+        self.used = self
+            .used
+            .checked_add(bytes)
+            .filter(|n| *n <= self.limits.total_bytes)
+            .ok_or_else(|| {
+                NodeError::sdk(
+                    NodeErrorKind::BudgetExceeded,
+                    "total invocation value budget exceeded",
+                )
+            })?;
         Ok(())
     }
     pub(crate) fn add(&mut self, key: &str, value: &ScalarValue) -> NodeResult<()> {

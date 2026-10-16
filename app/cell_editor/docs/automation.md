@@ -59,6 +59,7 @@ Unix peer 的有效 UID。实例包含随机启动 ID、PID、启动时间、可
 | `view` | `editor.view_intent` | 明确 asset 的激活、设计/预览、fit、实际倍率 |
 | `observe` | `preview.observe` | 可选 `expected_generation`；运行态敏感内容脱敏 |
 | `perform` | `preview.perform` | 固定 `asset, expected_generation, target, action`；Focus / Activate / SetValue / UTF-8 selection / scroll |
+| `run-diagnostics-revoke` | `run.diagnostics.revoke` | `run, expected_grant_generation`，撤销确切当前运行的诊断能力；需要写 grant，不改作者历史 |
 
 旧格式迁移工具 `domain.migration.prepare` / `domain.migration.apply` 已移除，不在 capabilities
 或 MCP 工具目录中发布；`request` 的 `migration_prepare` / `migration_apply` 方法也严格拒绝。

@@ -57,6 +57,7 @@ pub(crate) struct ObjectRecord {
 }
 
 pub struct RunSession {
+    pub(crate) library_observations: crate::library_observations::LibraryObservations,
     pub(crate) debug: crate::debug::RuntimeDebug,
     pub(crate) public_slots: crate::public_slot::PublicSlots,
     pub(crate) run: RunId,
@@ -140,6 +141,7 @@ impl RunSession {
             ));
         }
         Ok(Self {
+            library_observations: Default::default(),
             bytes,
             library_typed_inputs: Default::default(),
             library_bytes_inputs: Default::default(),
@@ -724,6 +726,7 @@ impl RunSession {
         self.events
             .bytes
             .saturating_add(self.library_types.bytes)
+            .saturating_add(self.library_observations.bytes())
             .saturating_add(bytes.resident_bytes)
             .saturating_add(bytes.staging_bytes)
             .saturating_add(bytes.copy_bytes)

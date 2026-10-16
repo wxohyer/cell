@@ -8,6 +8,7 @@ use blueprint_editor_frontend::blueprint_paint;
 use blueprint_editor_frontend::blueprint_palette;
 use blueprint_editor_frontend::blueprint_surface;
 pub mod application_run;
+mod application_run_authorization_retry;
 mod application_run_control;
 mod application_run_surface;
 mod application_runtime_host;
@@ -33,6 +34,7 @@ pub mod frozen_scene_input;
 mod function_library_catalog;
 pub mod function_package_execution;
 mod function_package_picker;
+mod library_diagnostics;
 pub mod material_draft_input;
 mod output_service;
 #[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]

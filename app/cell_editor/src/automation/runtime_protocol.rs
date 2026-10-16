@@ -177,6 +177,11 @@ pub enum RuntimeIntent {
     Stop {
         run: blueprint::RunId,
     },
+    #[serde(rename = "diagnostics_revoke")]
+    RevokeDiagnostics {
+        run: blueprint::RunId,
+        expected_grant_generation: u64,
+    },
     Observe {
         #[serde(deserialize_with = "required_optional_run")]
         run: Option<blueprint::RunId>,
@@ -209,6 +214,7 @@ impl RuntimeIntent {
             Self::Pause { .. } => "run.pause",
             Self::Resume { .. } => "run.resume",
             Self::Stop { .. } => "run.stop",
+            Self::RevokeDiagnostics { .. } => "run.diagnostics.revoke",
             Self::Observe { .. } => "run.observe",
             Self::UiObserve { .. } => "run.ui.observe",
             Self::UiPerform { .. } => "run.ui.perform",
@@ -225,7 +231,10 @@ impl RuntimeIntent {
         match self {
             Self::Debug { control } => Some(control.run()),
             Self::CancelStart { .. } | Self::Start { .. } | Self::TestUi { .. } => None,
-            Self::Pause { run } | Self::Resume { run } | Self::Stop { run } => Some(*run),
+            Self::Pause { run }
+            | Self::Resume { run }
+            | Self::Stop { run }
+            | Self::RevokeDiagnostics { run, .. } => Some(*run),
             Self::Observe { run } => *run,
             Self::UiObserve { owner } | Self::UiPerform { owner, .. } => Some(owner.run),
             Self::Interfaces { instance } => Some(instance.owner.run),
@@ -236,6 +245,10 @@ impl RuntimeIntent {
             return control.validate();
         }
         let invalid_generation = match self {
+            Self::RevokeDiagnostics {
+                expected_grant_generation,
+                ..
+            } => *expected_grant_generation == 0,
             Self::UiObserve { owner } => owner.generation == 0,
             Self::UiPerform { owner, target, .. } => {
                 owner.generation == 0 || target.owner.generation == 0 || target.generation == 0

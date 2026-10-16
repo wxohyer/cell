@@ -49,6 +49,14 @@ entries, so temporarily hidden pixels remain eligible for LRU reuse.
 `PreviewDocument` is the registered lifecycle facade for the generic Image/Asset view
 and four 3D preview kinds. `AssetDocument` owns image canvas navigation, the toolbar
 and its reflow; the host supplies authorized pixels through `PreviewProjectPort`.
+Repeated Image/Texture document sync compares the current Host projection before a mutable
+Scene visit. Identical pixel identity, dimensions and metadata, or identical loading/error
+messages, leave the retained mesh clean. A new Host source, metadata change or permission
+retirement still updates the canvas; the comparison grants no resource authority.
+`EffectPreview` reuses only its most recent successful sample of the complete `TimeSample`
+(tick, fraction and request generation). Installing a different authorized source or author
+program, and clearing preview resources, retires that sample. Evaluation remains a pure
+projection with the default Effect instance; failures never become cached successes.
 `registration` contributes asset routing descriptors to the Shell.
 Canonical HDR Texture display uses the shared pure `image_decode` helper with a
 fixed Reinhard/EV policy, Host-declared residency admission and finite half checks.

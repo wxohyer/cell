@@ -200,3 +200,71 @@ fn author_and_draft_effect_overlay_preserve_saved_source_and_reject_changed_reso
         "Cancel restores the author candidate without a write"
     );
 }
+
+#[test]
+fn unchanged_effect_sample_reuses_frame_but_complete_time_and_source_changes_evaluate() {
+    let source = fixture();
+    let mut preview = EffectPreview::default();
+    preview.set_source(source.clone()).unwrap();
+    let time = TimeSample::from_ticks(137.25, 4).unwrap();
+    preview.sample(time).unwrap();
+    let expected = preview.frame.clone();
+    let start = std::time::Instant::now();
+    for _ in 0..1000 {
+        preview.set_source(source.clone()).unwrap();
+        preview.sample(time).unwrap();
+    }
+    eprintln!(
+        "effect stable 1000 samples: {:?}, evaluations={}",
+        start.elapsed(),
+        preview.sample_evaluations
+    );
+    assert_eq!(
+        preview.sample_evaluations, 1,
+        "stable sync must not evaluate the identical program/time again"
+    );
+    assert_eq!(preview.frame, expected);
+    preview
+        .sample(TimeSample::from_ticks(137.25, 5).unwrap())
+        .unwrap();
+    preview
+        .sample(TimeSample::from_ticks(137.5, 5).unwrap())
+        .unwrap();
+    preview
+        .sample(TimeSample::from_ticks(138.5, 5).unwrap())
+        .unwrap();
+    assert_eq!(preview.sample_evaluations, 4);
+    let saved = source.effects[&source.root].as_ref().clone();
+    let version = crate::effect_author_inspector::EffectAuthorVersion {
+        project: source.project,
+        asset: source.root.asset,
+        project_revision: source.project_revision,
+        author_revision: 8,
+    };
+    preview.set_author_candidate(version, 1, &saved).unwrap();
+    preview
+        .sample(TimeSample::from_ticks(138.5, 5).unwrap())
+        .unwrap();
+    assert_eq!(
+        preview.sample_evaluations, 5,
+        "a new author program must retire the sample"
+    );
+    preview.set_author_candidate(version, 1, &saved).unwrap();
+    preview
+        .sample(TimeSample::from_ticks(138.5, 5).unwrap())
+        .unwrap();
+    assert_eq!(preview.sample_evaluations, 5);
+    preview.set_source(Arc::new((*source).clone())).unwrap();
+    preview
+        .sample(TimeSample::from_ticks(138.5, 5).unwrap())
+        .unwrap();
+    assert_eq!(
+        preview.sample_evaluations, 6,
+        "a new authorized source allocation must retire the sample"
+    );
+    preview.clear_resources();
+    assert!(preview.sample(time).is_err());
+    preview.set_source(source).unwrap();
+    preview.sample(time).unwrap();
+    assert_eq!(preview.sample_evaluations, 7);
+}

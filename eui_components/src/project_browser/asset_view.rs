@@ -124,25 +124,43 @@ impl ProjectAssetView {
                 ))
     }
 
+    pub(super) fn thumbnail_would_change(
+        &self,
+        key: &str,
+        thumbnail: &ProjectAssetThumbnail,
+    ) -> bool {
+        if !thumbnail.is_valid() {
+            return self.thumbnails.contains_key(key);
+        }
+        self.thumbnails.get(key).is_none_or(|current| {
+            current.width != thumbnail.width
+                || current.height != thumbnail.height
+                || !Arc::ptr_eq(&current.pixels, &thumbnail.pixels)
+        })
+    }
+
     pub(super) fn set_thumbnail(
         &mut self,
         key: impl Into<String>,
         thumbnail: ProjectAssetThumbnail,
     ) {
         let key = key.into();
-        if !thumbnail.is_valid() {
-            self.dirty |= self.thumbnails.remove(&key).is_some();
+        if !self.thumbnail_would_change(&key, &thumbnail) {
             return;
         }
-        let changed = self.thumbnails.get(&key).is_none_or(|current| {
-            current.width != thumbnail.width
-                || current.height != thumbnail.height
-                || !Arc::ptr_eq(&current.pixels, &thumbnail.pixels)
-        });
-        if changed {
+        if thumbnail.is_valid() {
             self.thumbnails.insert(key, thumbnail);
-            self.dirty = true;
+        } else {
+            self.thumbnails.remove(&key);
         }
+        self.dirty = true;
+    }
+
+    pub(super) fn thumbnails_would_be_removed(&self, entry_keys: &[String]) -> bool {
+        let retained: BTreeSet<&str> = entry_keys.iter().map(String::as_str).collect();
+        self.thumbnails
+            .keys()
+            .any(|key| !retained.contains(key.as_str()))
     }
 
     pub(super) fn retain_thumbnails(&mut self, entry_keys: &[String]) {
@@ -380,7 +398,12 @@ impl ProjectAssetView {
         thumbnail: &ProjectAssetThumbnail,
     ) {
         let image_bounds = self.thumbnail_bounds(bounds, thumbnail);
-        if image_bounds.width() <= 0.0 || image_bounds.height() <= 0.0 {
+        if image_bounds.width() <= 0.0
+            || image_bounds.height() <= 0.0
+            || !renderer
+                .clip_rect()
+                .is_none_or(|clip| rect_intersects(image_bounds, clip))
+        {
             return;
         }
         renderer.push_clip(self.thumbnail_slot(bounds));
@@ -397,7 +420,13 @@ impl ProjectAssetView {
                         (min.x + cell).min(image_bounds.max.x),
                         (min.y + cell).min(image_bounds.max.y),
                     );
-                    renderer.draw_rect(Rect::from_min_max(min, max), Some(self.style.border), None);
+                    let cell_bounds = Rect::from_min_max(min, max);
+                    if renderer
+                        .clip_rect()
+                        .is_none_or(|clip| rect_intersects(cell_bounds, clip))
+                    {
+                        renderer.draw_rect(cell_bounds, Some(self.style.border), None);
+                    }
                 }
             }
         }
@@ -518,15 +547,22 @@ pub(super) fn fit_asset_label(
     format!("{}...", &text[..boundaries[low]])
 }
 
+fn rect_intersects(a: Rect, b: Rect) -> bool {
+    a.max.x > b.min.x && a.min.x < b.max.x && a.max.y > b.min.y && a.min.y < b.max.y
+}
+
 impl Widget for ProjectAssetView {
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        for index in self.visible_range(collector.clip(), 1) {
+        for index in self.visible_range(collector.clip(), 0) {
             if self.thumbnail(&self.items[index]).is_some() {
                 continue;
             }
             let bounds = self
                 .item_bounds(index)
                 .expect("visible range only contains existing items");
+            if !rect_intersects(bounds, collector.clip()) {
+                continue;
+            }
             collector.request(
                 &item_kind_icon(&self.items[index].kind),
                 self.icon_bounds(bounds),
@@ -721,11 +757,14 @@ impl Widget for ProjectAssetView {
             return;
         }
         let clip = renderer.clip_rect().unwrap_or(self.bounds);
-        for index in self.visible_range(clip, 1) {
+        for index in self.visible_range(clip, 0) {
             let item = &self.items[index];
             let bounds = self
                 .item_bounds(index)
                 .expect("visible range only contains existing items");
+            if !rect_intersects(bounds, clip) {
+                continue;
+            }
             let selected = self.selected_keys.contains(&item.key);
             let hovered = self.hovered == Some(index);
             let focused = self.focused_index == Some(index);
@@ -744,7 +783,7 @@ impl Widget for ProjectAssetView {
                 ProjectBrowserViewMode::List => {
                     if let Some(thumbnail) = self.thumbnail(item) {
                         self.render_thumbnail(renderer, bounds, thumbnail);
-                    } else {
+                    } else if rect_intersects(self.icon_bounds(bounds), clip) {
                         renderer.draw_icon(
                             &item_kind_icon(&item.kind),
                             self.icon_bounds(bounds),
@@ -755,7 +794,11 @@ impl Widget for ProjectAssetView {
                             },
                         );
                     }
-                    if self.editing_key.as_deref() != Some(item.key.as_str()) {
+                    if self.editing_key.as_deref() != Some(item.key.as_str())
+                        && self
+                            .label_bounds(index)
+                            .is_some_and(|label| rect_intersects(label, clip))
+                    {
                         let label = fit_asset_label(
                             renderer,
                             &item.label,
@@ -770,13 +813,23 @@ impl Widget for ProjectAssetView {
                             None,
                         );
                     }
-                    renderer.draw_text(
-                        Vec2::new(bounds.min.x + bounds.width() * 0.65, bounds.min.y + 7.0),
-                        item_kind_label(&item.kind),
-                        self.style.muted,
-                        10.0,
-                        Some((bounds.width() * 0.32).max(0.0)),
-                    );
+                    if rect_intersects(
+                        rect_xywh(
+                            bounds.min.x + bounds.width() * 0.65,
+                            bounds.min.y + 2.0,
+                            bounds.width() * 0.32,
+                            bounds.height() - 4.0,
+                        ),
+                        clip,
+                    ) {
+                        renderer.draw_text(
+                            Vec2::new(bounds.min.x + bounds.width() * 0.65, bounds.min.y + 7.0),
+                            item_kind_label(&item.kind),
+                            self.style.muted,
+                            10.0,
+                            Some((bounds.width() * 0.32).max(0.0)),
+                        );
+                    }
                 }
                 ProjectBrowserViewMode::Tiles => {
                     let preview = self.preview_bounds(bounds);
@@ -792,7 +845,7 @@ impl Widget for ProjectAssetView {
                     );
                     if let Some(thumbnail) = self.thumbnail(item) {
                         self.render_thumbnail(renderer, bounds, thumbnail);
-                    } else {
+                    } else if rect_intersects(self.icon_bounds(bounds), clip) {
                         renderer.draw_icon(
                             &item_kind_icon(&item.kind),
                             self.icon_bounds(bounds),
@@ -803,7 +856,11 @@ impl Widget for ProjectAssetView {
                             },
                         );
                     }
-                    if self.editing_key.as_deref() != Some(item.key.as_str()) {
+                    if self.editing_key.as_deref() != Some(item.key.as_str())
+                        && self
+                            .label_bounds(index)
+                            .is_some_and(|label| rect_intersects(label, clip))
+                    {
                         let label = fit_asset_label(
                             renderer,
                             &item.label,

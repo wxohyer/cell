@@ -185,6 +185,10 @@ Selection；单击资源只输出选择，双击或 Enter 才输出打开请求�
 蓝图、UI 场景、3D 场景各有独立标识；Asset View 的 List 使用 16 px 图标，Tiles 默认使用居中
 48 px 图标，名称（含截断后的长名称）在图标下方居中；音频使用扬声器声波图标。选中后采用主题 Accent。两种模式按可见区域声明图标请求，绘制复用 EUI 已准备的
 图集资源；应用须向 `UiScene` 注册 Cell 图标包，缺失来源采用 EUI 标准后备图形。
+Tiles/List 只为与实际视口相交的条目生成绘制数据；文字、图标、缩略图分别裁剪，屏外内容不做
+文字测量或 raster 准备。`visible_asset_entries()` 的额外一行仅供资源预取，不参与屏外绘制。
+相同像素 Arc 与尺寸的缩略图同步、无变化的保留集合不触发失效；真实缩略图变化只请求 Paint，
+不改变行布局。叠加滚动条由 ScrollView 捕获，按下滚动条不会启动其下资源行的拖拽。
 
 Project Browser 默认由应用放入 Bottom Panel。最大化属于 `WorkbenchLayoutState`：同一个 Panel
 内容实例占满整个 Workbench bounds，TitleBar、StatusBar、ActivityBar、Side Bars 和 Editor 都变为

@@ -207,6 +207,14 @@ impl ProjectBrowser {
             .expect("ProjectBrowser asset content must remain ProjectAssetView")
     }
 
+    // Decoded pixels never change row geometry or Widget identity.
+    fn asset_view_mut_preserving_layout(&mut self) -> &mut ProjectAssetView {
+        self.asset_scroll
+            .content_mut_preserving_layout()
+            .and_then(|content| content.as_any_mut().downcast_mut::<ProjectAssetView>())
+            .expect("ProjectBrowser asset content must remain ProjectAssetView")
+    }
+
     /// Installs a disposable decoded thumbnail for one Asset View entry.
     /// The caller owns source identity and invalidation; this widget never reads project bytes.
     /// Invalid dimensions or RGBA lengths remove a previous thumbnail for the entry.
@@ -217,21 +225,28 @@ impl ProjectBrowser {
         width: u32,
         height: u32,
     ) {
-        self.asset_view_mut().set_thumbnail(
-            entry_key,
-            ProjectAssetThumbnail {
-                pixels,
-                width,
-                height,
-            },
-        );
+        let key = entry_key.into();
+        let thumbnail = ProjectAssetThumbnail {
+            pixels,
+            width,
+            height,
+        };
+        if self.asset_view().thumbnail_would_change(&key, &thumbnail) {
+            self.asset_view_mut_preserving_layout()
+                .set_thumbnail(key, thumbnail);
+            self.dirty = true;
+        }
     }
 
     /// Retains only thumbnails present in the caller's current authorized cache snapshot.
     /// Call this when source, revision, permission, or cache residency changes; an empty slice
     /// clears all decoded images. Entry keys are scoped to the current Asset View source.
     pub fn retain_image_thumbnails(&mut self, entry_keys: &[String]) {
-        self.asset_view_mut().retain_thumbnails(entry_keys);
+        if self.asset_view().thumbnails_would_be_removed(entry_keys) {
+            self.asset_view_mut_preserving_layout()
+                .retain_thumbnails(entry_keys);
+            self.dirty = true;
+        }
     }
 
     /// Current Asset View entries in the viewport, plus one row of overscan on either side.
@@ -979,5 +994,7 @@ fn zero_at(point: Vec2) -> Rect {
 mod drag_tests;
 #[cfg(test)]
 mod interaction_tests;
+#[cfg(test)]
+mod scroll_tests;
 #[cfg(test)]
 mod tests;

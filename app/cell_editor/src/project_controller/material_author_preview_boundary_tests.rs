@@ -117,6 +117,15 @@ impl ProjectSessionQueryPort for AuthorityPort {
             )
         })
     }
+    fn query_assets(
+        &self,
+        request: ProjectAssetQuery,
+    ) -> ProjectSessionFuture<'_, ProjectAssetPage> {
+        Box::pin(async move {
+            pollster::block_on(self.core()?.query_assets(&self.principal, &request))
+                .map_err(core_error)
+        })
+    }
     fn read_asset_metadata(
         &self,
         project: ProjectId,
@@ -425,4 +434,20 @@ fn actual_same_session_policy_revocation_rejects_warm_saved_model_without_fallba
         matches!(old.source, MaterialPreviewSource::Author(_)),
         "cached pin/blob cannot authorize a denied source"
     );
+}
+
+#[test]
+fn denial_before_material_read_key_surfaces_error_and_stops_preview_polling() {
+    let (_dir, mut controller, port, material, _) = actual_authority_fixture("ColdDeniedMaterial");
+    port.deny_view(material);
+    controller.document_revision = Some(port.revision());
+    controller.invalidate_material_author_projection();
+    controller.request_material_author(Some(material));
+    assert!(controller.material_definition_frame(material).is_none());
+    assert!(controller.material_author_read_error(material).is_some());
+    controller.request_author_material_preview(material);
+    assert!(controller.author_material_preview_error(material).is_some());
+    assert!(controller.author_material_preview_input(material).is_none());
+    assert!(!controller.author_material_previews.is_pending());
+    assert!(!controller.material_author_read_requested());
 }

@@ -144,8 +144,10 @@ prove App GUI routing or isolated alpha/back-face visual behavior.
 
 `MaterialDocument::set_material_overlay` receives the Host's explicit Saved/qualified overlay/
 Unavailable choice. `preview_source_status` reports source eligibility separately from actual
-GPU completion. The Inspector's `preview_candidate` distinguishes Author, Draft and Submitted;
-after Applied it waits for the fresh author snapshot rather than relabelling old values Author.
+GPU completion. Streamed GPU preparation transitions publish one status refresh, including completion
+without further input; an unchanged ready frame does not sustain a feedback redraw loop.
+The Inspector's `preview_candidate` distinguishes Author, Draft and Submitted; after Applied it waits
+for the fresh author snapshot rather than relabelling old values Author.
 Cancel returns to the accepted Author. `MaterialPreview` retains an independent studio geometry,
 floor, projection and verified primitive cache; continuous parameter edits change a private
 transient material slot and reuse the original immutable texture/mip sources. These transient

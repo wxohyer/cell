@@ -232,7 +232,7 @@ impl MaterialDocument {
         } else if let Some(error) = &self.render_error {
             format!("材质预览失败：{error}")
         } else if self.preview.resources_pending() {
-            "材质草稿资源准备中；当前画面尚未切换到新候选".into()
+            "材质预览资源准备中；当前画面尚未切换到新候选".into()
         } else if let Ok(Some(input)) = self.effective_input() {
             let material = input.source.baseline_metadata().ok();
             let description = match &self.overlay_update {
@@ -635,12 +635,18 @@ impl MaterialDocument {
                 view_generation: 0,
             });
         // A preview failure belongs to this tab, not the Scene editor's write gate.
+        let resources_pending = self.preview.resources_pending();
         if let Err(error) = self
             .preview
             .encode_source(frame, self.image, bounds, &input, lease)
         {
             frame.images.unregister(self.image);
             self.render_error = Some(error);
+            self.feedback_pending = true;
+        }
+        if resources_pending != self.preview.resources_pending() {
+            // GPU preparation completes after the author/read projection has
+            // settled. Publish that transition even when there is no new input.
             self.feedback_pending = true;
         }
     }

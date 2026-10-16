@@ -27,10 +27,12 @@ pub(super) struct MaterialReadKey {
 pub(super) struct MaterialAuthorState {
     key: Option<MaterialReadKey>,
     wanted: Option<AssetId>,
+    binding_generation: u64,
     snapshot: Option<cell_project::ProjectAuthorDocument>,
     error: Option<String>,
     reading: bool,
     retries: u8,
+    retry_at: Option<Instant>,
     receipt: Option<(MaterialAuthorVersion, MaterialSubmissionResult)>,
     queued: Option<MaterialWriteRequest>,
     baseline: Option<MaterialDefinitionBaseline>,
@@ -393,7 +395,13 @@ impl ProjectController {
     }
     /// Only an active Material author view requests this bounded projection.
     pub(crate) fn request_material_author(&mut self, asset: Option<AssetId>) {
+        let changed = self.material_author.wanted != asset
+            || self.material_author.binding_generation != self.session_binding_generation;
         self.material_author.wanted = asset;
+        self.material_author.binding_generation = self.session_binding_generation;
+        if changed {
+            self.invalidate_material_author_projection();
+        }
         let Some(asset) = asset else {
             if !self.material_author.reading {
                 self.material_author.key = None;
@@ -466,6 +474,14 @@ impl ProjectController {
             self.material_author.textures.clear();
             self.material_author.error = None;
             self.material_author.retries = 0;
+            self.material_author.retry_at = None;
+        }
+        if self
+            .material_author
+            .retry_at
+            .is_some_and(|at| Instant::now() < at)
+        {
+            return;
         }
         if self.material_author.snapshot.is_some() || self.material_author.error.is_some() {
             return;
@@ -480,18 +496,20 @@ impl ProjectController {
         let result = self.dispatch_task(
             move || async move {
                 let result = async {
-                    let author = session
-                        .read_author_document(
+                    let context = OperationContext::default();
+                    let author = crate::run_input::read_with_backoff(&context, || {
+                        session.read_author_document(
                             cell_project::ProjectAuthorDocumentRequest {
                                 project: key.project,
                                 asset: key.asset,
                                 expected_project_revision: key.revision,
                                 max_bytes: cell_3d::asset::MAX_DESCRIPTOR_BYTES as u64,
                             },
-                            OperationContext::default(),
+                            context.clone(),
                         )
-                        .await?;
-                    let textures = material_texture_options(&session, &key).await?;
+                    })
+                    .await?;
+                    let textures = material_texture_options(&session, &key, &context).await?;
                     Ok(MaterialProjection { author, textures })
                 }
                 .await;
@@ -532,10 +550,19 @@ impl ProjectController {
             _ => false,
         }
     }
+    pub(super) fn retry_material_author_read(&mut self, asset: AssetId) {
+        if self.material_author.wanted == Some(asset) {
+            self.material_author.error = None;
+            self.material_author.retries = 0;
+            self.material_author.retry_at = None;
+        }
+    }
     pub(super) fn invalidate_material_author_projection(&mut self) {
         self.material_author.key = None;
         self.material_author.snapshot = None;
         self.material_author.error = None;
+        self.material_author.retry_at = None;
+        self.material_author.retries = 0;
         self.material_author.baseline = None;
         self.material_author.fingerprint = None;
         self.material_author.textures.clear();
@@ -573,6 +600,12 @@ impl ProjectController {
                 .is_some_and(|asset| self.active_document() == Some((asset, EditorKind::Material)))
             && self.material_author.snapshot.is_none()
             && self.material_author.error.is_none()
+    }
+    pub(crate) fn material_author_read_error(&self, asset: AssetId) -> Option<&str> {
+        (self.material_author.wanted == Some(asset)
+            && self.material_author.binding_generation == self.session_binding_generation)
+            .then_some(self.material_author.error.as_deref())
+            .flatten()
     }
     pub(crate) fn cached_material_author(
         &self,
@@ -659,11 +692,11 @@ impl ProjectController {
                 self.material_author.error = None;
                 outcome("材质作者参数已就绪")
             }
-            Err(error)
-                if error.code() == ProjectSessionErrorCode::Busy
-                    && self.material_author.retries < 8 =>
-            {
-                self.material_author.retries += 1;
+            Err(error) if error.code() == ProjectSessionErrorCode::Busy => {
+                // A transient read lock is not a terminal author error. Keep the
+                // immutable baseline and retry at a bounded rate while wanted.
+                self.material_author.retries = self.material_author.retries.saturating_add(1);
+                self.material_author.retry_at = Some(Instant::now() + Duration::from_millis(128));
                 outcome("材质作者读取等待会话就绪…")
             }
             Err(error) => {
@@ -1200,29 +1233,37 @@ where
 async fn material_texture_options(
     session: &ProjectSessionHandle,
     key: &MaterialReadKey,
+    context: &OperationContext,
 ) -> Result<Vec<MaterialTextureOption>, ProjectSessionPortError> {
-    let catalog = session.current_catalog()?;
+    // One authorized metadata page, rather than N try-lock reads over the raw
+    // Catalog. The extra entry detects overflow instead of truncating authority.
+    let mut query = cell_project::ProjectAssetQuery::new(key.project);
+    query.expected_revision = Some(key.revision);
+    query.kinds = vec![AssetKind::Texture];
+    query.limit = 257;
+    let page = crate::run_input::read_with_backoff(context, || session.query_assets(query.clone()))
+        .await?;
+    if page.project != key.project || page.project_revision != key.revision {
+        return Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::RevisionConflict,
+            "material texture options",
+            "纹理候选基线已变化",
+        ));
+    }
+    if page.assets.len() > 256 || page.next_cursor.is_some() {
+        return Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::BudgetExceeded,
+            "material texture options",
+            "授权纹理候选超过256资产",
+        ));
+    }
     let mut textures = Vec::new();
-    let mut assets = 0usize;
-    for asset in catalog
-        .assets
-        .values()
-        .filter(|asset| asset.kind == AssetKind::Texture)
-    {
-        let metadata = match session
-            .read_asset_metadata(key.project, asset.id, key.revision)
-            .await
-        {
-            Ok(metadata) => metadata,
-            Err(error) if error.code() == ProjectSessionErrorCode::PermissionDenied => continue,
-            Err(error) => return Err(error),
-        };
-        assets += 1;
-        if assets > 256 {
+    for metadata in page.assets {
+        if metadata.kind != AssetKind::Texture {
             return Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::BudgetExceeded,
+                ProjectSessionErrorCode::InvalidTarget,
                 "material texture options",
-                "授权纹理候选超过256资产",
+                "候选不是纹理资源",
             ));
         }
         let label: String = metadata.display_name.chars().take(112).collect();
@@ -1243,11 +1284,9 @@ async fn material_texture_options(
             });
         }
     }
-    let live = session.current_explorer_snapshot()?;
-    if live.project_id != key.project
-        || live.generation != key.revision.value()
-        || session.author_cursor()? != key.cursor
-    {
+    let cursor =
+        crate::run_input::read_with_backoff(context, || async { session.author_cursor() }).await?;
+    if cursor != key.cursor {
         return Err(ProjectSessionPortError::new(
             ProjectSessionErrorCode::RevisionConflict,
             "material texture options",
@@ -1492,5 +1531,176 @@ mod full_writer_recovery_tests {
         assert!(controller.verify_material_write().error_code.is_some());
         assert_eq!(session.history_state().unwrap(), history);
         assert!(controller.has_unknown_material_write());
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod loading_regressions {
+    use super::super::tests::material_author_tests::fixture;
+    use super::*;
+    use cell_project::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct QueryProbe {
+        inner: ProjectSessionHandle,
+        queries: AtomicUsize,
+        catalog_reads: AtomicUsize,
+        allow_catalog: bool,
+    }
+    impl ProjectSessionQueryPort for QueryProbe {
+        fn manifest(&self) -> &db::ProjectManifest {
+            self.inner.manifest()
+        }
+        fn current_explorer_snapshot(
+            &self,
+        ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+            self.inner.current_explorer_snapshot()
+        }
+        fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
+            assert!(
+                self.allow_catalog,
+                "texture picker must not clone raw Catalog"
+            );
+            self.catalog_reads.fetch_add(1, Ordering::SeqCst);
+            self.inner.current_catalog()
+        }
+        fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
+            self.inner.history_state()
+        }
+        fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError> {
+            self.inner.author_cursor()
+        }
+        fn query_assets(
+            &self,
+            request: ProjectAssetQuery,
+        ) -> ProjectSessionFuture<'_, ProjectAssetPage> {
+            assert_eq!(request.kinds, [AssetKind::Texture]);
+            assert_eq!(request.limit, 257);
+            self.queries.fetch_add(1, Ordering::SeqCst);
+            self.inner.query_assets(request)
+        }
+        fn read_asset_metadata(
+            &self,
+            _: ProjectId,
+            _: AssetId,
+            _: ProjectRevision,
+        ) -> ProjectSessionFuture<'_, AuthorizedAssetEntry> {
+            panic!("texture picker must not read individual asset metadata")
+        }
+    }
+    impl ProjectSessionAdapterPort for QueryProbe {
+        fn register_domain_adapter(
+            &self,
+            adapter: Arc<dyn ProjectDomainAdapter>,
+        ) -> Result<(), ProjectSessionPortError> {
+            self.inner.register_domain_adapter(adapter)
+        }
+        fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
+            self.inner.registered_domain_adapter_count()
+        }
+        fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+            self.inner.registered_domain_names()
+        }
+    }
+    impl ProjectSessionCommandPort for QueryProbe {
+        fn execute_command(
+            &self,
+            _: ProjectCommand,
+            _: String,
+        ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+            panic!("read must not write")
+        }
+    }
+    impl ProjectSessionExternalPort for QueryProbe {
+        fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
+            panic!("read must not reload")
+        }
+    }
+
+    #[test]
+    fn material_texture_picker_uses_one_authorized_page_not_per_asset_try_lock() {
+        let (_dir, controller, asset) = fixture("MaterialTextureBatch");
+        let key = controller.material_read_key(asset).unwrap();
+        let probe = Arc::new(QueryProbe {
+            inner: controller.session.clone().unwrap(),
+            queries: AtomicUsize::new(0),
+            catalog_reads: AtomicUsize::new(0),
+            allow_catalog: false,
+        });
+        let source: ProjectSessionHandle = probe.clone();
+        let options = pollster::block_on(material_texture_options(
+            &source,
+            &key,
+            &OperationContext::default(),
+        ))
+        .unwrap();
+        assert_eq!(probe.queries.load(Ordering::SeqCst), 1);
+        let page = pollster::block_on(probe.inner.query_assets({
+            let mut query = ProjectAssetQuery::new(key.project);
+            query.kinds = vec![AssetKind::Texture];
+            query
+        }))
+        .unwrap();
+        assert_eq!(
+            options.len(),
+            page.assets
+                .iter()
+                .map(|a| 1 + usize::from(a.saved_revision.is_some()))
+                .sum::<usize>()
+        );
+    }
+
+    #[test]
+    fn material_model_dropdown_reuses_metadata_until_source_generation_or_refresh_changes() {
+        let (_dir, mut controller, _) = fixture("MaterialModelMetadataCache");
+        let probe = Arc::new(QueryProbe {
+            inner: controller.session.clone().unwrap(),
+            queries: AtomicUsize::new(0),
+            catalog_reads: AtomicUsize::new(0),
+            allow_catalog: true,
+        });
+        controller.session = Some(probe.clone());
+        controller.material_previews.invalidate_model_options();
+        let models = controller.material_preview_models();
+        for _ in 0..32 {
+            assert_eq!(controller.material_preview_models(), models);
+        }
+        assert_eq!(probe.catalog_reads.load(Ordering::SeqCst), 1);
+        controller.session_binding_generation += 1;
+        assert_eq!(controller.material_preview_models(), models);
+        assert_eq!(probe.catalog_reads.load(Ordering::SeqCst), 2);
+        controller.material_previews.invalidate_model_options();
+        assert_eq!(controller.material_preview_models(), models);
+        assert_eq!(probe.catalog_reads.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn material_busy_after_eight_attempts_remains_retryable_and_retry_resets_author_lane() {
+        let (_dir, mut controller, asset) = fixture("MaterialBusyRecovery");
+        let key = controller.material_author.key.clone().unwrap();
+        controller.material_author.snapshot = None;
+        for _ in 0..12 {
+            let reply = controller.finish_material_author_read(
+                key.clone(),
+                Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "read asset metadata",
+                    "transient contention",
+                )),
+            );
+            assert!(reply.error_code.is_none());
+            assert!(controller.material_author.error.is_none());
+            assert!(controller.material_author_read_requested());
+        }
+        controller.material_author.error = Some("previous failure".into());
+        controller.request_author_material_preview(asset);
+        assert_eq!(
+            controller.author_material_preview_error(asset),
+            Some("previous failure")
+        );
+        controller.retry_material_preview(asset, None);
+        assert!(controller.material_author.error.is_none());
+        assert!(controller.material_author.retry_at.is_none());
+        assert_eq!(controller.material_author.retries, 0);
     }
 }

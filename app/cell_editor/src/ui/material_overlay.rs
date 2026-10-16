@@ -14,6 +14,10 @@ use std::sync::{Arc, Weak};
 pub(super) struct MaterialOverlayUi {
     owner: Option<(db::ProjectId, db::AssetId, Option<WidgetId>)>,
     view_generation: u64,
+    pub(super) inspector_pending: bool,
+    pub(super) frame_index: u64,
+    pub(super) preview_ready_frame: Option<u64>,
+    pub(super) inspector_wait_started: Option<web_time::Instant>,
     qualified: Option<Qualification>,
     draft_basis: Option<DraftBasis>,
     pub(super) full_basis: Option<Result<super::material_full_overlay::FullDraftBasis, String>>,
@@ -95,6 +99,22 @@ impl CellEditor {
             });
         let changed = self.material_overlay.owner != owner;
         if changed {
+            let same_asset = self
+                .material_overlay
+                .owner
+                .as_ref()
+                .zip(owner.as_ref())
+                .is_some_and(|(a, b)| a.0 == b.0 && a.1 == b.1);
+            if !same_asset {
+                self.material_overlay.inspector_pending =
+                    owner.as_ref().is_some_and(|(_, asset, _)| {
+                        self.project_controller
+                            .cached_material_author(*asset)
+                            .is_none()
+                    });
+                self.material_overlay.preview_ready_frame = None;
+                self.material_overlay.inspector_wait_started = None;
+            }
             self.material_overlay.owner = owner;
             self.material_overlay.view_generation = self
                 .material_overlay
@@ -207,13 +227,9 @@ impl CellEditor {
                 .and_then(|q| q.overlay_author(&candidate, &key))
                 .map(Some),
             (_, Some(Err(reason))) => Err(reason),
-            (None, _)
-                if input.source.baseline_metadata().is_ok_and(|m| {
-                    !matches!(m.model, cell_3d::asset::MaterialModel::Pbr { .. })
-                }) =>
-            {
-                Ok(None)
-            }
+            // The sealed Author input already carries the entire confirmed
+            // material. A cold Inspector need not exist to render that source.
+            (None, _) => Ok(None),
             _ => Err("正在读取当前材质作者参数…".into()),
         };
         self.editor_documents

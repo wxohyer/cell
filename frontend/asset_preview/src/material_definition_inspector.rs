@@ -176,6 +176,13 @@ pub struct MaterialDefinitionInspector {
     awaiting_author: bool,
     textures: Vec<MaterialTextureOption>,
     options_generation: u64,
+    widget_values: Option<(
+        MaterialDefinitionEdit,
+        Vec<MaterialTextureOption>,
+        bool,
+        bool,
+        Option<String>,
+    )>,
     writable: bool,
     blocked: bool,
     generation: u64,
@@ -212,6 +219,7 @@ impl MaterialDefinitionInspector {
             awaiting_author: false,
             textures: vec![],
             options_generation: 0,
+            widget_values: None,
             writable: false,
             blocked: true,
             generation: 0,
@@ -222,6 +230,22 @@ impl MaterialDefinitionInspector {
     }
     pub fn status_text(&self) -> &str {
         &self.message
+    }
+    /// A read can fail before any authoritative frame exists. Retire prior
+    /// controls and display that error without fabricating an author baseline.
+    pub fn show_read_error(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        error: &str,
+    ) -> Result<(), DeclarativeError> {
+        let message = format!("材质作者状态不可用：{error}");
+        if self.baseline.is_none() && self.accepted.is_none() && self.message == message {
+            return Ok(());
+        }
+        self.sync(ui, None)?;
+        self.message = message;
+        self.sync_widgets(ui);
+        Ok(())
     }
     pub fn control_id(&self, id: &str) -> Option<WidgetId> {
         self.ids.get(id).copied()
@@ -447,6 +471,7 @@ impl MaterialDefinitionInspector {
                 _ => true,
             };
         if changed {
+            self.widget_values = None;
             self.draft = None;
             self.segment = None;
             self.draft_source_key = None;
@@ -585,8 +610,20 @@ impl MaterialDefinitionInspector {
             .or(self.draft.as_ref())
             .unwrap_or(base);
         let enabled = self.writable && !self.blocked && self.submitted.is_none();
+        let values = (
+            current.clone(),
+            self.textures.clone(),
+            enabled,
+            self.draft.is_some(),
+            self.segment.as_ref().map(|s| s.0.clone()),
+        );
+        if self.widget_values.as_ref() == Some(&values) {
+            return;
+        }
+        self.widget_values = Some(values);
         form::sync_widgets(
             ui,
+            self.container,
             &self.ids,
             current,
             &self.textures,
@@ -624,6 +661,9 @@ impl MaterialDefinitionInspector {
         {
             return None;
         }
+        // User input may have changed a Widget buffer even when validation leaves
+        // the Draft value unchanged. Only idle frame sync may use the value cache.
+        self.widget_values = None;
         if !self.writable || self.blocked || self.submitted.is_some() {
             self.message = "材质只读或等待确认，输入已拒绝".into();
             self.sync_widgets(ui);

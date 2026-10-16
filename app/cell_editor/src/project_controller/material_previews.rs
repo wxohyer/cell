@@ -32,6 +32,13 @@ pub(super) struct MaterialPreviewState {
     busy_retries: u8,
     retry_at: Option<Instant>,
     author_source_active: bool,
+    model_options: std::cell::RefCell<
+        Option<(
+            u64,
+            Option<cell_project::ProjectRevision>,
+            Vec<(AssetId, String)>,
+        )>,
+    >,
 }
 
 impl Default for MaterialPreviewState {
@@ -49,11 +56,15 @@ impl Default for MaterialPreviewState {
             busy_retries: 0,
             retry_at: None,
             author_source_active: false,
+            model_options: Default::default(),
         }
     }
 }
 
 impl MaterialPreviewState {
+    pub(super) fn invalidate_model_options(&mut self) {
+        self.model_options.get_mut().take();
+    }
     pub(super) fn use_author_source(&mut self, active: bool) {
         self.author_source_active = active;
         if active {
@@ -203,6 +214,8 @@ impl ProjectController {
     }
 
     pub fn retry_material_preview(&mut self, material: AssetId, model: Option<AssetId>) -> bool {
+        self.retry_material_author_read(material);
+        self.retry_author_material_preview(material);
         if self.material_previews.interest.wanted() != Some((material, model)) {
             return self.request_material_preview(material, model);
         }
@@ -231,6 +244,20 @@ impl ProjectController {
 
     /// Saved Models only; the list is authorized through the existing session Catalog.
     pub fn material_preview_models(&self) -> Vec<(AssetId, String)> {
+        let generation = self.session_binding_generation;
+        let revision = self.document_revision;
+        if let Some((bound, baseline, models)) =
+            self.material_previews.model_options.borrow().as_ref()
+            && *bound == generation
+            && *baseline == revision
+        {
+            return models.clone();
+        }
+        // The dropdown is presentation metadata, not a reason to contend with
+        // the author/texture reader on every frame of the first preview.
+        if self.tasks.is_pending() || self.background_read_in_flight() {
+            return Vec::new();
+        }
         let Ok(catalog) = self.current_catalog() else {
             return Vec::new();
         };
@@ -261,6 +288,8 @@ impl ProjectController {
             .take(MODEL_OPTIONS)
             .collect();
         result.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+        *self.material_previews.model_options.borrow_mut() =
+            Some((generation, revision, result.clone()));
         result
     }
 

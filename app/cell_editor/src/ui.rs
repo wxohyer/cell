@@ -3446,6 +3446,11 @@ impl EuiApplication for CellEditor {
             || self.blueprint_views.pan_inertia_active()
             || self.editor_documents.scene_camera_inertia_active()
             || self.editor_documents.material_feedback_pending()
+            || (self.material_overlay.inspector_pending
+                && self
+                    .project_controller
+                    .active_document()
+                    .is_some_and(|(_, kind)| kind == EditorKind::Material))
             || self.editor_documents.model_animation_active()
             || self.project_controller.needs_background_poll()
             || self.pending_settings_navigation.is_some()
@@ -3550,6 +3555,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        self.material_overlay.frame_index = self.material_overlay.frame_index.wrapping_add(1);
         self.tick_audio_preview();
         self.publish_audio_device_warnings();
         self.poll_project_settings();
@@ -3724,6 +3730,9 @@ impl EuiApplication for CellEditor {
         // process_frame has handled the current device-independent actions.
         if let Some(outcome) = self.project_controller.poll_async_without_publication() {
             self.apply_project_outcome(outcome);
+        }
+        if self.material_overlay.inspector_pending {
+            self.sync_material_author();
         }
         if let Some(result) = self.asset_thumbnail_host.poll() {
             self.completed_asset_thumbnail = Some(result);

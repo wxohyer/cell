@@ -1446,3 +1446,50 @@ fn subsurface_invalid_values_preserve_the_last_valid_draft() {
     }
     assert!(f.view.submitted.is_none());
 }
+
+#[test]
+fn idle_material_frames_do_not_reinvalidate_all_texture_and_pbr_select_layouts() {
+    let mut f = Fixture::new();
+    f.ui.runtime_mut()
+        .scene_mut()
+        .update(math::Vec2::new(800., 900.), eui::UiInput::default());
+    let selects: Vec<_> = f
+        .view
+        .ids
+        .iter()
+        .filter(|(key, _)| form::is_select(key))
+        .map(|(_, id)| *id)
+        .collect();
+    assert!(!selects.is_empty());
+    for _ in 0..32 {
+        f.sync();
+    }
+    for id in selects {
+        f.ui.runtime()
+            .scene()
+            .with_widget(id, |widget| {
+                assert!(
+                    !widget.invalidation().needs_layout(),
+                    "unchanged material Select requested layout"
+                );
+            })
+            .unwrap();
+    }
+}
+
+#[test]
+fn read_error_before_author_frame_retires_old_controls_without_author_baseline() {
+    let mut f = Fixture::new();
+    let old = f.view.control_id("ma-author-roughness").unwrap();
+    f.view
+        .show_read_error(&mut f.ui, "asset.view denied")
+        .unwrap();
+    assert!(f.view.control_id("ma-author-roughness").is_none());
+    assert!(f.view.preview_candidate().is_none());
+    assert!(f.view.status_text().contains("asset.view denied"));
+    assert_eq!(
+        f.view
+            .action(&mut f.ui, &UiAction::new(old, UiActionKind::EditStarted)),
+        Some(Decision::Rejected)
+    );
+}

@@ -22,10 +22,66 @@ impl CellEditor {
             .filter(|(_, kind)| *kind == EditorKind::Material)
             .map(|(asset, _)| asset);
         self.project_controller.request_material_author(asset);
+        if let Some(asset) = asset {
+            // Start the sealed preview read before constructing the advanced
+            // Inspector; its CPU work can overlap the form's first mount.
+            self.project_controller
+                .request_author_material_preview(asset);
+        }
         let mut source =
             asset.and_then(|asset| self.project_controller.author_material_preview_input(asset));
         let mut frame =
             asset.and_then(|asset| self.project_controller.material_definition_frame(asset));
+        if frame.is_none()
+            && let Some(error) = asset
+                .and_then(|asset| self.project_controller.material_author_read_error(asset))
+                .map(str::to_owned)
+        {
+            self.material_overlay.inspector_pending = false;
+            self.material_inspector
+                .show_read_error(&mut self.declarative, &error)
+                .expect("Material read error must retire prior fields");
+            self.sync_material_overlay();
+            return;
+        }
+        if self.material_overlay.inspector_pending
+            && frame.as_ref().is_some_and(|f| f.base.author.is_some())
+            && asset.is_some_and(|asset| {
+                self.project_controller
+                    .author_material_preview_error(asset)
+                    .is_none()
+            })
+        {
+            let started = self
+                .material_overlay
+                .inspector_wait_started
+                .get_or_insert_with(web_time::Instant::now);
+            if source.is_some() && self.material_overlay.preview_ready_frame.is_none() {
+                self.material_overlay.preview_ready_frame = Some(self.material_overlay.frame_index);
+            }
+            let before_preview_frames = self
+                .material_overlay
+                .preview_ready_frame
+                .is_some_and(|frame| self.material_overlay.frame_index.saturating_sub(frame) < 2);
+            if before_preview_frames
+                || (source.is_none() && started.elapsed() < std::time::Duration::from_secs(1))
+            {
+                // Retire old fields immediately, but give the current sealed
+                // preview two light frames before mounting the advanced form.
+                // Slow/unavailable pixels never indefinitely prevent editing.
+                if let Some(f) = &mut frame {
+                    f.base.author = None;
+                    f.baseline = None;
+                    f.textures = &[];
+                }
+                self.material_inspector
+                    .sync(&mut self.declarative, frame)
+                    .expect("Material loading rows must reconcile");
+                self.sync_material_overlay();
+                return;
+            }
+            self.material_overlay.inspector_pending = false;
+        }
         if let Some(frame) = &mut frame {
             // A disposable Draft reader may temporarily block fresh Author qualification.
             // Retain the original Begin identity only for form comparison; actual pixels
@@ -43,6 +99,13 @@ impl CellEditor {
                 MaterialPreviewSource::Author(proof) => Some(proof),
                 MaterialPreviewSource::Saved(_) | MaterialPreviewSource::Draft { .. } => None,
             });
+        }
+        if asset.is_none()
+            || frame
+                .as_ref()
+                .is_some_and(|f| f.base.author.is_some() || f.base.error.is_some())
+        {
+            self.material_overlay.inspector_pending = false;
         }
         self.material_inspector
             .sync(&mut self.declarative, frame)

@@ -3407,6 +3407,7 @@ impl ProjectController {
     }
 
     fn refresh(&mut self) {
+        self.material_previews.invalidate_model_options();
         if let Some(session) = self.session.clone() {
             if !self.tasks.is_pending()
                 && let Ok(snapshot) = session.current_explorer_snapshot()

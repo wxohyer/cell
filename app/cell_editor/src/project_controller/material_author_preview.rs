@@ -176,7 +176,18 @@ impl ProjectController {
         })
     }
     /// Model choice remains the existing Material viewer's selection; caller supplies no authority.
+    pub(super) fn retry_author_material_preview(&mut self, asset: AssetId) {
+        if self.author_material_previews.wanted == Some(asset) {
+            self.author_material_previews.error = None;
+            self.author_material_previews.retries = 0;
+        }
+    }
     pub fn request_author_material_preview(&mut self, asset: AssetId) -> bool {
+        if self.author_material_previews.wanted != Some(asset) {
+            // Retire the prior target's error/data, keeping any in-flight receipt
+            // owned until the existing cancellation/drain path consumes it.
+            self.author_material_previews.reset();
+        }
         self.material_previews.use_author_source(true);
         self.author_material_previews.wanted = Some(asset);
         self.refresh_author_material_preview();
@@ -292,6 +303,10 @@ impl ProjectController {
         (self.author_material_previews.wanted == Some(asset))
             .then_some(self.author_material_previews.error.as_deref())
             .flatten()
+            .or_else(|| {
+                self.material_author_frame(asset)
+                    .and_then(|frame| frame.error)
+            })
     }
     fn refresh_author_material_preview(&mut self) {
         let Some(asset) = self.author_material_previews.wanted else {
@@ -302,6 +317,13 @@ impl ProjectController {
             // inactive stale wanted Material must never start another reader.
             self.author_material_previews.reset();
             self.material_previews.use_author_source(false);
+            return;
+        }
+        if let Some(error) = self.material_author_read_error(asset).map(str::to_owned) {
+            self.author_material_previews.read.cancel();
+            self.author_material_previews.input = None;
+            self.author_material_previews.awaiting_validation = false;
+            self.author_material_previews.error = Some(error);
             return;
         }
         if self.has_pending_operation() || self.material_draft_previews.read_in_flight() {

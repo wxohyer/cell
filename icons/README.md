@@ -152,7 +152,10 @@ Symbolic 来源必须单色，输出白 RGB 和 coverage；Original 保留颜色
 PNG symbolic 需显式声明单色 mask。输出为 straight RGBA8，RGB 按 sRGB 使用。
 
 源文件上限1MiB；SVG深度64、节点4096、路径复杂度65536；PNG最长边2048且解码不超过16MiB。
-光栅最长边512。默认源/规范化记账和 CPU raster 各16MiB；规范化成本保守按源字节32倍计入，
+光栅最长边512。默认源/规范化记账和 CPU raster 像素各16MiB；raster 缓存同时最多4096项，
+按原 LRU 同时满足像素与条目限制，避免大量小图使元数据远超像素体积；返回的旧 Arc 在淘汰后仍可用。
+`RegistryLimits::raster_bytes` 仍只计缓存内的像素 payload，不代表完整 Rust heap 或进程 RSS。
+规范化成本保守按源字节32倍计入，
 PNG另计解码像素。PNG缩放采用浮点预乘，源临时缓冲最多约64MiB，另有受尺寸上限约束的
 中间/目标缓冲；缓存容量不能当作导入瞬间峰值内存。清单先完整结构预检，再按路径去重加载；
 累计载入字节上限16MiB，宿主resolver自身也须遵守单次读取预算。缓存以内容摘要、像素尺寸和颜色模式去重，不包含运行时主题 tint。

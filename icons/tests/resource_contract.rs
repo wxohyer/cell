@@ -386,6 +386,64 @@ fn raster_lru_eviction_is_bounded_and_preserves_the_recent_entry() {
 }
 
 #[test]
+fn small_raster_combinations_bound_metadata_and_preserve_hot_and_returned_results() {
+    let mut registry = IconRegistry::default();
+    registry
+        .register_pack(pack(
+            "small",
+            (0..16)
+                .map(|index| {
+                    descriptor(
+                        &format!("small/i{index}"),
+                        solid(&format!("#{index:06x}")),
+                        ColorMode::Original,
+                    )
+                })
+                .collect(),
+        ))
+        .unwrap();
+    let first_key = key("small/i0");
+    let first = registry.prepare_raster(&first_key, 1, 1, 1).unwrap();
+    let second = registry.prepare_raster(&first_key, 1, 2, 2).unwrap();
+    for index in 0..16 {
+        let icon = key(&format!("small/i{index}"));
+        for width in 1..=16 {
+            for height in 1..=16 {
+                registry
+                    .prepare_raster(&icon, width, height, width.max(height) as u16)
+                    .unwrap();
+            }
+        }
+    }
+    assert_eq!(registry.stats().rasterizations, 4096);
+    assert_eq!(registry.stats().raster_bytes, 16 * 136 * 136 * 4);
+    // Touch the oldest key: its identity must survive the next entry-cap eviction.
+    assert!(Arc::ptr_eq(
+        &first,
+        &registry.prepare_raster(&first_key, 1, 1, 1).unwrap()
+    ));
+    registry.prepare_raster(&first_key, 17, 1, 17).unwrap();
+    assert!(Arc::ptr_eq(
+        &first,
+        &registry.prepare_raster(&first_key, 1, 1, 1).unwrap()
+    ));
+    let second_again = registry.prepare_raster(&first_key, 1, 2, 2).unwrap();
+    assert!(
+        !Arc::ptr_eq(&second, &second_again),
+        "small images must evict an LRU entry even below the pixel-byte budget"
+    );
+    assert_eq!(registry.stats().rasterizations, 4098);
+    assert_eq!(
+        second.pixels, second_again.pixels,
+        "a previously returned Arc remains usable after cache eviction"
+    );
+    assert!(
+        pixel(&second, 0, 0)[3] > 0,
+        "the returned raster still has coverage after eviction"
+    );
+}
+
+#[test]
 fn oversized_raster_request_does_not_evict_a_valid_cached_result() {
     let mut registry = IconRegistry::new(RegistryLimits {
         raster_bytes: 16 * 16 * 4,

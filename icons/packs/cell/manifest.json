@@ -2226,9 +2226,11 @@
       "category": "resources",
       "tags": [
         "animation",
-        "scene"
+        "scene",
+        "clip",
+        "keyframe"
       ],
-      "description": "Animation",
+      "description": "Animation clip with keyframe",
       "source": {
         "kind": "svg",
         "path": "assets/resources/animation.svg"

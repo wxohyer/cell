@@ -18,6 +18,10 @@ KSplat 支持 0.0 压缩 0/1、0.1 压缩 0/1/2 与 0–2 阶球谐，完整分�
 预留。该预检不代替完整 payload/数值校验，实际解码与缓存仍检查输出点数和驻留容量。
 支持范围、预算与不支持的普通点云/压缩格式见[模型预览器](../docs/development/model-previewer.md)。
 
+动画导入候选的展示名称直接使用规范动画的 clip 名称（来自 glTF animation.name），
+无名 clip 沿用 `Unnamed Clip`。稳定身份和资源路径仍由来源映射及项目导入命令分配，
+同名 clip 不会覆盖彼此。
+
 首个实现为 [静态 glTF/GLB 档案](docs/static-gltf.md)，由 scene_editor 接入包含 Prefab 与来源 baseline 的项目候选图。
 IOR/Specular 的三字段与实际 Specular 贴图通过 generic extensions 保真映射；
 `KHR_materials_emissive_strength` 将有限非负 strength（缺省1）与原 emissiveFactor

@@ -876,7 +876,7 @@ fn item_kind_icon(kind: &ProjectExplorerItemKind) -> IconRef {
         ProjectExplorerItemKind::Prefab => "cell/resources/prefab",
         ProjectExplorerItemKind::Material => "cell/editor/details",
         ProjectExplorerItemKind::Audio => "cell/resources/audio",
-        ProjectExplorerItemKind::Animation => "cell/actions/play",
+        ProjectExplorerItemKind::Animation => "cell/resources/animation",
         ProjectExplorerItemKind::Code
         | ProjectExplorerItemKind::Font
         | ProjectExplorerItemKind::Document

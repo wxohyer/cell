@@ -417,6 +417,10 @@ fn package_roundtrip_animated_pbr_dependencies_preview_undo_save_reopen() {
             panic!("associated output is not an Animation");
         };
         assert_eq!(clip.clip.name, "Slide");
+        assert_eq!(
+            catalog.assets[&clip_target.asset].display_name,
+            clip.clip.name
+        );
         let preview = scene_editor::AssetResourceSnapshot::load(
             &target,
             version,
@@ -482,6 +486,10 @@ fn package_roundtrip_animated_pbr_dependencies_preview_undo_save_reopen() {
             .register_domain_adapter(Arc::new(ImportRecordAdapter::new()))
             .unwrap();
         assert_eq!(read_all(&reopened).await, contents);
+        assert_eq!(
+            reopened.current_catalog().assets[&clip_target.asset].display_name,
+            "Slide"
+        );
         let preview = scene_editor::AssetResourceSnapshot::load(
             &reopened,
             version,

@@ -358,6 +358,7 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
                 &mut mappings,
                 &mut outcomes,
             )?;
+            let name = clip.name.clone();
             let document = ResourceImportDraft::new(ResourceDraftData::Animation(
                 cell_3d::animation::AnimationAsset { clip },
             ));
@@ -366,7 +367,7 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
                 .map_err(|error| invalid(format!("Animation {index} descriptor: {error}")))?;
             assets.push(ImportedAsset {
                 key: key.clone(),
-                name: format!("Animation {index}"),
+                name,
                 document,
                 bindings: BTreeMap::new(),
             });

@@ -33,6 +33,7 @@ let pixels = registry.prepare_raster(&icon, 32, 32, 16)?;
 | --- | --- | --- |
 | 收起文件夹 | `cell/navigation/folder` | `navigation::FOLDER` |
 | 展开文件夹 | `cell/navigation/folder-open` | `navigation::FOLDER_OPEN` |
+| 动画资源 | `cell/resources/animation` | `resources::ANIMATION` |
 | 音频资源 | `cell/resources/audio` | `resources::AUDIO` |
 | 蓝图场景 | `cell/resources/blueprint-scene` | `resources::BLUEPRINT_SCENE` |
 | UI 场景 | `cell/resources/ui-scene` | `resources::UI_SCENE` |

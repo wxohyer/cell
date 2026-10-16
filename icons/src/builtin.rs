@@ -887,7 +887,7 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/navigation/zoom-out.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/zoom-out.svg")
             }
-            // sha256: 0f0de8ad3b2cbce3a76f8dae6fbf3ea9885b96900b5cc747a5d40da6112aaaca
+            // sha256: 3d2ba775142ad469f48318e6c83b502976633579ab4f0dca03e0d983bfc78499
             "assets/resources/animation.svg" => {
                 include_bytes!("../packs/cell/assets/resources/animation.svg")
             }
@@ -1075,7 +1075,7 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/ui-scene.svg" => {
                 include_bytes!("../packs/cell/assets/resources/ui-scene.svg")
             }
-            // sha256: efe2743706db984fa1433ba19696693fd1ed1db87d1a768ef59eb4139376f42e
+            // sha256: 4e8a06f992c822d5e46376389974e4467ff1ddafc73d4d2806a31572ed5891c5
             "assets/resources/variants/16/animation.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/16/animation.svg")
             }
@@ -1195,7 +1195,7 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/variants/16/texture.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/16/texture.svg")
             }
-            // sha256: 1e884c50bb74731c0f8ac913d56e1a978b3d046f83a72c8249891cde97739ab0
+            // sha256: 7c2e98f915084203a158e5e550accc89cd966eb7d01d5b61e675238d19951204
             "assets/resources/variants/20/animation.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/20/animation.svg")
             }

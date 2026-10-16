@@ -17,6 +17,11 @@ HDR 使用唯一真实根文件 locator，不构造 Scene、Prefab 或第二个�
 locator 上限 1029 字节以容纳 1024 字节来源路径。SourceMap 与含目标的 outcome 必须一致，
 同一资产不能混用不同 baseline 版本。一个 source identity 不能被多个 locator 复用。
 
+最终 ImportRecord 的读写描述预算为 1 MiB。编码优先使用易读的缩进 JSON；
+若只有缩进使完整记录超出预算，改为确定性的紧凑 JSON，保留全部字段与完整身份。
+紧凑正文仍超限则拒绝，不删减 SourceMap 或报告，不扩大读取上限。
+ImportRecordDraft 维持现有编码规则。空白布局不改变 schema、语义或解析政策。
+
 root/外部依赖摘要清单重新计算 snapshot_digest，并与报告输入字节和 dependencies 比较。
 来源块范围/长度、manifest/摘要、输出统计下界均在提交前校验；跨块完整文件摘要应在以后
 重构文件时再次校验。当前逐角色读取不会一次重构所有来源，因此不声称已进行跨块全文校验。

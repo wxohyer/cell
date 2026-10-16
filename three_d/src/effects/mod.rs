@@ -3,9 +3,13 @@ mod evaluate;
 mod json;
 pub use json::validate_json;
 mod validate;
+mod volume;
+mod volume_evaluate;
+mod volume_validate;
 use crate::asset::{AssetRef, LocalId};
 pub use evaluate::*;
 use serde::{Deserialize, Serialize};
+pub use volume::*;
 
 pub const TICK_RATE: u32 = 120;
 pub const MAX_PARTICLES: usize = 4096;
@@ -25,6 +29,9 @@ pub struct EffectAsset {
     pub paths: Vec<EffectPath>,
     pub emitters: Vec<Emitter>,
     pub surfaces: Vec<Surface>,
+    /// An omitted collection means no volume layers. Explicit null is invalid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub volumes: Vec<ProceduralGasVolume>,
     #[serde(
         default,
         deserialize_with = "crate::asset::present",
@@ -292,3 +299,5 @@ pub enum FlipbookSampling {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod volume_tests;

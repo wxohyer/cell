@@ -95,7 +95,10 @@ Runtime 必须在取消/清理调用帧之前捕获，并负责保留终止后�
 匹配实际注册的 frozen spec，不能通过自由字符串执行 RPC。
 Scene Transform 的 `rotation_euler_degrees` 为本地 XYZ 欧拉角（度）；它不是作者存储的 Quaternion。
 Animator seek 为秒，运行宿主进一步检查有限 speed >= 0 与冻结 clip 库存。
-AudioSource 操作包括 `audio.play/play_one_shot/pause/resume/stop/set_volume/set_pitch/fade/is_playing`。
+Audio `seek(target, time)` 使用秒，只定位持续声音或记住下次持续播放起点，单次声音不受影响；
+`get_position(target)` 返回 `seconds: Float`、`valid: Bool`、`playing: Bool`。`valid=false`
+表示没有有效持续声音，不能把零值当作实际声音相位；暂停定位的设备观察可能在恢复后才更新。
+AudioSource 操作包括 `audio.play/play_one_shot/pause/resume/stop/seek/get_position/set_volume/set_pitch/fade/is_playing`。
 Play 与 PlayOneShot 返回 Integer `serial`，仅用于关联结束事件，不能作为 RuntimeObjectHandle；
 Pause/Resume/Stop 控制该声音源的全部 voices，Play 的持续播放不重复叠加，OneShot 遵守组件并发配置。
 Volume 范围 0..1、Pitch 范围 0.125..8；Fade 的目标音量范围 0..1，duration 为 0..60 秒，均要求有限值。

@@ -1700,6 +1700,7 @@ mod tests {
                 add(origin, [2., 3., 4.]),
             );
             snapshot.projection.draws.push(StaticDraw {
+                section_plane: None,
                 id: DrawIdentity {
                     component: ProjectedComponentId::Author(ids.generate()),
                     node: LocalId::new("node").unwrap(),
@@ -2129,6 +2130,7 @@ mod tests {
             primitive: LocalId::new("mesh").unwrap(),
         };
         snapshot.projection.draws.push(StaticDraw {
+            section_plane: None,
             id: id.clone(),
             entity: ProjectedEntityId::Author(entity),
             geometry: PrimitiveKey {
@@ -2212,6 +2214,7 @@ mod tests {
             primitive: LocalId::new("mesh").unwrap(),
         };
         snapshot.projection.draws.push(StaticDraw {
+            section_plane: None,
             id: id.clone(),
             entity: ProjectedEntityId::Author(entity),
             geometry: PrimitiveKey {
@@ -2387,6 +2390,7 @@ mod tests {
             .zip(relatives)
         {
             snapshot.projection.draws.push(StaticDraw {
+                section_plane: None,
                 id: DrawIdentity {
                     component: ProjectedComponentId::Author(ids.generate()),
                     node: LocalId::new("node").unwrap(),

@@ -120,7 +120,12 @@ impl SceneLoadPlan {
         demand: cell_3d::display::ResourceDemand,
         cache: Option<Arc<crate::resource_cache::ResourceCache>>,
     ) -> Result<Self, Error> {
-        SceneResourceSnapshot::describe_plan(reader, scene_asset, request, demand, cache).await
+        SceneResourceSnapshot::describe_plan(reader, scene_asset, request, demand, cache)
+            .await
+            .map_err(|cause| Error::new(
+                cause.code(), cause.operation(),
+                format!("[author/catalog] descriptor plan not yet confirmed; confirmed_payload_bytes=0: {}", cause.provider_message()),
+            ))
     }
     pub(super) fn new(
         mut snapshot: SceneResourceSnapshot,
@@ -547,8 +552,22 @@ impl SceneLoadPlan {
         }
         let result = self
             .step_inner(port, budget, previous, &mut yield_to_host)
-            .await;
-        if let Err(error) = &result {
+            .await
+            .map_err(|cause| {
+                let stats = self.snapshot.stats;
+                Error::new(cause.code(), cause.operation(), format!(
+                    "[step] confirmed_descriptor_bytes={} confirmed_payload_bytes={} confirmed_authorization_bytes={} pending_resources={}: {}",
+                    stats.descriptor_bytes_read, stats.resource_bytes_read,
+                    stats.authorization_bytes_read, self.tasks.len() + self.audio_tasks.len(),
+                    cause.provider_message(),
+                ))
+            });
+        // A Busy read has not completed this atomic batch. Keep the last accepted
+        // residency and the original task cursors so the same plan can resume.
+        // Cancellation, permission, identity and budget failures remain terminal.
+        if let Err(error) = &result
+            && error.code() != Code::Busy
+        {
             self.fatal = Some(error.clone());
         }
         result

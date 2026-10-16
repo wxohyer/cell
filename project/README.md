@@ -4,11 +4,21 @@
 Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /
 Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote Gateway。
 
+`ProjectSessionQueryPort::supports_local_paths` 只表示定位能力；默认false，Web／Remote不提供
+本机目录。Desktop的`query_local_project_root(project, expected_revision)`核实project.view、
+完整项目身份、精确PR、recovery与settled Head，返回绑定Session的真实根。该查询不读取main、
+不物化作者正文、不保存或写历史；目标asset仍须单独授权asset.view。OS启动由应用窄Host负责，
+不会把文件管理器依赖引入Project。接入见[资源定位](../app/cell_editor/docs/project-browser-file-manager.md)。
+
 可选的 [Project 读取布局准入端口](src/read_admission.rs) 只转发调用方已有的
 数值预算；opaque handle 按真实 Arc 所有权比较，既不授 Project 权限，也不自建账本。
 Native 严格原始文件读取在 Vec 分配前准入 FD 长度与已知控制布局，并拒绝增长、截断
 和非普通文件；Manifest 不新增 64 KiB 上限，Head 沿调用方原有限额。默认 None 保持
 原读取入口。JSON／catalog／session 及平台私有堆仍没有由此获得完整预算资格。
+
+ProjectStoreProvider的可选最近项目端口属于用户导航状态。Desktop在已有用户存储中保存
+有界索引并用跨进程文件锁保护读改写；Web复用既有项目索引。作品版本与历史不受影响。
+接入与预算见[最近项目导航](../app/cell_editor/docs/open-recent-projects.md)。
 
 ## 边界
 
@@ -124,6 +134,13 @@ Undo/Redo；失败保留旧状态和恢复标记。Native 检查原租约健康�
 `asset.view` 再返回同一 `AuthorizedAssetEntry`，不要求资源拥有领域 Adapter。它保留原项目版本并
 核验读取前后的权威 Head，可用于打开缓存视图前的授权预检；Host 在预检返回后的安全调度点仍须
 复核项目／实例身份和原版本。查询为异步，不能以可信缓存 Catalog 或 Unsupported 错误冒充授权成功。
+
+`read_asset_metadata_batch(project, assets, expected_revision)` 为精确资源集合提供同一
+权限和权威发布检查：逐项校验并返回完整 metadata，不分页、不过滤拒绝项、不返回部分结果。
+非空且无重复的组最多 4096 项，保留元数据预算 32 MiB，单项仍遵守原 2 MiB 预算。
+Native/Web 共用一次权威 Catalog/Session 读取与验证，结束时复用 publication settled 门并
+复读原始 Head 镜像；依赖既有 CAS 对象不可变合同，不把缓存授权当成 Head 验证。
+Web 仍检查外部 generation。提供者未实现时明确 Unsupported，不回退到可信 Catalog。
 
 `authorize_asset_views(project, assets, expected_revision)` 是运行前的同步授权检查：Native/Web
 使用会话绑定的 Principal，从当前 ResourceState 校验整个非空资源组（最多 4096 条）与

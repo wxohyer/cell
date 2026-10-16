@@ -76,6 +76,12 @@ impl Fixture {
             },
         );
         settle(&mut app, Some(moved));
+        // The input tests compare one stable published baseline. Finish all setup
+        // edits through the real SaveAll path before idle autosave can retire it.
+        let saved = app.project_controller.save_project();
+        settle(&mut app, Some(saved));
+        assert!(!app.project_controller.has_pending_publication());
+        assert_fully_published(&app);
         open_scene(&mut app, first_scene);
         show_directory(&mut app, &directory, mode);
         assert_eq!(

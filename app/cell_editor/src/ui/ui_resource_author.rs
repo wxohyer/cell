@@ -352,6 +352,7 @@ impl CellEditor {
     fn resource_context_current(&self, context: UiResourceAuthorContext) -> bool {
         self.project_controller.ui_resource_author_context() == Some(context)
     }
+
     fn mount_ui_resource_form(&mut self) -> Result<(), String> {
         let mut template = TEMPLATE
             .with(|p| p.instantiate(&WidgetFactoryRegistry::new(), &self.declarative.theme()))
@@ -1572,31 +1573,74 @@ mod actual_command_tests {
     use eui::{SemanticsAction, SemanticsActionRequest};
     use eui_winit::{PlatformCapabilities, PlatformKind};
     const SIZE: Vec2 = Vec2::new(1440., 1000.);
+    fn author_snapshot_mark(
+        app: &CellEditor,
+    ) -> Option<(
+        cell_project::ProjectRevision,
+        u64,
+        bool,
+        Option<cell_project::ProjectEditCursor>,
+    )> {
+        app.project_controller.ui_snapshot().map(|snapshot| {
+            #[cfg(feature = "memory-authoring-test")]
+            let cursor = snapshot.edit_cursor;
+            #[cfg(not(feature = "memory-authoring-test"))]
+            let cursor = None;
+            (
+                snapshot.project_revision,
+                snapshot.document_revision,
+                snapshot.dirty,
+                cursor,
+            )
+        })
+    }
     fn pump(app: &mut CellEditor) {
         let frame = app.update(&Default::default(), SIZE);
         app.process_frame(frame, SIZE);
     }
     fn wait(app: &mut CellEditor) {
+        let ready = |app: &CellEditor| {
+            !app.ui_resource_author.needs_frame()
+                && !app.project_controller.has_pending_operation()
+                && !app.project_controller.has_pending_author_operation()
+                && !app.project_controller.has_pending_publication()
+                && app.ui_resource_author.context.is_some_and(|context| {
+                    app.ui_resource_author.verified == Some(context)
+                        && app.project_controller.ui_resource_author_context_result()
+                            == Ok(Some(context))
+                })
+        };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
-            if app.project_controller.has_pending_operation() {
+            if app.project_controller.has_pending_operation()
+                || app.project_controller.has_pending_publication()
+            {
                 settle(app, None);
             }
             pump(app);
-            if !app.ui_resource_author.needs_frame()
-                && !app.project_controller.has_pending_operation()
-            {
-                break;
+            if ready(app) {
+                // The final full frame can schedule another form read or consume
+                // an independently dispatched publication. Recheck that same
+                // complete source instead of returning a previously ready frame.
+                pump(app);
+                if ready(app) {
+                    return;
+                }
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "{}",
-                app.ui_resource_author.status
+                "{}; expected={:?}; current={:?}; publication={}; read={}; submitted={}",
+                app.ui_resource_author.status,
+                app.ui_resource_author.context,
+                app.project_controller.ui_resource_author_context_result(),
+                app.project_controller.has_pending_publication(),
+                app.ui_resource_author.read.is_some(),
+                app.ui_resource_author.submitted.is_some()
             );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        pump(app);
     }
+
     fn semantic(app: &mut CellEditor, id: WidgetId, action: SemanticsAction) {
         app.declarative
             .runtime_mut()
@@ -1617,8 +1661,19 @@ mod actual_command_tests {
         });
         assert!(
             button.is_some_and(|(enabled, _)| enabled),
-            "button={button:?}, status={}",
-            app.ui_resource_author.status
+            "button={button:?}, status={}; expected={:?}; current={:?}; snapshot={:?}; pending={}; publication={}; background_reads={}; dirty={}; draft={}; read={}; submitted={}",
+            app.ui_resource_author.status,
+            app.ui_resource_author.context,
+            app.project_controller.ui_resource_author_context_result(),
+            author_snapshot_mark(app),
+            app.project_controller.has_pending_operation(),
+            app.project_controller.has_pending_publication(),
+            app.project_controller.background_read_in_flight_for_test(),
+            app.ui_resource_author.dirty,
+            app.ui_resource_author
+                .has_unconfirmed_draft(app.declarative.runtime().scene()),
+            app.ui_resource_author.read.is_some(),
+            app.ui_resource_author.submitted.is_some()
         );
         app.declarative
             .runtime_mut()
@@ -1765,6 +1820,7 @@ mod actual_command_tests {
             .expect("formal inspector field")
     }
     fn select(app: &mut CellEditor, id: WidgetId, index: usize) {
+        wait(app);
         semantic(app, id, SemanticsAction::ScrollIntoView);
         let bounds = app
             .declarative

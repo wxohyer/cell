@@ -79,7 +79,38 @@ fn recipe_trace_workbench_real_mode_buttons_install_frozen_cpu_data_without_auth
         &app.declarative.runtime().scene().semantics_tree().unwrap(),
         "光追",
     )
-    .expect("mounted trace mode button");
+    .unwrap_or_else(|| {
+        fn collect_buttons(node: &eui::SemanticsNode, output: &mut Vec<(WidgetId, bool, Option<String>)>) {
+            if node.semantics.role == eui::SemanticsRole::Button {
+                output.push((node.id, node.enabled, node.semantics.label.clone()));
+            }
+            for child in &node.children {
+                collect_buttons(child, output);
+            }
+        }
+        let mut buttons = Vec::new();
+        collect_buttons(&app.declarative.runtime().scene().semantics_tree().unwrap(), &mut buttons);
+        fn collect_raw_buttons(widget: &dyn eui::Widget, output: &mut Vec<String>) {
+            if widget.as_any().is::<eui::Button>() {
+                output.push(format!("id={:?} enabled={} visibility={:?} bounds={:?} label={:?}",
+                    widget.id(), widget.is_enabled(), widget.visibility(), widget.bounds(), widget.semantics().label));
+            }
+            widget.visit_all_children(&mut |child| collect_raw_buttons(child, output));
+        }
+        let mut raw_buttons = Vec::new();
+        collect_raw_buttons(app.declarative.runtime().scene().root(), &mut raw_buttons);
+        let grid = app.declarative.runtime().scene().with_widget(app.editor_documents.tabs, |widget| {
+            widget.as_any().downcast_ref::<eui_components::WorkbenchViewGrid>().unwrap().snapshot()
+        });
+        panic!("mounted trace mode button; active={:?}; asset={asset:?}; other={other:?}; views={:?}/{:?}; grid={grid:?}; candidate={:?}; inspector={}; preview={}; buttons={buttons:?}; raw_buttons={raw_buttons:?}; focused={:?}; owner={:?}; background={}; publication={}",
+            app.project_controller.active_document(),
+            app.editor_documents.render_recipe_view_identity(asset),
+            app.editor_documents.render_recipe_view_identity(other),
+            app.recipe_inspector.preview_candidate().map(|candidate| (candidate.version, candidate.lease, candidate.generation, candidate.kind)),
+            app.recipe_inspector.status_text(), app.project_controller.recipe_preview_diagnostic(),
+            app.declarative.runtime().scene().focused_widget(), app.inspector_owner,
+            app.project_controller.background_read_in_flight_for_test(), app.project_controller.has_pending_publication());
+    });
     app.declarative
         .runtime_mut()
         .perform_semantics_action(eui::SemanticsActionRequest {
@@ -181,8 +212,51 @@ fn recipe_trace_workbench_real_mode_buttons_install_frozen_cpu_data_without_auth
 fn frames(app: &mut CellEditor, asset: db::AssetId) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     loop {
-        let _ = app.update(&eui::UiInputFrame::default(), Vec2::new(1440., 900.));
-        if !app.project_controller.has_pending_operation()
+        let size = Vec2::new(1440., 900.);
+        let frame = app.update(&eui::UiInputFrame::default(), size);
+        app.process_frame(frame, size);
+        let project = app.project_controller.current_project_id().unwrap();
+        let key = format!("{project}/{asset}");
+        let visible_document = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(app.editor_documents.tabs, |widget| {
+                let grid = widget
+                    .as_any()
+                    .downcast_ref::<eui_components::WorkbenchViewGrid>()
+                    .unwrap()
+                    .snapshot();
+                grid.groups.iter().any(|group| {
+                    Some(&group.key) == grid.active_group.as_ref()
+                        && group.active_view.as_deref() == Some(key.as_str())
+                })
+            })
+            .unwrap_or(false);
+        #[cfg(feature = "pathtrace")]
+        let chrome_ready = {
+            fn enabled_trace(node: &eui::SemanticsNode) -> bool {
+                node.enabled
+                    && node.semantics.role == eui::SemanticsRole::Button
+                    && matches!(
+                        node.semantics.label.as_deref(),
+                        Some("光追" | "光追 · 当前")
+                    )
+                    || node.children.iter().any(enabled_trace)
+            }
+            app.declarative
+                .runtime()
+                .scene()
+                .semantics_tree()
+                .as_ref()
+                .is_some_and(enabled_trace)
+        };
+        #[cfg(not(feature = "pathtrace"))]
+        let chrome_ready = true;
+        if visible_document
+            && chrome_ready
+            && app.project_controller.active_document() == Some((asset, EditorKind::RenderRecipe))
+            && !app.project_controller.has_pending_operation()
             && !app.project_controller.has_pending_publication()
             && app
                 .project_controller

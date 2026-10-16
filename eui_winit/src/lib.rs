@@ -69,6 +69,7 @@ pub struct NativeMenuItem {
     pub title: String,
     pub enabled: bool,
     pub accelerator: Option<String>,
+    pub children: Option<Vec<NativeMenuItem>>,
 }
 
 impl NativeMenuItem {
@@ -78,7 +79,17 @@ impl NativeMenuItem {
             title: title.into(),
             enabled: true,
             accelerator: None,
+            children: None,
         }
+    }
+
+    pub fn submenu(
+        title: impl Into<String>,
+        items: impl IntoIterator<Item = NativeMenuItem>,
+    ) -> Self {
+        let mut item = Self::new("", title);
+        item.children = Some(items.into_iter().collect());
+        item
     }
 
     pub fn with_enabled(mut self, enabled: bool) -> Self {
@@ -1042,16 +1053,26 @@ fn install_macos_menu(groups: &[NativeMenuGroup]) -> anyhow::Result<muda::Menu> 
 
     for group in groups {
         let submenu = Submenu::new(&group.title, true);
-        for item in &group.items {
-            let accelerator = item.accelerator.as_deref().map(str::parse).transpose()?;
-            submenu.append(&MenuItem::with_id(
-                &item.command,
-                &item.title,
-                item.enabled,
-                accelerator,
-            ))?;
-        }
+        append_native_items(&submenu, &group.items)?;
         menu.append(&submenu)?;
+    }
+    fn append_native_items(parent: &Submenu, items: &[NativeMenuItem]) -> anyhow::Result<()> {
+        for item in items {
+            if let Some(children) = &item.children {
+                let submenu = Submenu::new(&item.title, item.enabled);
+                append_native_items(&submenu, children)?;
+                parent.append(&submenu)?;
+            } else {
+                let accelerator = item.accelerator.as_deref().map(str::parse).transpose()?;
+                parent.append(&MenuItem::with_id(
+                    &item.command,
+                    &item.title,
+                    item.enabled,
+                    accelerator,
+                ))?;
+            }
+        }
+        Ok(())
     }
     menu.init_for_nsapp();
     Ok(menu)

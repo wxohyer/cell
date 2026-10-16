@@ -82,7 +82,8 @@ pub struct StaticViewLimits {
 }
 impl StaticViewLimits {
     /// Bounded square preview capacity for the complete view target set: main HDR/depth,
-    /// selection mask/filter, opaque transmission mip chain and both transmission depths.
+    /// selection mask/filter, opaque transmission mip chain, both transmission depths and
+    /// the optional sampled opaque-depth snapshot.
     /// This only sets per-view caps. Actual allocations still require the device/consumer
     /// ledger reservations, including old targets retained by an unfinished GPU submission.
     pub fn for_preview(
@@ -106,7 +107,7 @@ impl StaticViewLimits {
             edge /= 2;
         }
         // Match encode admission: its HDR/postprocess cap also covers transmission's depth
-        // bundle. The separate depth cap bounds all three depth images independently.
+        // bundle. The separate depth cap bounds all four depth images independently.
         let max_hdr_bytes = pixels
             .checked_mul(24)
             .and_then(|base| {
@@ -115,7 +116,7 @@ impl StaticViewLimits {
                     .and_then(|mips| base.checked_add(mips))
             })
             .ok_or_else(overflow)?;
-        let max_depth_bytes = pixels.checked_mul(12).ok_or_else(overflow)?;
+        let max_depth_bytes = pixels.checked_mul(16).ok_or_else(overflow)?;
         Ok(Self {
             max_instance_bytes,
             max_depth_bytes,
@@ -196,6 +197,7 @@ pub struct StaticSceneView {
     gizmo_vertices: Option<Arc<Charged<wgpu::Buffer>>>,
     gizmo_capacity: u64,
     depth: Option<Arc<Charged<DepthTarget>>>,
+    overlay_depth: Option<Arc<Charged<DepthTarget>>>,
     hdr: Option<Arc<Charged<HdrTarget>>>,
     transmission: Option<Arc<Charged<transmission::Targets>>>,
     outline: Option<Arc<Charged<super::outline::OutlineTargets>>>,
@@ -287,6 +289,7 @@ impl StaticSceneView {
             gizmo_vertices: None,
             gizmo_capacity: 0,
             depth: None,
+            overlay_depth: None,
             hdr: None,
             transmission: None,
             outline: None,
@@ -322,6 +325,7 @@ impl StaticSceneView {
             self.hdr.as_ref().map(|v| &v.lease),
             self.transmission.as_ref().map(|v| &v.lease),
             self.depth.as_ref().map(|v| &v.lease),
+            self.overlay_depth.as_ref().map(|v| &v.lease),
             self.outline.as_ref().map(|v| &v.lease),
             self.shadow.as_ref().map(|v| &v.lease),
             self.imported_target.as_ref(),
@@ -388,6 +392,7 @@ impl StaticSceneView {
             self.hdr.as_ref().map(|v| &v.lease),
             self.transmission.as_ref().map(|v| &v.lease),
             self.depth.as_ref().map(|v| &v.lease),
+            self.overlay_depth.as_ref().map(|v| &v.lease),
             self.outline.as_ref().map(|v| &v.lease),
             self.shadow.as_ref().map(|v| &v.lease),
             self.imported_target.as_ref(),
@@ -484,6 +489,7 @@ impl StaticSceneView {
         self.gizmo_vertices = None;
         self.gizmo_capacity = 0;
         self.depth = None;
+        self.overlay_depth = None;
         self.hdr = None;
         self.transmission = None;
         self.outline = None;
@@ -648,6 +654,7 @@ impl StaticSceneRenderer {
             None,
             None,
             None::<fn(&mut wgpu::RenderPass<'_>)>,
+            None::<fn(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView)>,
         )
     }
 
@@ -675,6 +682,7 @@ impl StaticSceneRenderer {
             Some(environment),
             None,
             None::<fn(&mut wgpu::RenderPass<'_>)>,
+            None::<fn(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView)>,
         )
     }
 
@@ -699,7 +707,15 @@ impl StaticSceneRenderer {
         environment: Option<&StaticEnvironment>,
         overlay: impl FnOnce(&mut wgpu::RenderPass<'_>),
     ) -> Result<(), StaticRenderError> {
-        self.encode_internal(view, encoder, frame, environment, None, Some(overlay))
+        self.encode_internal(
+            view,
+            encoder,
+            frame,
+            environment,
+            None,
+            Some(overlay),
+            None::<fn(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView)>,
+        )
     }
 
     /// Editor interaction feedback and a prepared linear effect overlay in the same scene frame.
@@ -721,6 +737,7 @@ impl StaticSceneRenderer {
             Some(environment),
             Some(editor),
             Some(overlay),
+            None::<fn(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView)>,
         )
     }
 
@@ -742,9 +759,57 @@ impl StaticSceneRenderer {
             Some(environment),
             Some(overlay),
             None::<fn(&mut wgpu::RenderPass<'_>)>,
+            None::<fn(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView)>,
         )
     }
 
+    /// Appends prepared linear HDR effects with a separately allocated opaque-depth snapshot.
+    /// The callback runs with no open pass, after geometry and before display mapping. It may
+    /// create bounded producer bindings and encode on the same encoder, but must not submit.
+    /// The depth is single-sample Depth32Float, captured before transmission/Blend, and supports
+    /// sampling or read-only depth attachment in separate passes. A pass must never do both.
+    /// View allocation admission and frame pins include the snapshot and resize overlap.
+    pub fn encode_with_linear_depth_overlay(
+        &self,
+        view: &mut StaticSceneView,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: StaticSceneFrame<'_>,
+        environment: Option<&StaticEnvironment>,
+        overlay: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
+    ) -> Result<(), StaticRenderError> {
+        self.encode_internal(
+            view,
+            encoder,
+            frame,
+            environment,
+            None,
+            None::<fn(&mut wgpu::RenderPass<'_>)>,
+            Some(overlay),
+        )
+    }
+
+    /// Editor feedback plus the same sampled-depth producer contract.
+    pub fn encode_with_editor_and_linear_depth_overlay(
+        &self,
+        view: &mut StaticSceneView,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: StaticSceneFrame<'_>,
+        environment: &StaticEnvironment,
+        editor: &StaticEditorOverlay<'_>,
+        overlay: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
+    ) -> Result<(), StaticRenderError> {
+        self.encode_internal(
+            view,
+            encoder,
+            frame,
+            Some(environment),
+            Some(editor),
+            None::<fn(&mut wgpu::RenderPass<'_>)>,
+            Some(overlay),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn encode_internal(
         &self,
         view: &mut StaticSceneView,
@@ -753,6 +818,9 @@ impl StaticSceneRenderer {
         environment: Option<&StaticEnvironment>,
         overlay: Option<&StaticEditorOverlay<'_>>,
         linear_overlay: Option<impl FnOnce(&mut wgpu::RenderPass<'_>)>,
+        depth_overlay: Option<
+            impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
+        >,
     ) -> Result<(), StaticRenderError> {
         let StaticSceneFrame {
             target,
@@ -769,6 +837,7 @@ impl StaticSceneRenderer {
         if view.preview_display.content_size.is_some()
             && (overlay.is_some()
                 || linear_overlay.is_some()
+                || depth_overlay.is_some()
                 || environment.is_some_and(|v| v.grid))
         {
             return Err(StaticRenderError::Unsupported(
@@ -924,6 +993,7 @@ impl StaticSceneRenderer {
                 .and_then(|id| overlay.and_then(|overlay| overlay.transforms.get(id)))
                 .unwrap_or(&draw.world);
             let mut matrix = Instance::new(*world, camera.origin)?;
+            matrix.set_section_plane(draw.section_plane, camera.origin)?;
             // normal0.w retains mirror handedness; normal1.w was padding. Keep the 16-attribute ABI.
             matrix.normal[1][3] = if draw.receive_shadows { 1. } else { 0. };
             let mirror = world.determinant() < 0.;
@@ -1146,6 +1216,7 @@ impl StaticSceneRenderer {
             transmission_count: transmission_end - opaque_batches,
             transparent: batches.len() > transmission_end,
             linear: linear_overlay.is_some() || line_bytes > 0,
+            depth_overlay: depth_overlay.is_some(),
             selection: highlights.is_some(),
             gizmo: gizmo_bytes > 0,
         };
@@ -1162,6 +1233,7 @@ impl StaticSceneRenderer {
         // Admission includes all mip texels and both additional depth targets.
         if target_bytes[0] + target_bytes[2] + target_bytes[3] > view.limits.max_hdr_bytes
             || target_bytes[1]
+                + target_bytes[4]
                 + if features.transmission_count > 0 {
                     depth_bytes * 2
                 } else {
@@ -1180,6 +1252,11 @@ impl StaticSceneRenderer {
         let imported = target.bind_consumer(&self.resources, self.consumer())?;
         let replace_hdr = view.hdr.as_ref().is_none_or(|v| v.3 != (width, height));
         let replace_depth = view.depth.as_ref().is_none_or(|v| v.2 != (width, height));
+        let replace_overlay_depth = features.depth_overlay
+            && view
+                .overlay_depth
+                .as_ref()
+                .is_none_or(|v| v.2 != (width, height));
         let replace_outline = target_bytes[2] > 0
             && view
                 .outline
@@ -1194,6 +1271,7 @@ impl StaticSceneRenderer {
             (replace_depth, target_bytes[1]),
             (replace_outline, target_bytes[2] + 16),
             (replace_transmission, target_bytes[3]),
+            (replace_overlay_depth, target_bytes[4]),
         ] {
             if needed {
                 reservations.push(self.resources.budget().reserve(
@@ -1376,6 +1454,31 @@ impl StaticSceneRenderer {
         } else {
             None
         };
+        let new_overlay_depth = if replace_overlay_depth {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("render.three_d.opaque-depth-overlay"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::COPY_DST
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let sampled = texture.create_view(&Default::default());
+            Some(charged(
+                (texture, sampled, (width, height)),
+                reservations.next().unwrap(),
+            )?)
+        } else {
+            None
+        };
         let new_shadow = if let Some(reservation) = shadow_reservation {
             Some(charged(
                 super::shadow::ShadowTargets::new(
@@ -1485,6 +1588,12 @@ impl StaticSceneRenderer {
         if let Some(depth) = new_depth {
             view.depth = Some(depth);
         }
+        if let Some(depth) = new_overlay_depth {
+            view.overlay_depth = Some(depth);
+        }
+        if !features.depth_overlay {
+            view.overlay_depth = None;
+        }
         if let Some(outline) = new_outline {
             view.outline = Some(outline);
         }
@@ -1545,7 +1654,7 @@ impl StaticSceneRenderer {
             instances: matrices.len(),
             draw_calls: batches.len(),
             instance_bytes: view.instance_capacity,
-            depth_bytes,
+            depth_bytes: depth_bytes + target_bytes[4],
             instance_upload_bytes: instance_bytes,
             camera_upload_bytes: CAMERA_BYTES,
             hdr_bytes: u64::from(width) * u64::from(height) * 8,
@@ -1561,9 +1670,40 @@ impl StaticSceneRenderer {
             ..Default::default()
         };
         let mut linear_overlay = linear_overlay;
+        let mut depth_overlay = depth_overlay;
         let stages: Vec<_> = view.graph.as_ref().unwrap().stages().collect();
         for stage in stages {
             match stage {
+                Stage::DepthSnapshot => {
+                    encoder.copy_texture_to_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &view.depth.as_ref().unwrap().0,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::DepthOnly,
+                        },
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &view.overlay_depth.as_ref().unwrap().0,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::DepthOnly,
+                        },
+                        wgpu::Extent3d {
+                            width,
+                            height,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
+                Stage::DepthOverlay => {
+                    if let Some(overlay) = depth_overlay.take() {
+                        overlay(
+                            encoder,
+                            &view.hdr.as_ref().unwrap().1,
+                            &view.overlay_depth.as_ref().unwrap().1,
+                        );
+                    }
+                }
                 Stage::ShadowDepth => {
                     let shadow = view.shadow.as_ref().unwrap();
                     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2176,6 +2316,7 @@ mod preview_budget_tests {
                 transmission_count: 1,
                 transparent: false,
                 linear: false,
+                depth_overlay: true,
                 selection: true,
                 gizmo: false,
             })
@@ -2184,14 +2325,14 @@ mod preview_budget_tests {
             assert_eq!(limits.max_hdr_bytes, bytes[0] + bytes[2] + bytes[3]);
             assert_eq!(
                 limits.max_depth_bytes,
-                u64::from(edge) * u64::from(edge) * 12
+                u64::from(edge) * u64::from(edge) * 16
             );
             assert_eq!(limits.max_dimension, edge);
             assert_eq!(limits.max_instance_bytes, 1024 * 1024);
         }
         let full = StaticViewLimits::for_preview(2048, 4 * 1024 * 1024).unwrap();
         assert_eq!(full.max_hdr_bytes, 145_402_536);
-        assert_eq!(full.max_depth_bytes, 50_331_648);
+        assert_eq!(full.max_depth_bytes, 67_108_864);
     }
     #[test]
     fn preview_limits_reject_zero_and_checked_byte_overflow() {

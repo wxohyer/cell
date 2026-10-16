@@ -36,9 +36,11 @@ pub async fn prepare_scene_with_cache(
     context: OperationContext,
     cache: Option<Arc<editor_resources::resource_cache::ResourceCache>>,
 ) -> Result<PreparedSceneRuntimeInput, String> {
-    let reader = FrozenSceneReader::new(input, session, key).map_err(|e| e.to_string())?;
+    let reader = FrozenSceneReader::new(input, session, key)
+        .map_err(|e| format!("[catalog] confirmed_payload_bytes=0: {e}"))?;
+    let waiting_reader = crate::project_controller::RetryingSceneReadPort::await_busy(&reader);
     let mut plan = scene_editor::SceneLoadPlan::describe_with_reader(
-        &reader,
+        &waiting_reader,
         key.asset,
         scene_editor::SceneSnapshotRequest {
             project: input.project,
@@ -52,28 +54,32 @@ pub async fn prepare_scene_with_cache(
     .await
     .map_err(|e| e.to_string())?;
     while !plan.is_complete() {
-        context.check(0).map_err(|e| e.to_string())?;
-        let progress = plan
-            .step_with_reader_yield(
-                &reader,
-                Default::default(),
-                None,
-                crate::project_controller::yield_scene_batch,
+        context.check(0).map_err(|e| {
+            format!(
+                "[step] confirmed_payload_bytes={}: {e}",
+                plan.snapshot().stats.resource_bytes_read,
             )
-            .await
-            .map_err(|e| e.to_string())?;
+        })?;
+        let progress = crate::project_controller::step_scene_plan_while_busy(
+            &mut plan,
+            &waiting_reader,
+            Default::default(),
+            None,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
         if let Some(required) = progress.minimum_required_payload_bytes {
             if required > input.payload_bytes_limit {
                 return Err("场景单份载荷超出冻结预算".into());
             }
-            plan.step_with_reader_yield(
-                &reader,
+            crate::project_controller::step_scene_plan_while_busy(
+                &mut plan,
+                &waiting_reader,
                 scene_editor::SceneLoadStepBudget {
                     max_payload_bytes: required,
                     max_objects: 1,
                 },
                 None,
-                crate::project_controller::yield_scene_batch,
             )
             .await
             .map_err(|e| e.to_string())?;

@@ -142,6 +142,7 @@ fn fixture() -> (Source, SceneProjection) {
     model.validate().unwrap();
     let projection = SceneProjection {
         draws: vec![StaticDraw {
+            section_plane: None,
             id: DrawIdentity {
                 component: ProjectedComponentId::Author(ids.generate()),
                 node: local("node"),
@@ -516,4 +517,237 @@ async fn linear_overlay_shares_mesh_depth_color_and_encoder_order() {
 #[test]
 fn linear_overlay_shares_mesh_depth_color_and_encoder_order_native() {
     pollster::block_on(linear_overlay_shares_mesh_depth_color_and_encoder_order());
+}
+
+fn sampled_depth_pipeline(device: &wgpu::Device) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("section acceptance sampled opaque depth"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        }],
+    });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("section acceptance finite background layer"),
+        source: wgpu::ShaderSource::Wgsl(
+            r#"
+@group(0) @binding(0) var opaque_depth: texture_depth_2d;
+@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let p = array<vec2<f32>, 3>(vec2<f32>(-1., -1.), vec2<f32>(3., -1.), vec2<f32>(-1., 3.));
+    return vec4<f32>(p[i], 0.75, 1.);
+}
+@fragment fn fs_main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+    // A finite layer behind the opaque mesh; its density interval must stop at opaque depth.
+    if textureLoad(opaque_depth, vec2<i32>(p.xy), 0) < 0.75 { discard; }
+    return vec4<f32>(0., 0., 1., 1.);
+}
+"#
+            .into(),
+        ),
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("section sampled depth layout"),
+        bind_group_layouts: &[Some(&layout)],
+        immediate_size: 0,
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("section sampled depth pipeline"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba16Float,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    (pipeline, layout)
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn section_plane_and_sampled_depth_agree_for_opaque_mask_and_blend() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let (pipeline, layout) = sampled_depth_pipeline(ctx.device());
+    for alpha in [
+        AlphaMode::Opaque,
+        AlphaMode::Mask { cutoff: 0.5 },
+        AlphaMode::Blend,
+    ] {
+        let (mut source, mut projection) = fixture();
+        source.material.alpha = alpha.clone();
+        projection.draws[0].section_plane = Some(ProjectedSectionPlane {
+            owner: projection.draws[0].entity,
+            plane: [1., 0., 0., 0.],
+        });
+        let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+        renderer.update(&projection, &source).unwrap();
+        let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+        let mut ui = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+        let target = ui
+            .external_images_mut()
+            .create_target(ExternalImageId::new(), SIZE, SIZE, FORMAT)
+            .unwrap();
+        let mut pins = ctx.device_resources().new_frame().unwrap();
+        renderer.pin_frame(&mut pins).unwrap();
+        let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        renderer
+            .encode(
+                &mut view,
+                &mut encoder,
+                &target,
+                camera(0.),
+                [0., 0., 0., 1.],
+            )
+            .unwrap();
+        view.pin_frame(&mut pins).unwrap();
+        let clipped = copy(&ctx, &mut encoder, &target);
+        renderer
+            .encode_with_linear_depth_overlay(
+                &mut view,
+                &mut encoder,
+                StaticSceneFrame {
+                    target: &target,
+                    camera: camera(0.),
+                    clear: [0., 0., 0., 1.],
+                },
+                None,
+                |encoder, hdr, depth| {
+                    let binding = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("section sampled depth binding"),
+                        layout: &layout,
+                        entries: &[wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(depth),
+                        }],
+                    });
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("section sampled depth acceptance"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: hdr,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    pass.set_pipeline(&pipeline);
+                    pass.set_bind_group(0, &binding, &[]);
+                    pass.draw(0..3, 0..1);
+                },
+            )
+            .unwrap();
+        view.pin_frame(&mut pins).unwrap();
+        assert_eq!(view.stats().depth_bytes, u64::from(SIZE * SIZE * 8));
+        assert!(view.graph_pass_names().contains(&"DepthSnapshot"));
+        let sampled = copy(&ctx, &mut encoder, &target);
+        // Releasing the host view cannot free an encoded frame's tracked physical resources.
+        let resident = ctx.device_resources().budget().stats().physical_bytes;
+        view.release_targets();
+        assert_eq!(
+            ctx.device_resources().budget().stats().physical_bytes,
+            resident
+        );
+        ctx.device_resources()
+            .submit_tracked(encoder.finish(), pins)
+            .unwrap();
+        let clipped = read(&ctx, clipped).await;
+        pixel(&clipped, 24, 32, [0, 0, 0, 255]);
+        pixel(&clipped, 40, 32, [255, 0, 0, 255]);
+        let sampled = read(&ctx, sampled).await;
+        pixel(&sampled, 24, 32, [0, 0, 255, 255]);
+        pixel(
+            &sampled,
+            40,
+            32,
+            if matches!(alpha, AlphaMode::Blend) {
+                [0, 0, 255, 255]
+            } else {
+                [255, 0, 0, 255]
+            },
+        );
+    }
+    let (source, projection) = fixture();
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer.update(&projection, &source).unwrap();
+    let mut view = StaticSceneView::new(
+        &renderer,
+        StaticViewLimits {
+            max_depth_bytes: u64::from(SIZE * SIZE * 4),
+            ..Default::default()
+        },
+    );
+    let mut ui = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+    let target = ui
+        .external_images_mut()
+        .create_target(ExternalImageId::new(), SIZE, SIZE, FORMAT)
+        .unwrap();
+    let mut encoder = ctx.device().create_command_encoder(&Default::default());
+    renderer
+        .encode(
+            &mut view,
+            &mut encoder,
+            &target,
+            camera(0.),
+            [0., 0., 0., 1.],
+        )
+        .unwrap();
+    let previous = view.stats();
+    let calls = Cell::new(0);
+    assert!(matches!(
+        renderer.encode_with_linear_depth_overlay(
+            &mut view,
+            &mut encoder,
+            StaticSceneFrame {
+                target: &target,
+                camera: camera(0.),
+                clear: [0., 0., 0., 1.]
+            },
+            None,
+            |_, _, _| calls.set(calls.get() + 1)
+        ),
+        Err(StaticRenderError::Budget(_))
+    ));
+    assert_eq!(calls.get(), 0);
+    assert_eq!(view.stats(), previous);
+    let mut pins = ctx.device_resources().new_frame().unwrap();
+    renderer.pin_frame(&mut pins).unwrap();
+    view.pin_frame(&mut pins).unwrap();
+    ctx.device_resources()
+        .submit_tracked(encoder.finish(), pins)
+        .unwrap();
+    let error = scope.pop().await;
+    assert!(error.is_none(), "GPU validation error: {error:?}");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn section_plane_and_sampled_depth_agree_for_opaque_mask_and_blend_native() {
+    pollster::block_on(section_plane_and_sampled_depth_agree_for_opaque_mask_and_blend());
 }

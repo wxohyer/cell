@@ -1,5 +1,10 @@
 # Cell Editor
 
+Project Browser右键在macOS提供 **Show in Finder**，Windows提供“在文件资源管理器中显示”，
+Linux提供“在文件管理器中显示”。支持资源、目录与项目根，只读项目也可定位。
+Web／Remote无本机路径时隐藏；未保存的新路径或丢失文件提示后停止，不自动保存。
+语义意图、授权定位、平台Host与验收边界见[文件管理器定位](docs/project-browser-file-manager.md)。
+
 `cell_editor` 是 Blueprint、UI、Scene 的统一正式组合根。它拥有独立 XML/CSS 与页面布局；
 系统层只创建一个平台 ProjectSession、一个 ProjectBrowser、一个全局 History 和
 一个 EditorRegistry。现有 `ProjectExplorer` 是 Project Browser 复用的树组件，不能作为
@@ -22,6 +27,11 @@ Blueprint Program/Library、UI、Scene/Prefab 使用当前完整作者模型，�
 2026-09-27 的审查阶段见[历史修复计划](../../docs/development/cell-editor-review-remediation-2026-09-27.md)。
 
 ## 项目入口与运行目标
+
+文件菜单的 **Open Recent** 按最近成功打开顺序列出最多10个项目，附带位置区分同名工程。
+点击复用正式打开与项目设置确认，未保存作者状态拒绝切换；桌面用户状态与Web既有索引在
+重启后恢复。行为、平台与验证入口见[最近项目导航](docs/open-recent-projects.md)。
+
 
 “文件 → 项目设置”在工作区打开可复用的设置页签，左侧仅含基本信息与项目入口。
 基本信息支持名称、作者、描述、作品版本和内置图标；入口支持授权可见的 Blueprint、UI、Scene。
@@ -52,6 +62,11 @@ Prefab Adapter 提供，与无窗口创建命令共用默认内容、历史和�
   经正式 `ApplicationRun` 执行；逻辑图试跑不依赖项目 main。
 
 Layout／Logic 控制作者表面；“布局预览”仅预览布局与控件交互，不执行蓝图。
+
+Native Bridge 的运行控制与观察在 worker 中按完整冻结资产组调用一次权威 metadata batch；
+逐资产保留权限／存在与当前项目版本检查，拒绝截断、重复或不同的返回集合，不为每个资产
+重复解析整个 Catalog。批量仍核实已发布 Head 和 settled 状态，Host 安全点继续核实项目／
+Run／generation 与权限；作者变化后的冻结运行仍按原 source-stale 契约保留。
 “测试当前界面”使用完整运行管线，底部“输出”保留打印、错误及运行分隔，停止后仍可查看。
 输出最多保留 256 条、1 MiB，超限移除最早记录并显示计数；测试打印不使用遮挡控件的浮层。
 交互边界与验证记录见[界面行为测试实施记录](../../docs/development/ui-behavior-testing-implementation-2026-10-02.md)。
@@ -60,6 +75,11 @@ Logic 左侧的“图目录”列出内嵌定义的全部图与节点/连线数�
 包括显式选中的空 main。空图提示引导使用图目录，导航不创建图、不改作品修订或历史。
 布局属性中已有事件处理器显示“打开…处理逻辑”，只有缺失的处理器才调用创建 Command。
 图选择是本次打开文档的视图状态；重新启动后按内容选择默认图，作品图身份保持不变。
+已接受的内嵌 Blueprint 增量属性保留 Layout 显示正文并显式延后其作者投影，不在每次
+scalar 修改时解码完整 UI。切回 Layout（包括跨表面晚到 Accepted）时，仅延后租约通过
+原 UI 读取入口恢复一次；同 Session、项目、资源、PR、generation 和作者游标核实后才
+安装新正文。Logic 标题栏保存沿当前 Blueprint 的同资源作者租约进入既有文档发布通道，
+不使用旧 Layout 正文的游标。读取状态不等于保存回执，Pending/Unknown 仍由原请求消费。
 运行工作区的标题栏显示冻结资源目标，并提供暂停、继续、终止；按钮按运行序号退休旧来源。
 作者页签切换或作者版本变化保留当前冻结运行，新的运行再读取当前作者状态。
 相关入口为 `ui/project_settings.rs`、`ui/run_targets.rs`、`ui/titlebar.rs` 与
@@ -949,8 +969,12 @@ Inspector 可选择声音及固定版本、编辑完整参数、添加 Listener 
 Run 使用授权冻结依赖，播放与实际 Owner 绑定；停止/替换/实例退役清理声音，
 全局暂停保留游标。主 Listener 无效/禁用时只静音 3D；未指定时使用运行主相机或
 已冻结后备视角。Web 音频需真实浏览器操作激活，锁定时不排队 one-shot，
-自动播放只保留首次启动意图。Blueprint 提供九项 `Audio*` typed Host operations，
+自动播放只保留首次启动意图。Blueprint 提供十一项 `Audio*` typed Host operations，
 `audio.ended` 参数为 serial/reason；serial 不是资源或运行授权句柄。
+`AudioSeek` 输入 `time` 秒，定位持续声音或记住下次起点；`AudioGetPosition` 返回
+`seconds`、`valid`、`playing`，只观察有效持续声音，单次声音不会冒充同步游标。
+定位不恢复暂停，暂停后的观察仍可能保留最后输出位置，恢复后才更新；设备缓冲有实际延迟。
+动画与音频的相位映射、周期及纠偏逻辑由项目蓝图配置，不写入引擎。
 
 可选 `audio-demo` feature 的 `cell_audio_demo` 通过正式 Command 创建简单工程，
 生成两段本地 WAV，展示 2D 背景音乐、3D 音效、Listener、就绪播放及结束事件。

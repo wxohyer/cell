@@ -24,6 +24,8 @@
   见[布料光泽作者合同](docs/material-sheen-authoring.md)与[次表面作者合同](docs/material-subsurface-authoring.md)。
   可保存参数不代表渲染器支持对应散射模型。
 - Entity、层级、完整局部 TRS、实体启用、组件添加/删除、Prefab 实例化、片段复制/粘贴、批量删除。
+- 实体子树剖切使用 `SetSectionPlane` / `scene.section_plane_set`，完整参数进入语义 Diff；
+  缺省继承，关闭停止继承。Draft、确认、复制和保存重开见[剖切合同](../../three_d/docs/scene-section-plane.md)。
 - Point、Sun、Spot、Area 独立灯光组件与 Camera 光学参数、显式主相机引用。
 - 八种独立参数化 Mesh 与 Bézier/NURBS 的 Circle/Free 组件；模板转换、闭合变化和普通参数编辑各有明确 Command。
 - Orbit、PlanarMove、Fly 相机控制组件，使用完整 JSON 参数。
@@ -124,9 +126,24 @@ Author 或 Saved Material 根。相同依赖可无 IO 派生，但当前权限�
 
 `SceneResourceSnapshot` 从授权端口读取作者正文与固定资源版本，展开实例并复用不可变 CPU 块。
 `SceneLoadPlan` 分批读取完整校验后的描述符与载荷，保留独立就绪度、预算、授权、取消和故障边界。
+单读退避耗尽后的 Busy 不终止载荷计划：已确认批次保持原资源、计数和任务游标，未确认批次须
+重新授权后重试；取消、权限、身份与预算错误仍终止计划。只有批次末校验成功才统一安装候选，
+不会以部分 IO 完成为由跳过任务。错误标注 author/catalog 或 step 阶段及已确认批次的读取字节。
 `SceneSnapshotReadPort` 统一正式 Project Reader 与冻结运行 Reader；Busy 有界退避不改变冻结身份。
+Scene Host 可在单次异步 author/catalog/generation/descriptor 调用上等待 Busy，保留原
+describe future 已取得的完整输入；不能用整图重新读取代替这种逐读入场，也不能跳过末尾复核。
 来源含确切领域、作者来源与授权资源来源；没有来源证明的纯 fixture 不能用作运行输入。
 缓存命中仍需当前描述符授权，复用快照必须核对依赖、物理 Head 和 ProjectRevision。
+
+冻结的 ConfirmedAuthor 资源使用私有投影版本，包括内容未改动的 Model 和 Animation；
+这些版本不冒充正式发布。Effect 模型节点锚点或 Clip phase map 持有精确 Published pin 时，
+`SceneResourceSnapshot::resolve_effect_current_version` 仅在同一授权闭包同时保有两个完整版本的
+描述符与来源证明、当前 Author 未 dirty、`saved_revision` 恰为该 pin、ProjectRevision 相同，
+且 Author fingerprint 等于该 Published content hash 时，允许派生只读的当前 view 映射。
+节点映射只进入 `SceneEffectAnchor`，原 Scene/Prefab、Effect 绑定和持久 pin 均不改变；
+Animator 与 phase map 的比较复用同一证明。旧 pin、不同正文、dirty 或缺失 Published 证明均拒绝，
+不会按 AssetId 单独匹配或额外读取闭包外资源。Effect 纹理/体积 mask 继续读取其精确 Published
+版本，不使用此映射。私有 view key 不得用于作者 Command 或保存。
 
 `AssetResourceSnapshot` 可独立读取 Model、Material、Effect 及纹理依赖，供资源预览和缩略图使用。
 `StaticGltfImport` 与正式 glTF/GLB 导入接入同一准备/暂存/发布端口；有动画时生成真实 TRS/Skin 资源，

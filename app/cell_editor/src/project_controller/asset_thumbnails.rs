@@ -1258,6 +1258,42 @@ mod tests {
                 .iter()
                 .all(|outcome| outcome.error_code.is_none())
         );
+        // Cache ordering requires a stable published source. Finish the real
+        // import setup and its recovery receipts before capturing request keys;
+        // the background autosave/recovery lanes must not own this cache probe.
+        let saved = controller.save_project();
+        assert!(
+            drain_scene_tasks(&mut controller, saved)
+                .iter()
+                .all(|outcome| outcome.error_code.is_none())
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while controller.needs_background_poll() || controller.has_pending_publication() {
+            if let Some(outcome) = controller.poll_async_without_publication() {
+                assert!(
+                    outcome.error_code.is_none(),
+                    "setup thumbnail source: {outcome:?}"
+                );
+            }
+            assert!(
+                Instant::now() < deadline,
+                "published thumbnail source must drain: {}",
+                controller.source_busy_observation_for_test()
+            );
+            std::thread::yield_now();
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            let session = controller.session.as_ref().unwrap();
+            assert!(
+                session
+                    .session_is_fully_published(
+                        session.manifest().project_id,
+                        session.edit_cursor().unwrap()
+                    )
+                    .unwrap()
+            );
+        }
         let models = controller.material_preview_models();
         let visible = [models[0].0, models[1].0];
         controller.set_visible_asset_thumbnails(&visible);
@@ -1289,8 +1325,37 @@ mod tests {
         assert!(controller.request_asset_thumbnail_cache_lookup());
         let deadline = Instant::now() + Duration::from_secs(10);
         while controller.asset_thumbnails.coordinator.disk_probe_count() == 0 {
-            controller.poll_async();
-            assert!(Instant::now() < deadline, "cold thumbnail lookup timed out");
+            if let Some(outcome) = controller.poll_async() {
+                eprintln!(
+                    "cold thumbnail receipt: {outcome:?}; PR={:?}; publication={}; worker={}; pending={:?}; {}",
+                    controller.document_revision,
+                    controller.has_pending_publication(),
+                    controller.asset_thumbnails.tasks.is_pending(),
+                    controller
+                        .asset_thumbnails
+                        .coordinator
+                        .jobs()
+                        .pending_read(),
+                    controller.source_busy_observation_for_test()
+                );
+            }
+            assert!(
+                Instant::now() < deadline,
+                "cold thumbnail lookup timed out: PR={:?}; publication={}; worker={}; pending={:?}; next={:?}; {}",
+                controller.document_revision,
+                controller.has_pending_publication(),
+                controller.asset_thumbnails.tasks.is_pending(),
+                controller
+                    .asset_thumbnails
+                    .coordinator
+                    .jobs()
+                    .pending_read(),
+                controller
+                    .asset_thumbnails
+                    .next_candidate()
+                    .map(|(key, _)| key),
+                controller.source_busy_observation_for_test()
+            );
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(

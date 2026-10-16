@@ -1,6 +1,9 @@
 mod automation_port;
 mod browser_port;
 mod entrypoints;
+mod file_manager;
+mod lifecycle_guard;
+mod recent_projects;
 #[cfg(all(feature = "audio-demo", not(target_arch = "wasm32")))]
 pub(crate) use entrypoints::main_entrypoint_policy;
 #[cfg(not(target_arch = "wasm32"))]
@@ -16,7 +19,8 @@ mod resource_packages;
 mod scene_edit_queue;
 mod scene_loading;
 mod scene_read_retry;
-pub(crate) use scene_loading::yield_scene_batch;
+pub(crate) use scene_loading::step_scene_plan_while_busy;
+pub(crate) use scene_read_retry::RetryingSceneReadPort;
 mod scoped_invalidation;
 #[cfg(feature = "memory-authoring-test")]
 mod session_recovery_host;
@@ -89,6 +93,7 @@ const PROJECT_BROWSER_SOURCE_ID: &str = "project";
 const PROJECT_BROWSER_STATE_DEBOUNCE: Duration = Duration::from_millis(150);
 mod asset_thumbnails;
 mod audio;
+mod effect_author;
 mod effects;
 mod hdr_imports;
 mod images;
@@ -137,6 +142,7 @@ pub struct ProjectController {
     #[cfg(not(target_arch = "wasm32"))]
     lifecycle: lifecycle::LifecycleControllerState,
     provider: Option<ProjectStoreProviderHandle>,
+    recent_projects: recent_projects::RecentProjects,
     tasks: ProjectTaskHost<ProjectTaskEvent>,
     #[cfg(feature = "memory-authoring-test")]
     session_saves: ProjectTaskHost<ProjectTaskEvent>,
@@ -149,6 +155,7 @@ pub struct ProjectController {
     material_draft_previews: material_draft_preview::MaterialDraftPreviewState,
     material_author: material_author::MaterialAuthorState,
     render_recipe_author: render_recipe_author::RecipeAuthorState,
+    effect_author: effect_author::EffectAuthorState,
     recipe_previews: render_recipe_preview::RecipePreviewState,
     #[cfg(feature = "pathtrace")]
     recipe_traces: trace_recipe_preview::TraceRecipeState,
@@ -346,6 +353,11 @@ struct WebProjectRuntime {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
+    #[cfg(not(target_arch = "wasm32"))]
+    FileManagerRevealed {
+        host_generation: u64,
+        result: Result<String, String>,
+    },
     #[cfg(feature = "memory-authoring-test")]
     SceneSessionStructureNoop {
         key: SceneRequestKey,
@@ -413,6 +425,20 @@ enum ProjectTaskEvent {
         lease: asset_preview::render_recipe_inspector::RecipeViewLease,
         session: ProjectSessionHandle,
         result: render_recipe_author::RecipeWriteResult,
+    },
+    EffectOutcomeVerified {
+        owner: Arc<effect_author::UnknownEffectWrite>,
+        result: Result<cell_project::ProjectPreparedCommandOutcome, ProjectSessionPortError>,
+    },
+    EffectAuthorRead {
+        key: effect_author::EffectReadKey,
+        result: Result<effect_author::EffectAuthorProjection, ProjectSessionPortError>,
+    },
+    EffectAuthorApplied {
+        version: asset_preview::effect_author_inspector::EffectAuthorVersion,
+        lease: asset_preview::effect_author_inspector::EffectViewLease,
+        session: ProjectSessionHandle,
+        result: effect_author::EffectWriteResult,
     },
     MaterialOutcomeVerified {
         owner: Arc<material_author::UnknownMaterialWrite>,
@@ -542,6 +568,7 @@ impl ProjectController {
                 author_interaction_active: false,
                 lifecycle: Default::default(),
                 provider: Some(provider),
+                recent_projects: Default::default(),
                 tasks: ProjectTaskHost::new(),
                 #[cfg(feature = "memory-authoring-test")]
                 session_saves: ProjectTaskHost::new(),
@@ -554,6 +581,7 @@ impl ProjectController {
                 material_draft_previews: Default::default(),
                 material_author: Default::default(),
                 render_recipe_author: Default::default(),
+                effect_author: Default::default(),
                 recipe_previews: Default::default(),
                 #[cfg(feature = "pathtrace")]
                 recipe_traces: Default::default(),
@@ -580,6 +608,7 @@ impl ProjectController {
                 ui_author: UiControllerState::default(),
                 blueprint_author: BlueprintControllerState::default(),
             };
+            controller.refresh_recent_projects(None);
             let _ = controller.apply_startup(DesktopProjectStartup::from_environment());
             controller
         }
@@ -603,6 +632,7 @@ impl ProjectController {
                 recovery_pending: false,
                 author_interaction_active: false,
                 provider: None,
+                recent_projects: Default::default(),
                 tasks: ProjectTaskHost::new(),
                 #[cfg(feature = "memory-authoring-test")]
                 session_saves: ProjectTaskHost::new(),
@@ -615,6 +645,7 @@ impl ProjectController {
                 material_draft_previews: Default::default(),
                 material_author: Default::default(),
                 render_recipe_author: Default::default(),
+                effect_author: Default::default(),
                 recipe_previews: Default::default(),
                 #[cfg(feature = "pathtrace")]
                 recipe_traces: Default::default(),
@@ -931,6 +962,7 @@ impl ProjectController {
             || self.author_read_requested()
             || self.material_author_queued()
             || self.render_recipe_author_queued()
+            || self.effect_author_queued()
             || self.scene.queued_edit.is_some()
             || (self.tasks.is_pending() && !self.scene.pending_payload)
     }
@@ -943,6 +975,9 @@ impl ProjectController {
     }
 
     pub fn needs_background_poll(&self) -> bool {
+        if self.recent_projects.is_pending() {
+            return true;
+        }
         #[cfg(feature = "pathtrace")]
         if self.recipe_traces.is_pending() {
             return true;
@@ -961,8 +996,10 @@ impl ProjectController {
             || self.session_save_pending()
             || self.material_author_read_requested()
             || self.render_recipe_author_read_requested()
+            || self.effect_author_read_requested()
             || self.material_author_queued()
             || self.render_recipe_author_queued()
+            || self.effect_author_queued()
             || recovery_pending
             || self.scene.queued_edit.is_some()
             || self.images.is_pending()
@@ -2821,11 +2858,21 @@ impl ProjectController {
         let Some(provider) = self.provider.clone() else {
             return outcome("项目存储服务未就绪");
         };
+        let old_session = self.session.clone();
         let locator = ProjectLocator::DesktopPath(path.to_owned());
         let label = label.to_owned();
         let pending_status = format!("{label}…");
         self.dispatch_task(
             move || async move {
+                if let Err(error) = lifecycle_guard::guard_author_state(
+                    old_session
+                        .as_ref()
+                        .map(|s| s.as_ref() as &dyn cell_project::ProjectSessionPort),
+                )
+                .await
+                {
+                    return ProjectTaskEvent::Failed(error);
+                }
                 match provider.open_project(locator, access_mode).await {
                     Ok(session) => {
                         let project = session.manifest().project_id;
@@ -3633,6 +3680,8 @@ impl ProjectController {
         self.provider = Some(Arc::new(DesktopProjectStoreProvider::with_user_state_root(
             root,
         )));
+        self.recent_projects.enabled_for_test = true;
+        self.refresh_recent_projects(None);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -3683,6 +3732,19 @@ impl ProjectController {
 
     fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
         match event {
+            #[cfg(not(target_arch = "wasm32"))]
+            ProjectTaskEvent::FileManagerRevealed {
+                host_generation,
+                result,
+            } => {
+                if self.session_binding_generation != host_generation {
+                    return outcome("资源定位请求已结束，项目已切换");
+                }
+                match result {
+                    Ok(status) => outcome(status),
+                    Err(message) => controller_error(ProjectControllerErrorCode::Internal, message),
+                }
+            }
             #[cfg(feature = "memory-authoring-test")]
             ProjectTaskEvent::SceneSessionStructureNoop { key, label } => {
                 if self.scene_request_is_current(key) {
@@ -3742,6 +3804,18 @@ impl ProjectController {
                 session,
                 result,
             } => self.finish_render_recipe_author_apply(version, lease, session, result),
+            ProjectTaskEvent::EffectOutcomeVerified { owner, result } => {
+                self.finish_effect_outcome(owner, result)
+            }
+            ProjectTaskEvent::EffectAuthorRead { key, result } => {
+                self.finish_effect_author_read(key, result)
+            }
+            ProjectTaskEvent::EffectAuthorApplied {
+                version,
+                lease,
+                session,
+                result,
+            } => self.finish_effect_author_apply(version, lease, session, result),
             ProjectTaskEvent::MaterialOutcomeVerified {
                 owner,
                 result,
@@ -3818,6 +3892,7 @@ impl ProjectController {
             }
             ProjectTaskEvent::ProviderReady { provider, projects } => {
                 self.provider = Some(provider);
+                self.refresh_recent_projects(None);
                 #[cfg(target_arch = "wasm32")]
                 {
                     self.web.projects = projects;
@@ -3847,6 +3922,7 @@ impl ProjectController {
                 if let Err(message) = register_session_adapters(session.as_ref()) {
                     return self.apply_task_failure(ProjectTaskFailure::Internal(message));
                 }
+                self.refresh_recent_projects(Some(session.clone()));
                 self.reset_scene_state();
                 if let Some(previous) = self.session.replace(session) {
                     #[cfg(feature = "memory-authoring-test")]
@@ -3944,6 +4020,7 @@ impl ProjectController {
                     // the preview's saved material. Retire its disposable projection.
                     self.invalidate_material_author_projection();
                     self.invalidate_render_recipe_author_projection();
+                    self.invalidate_effect_author_projection();
                     // The definite receipt supplies the cache epoch even when a
                     // concurrent disposable reader makes metadata refresh Busy.
                     self.document_revision = Some(result.revision);
@@ -4499,6 +4576,9 @@ impl ProjectController {
     }
 
     fn poll_async_impl(&mut self, allow_publication: bool) -> Option<ProjectControllerOutcome> {
+        if let Some(outcome) = self.poll_recent_projects() {
+            return Some(outcome);
+        }
         self.collect_browser_state_completions();
         // Personal-state readiness is observed through its status and Host wake,
         // never through the project/author command completion channel.
@@ -4615,6 +4695,12 @@ impl ProjectController {
         }
         if let Some(result) = self.start_queued_scene_edit(&ProjectControllerOutcome::default()) {
             return Some(result);
+        }
+        if let Some(result) = self.start_queued_effect_author() {
+            return Some(result);
+        }
+        if self.start_effect_author_read_if_requested() {
+            return None;
         }
         if let Some(result) = self.start_queued_render_recipe_author() {
             return Some(result);
@@ -4822,6 +4908,7 @@ impl ProjectController {
         let Some(provider) = self.provider.clone() else {
             return outcome("Web 项目服务仍在初始化");
         };
+        let old_session = self.session.clone();
         let flush = self.browser_state_writer.flush(Duration::from_secs(2));
         self.dispatch_task(
             move || async move {
@@ -4829,6 +4916,15 @@ impl ProjectController {
                     return ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(
                         "浏览器状态仍在保存，暂未切换项目，请稍后重试".into(),
                     ));
+                }
+                if let Err(error) = lifecycle_guard::guard_author_state(
+                    old_session
+                        .as_ref()
+                        .map(|s| s.as_ref() as &dyn cell_project::ProjectSessionPort),
+                )
+                .await
+                {
+                    return ProjectTaskEvent::Failed(error);
                 }
                 let event = match provider
                     .open_project(

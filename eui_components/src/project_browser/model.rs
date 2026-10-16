@@ -148,6 +148,13 @@ impl Default for ProjectBrowserState {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProjectBrowserAction {
+    /// Read-only OS navigation, bound to the original source and host session.
+    RevealInFileManager {
+        target: ProjectBrowserEntryRef,
+        source_root: String,
+        source_generation: u64,
+        host_generation: u64,
+    },
     CreateAsset {
         destination: ProjectBrowserEntryRef,
         template: ProjectBrowserAssetTemplate,

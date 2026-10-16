@@ -148,3 +148,55 @@ fn clearing_preview_resources_drops_sampled_output_and_ready_state() {
             .is_err()
     );
 }
+
+#[test]
+fn author_and_draft_effect_overlay_preserve_saved_source_and_reject_changed_resource_closure() {
+    let source = fixture();
+    let saved = source.effects[&source.root].as_ref().clone();
+    let version = crate::effect_author_inspector::EffectAuthorVersion {
+        project: source.project,
+        asset: source.root.asset,
+        project_revision: source.project_revision,
+        author_revision: 8,
+    };
+    let mut preview = EffectPreview::default();
+    preview.set_source(source.clone()).unwrap();
+    let mut candidate = saved.clone();
+    candidate.seed += 1;
+    candidate.surfaces[0].output.intensity = 3.;
+    preview
+        .set_author_candidate(version, 1, &candidate)
+        .unwrap();
+    preview
+        .sample(TimeSample::from_ticks(137.5, 0).unwrap())
+        .unwrap();
+    assert_eq!(preview.frame.surfaces[0].output.intensity, 3.);
+    assert_eq!(source.effects[&source.root].as_ref(), &saved);
+    preview.set_source(source.clone()).unwrap();
+    assert_eq!(
+        preview.program.as_ref().unwrap().asset(),
+        &candidate,
+        "same saved snapshot must not overwrite the qualified author overlay"
+    );
+    let mut changed_reference = candidate.clone();
+    changed_reference.resources[0].source = EffectResourceSource::Asset(AssetRef {
+        asset: SystemIdGenerator.generate(),
+        revision: None,
+    });
+    assert!(
+        preview
+            .set_author_candidate(version, 2, &changed_reference)
+            .is_err()
+    );
+    assert_eq!(preview.program.as_ref().unwrap().asset(), &candidate);
+    let mut stale = version;
+    stale.author_revision += 1;
+    stale.project_revision = cell_project::ProjectRevision::new(99);
+    assert!(preview.set_author_candidate(stale, 2, &candidate).is_err());
+    preview.set_author_candidate(version, 3, &saved).unwrap();
+    assert_eq!(
+        preview.program.as_ref().unwrap().asset(),
+        &saved,
+        "Cancel restores the author candidate without a write"
+    );
+}

@@ -2417,6 +2417,9 @@ fn released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff() {
         .editor_documents
         .prepare_gizmo_for_test(&f.app.declarative);
     let before = revision(&f.app);
+    // Full gesture frames consume completed writer receipts. Hold the actual
+    // writer until this case has inspected the submitted, not-yet-handed-off pose.
+    let release_writer = f.app.project_controller.pause_writer_for_test();
     gizmo_frame(
         &mut f.app,
         G::Begin {
@@ -2438,11 +2441,20 @@ fn released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff() {
             position: point + Vec2::new(45., 0.),
         },
     );
-    let displayed = f
-        .app
-        .editor_documents
-        .scene_visual_transform()
-        .expect("released pose remains visible");
+    let displayed = f.app.editor_documents.scene_visual_transform().unwrap_or_else(|| {
+        let snapshot = f.app.project_controller.scene_snapshot().unwrap();
+        panic!("released pose remains visible: selected={:?}; before={before}; revision={}; author={}; cursor={:?}; draft={:?}; pending={}; author_pending={}; publication={}; background_reads={}; recovery_pending={}; translation={:?}; can_modify={}; write_access={}",
+            f.app.project_controller.scene_selected_entity(), revision(&f.app),
+            snapshot.author_revision, f.app.project_controller.project_settings_source().map(|(session, _)| session.edit_cursor()),
+            f.app.editor_documents.scene_draft(),
+            f.app.project_controller.has_pending_operation(),
+            f.app.project_controller.has_pending_author_operation(),
+            f.app.project_controller.has_pending_publication(),
+            f.app.project_controller.background_read_in_flight_for_test(),
+            f.app.recovery_prompt_needs_frame(), translation(&f.app, f.first),
+            f.app.project_controller.can_modify_project(),
+            f.app.project_controller.has_project_write_access())
+    });
     assert!(
         f.app.editor_documents.scene_draft().is_none(),
         "the pointer draft has ended"
@@ -2488,6 +2500,7 @@ fn released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff() {
         Some(displayed)
     );
     // Applied and the following snapshot query are separate asynchronous completions.
+    release_writer.send(()).unwrap();
     let applied = f
         .app
         .project_controller

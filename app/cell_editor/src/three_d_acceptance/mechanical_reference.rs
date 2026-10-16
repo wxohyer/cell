@@ -1,4 +1,5 @@
-//! Deterministic rigid four-stroke mechanism reference for courseware scenes.
+//! Historical S7 courseware fixture, compiled only for tests or explicit acceptance builds.
+//! Lesson mechanics and teaching timing are not part of the Cell 3D runtime API.
 
 use std::f64::consts::PI;
 
@@ -38,7 +39,7 @@ impl FourStrokeMechanism {
             || self.crank_radius <= 0.
             || self.connecting_rod <= self.crank_radius
         {
-            return Err(MechanicalError::InvalidGeometry);
+            return Err(MechanicalError::Geometry);
         }
         Ok(())
     }
@@ -46,7 +47,7 @@ impl FourStrokeMechanism {
     pub fn pose_at_angle(&self, angle_degrees: f64) -> Result<MechanismPose, MechanicalError> {
         self.validate()?;
         if !angle_degrees.is_finite() {
-            return Err(MechanicalError::InvalidAngle);
+            return Err(MechanicalError::Angle);
         }
         let angle = (angle_degrees + self.phase_offset_degrees).rem_euclid(720.);
         let radians = angle.to_radians();
@@ -94,7 +95,7 @@ impl FourStrokeMechanism {
     ) -> Result<MechanismPose, MechanicalError> {
         if !seconds.is_finite() || seconds < 0. || !cycle_seconds.is_finite() || cycle_seconds <= 0.
         {
-            return Err(MechanicalError::InvalidTime);
+            return Err(MechanicalError::Time);
         }
         self.pose_at_angle(seconds.rem_euclid(cycle_seconds) / cycle_seconds * 720.)
     }
@@ -105,9 +106,9 @@ impl FourStrokeMechanism {
     pub fn teaching_clip(
         &self,
         cycle_seconds: f64,
-    ) -> Result<crate::animation::AnimationClip, MechanicalError> {
+    ) -> Result<cell_3d::animation::AnimationClip, MechanicalError> {
         if !cycle_seconds.is_finite() || cycle_seconds <= 0. {
-            return Err(MechanicalError::InvalidTime);
+            return Err(MechanicalError::Time);
         }
         let angles = [0., 180., 360., 540., 720.];
         let times: Vec<_> = angles
@@ -119,10 +120,10 @@ impl FourStrokeMechanism {
             .map(|angle| self.pose_at_angle(*angle))
             .collect::<Result<_, _>>()?;
         let translation =
-            |node: &str, values: Vec<[f64; 3]>| crate::animation::NodeAnimationTrack {
-                node: crate::asset::LocalId::new(node).unwrap(),
-                translation: Some(crate::animation::AnimationChannel {
-                    interpolation: crate::animation::Interpolation::Linear,
+            |node: &str, values: Vec<[f64; 3]>| cell_3d::animation::NodeAnimationTrack {
+                node: cell_3d::asset::LocalId::new(node).unwrap(),
+                translation: Some(cell_3d::animation::AnimationChannel {
+                    interpolation: cell_3d::animation::Interpolation::Linear,
                     components: 3,
                     times: times.clone(),
                     values: values.into_iter().flatten().collect(),
@@ -132,11 +133,11 @@ impl FourStrokeMechanism {
                 rotation: None,
                 scale: None,
             };
-        let rotation = |node: &str, values: Vec<[f64; 4]>| crate::animation::NodeAnimationTrack {
-            node: crate::asset::LocalId::new(node).unwrap(),
+        let rotation = |node: &str, values: Vec<[f64; 4]>| cell_3d::animation::NodeAnimationTrack {
+            node: cell_3d::asset::LocalId::new(node).unwrap(),
             translation: None,
-            rotation: Some(crate::animation::AnimationChannel {
-                interpolation: crate::animation::Interpolation::Linear,
+            rotation: Some(cell_3d::animation::AnimationChannel {
+                interpolation: cell_3d::animation::Interpolation::Linear,
                 components: 4,
                 times: times.clone(),
                 values: values.into_iter().flatten().collect(),
@@ -185,26 +186,34 @@ impl FourStrokeMechanism {
                     .collect(),
             ),
         ];
-        let clip = crate::animation::AnimationClip {
+        let clip = cell_3d::animation::AnimationClip {
             name: "Four-Stroke 720°".into(),
             duration: cycle_seconds,
             tracks,
         };
-        clip.validate()
-            .map_err(|_| MechanicalError::InvalidGeometry)?;
+        clip.validate().map_err(|_| MechanicalError::Geometry)?;
         Ok(clip)
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MechanicalError {
-    #[error("invalid mechanism geometry")]
-    InvalidGeometry,
-    #[error("invalid crank angle")]
-    InvalidAngle,
-    #[error("invalid teaching time")]
-    InvalidTime,
+    Geometry,
+    Angle,
+    Time,
 }
+
+impl std::fmt::Display for MechanicalError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Geometry => "invalid mechanism geometry",
+            Self::Angle => "invalid crank angle",
+            Self::Time => "invalid teaching time",
+        })
+    }
+}
+
+impl std::error::Error for MechanicalError {}
 
 #[cfg(test)]
 mod tests {
@@ -244,11 +253,11 @@ mod tests {
         );
         assert!(matches!(
             e.pose_at_time(-1., 7.),
-            Err(MechanicalError::InvalidTime)
+            Err(MechanicalError::Time)
         ));
         assert!(matches!(
             e.pose_at_angle(f64::NAN),
-            Err(MechanicalError::InvalidAngle)
+            Err(MechanicalError::Angle)
         ));
         assert!(matches!(
             FourStrokeMechanism {
@@ -256,13 +265,13 @@ mod tests {
                 ..e
             }
             .validate(),
-            Err(MechanicalError::InvalidGeometry)
+            Err(MechanicalError::Geometry)
         ));
         let clip = e.teaching_clip(7.).unwrap();
         assert_eq!(clip.tracks.len(), 5);
         assert_eq!(clip.duration, 7.);
         assert_eq!(
-            clip.sample(3.5, |_| crate::document::SceneTransform::default())
+            clip.sample(3.5, |_| cell_3d::document::SceneTransform::default())
                 .unwrap()
                 .len(),
             5

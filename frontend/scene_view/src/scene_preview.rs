@@ -1289,16 +1289,58 @@ impl ScenePreview {
         gpu.renderer
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
-        let result = gpu
-            .renderer
-            .encode_with_editor_and_linear_overlay(
+        let scene_frame = render::three_d::StaticSceneFrame {
+            target: &target,
+            camera,
+            clear: [0.018, 0.021, 0.028, 1.],
+        };
+        let mut overlay_error = None;
+        let result = if prepared.has_volumes() {
+            gpu.renderer.encode_with_editor_and_linear_depth_overlay(
                 &mut gpu.view,
                 frame.encoder,
-                render::three_d::StaticSceneFrame {
-                    target: &target,
-                    camera,
-                    clear: [0.018, 0.021, 0.028, 1.],
+                scene_frame,
+                &environment,
+                &overlay,
+                |encoder, hdr, depth| {
+                    if gaussian_prepared.is_some() {
+                        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("scene.gaussian.volume-overlay"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: hdr,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Load,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: Some(
+                                wgpu::RenderPassDepthStencilAttachment {
+                                    view: depth,
+                                    depth_ops: None,
+                                    stencil_ops: None,
+                                },
+                            ),
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        gpu.gaussian_renderer.encode_in_linear_pass(&mut pass);
+                    }
+                    if let Err(error) = gpu
+                        .effects_renderer
+                        .encode_with_depth(&prepared, encoder, hdr, depth)
+                    {
+                        overlay_error = Some(error.to_string());
+                    }
                 },
+            )
+        } else {
+            gpu.renderer.encode_with_editor_and_linear_overlay(
+                &mut gpu.view,
+                frame.encoder,
+                scene_frame,
                 &environment,
                 &overlay,
                 |pass| {
@@ -1308,7 +1350,12 @@ impl ScenePreview {
                     gpu.effects_renderer.encode(&prepared, pass);
                 },
             )
-            .map_err(|e| e.to_string());
+        }
+        .map_err(|error| error.to_string())
+        .and(match overlay_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        });
         gpu.renderer
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
@@ -1373,20 +1420,9 @@ fn available_animation_clips(snapshot: &SceneResourceSnapshot) -> Vec<(ResourceV
         .iter()
         .map(|(id, animation)| (*id, animation.clip.name.clone()))
         .collect();
-    let rank = |name: &str| match name {
-        "Cycle_720" => 0,
-        "Intake" => 1,
-        "Compression" => 2,
-        "Power" => 3,
-        "Exhaust" => 4,
-        _ => 5,
-    };
-    clips.sort_by(|a, b| {
-        rank(&a.1)
-            .cmp(&rank(&b.1))
-            .then_with(|| a.1.cmp(&b.1))
-            .then_with(|| a.0.cmp(&b.0))
-    });
+    // Match resource pickers: author-visible name, then the complete stable version identity.
+    // Teaching-stage order belongs to the project Blueprint, not to clip-name conventions.
+    clips.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
     clips
 }
 
@@ -1670,5 +1706,66 @@ mod display_preference_tests {
         invalid.environment_intensity = f32::NAN;
         assert!(first.set_display_request(invalid).is_err());
         assert_eq!(first.display_request(), accepted);
+    }
+}
+
+#[cfg(test)]
+mod animation_clip_order_tests {
+    use super::*;
+    use cell_3d::animation::{AnimationAsset, AnimationClip};
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn preview_clips_use_name_then_stable_identity_without_lesson_name_priority() {
+        let mut snapshot = crate::scene_effects::tests::fixture(false, false).snapshot;
+        snapshot.scene = cell_3d::document::SceneDocument::new("Clip ordering");
+        snapshot.projection = Default::default();
+        snapshot.effects.clear();
+        snapshot.animations.clear();
+        let mut ids = SequenceIdGenerator::new(841_271);
+        let mut insert = |name: &str| {
+            let version = ResourceVersion {
+                asset: ids.generate(),
+                revision: ids.generate(),
+            };
+            snapshot.animations.insert(
+                version,
+                Arc::new(AnimationAsset {
+                    clip: AnimationClip {
+                        name: name.into(),
+                        duration: 1.,
+                        tracks: vec![],
+                    },
+                }),
+            );
+            version
+        };
+        let close = insert("Z_Close");
+        let first_idle = insert("Idle");
+        let legacy_label = insert("Cycle_720");
+        let open = insert("A_Open");
+        let second_idle = insert("Idle");
+        let [low_idle, high_idle] = if first_idle < second_idle {
+            [first_idle, second_idle]
+        } else {
+            [second_idle, first_idle]
+        };
+        let expected = vec![
+            (open, "A_Open".into()),
+            (legacy_label, "Cycle_720".into()),
+            (low_idle, "Idle".into()),
+            (high_idle, "Idle".into()),
+            (close, "Z_Close".into()),
+        ];
+        assert_eq!(available_animation_clips(&snapshot), expected);
+        let author = snapshot.scene.clone();
+        let mut preview = ScenePreview::default();
+        preview.ensure_first_animation(&snapshot).unwrap();
+        assert_eq!(preview.playback_clip, Some(open));
+        for (version, name) in expected.iter().skip(1).chain(expected.iter().take(1)) {
+            assert_eq!(preview.next_animation_clip(&snapshot).unwrap(), *name);
+            assert_eq!(preview.playback_clip, Some(*version));
+        }
+        assert_eq!(snapshot.scene, author);
     }
 }

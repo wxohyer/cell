@@ -32,6 +32,8 @@ pub struct EffectDocument {
     error: Option<String>,
     particles: usize,
     feedback: bool,
+    author: crate::effect_author_inspector::EffectAuthorInspector,
+    author_generation: u64,
 }
 impl EffectDocument {
     pub fn new() -> (WidgetRef, Self) {
@@ -96,6 +98,11 @@ impl EffectDocument {
         let status_id = status.id();
         let mut dock = eui::DockPanel::new();
         dock.set_center(tools);
+        let (form, author) = crate::effect_author_inspector::EffectAuthorInspector::new();
+        dock.set_right(eui::DockItem::with_widget(
+            form,
+            eui::DockSize::Pixels(290.),
+        ));
         dock.set_bottom(eui::DockItem::new(status, eui::DockSize::Pixels(32.)));
         (
             Box::new(dock),
@@ -119,6 +126,8 @@ impl EffectDocument {
                 error: None,
                 particles: 0,
                 feedback: false,
+                author,
+                author_generation: 0,
             },
         )
     }
@@ -129,6 +138,19 @@ impl EffectDocument {
         asset: AssetId,
         active: bool,
     ) {
+        if self.active != active {
+            if !active {
+                controller.request_effect_author(
+                    None,
+                    crate::effect_author_inspector::EffectViewLease {
+                        owner: self.viewport,
+                        generation: self.author_generation,
+                    },
+                );
+                self.author.retire(ui);
+            }
+            self.author_generation = self.author_generation.wrapping_add(1);
+        }
         self.active = active;
         if !active {
             if let Some(c) = &mut self.clock {
@@ -136,6 +158,15 @@ impl EffectDocument {
             }
             return;
         }
+        let lease = crate::effect_author_inspector::EffectViewLease {
+            owner: self.viewport,
+            generation: self.author_generation,
+        };
+        controller.request_effect_author(Some(asset), lease);
+        if let Some((version, lease, result)) = controller.take_effect_author_receipt() {
+            self.author.complete(ui, version, lease, result);
+        }
+        self.author.sync(ui, controller.effect_author_frame(asset));
         controller.request_model_preview(asset);
         if let Some(data) = controller.model_preview_data(asset)
             && let ModelPreviewData::Effect(snapshot) = data.as_ref()
@@ -163,7 +194,20 @@ impl EffectDocument {
         if let Some(error) = controller.model_preview_error(asset) {
             self.error = Some(error.into());
         }
+        self.refresh_author_preview();
         self.update_widgets(ui);
+    }
+    fn refresh_author_preview(&mut self) {
+        if let Some((version, generation, candidate)) = self.author.preview_candidate() {
+            if let Err(error) = self
+                .preview
+                .set_author_candidate(version, generation, candidate)
+            {
+                self.error = Some(error);
+                return;
+            }
+            self.sample();
+        }
     }
     fn sample(&mut self) {
         if let Some(clock) = &self.clock {
@@ -209,6 +253,36 @@ impl EffectDocument {
     ) -> bool {
         if !self.active {
             return false;
+        }
+        if let Some(decision) = self.author.action(ui, action) {
+            match decision {
+                crate::effect_author_inspector::EffectAuthorDecision::Retry => {
+                    if let Err(error) = controller.retry_effect_author(asset) {
+                        self.author.report_error(ui, error);
+                    }
+                }
+                crate::effect_author_inspector::EffectAuthorDecision::Verify => {
+                    if let Err(error) = controller.verify_effect_write() {
+                        self.author.report_error(ui, error);
+                    }
+                }
+                crate::effect_author_inspector::EffectAuthorDecision::Updated => {}
+                crate::effect_author_inspector::EffectAuthorDecision::Apply(request) => {
+                    let version = request.version;
+                    let lease = request.lease;
+                    if let Err(error) = controller.apply_effect_author(*request) {
+                        self.author.complete(
+                            ui,
+                            version,
+                            lease,
+                            crate::effect_author_inspector::EffectSubmissionResult::Rejected(error),
+                        );
+                    }
+                }
+            }
+            self.refresh_author_preview();
+            self.update_widgets(ui);
+            return true;
         }
         if let Some(nav) = ImageViewportAction::from_ui(action, self.viewport) {
             let size = ui
@@ -371,8 +445,9 @@ impl EffectDocument {
             .unwrap_or_else(|| {
                 if self.preview.is_ready() {
                     format!(
-                        "{} · {} 粒子 / 4096 · {} 表面 · {} · 拖动旋转 / 右键平移 / 滚轮缩放",
+                        "{} · {} 体积层 · {} 粒子 / 4096 · {} 表面 · {} · 拖动旋转 / 右键平移 / 滚轮缩放",
                         self.preview.name(),
+                        self.preview.volume_count(),
                         self.particles,
                         self.preview.surface_count(),
                         self.preview.mode_label()
@@ -415,6 +490,9 @@ impl EffectDocument {
         } else {
             Default::default()
         }
+    }
+    pub fn has_unconfirmed_author_draft(&self) -> bool {
+        self.active && self.author.has_unconfirmed_draft()
     }
     pub fn image(&self) -> ExternalImageId {
         self.image

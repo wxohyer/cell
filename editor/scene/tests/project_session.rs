@@ -174,6 +174,36 @@ fn assert_current_host_operation_inventory(
             "wrong target scope: {operation}"
         );
     }
+    // The subtree plane is an entity property in both host domains. Preserve the
+    // frozen baseline set and add this specific reviewed command explicitly.
+    let section_operation = translate("scene.section_plane_set");
+    assert!(expected.insert(section_operation.clone()));
+    let section = schema
+        .operations
+        .iter()
+        .find(|entry| entry.action.operation.as_str() == section_operation)
+        .expect("Scene and Prefab must expose the entity subtree section command");
+    assert_eq!(
+        section
+            .target_kinds
+            .iter()
+            .map(|kind| kind.as_str())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([if prefab {
+            "prefab.entity"
+        } else {
+            "scene.entity"
+        }])
+    );
+    assert!(section.action.reversible);
+    assert_eq!(section.action.parameters.len(), 1);
+    let parameter = &section.action.parameters[0];
+    assert_eq!(parameter.name.as_str(), translate("scene.section_plane"));
+    assert!(parameter.schema.required);
+    assert_eq!(
+        parameter.schema.kind, None,
+        "the exact parameter accepts JSON Text or Null for inheritance"
+    );
     if !prefab {
         assert!(expected.insert("scene.audio_listener_main_set".into()));
         let listener = schema
@@ -200,7 +230,7 @@ fn assert_current_host_operation_inventory(
         schema.operations.len(),
         "operation IDs must be unique"
     );
-    assert_eq!(expected.len(), if prefab { 94 } else { 97 });
+    assert_eq!(expected.len(), if prefab { 95 } else { 98 });
     let missing: Vec<_> = expected.difference(&actual).cloned().collect();
     let unexpected: Vec<_> = actual.difference(&expected).cloned().collect();
     assert_eq!(
@@ -228,6 +258,34 @@ fn assert_current_host_operation_inventory(
             "Prefab targets must use their own namespace"
         );
     }
+}
+
+fn assert_section_affordances(snapshot: &cell_semantics::SemanticSnapshot, prefab: bool) {
+    let prefix = if prefab { "prefab" } else { "scene" };
+    let entity_kind = format!("{prefix}.entity");
+    let operation = format!("{prefix}.section_plane_set");
+    let property = name(&format!("{prefix}.section_plane"));
+    let mut entities = 0;
+    for node in &snapshot.nodes {
+        let is_entity = node.reference.kind.as_str() == entity_kind;
+        assert_eq!(
+            node.affordances
+                .iter()
+                .any(|action| action.operation.as_str() == operation),
+            is_entity,
+            "section affordance must target the actual entity, never document/component/graph: {:?}",
+            node.reference
+        );
+        if is_entity {
+            entities += 1;
+            assert_eq!(
+                node.properties[&property].value,
+                SemanticValue::Null,
+                "fresh entity sections explicitly expose the inheritance value"
+            );
+        }
+    }
+    assert!(entities > 0, "target-scope proof requires a real entity");
 }
 
 impl Fixture {
@@ -934,8 +992,8 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
         let mut f = Fixture::new().await;
         let query = ProjectDomainQuery::new(f.scene);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
-        // Includes shared authoring, physical lights, Camera, active-state and Audio operations.
-        assert_eq!(before.schema.operations.len(), 97);
+        // Includes shared authoring, physical lights, Camera, active-state, Audio and subtree sections.
+        assert_eq!(before.schema.operations.len(), 98);
         assert_current_host_operation_inventory(&before.schema, false);
         for operation in [
             "scene.controlled_camera_create",
@@ -980,6 +1038,7 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
         let after = f.session.query_domain(&f.principal, &query).await.unwrap();
         assert!(after.dirty);
         assert_eq!(after.snapshot.nodes.len(), 4);
+        assert_section_affordances(&after.snapshot, false);
         let transform = after
             .snapshot
             .nodes
@@ -1041,8 +1100,9 @@ fn prefab_definition_single_root_edit_copy_history_and_reopen_are_separate_from_
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         assert_eq!(before.schema.domain.as_str(), "cell.prefab");
         // Prefab excludes Scene-only placement while retaining shared typed operations.
-        assert_eq!(before.schema.operations.len(), 94);
+        assert_eq!(before.schema.operations.len(), 95);
         assert_current_host_operation_inventory(&before.schema, true);
+        assert_section_affordances(&before.snapshot, true);
         for operation in [
             "prefab.audio_source_create",
             "prefab.audio_source_add",

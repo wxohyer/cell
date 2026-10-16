@@ -72,7 +72,8 @@ impl EffectAsset {
             || self.paths.len() > 8
             || self.emitters.len() > 8
             || self.surfaces.len() > 4
-            || self.emitters.len() + self.surfaces.len() == 0
+            || self.volumes.len() > MAX_VOLUMES
+            || self.emitters.len() + self.surfaces.len() + self.volumes.len() == 0
         {
             return Err(AssetError::Budget);
         }
@@ -81,6 +82,7 @@ impl EffectAsset {
         ids(self.paths.iter().map(|v| &v.id))?;
         ids(self.emitters.iter().map(|v| &v.id))?;
         ids(self.surfaces.iter().map(|v| &v.id))?;
+        ids(self.volumes.iter().map(|v| &v.id))?;
         for r in &self.resources {
             if let EffectResourceSource::Alias { alias } = &r.source {
                 require(
@@ -219,6 +221,7 @@ impl EffectAsset {
                 }
             }
         }
+        super::volume_validate::validate_volumes(self)?;
         if let Some(m) = &self.metadata {
             for s in [
                 &m.description,

@@ -327,6 +327,38 @@ impl ProjectSessionQueryPort for WebProjectSession {
         })
     }
 
+    fn read_asset_metadata_batch(
+        &self,
+        project: db::ProjectId,
+        assets: Vec<db::AssetId>,
+        expected_revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, Vec<crate::AuthorizedAssetEntry>> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|error| web_port_error("read asset metadata batch", error))?;
+            let metadata = resource
+                .read_asset_metadata_batch(&self.principal, project, &assets, expected_revision)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(
+                        "read asset metadata batch",
+                        error.code,
+                        error.message,
+                    )
+                })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "read asset metadata batch",
+                    "external project generation changed",
+                ));
+            }
+            Ok(metadata)
+        })
+    }
+
     fn read_asset_metadata(
         &self,
         project: db::ProjectId,
@@ -1989,6 +2021,14 @@ impl WebProjectSessionRegistry {
         sessions.insert(project, Rc::downgrade(&session));
         sessions.retain(|_, session| session.strong_count() > 0);
         Ok(session)
+    }
+
+    /// Refresh navigation metadata after a successful open, including cached sessions.
+    pub async fn remember_opened_project(&self, project: ProjectId) -> Result<(), WebProjectError> {
+        let session = self
+            .current(project)
+            .ok_or(WebProjectError::ProjectNotIndexed(project))?;
+        self.index.upsert(&session.manifest).await
     }
 
     pub fn current(&self, project: ProjectId) -> Option<Rc<WebProjectSession>> {

@@ -147,6 +147,7 @@ fn managed_camera() -> EffectCamera {
 }
 fn one_particle() -> EffectFrame {
     EffectFrame {
+        volumes: vec![],
         particles: vec![particle(0, 0.2, [1.; 4], BlendMode::Alpha)],
         surfaces: vec![],
     }
@@ -205,7 +206,7 @@ async fn pixels_in_domain(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Depth32Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
     let color_view = color.create_view(&Default::default());
@@ -247,7 +248,11 @@ async fn pixels_in_domain(
             multiview_mask: None,
         });
     }
-    {
+    if frame.has_volumes() {
+        renderer
+            .encode_with_depth(frame, &mut encoder, &color_view, &depth_view)
+            .unwrap();
+    } else {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("effect.test.readonly-depth-overlay"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -351,6 +356,7 @@ async fn regression() {
     camera.scene.forward = [0., 0., 1.];
     camera.right = [-1., 0., 0.];
     let mut frame = EffectFrame {
+        volumes: vec![],
         particles: vec![
             particle(2, 0.2, [0., 1., 0., 0.5], BlendMode::Alpha),
             particle(0, 0.8, [1., 1., 1., 1.], BlendMode::Alpha), // hidden by opaque depth
@@ -397,10 +403,12 @@ async fn regression() {
     assert_eq!(renderer.resident_bytes(), (0, 0));
     // Equal-depth sorting remains deterministic across independent effect namespaces.
     let red = EffectFrame {
+        volumes: vec![],
         particles: vec![particle(0, 0.3, [1., 0., 0., 0.5], BlendMode::Alpha)],
         surfaces: vec![],
     };
     let green = EffectFrame {
+        volumes: vec![],
         particles: vec![particle(0, 0.3, [0., 1., 0., 0.5], BlendMode::Alpha)],
         surfaces: vec![],
     };
@@ -429,6 +437,7 @@ async fn regression() {
     // sRGB is decoded exactly once; additive uses opacity and preserves target alpha.
     let gray = resources(1, 1, vec![128, 128, 128, 128]);
     let frame = EffectFrame {
+        volumes: vec![],
         particles: vec![particle(0, 0.2, [1., 0., 0., 0.5], BlendMode::Additive)],
         surfaces: vec![],
     };
@@ -461,6 +470,7 @@ async fn regression() {
     out.uv.address = cell_3d::effects::UvAddress::Repeat;
     out.time_seconds = 0.173;
     let frame = EffectFrame {
+        volumes: vec![],
         particles: vec![],
         surfaces: vec![SurfaceDraw {
             id: id("proxy"),
@@ -529,6 +539,7 @@ async fn regression() {
         output: output(BlendMode::Alpha),
     };
     let cylinder = EffectFrame {
+        volumes: vec![],
         particles: vec![],
         surfaces: vec![surface.clone()],
     };
@@ -559,6 +570,7 @@ async fn regression() {
         }),
     );
     let mesh = EffectFrame {
+        volumes: vec![],
         particles: vec![],
         surfaces: vec![SurfaceDraw {
             geometry: SurfaceGeometry::ModelPrimitive {
@@ -596,6 +608,7 @@ async fn regression() {
     );
     assert_eq!(tiny.resident_bytes(), (0, 0));
     let simple = EffectFrame {
+        volumes: vec![],
         particles: vec![particle(0, 0.2, [1., 0., 0., 1.], BlendMode::Alpha)],
         surfaces: vec![],
     };
@@ -1094,6 +1107,7 @@ async fn managed_fx_shares_static_full_mips_and_verified_proxy_without_proof_byp
     );
 
     let mesh = EffectFrame {
+        volumes: vec![],
         particles: vec![],
         surfaces: vec![SurfaceDraw {
             id: id("proxy"),
@@ -1839,6 +1853,7 @@ async fn streamed_fx_proxy_buffers_match_legacy_quad_cylinder_and_model_pixels()
         },
     ] {
         let frame = EffectFrame {
+            volumes: vec![],
             particles: vec![],
             surfaces: vec![SurfaceDraw {
                 id: id("surface"),
@@ -1903,4 +1918,302 @@ async fn streamed_fx_proxy_buffers_match_legacy_quad_cylinder_and_model_pixels()
 #[test]
 fn streamed_fx_proxy_buffers_match_legacy_quad_cylinder_and_model_pixels_native() {
     pollster::block_on(streamed_fx_proxy_buffers_match_legacy_quad_cylinder_and_model_pixels());
+}
+
+fn test_volume() -> cell_3d::effects::VolumeDraw {
+    use cell_3d::effects::*;
+    let identity = [
+        [1., 0., 0., 0.],
+        [0., 1., 0., 0.],
+        [0., 0., 1., 0.],
+        [0., 0., 0., 1.],
+    ];
+    VolumeDraw {
+        id: id("gas"),
+        local_to_world: identity,
+        world_to_local: identity,
+        bounds_min: [-0.8, -0.8, 0.1],
+        bounds_max: [0.8, 0.8, 0.9],
+        mask: VolumeMaskAtlas {
+            texture: id("image"),
+            dimensions: [2, 2, 2],
+            columns: 2,
+            rows: 1,
+            bounds_min: [-0.8, -0.8, 0.1],
+            bounds_max: [0.8, 0.8, 0.9],
+        },
+        ray_steps: 72,
+        phase_seconds: 0.,
+        seed: 512,
+        tint: [1.; 4],
+        intensity: 1.,
+        chamber: VolumeChamberDraw {
+            center_xz: [0., 0.5],
+            radius: 2.,
+            floor: -0.8,
+            ceiling: 0.8,
+            feather: [0.01, 0.01, 0.01],
+            head_box: None,
+            reference_height: 1.6,
+            minimum_height: 0.01,
+            fill: 1.,
+            compression: 1.,
+        },
+        occluders: vec![],
+        flows: vec![],
+        noise: VolumeNoise {
+            scale: 4.,
+            advection: [0., 1., 0.],
+            rotation_speed: 0.6,
+            distortion_scale: 1.,
+            distortion_strength: 1.,
+            detail_scale: 6.,
+            detail_advection: [0., 0.25, 0.],
+            fill_threshold: 0.,
+            fill_gain: 2.,
+            flow_frequency: 6.,
+            flow_twist: 18.,
+        },
+        optics: VolumeOptics {
+            extinction: 2.,
+            density: 1.,
+            smoke_density: 1.,
+            soot: 0.,
+            billow: 0.,
+            soot_color: [0.; 3],
+            lighting: [0.38, 0.45, 0.24],
+            lighting_noise_scale: 190.,
+        },
+        cold_color: [1., 0., 0.],
+        smoke: 0.,
+        ignition: None,
+        light: None,
+    }
+}
+async fn prepare_test_volume(
+    domain: &Arc<DeviceResources>,
+    renderer: &mut EffectRenderer,
+    frame: &EffectFrame,
+    resources: &EffectRenderResources,
+) -> PreparedEffects {
+    for _ in 0..16 {
+        let mut budget = stream_budget(domain, 4096, 64 * 1024);
+        let candidate = renderer
+            .prepare_managed_with_budget(
+                &[EffectRenderInput {
+                    instance_id: 1,
+                    frame,
+                    resources,
+                }],
+                managed_camera(),
+                &mut budget,
+            )
+            .unwrap();
+        pump_fx_frame(domain, &mut budget).await;
+        if let Some(candidate) = candidate {
+            assert!(renderer.resource_warnings().is_empty());
+            assert_eq!(candidate.stats().volumes, frame.volumes.len());
+            return candidate;
+        }
+    }
+    panic!("bounded mask upload did not complete");
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn volume_linear_atlas_depth_and_frozen_seek() {
+    let domain = managed_context().await;
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = managed_renderer(&domain, 4 * 1024 * 1024);
+    let white = resources(4, 2, [255; 4].repeat(8));
+    let gray = resources(4, 2, [128, 128, 128, 255].repeat(8));
+    let mut frame = EffectFrame {
+        volumes: vec![test_volume()],
+        particles: vec![],
+        surfaces: vec![],
+    };
+    frame.volumes[0].validate().unwrap();
+    let initial = prepare_test_volume(&domain, &mut renderer, &frame, &white).await;
+    let initial_pixels = managed_pixels(&domain, &renderer, &initial).await;
+    let center = 16 * WIDTH as usize + 16;
+    assert!(
+        initial_pixels[center][0] > 0.1,
+        "real volume integration emits red radiance"
+    );
+    assert!(
+        initial_pixels[center][2] < 0.24,
+        "volume attenuates background"
+    );
+    assert!(
+        (initial_pixels[center][3] - 0.7).abs() < 0.001,
+        "overlay preserves target alpha"
+    );
+    // A ready atlas does not bypass the shared per-frame dynamic allowance. A deferred
+    // candidate must keep the previous immutable frame usable and must not allocate buffers.
+    let before = domain.budget().usage_summary().physical_bytes;
+    let needed = initial.stats().frame_upload_bytes;
+    let mut short = FrameResourceBudget::new(FrameResourceLimits {
+        cpu_prepare_bytes: 4096,
+        upload_bytes: needed,
+    });
+    short.reserve_dynamic_upload(1).unwrap();
+    let deferred = renderer
+        .prepare_managed_with_budget(
+            &[EffectRenderInput {
+                instance_id: 1,
+                frame: &frame,
+                resources: &white,
+            }],
+            managed_camera(),
+            &mut short,
+        )
+        .unwrap();
+    assert!(deferred.is_none() && renderer.budget_deferred());
+    assert_eq!(
+        before,
+        domain.budget().usage_summary().physical_bytes,
+        "deferred volume candidate allocates no frozen GPU buffers"
+    );
+    assert_eq!(
+        initial_pixels,
+        managed_pixels(&domain, &renderer, &initial).await
+    );
+    let gray_frame = prepare_test_volume(&domain, &mut renderer, &frame, &gray).await;
+    let gray_pixels = managed_pixels(&domain, &renderer, &gray_frame).await;
+    let tau_white = -(initial_pixels[center][2] / 0.25).ln();
+    let tau_gray = -(gray_pixels[center][2] / 0.25).ln();
+    assert!(
+        (tau_gray / tau_white - 128. / 255.).abs() < 0.012,
+        "mask data must stay linear: {tau_gray}/{tau_white}"
+    );
+    let hidden = pixels_in_domain(
+        domain.device(),
+        domain.queue(),
+        &renderer,
+        &initial,
+        0.05,
+        Some(&domain),
+    )
+    .await;
+    near(hidden[center], [0., 0., 0.25, 0.7]);
+    let partial = pixels_in_domain(
+        domain.device(),
+        domain.queue(),
+        &renderer,
+        &initial,
+        0.5,
+        Some(&domain),
+    )
+    .await;
+    assert!(
+        partial[center][2] > initial_pixels[center][2] && partial[center][2] < 0.25,
+        "opaque depth truncates the ray instead of rejecting the entire field"
+    );
+    frame.volumes[0].phase_seconds = 4.22;
+    let later = prepare_test_volume(&domain, &mut renderer, &frame, &white).await;
+    let later_pixels = managed_pixels(&domain, &renderer, &later).await;
+    assert_ne!(
+        initial_pixels, later_pixels,
+        "analytical noise follows the frozen time sample"
+    );
+    assert_eq!(
+        initial_pixels,
+        managed_pixels(&domain, &renderer, &initial).await,
+        "new samples retain immutable old buffers"
+    );
+    frame.volumes[0].phase_seconds = 0.;
+    let rewound = prepare_test_volume(&domain, &mut renderer, &frame, &white).await;
+    assert_eq!(
+        initial_pixels,
+        managed_pixels(&domain, &renderer, &rewound).await,
+        "reverse seek reconstructs the exact prior field"
+    );
+    // A black Z slice beside a white slice must not bleed across XY tile boundaries.
+    let split = resources(
+        4,
+        2,
+        vec![
+            0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255, 0, 0,
+            0, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        ],
+    );
+    frame.volumes[0].bounds_max[2] = 0.1008;
+    frame.volumes[0].optics.extinction = 10_000.;
+    let thin = prepare_test_volume(&domain, &mut renderer, &frame, &split).await;
+    let thin_pixels = managed_pixels(&domain, &renderer, &thin).await;
+    assert!(
+        thin_pixels[16 * WIDTH as usize + 28][2] > 0.245,
+        "half-texel clamp prevents cross-slice XY filtering"
+    );
+    assert!(scope.pop().await.is_none());
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn volume_linear_atlas_depth_and_frozen_seek_native() {
+    pollster::block_on(volume_linear_atlas_depth_and_frozen_seek());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn volume_mask_voxel_centers_and_trilinear_impulse() {
+    let domain = managed_context().await;
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = managed_renderer(&domain, 4 * 1024 * 1024);
+    let white = resources(4, 2, [255; 4].repeat(8));
+    // 2x2x2 voxels, only voxel (0,0,0) is one. Slice 1 occupies the right-hand tile.
+    let mut impulse_bytes = [0, 0, 0, 255].repeat(8);
+    impulse_bytes[..4].copy_from_slice(&[255; 4]);
+    let impulse = resources(4, 2, impulse_bytes);
+    let mut gas = test_volume();
+    // Put exact XY voxel centers on 32x32 target pixel centers: x=8/24, y=23/7.
+    gas.mask.bounds_min = [-0.96875, -0.96875, 0.1];
+    gas.mask.bounds_max = [1.03125, 1.03125, 0.9];
+    gas.bounds_min = [-0.96875, -0.96875, 0.2999];
+    gas.bounds_max = [1.03125, 1.03125, 0.3001];
+    gas.chamber.floor = -0.96875;
+    gas.chamber.ceiling = 1.03125;
+    gas.chamber.reference_height = 2.;
+    gas.optics.extinction = 10_000.;
+    let mut frame = EffectFrame {
+        volumes: vec![gas],
+        particles: vec![],
+        surfaces: vec![],
+    };
+    for (z, z_weight) in [(0.3, 1.), (0.5, 0.5), (0.7, 0.)] {
+        frame.volumes[0].bounds_min[2] = z - 0.0001;
+        frame.volumes[0].bounds_max[2] = z + 0.0001;
+        let full = prepare_test_volume(&domain, &mut renderer, &frame, &white).await;
+        let sampled = prepare_test_volume(&domain, &mut renderer, &frame, &impulse).await;
+        let full_pixels = managed_pixels(&domain, &renderer, &full).await;
+        let sampled_pixels = managed_pixels(&domain, &renderer, &sampled).await;
+        // First centers, opposite centers, and XY midpoints exercise all three axes.
+        for (x, y, xy_weight) in [
+            (8, 23, 1.),
+            (24, 23, 0.),
+            (8, 7, 0.),
+            (16, 23, 0.5),
+            (16, 15, 0.25),
+        ] {
+            let index = y * WIDTH as usize + x;
+            let expected = xy_weight * z_weight;
+            let white_tau = -(full_pixels[index][2] / 0.25).ln();
+            let sample_tau = -(sampled_pixels[index][2] / 0.25).ln();
+            assert!(
+                white_tau > 0.2,
+                "reference field must have enough optical thickness"
+            );
+            let actual = sample_tau / white_tau;
+            assert!(
+                (actual - expected).abs() < 0.008,
+                "voxel-center trilinear sample at ({x},{y},{z}): expected {expected}, got {actual}"
+            );
+        }
+    }
+    assert!(scope.pop().await.is_none());
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn volume_mask_voxel_centers_and_trilinear_impulse_native() {
+    pollster::block_on(volume_mask_voxel_centers_and_trilinear_impulse());
 }

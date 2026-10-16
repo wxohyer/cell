@@ -298,6 +298,11 @@ impl RenderRecipeInspector {
     pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
         self.rows.outputs_mut()
     }
+    /// A disposable field interaction keeps its author baseline until completion or cancellation.
+    /// This hint only gates ordinary publication; recovery and explicit commands stay authoritative.
+    pub fn has_unconfirmed_draft(&self) -> bool {
+        self.draft.is_some() || self.segment.is_some() || self.submitted.is_some()
+    }
     pub fn preview_candidate(&self) -> Option<RecipePreviewCandidate<'_>> {
         if self.awaiting_author {
             return None;

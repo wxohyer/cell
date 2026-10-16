@@ -271,6 +271,31 @@ impl ProjectController {
             false,
         )
     }
+    pub fn scene_set_section_at_revision(
+        &mut self,
+        target: SceneEditTarget,
+        author_revision: u64,
+        entity: SceneEntityId,
+        plane: Option<cell_3d::document::SceneSectionPlane>,
+    ) -> ProjectControllerOutcome {
+        let snapshot = match self.effect_edit_baseline(target, author_revision) {
+            Ok(snapshot) => snapshot,
+            Err(error) => return error,
+        };
+        if !snapshot.scene.entities.contains_key(&entity)
+            || self.scene_selected_entity() != Some(entity)
+        {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "剖切实体或选择已变化",
+            );
+        }
+        self.execute_scene_edit(
+            SceneEditRequest::SetSectionPlane { entity, plane },
+            "修改局部剖切平面",
+            false,
+        )
+    }
     fn effect_edit_baseline(
         &self,
         target: SceneEditTarget,

@@ -7,6 +7,8 @@ pub(super) enum Stage {
     Clear,
     Background,
     Opaque,
+    DepthSnapshot,
+    DepthOverlay,
     Grid,
     OpaqueSnapshot,
     TransmissionBackface(usize),
@@ -29,6 +31,7 @@ pub(super) struct Features {
     pub transmission_count: usize,
     pub transparent: bool,
     pub linear: bool,
+    pub depth_overlay: bool,
     pub selection: bool,
     pub gizmo: bool,
 }
@@ -38,6 +41,7 @@ pub(super) struct ViewGraph {
     stages: Vec<Stage>,
     shadow_resource: Option<usize>,
     transmission_resources: Vec<usize>,
+    overlay_depth_resource: Option<usize>,
 }
 impl ViewGraph {
     pub fn stages(&self) -> impl Iterator<Item = Stage> + '_ {
@@ -47,8 +51,8 @@ impl ViewGraph {
             .map(|p| self.stages[p.id.index()])
     }
     /// Exact allocation groups consumed by the view target adapter. Only compiled slots count.
-    pub fn target_bytes(&self) -> [u64; 4] {
-        let mut bytes = [0; 4];
+    pub fn target_bytes(&self) -> [u64; 5] {
+        let mut bytes = [0; 5];
         for slot in &self.compiled.transient_slots {
             if self
                 .shadow_resource
@@ -71,6 +75,12 @@ impl ViewGraph {
                 .any(|r| self.transmission_resources.contains(r))
             {
                 group = 3;
+            }
+            if self
+                .overlay_depth_resource
+                .is_some_and(|r| slot.resources.contains(&r))
+            {
+                group = 4;
             }
             for mip in 0..d.mip_levels {
                 bytes[group] += u64::from((d.extent.width >> mip).max(1))
@@ -156,9 +166,11 @@ impl ViewGraph {
             WriteMode::Discard,
         )?;
         let mut transmission_resources = vec![];
+        let mut overlay_depth = None;
         for (enabled, stage, writes_depth) in [
             (features.background, Stage::Background, false),
             (features.opaque, Stage::Opaque, true),
+            (features.depth_overlay, Stage::DepthSnapshot, false),
             (features.grid, Stage::Grid, false),
             (
                 features.transmission_count > 0,
@@ -167,8 +179,44 @@ impl ViewGraph {
             ),
             (features.transparent, Stage::Transparent, false),
             (features.linear, Stage::LinearOverlay, false),
+            (features.depth_overlay, Stage::DepthOverlay, false),
         ] {
             if !enabled {
+                continue;
+            }
+            if stage == Stage::DepthSnapshot {
+                let d = descriptor(
+                    TextureFormat::Depth32Float,
+                    &[
+                        TextureUsage::CopyDestination,
+                        TextureUsage::Sampled,
+                        TextureUsage::DepthAttachment,
+                    ],
+                );
+                let h = graph.texture(d.clone(), ResourceLifetime::Transient, false)?;
+                let p = pass(&mut graph, &mut stages, stage)?;
+                graph.read_texture(p, depth, depth_desc.binding(TextureUsage::CopySource))?;
+                let h = graph.write_texture(
+                    p,
+                    h,
+                    d.binding(TextureUsage::CopyDestination),
+                    WriteMode::Discard,
+                )?;
+                overlay_depth = Some((h, d));
+                continue;
+            }
+            if stage == Stage::DepthOverlay {
+                let (h, d) = overlay_depth
+                    .as_ref()
+                    .expect("depth snapshot precedes overlay");
+                let p = pass(&mut graph, &mut stages, stage)?;
+                graph.read_texture(p, *h, d.binding(TextureUsage::Sampled))?;
+                hdr = graph.write_texture(
+                    p,
+                    hdr,
+                    hdr_desc.binding(TextureUsage::ColorAttachment),
+                    WriteMode::Preserve,
+                )?;
                 continue;
             }
             if matches!(stage, Stage::Transmission(_)) {
@@ -331,6 +379,7 @@ impl ViewGraph {
             stages,
             shadow_resource: shadow.map(|(h, _)| h.resource_index()),
             transmission_resources,
+            overlay_depth_resource: overlay_depth.map(|(h, _)| h.resource_index()),
         })
     }
 }
@@ -347,6 +396,7 @@ mod tests {
             transmission_count: 0,
             transparent: false,
             linear: false,
+            depth_overlay: false,
             selection: false,
             gizmo: false,
         }
@@ -416,9 +466,34 @@ mod tests {
         // 5x3 + 2x1 + 1x1 half-float color, plus two full-size f32 depth targets.
         assert_eq!(
             g.target_bytes(),
-            [5 * 3 * 8, 5 * 3 * 4, 0, (5 * 3 + 2 + 1) * 8 + 5 * 3 * 4 * 2]
+            [
+                5 * 3 * 8,
+                5 * 3 * 4,
+                0,
+                (5 * 3 + 2 + 1) * 8 + 5 * 3 * 4 * 2,
+                0
+            ]
         );
         assert_eq!(g.transmission_resources.len(), 3);
+    }
+    #[test]
+    fn sampled_depth_is_frozen_before_transmission_and_never_attached_by_overlay() {
+        let g = ViewGraph::compile(Features {
+            opaque: true,
+            depth_overlay: true,
+            transmission_count: 1,
+            transparent: true,
+            ..features()
+        })
+        .unwrap();
+        let stages = g.stages().collect::<Vec<_>>();
+        let index = |stage| stages.iter().position(|s| *s == stage).unwrap();
+        assert!(index(Stage::Opaque) < index(Stage::DepthSnapshot));
+        assert!(index(Stage::DepthSnapshot) < index(Stage::Transmission(0)));
+        assert!(index(Stage::Transparent) < index(Stage::DepthOverlay));
+        assert!(index(Stage::DepthOverlay) < index(Stage::Display));
+        assert_eq!(g.target_bytes()[4], 64 * 64 * 4);
+        assert_eq!(ViewGraph::compile(features()).unwrap().target_bytes()[4], 0);
     }
     #[test]
     fn time_and_camera_are_not_graph_inputs() {

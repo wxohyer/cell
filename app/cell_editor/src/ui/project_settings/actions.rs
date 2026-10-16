@@ -97,7 +97,10 @@ impl CellEditor {
         }
         if action.source == self.ids.project_settings_modal
             && action.kind == UiActionKind::Dismissed
+            && self.project_settings.confirmation.is_some()
         {
+            self.pending_recent_project = None;
+            self.pending_settings_navigation = None;
             self.hide_settings_confirmation();
             return true;
         }
@@ -108,6 +111,8 @@ impl CellEditor {
                 return false;
             }
             if action.source == ids.cancel {
+                self.pending_recent_project = None;
+                self.pending_settings_navigation = None;
                 self.hide_settings_confirmation();
                 return true;
             }

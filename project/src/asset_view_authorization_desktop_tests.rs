@@ -70,6 +70,109 @@ fn baseline(
 }
 
 #[test]
+fn local_root_query_authorizes_exact_project_and_revision_without_writes() {
+    pollster::block_on(async {
+        let (_temp, session, _assets) = fixture().await;
+        let project = session.manifest.project_id;
+        let revision = session.revision();
+        let before = baseline(&session);
+        assert!(session.supports_local_paths());
+        assert_eq!(
+            session
+                .query_local_project_root(project, revision)
+                .await
+                .unwrap(),
+            session.root
+        );
+        let wrong_project = SequenceIdGenerator::new(1234).generate();
+        assert!(
+            session
+                .query_local_project_root(wrong_project, revision)
+                .await
+                .is_err()
+        );
+        assert!(
+            session
+                .query_local_project_root(project, ProjectRevision::new(revision.value() + 1))
+                .await
+                .is_err()
+        );
+        assert_eq!(baseline(&session), before);
+        let reader = DesktopProjectSession::open(session.root(), ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        assert_eq!(
+            reader
+                .query_local_project_root(project, revision)
+                .await
+                .unwrap(),
+            session.root
+        );
+        assert_eq!(baseline(&session), before);
+    });
+}
+
+#[test]
+fn local_root_does_not_require_main_asset_permission() {
+    pollster::block_on(async {
+        let (_temp, session, assets) = fixture().await;
+        let project = session.manifest.project_id;
+        session
+            .register_entrypoint_policy(crate::ProjectEntrypointPolicy {
+                role: "main".into(),
+                allowed_kinds: vec![db::AssetKind::Binary],
+            })
+            .unwrap();
+        ProjectSessionCommandPort::execute_command(
+            &session,
+            ProjectCommand::SetEntrypoint {
+                role: "main".into(),
+                asset: Some(assets[1]),
+            },
+            "set main".into(),
+        )
+        .await
+        .unwrap();
+        {
+            let mut core = session.resource.lock().unwrap();
+            let mut policies = core.state().catalog.policies.clone();
+            policies
+                .insert(PolicyRule::new(
+                    SystemIdGenerator.generate(),
+                    SubjectSelector::Principal(session.principal.principal()),
+                    "asset.view".parse().unwrap(),
+                    db::asset_scope(&core.state().catalog, assets[1]).unwrap(),
+                    Effect::Deny,
+                ))
+                .unwrap();
+            pollster::block_on(core.replace_policies_from_trusted_host(policies)).unwrap();
+        }
+        let revision = session.revision();
+        let before = baseline(&session);
+        assert!(
+            session
+                .query_project_settings(crate::ProjectSettingsQuery {
+                    project,
+                    expected_revision: revision
+                })
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            session
+                .query_local_project_root(project, revision)
+                .await
+                .unwrap(),
+            session.root
+        );
+        session
+            .authorize_asset_views(project, &[assets[0]], revision)
+            .unwrap();
+        assert_eq!(baseline(&session), before);
+    });
+}
+
+#[test]
 fn desktop_bound_authorization_reports_busy_conflict_revocation_and_readonly_with_no_author_changes()
  {
     pollster::block_on(async {

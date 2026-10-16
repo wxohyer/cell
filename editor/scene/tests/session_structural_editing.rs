@@ -455,3 +455,121 @@ fn stale_scene_planner_and_delayed_accept_reject_exact_cursor_without_history_or
         assert_eq!(f.document().await.attachment, before.2.attachment);
     });
 }
+
+#[test]
+fn section_command_is_one_author_edit_with_complete_diff_undo_copy_save_and_reopen() {
+    pollster::block_on(async {
+        use cell_3d::document::{SceneSectionPlane, SectionKeepSide};
+        let mut f = Fixture::new().await;
+        let original = f.document().await;
+        let entity = f.frozen_entity;
+        let plane = SceneSectionPlane {
+            enabled: true,
+            normal: [1., 0., 0.],
+            offset: 2.5,
+            keep_side: SectionKeepSide::Negative,
+        };
+        let published = f.session.revision();
+        let cursor = f.cursor();
+        let command = f
+            .plan_at(
+                SceneEditRequest::SetSectionPlane {
+                    entity,
+                    plane: Some(plane),
+                },
+                cursor,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        // A prepared candidate can be discarded without touching author state or history.
+        assert_eq!(f.document().await, original);
+        let changed = f.accept(command).await;
+        assert!(changed.changes.iter().any(|change| matches!(change,
+            cell_project::ProjectChange::Semantic { diff, .. } if diff.changes.iter().any(|change| matches!(change,
+                cell_semantics::SemanticChange::PropertyChanged { property, before: Some(SemanticValue::Null), after: Some(SemanticValue::Text(json)), .. }
+                if property.as_str() == "scene.section_plane" && serde_json::from_str::<SceneSectionPlane>(json).unwrap() == plane
+            ))
+        )), "complete section parameters must be present in the semantic diff");
+        let expected = f.document().await;
+        assert_eq!(expected.entities[&entity].section_plane, Some(plane));
+        assert_eq!(f.session.revision(), published);
+        let cursor = f.cursor();
+        assert!(
+            f.plan_at(
+                SceneEditRequest::SetSectionPlane {
+                    entity,
+                    plane: Some(plane)
+                },
+                cursor
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            f.plan_at(
+                SceneEditRequest::SetSectionPlane {
+                    entity,
+                    plane: Some(SceneSectionPlane {
+                        normal: [0.; 3],
+                        ..plane
+                    })
+                },
+                cursor
+            )
+            .await
+            .is_err()
+        );
+        f.accept(ProjectCommand::Undo).await;
+        assert_eq!(f.document().await, original);
+        f.accept(ProjectCommand::Redo).await;
+        assert_eq!(f.document().await, expected);
+        let copied = f.structural(SceneEditRequest::CloneEntity { entity }).await;
+        let clones = created_scene_entities_from_changes(&copied.changes, f.asset);
+        assert_eq!(clones.len(), 1);
+        assert_eq!(
+            f.document().await.entities[&clones[0]].section_plane,
+            Some(plane)
+        );
+        f.accept(ProjectCommand::Undo).await;
+        assert_eq!(f.document().await, expected);
+        let cursor = f.cursor();
+        let saved = f
+            .session
+            .save_all_session_edits(f.ids.generate(), "Save section".into(), published, cursor)
+            .await
+            .unwrap();
+        assert_eq!(
+            saved.command.status,
+            cell_project::ProjectCommandStatus::Applied
+        );
+        let root = f.root.clone();
+        let asset = f.asset;
+        drop(f.session);
+        let reopened = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(SceneProjectAdapter::new()))
+            .unwrap();
+        let input = reopened
+            .read_author_document(
+                ProjectAuthorDocumentRequest {
+                    project: reopened.manifest().project_id,
+                    asset,
+                    expected_project_revision: reopened.revision(),
+                    max_bytes: 1024 * 1024,
+                },
+                OperationContext::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            SceneProjectAdapter::new()
+                .decode(&input.document.bytes)
+                .unwrap(),
+            expected
+        );
+    });
+}

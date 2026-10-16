@@ -389,3 +389,49 @@ async fn shadow_upload_budget_failure_preserves_base_frame_and_rolls_back_map() 
 fn shadow_upload_budget_failure_preserves_base_frame_and_rolls_back_map_native() {
     pollster::block_on(shadow_upload_budget_failure_preserves_base_frame_and_rolls_back_map());
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn section_clipped_caster_leaves_no_shadow() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut f = fixture();
+    let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+    renderer.update(&f.projection, &f.source).unwrap();
+    let mut view = StaticSceneView::new(&renderer, Default::default());
+    lit(&mut view);
+    let output = target(&ctx);
+    let unshadowed = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    view.set_directional_shadows(Some(shadow_settings()))
+        .unwrap();
+    let original = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    assert!(darkened(&unshadowed, &original) > 25);
+    let caster = &mut f.projection.draws[1];
+    caster.section_plane = Some(cell_3d::projection::ProjectedSectionPlane {
+        owner: caster.entity,
+        plane: [1., 0., 0., -10.],
+    });
+    renderer.update(&f.projection, &f.source).unwrap();
+    let cut = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    assert_eq!(
+        view.shadow_status(),
+        DirectionalShadowStatus::Active { resolution: 256 }
+    );
+    assert!(
+        view.stats().shadow_draw_calls > 0,
+        "the actual shadow pipeline must execute section clipping"
+    );
+    f.projection.draws.remove(1);
+    renderer.update(&f.projection, &f.source).unwrap();
+    let absent = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    assert_eq!(
+        cut, absent,
+        "a fully section-clipped caster must leave neither color, depth nor shadow"
+    );
+    assert_ne!(original, absent);
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn section_clipped_caster_leaves_no_shadow_native() {
+    pollster::block_on(section_clipped_caster_leaves_no_shadow());
+}

@@ -4,6 +4,8 @@ mod material_bindings;
 mod prefab;
 mod scene;
 mod scene_codec;
+mod section;
+pub use section::{SceneSectionPlane, SectionKeepSide};
 
 pub use material_bindings::*;
 pub use prefab::{PrefabDocument, PrefabDocumentError};

@@ -63,6 +63,7 @@ fn fixture() -> Fixture {
     ] {
         for primitive in ["body", "trim"] {
             projection.draws.push(StaticDraw {
+                section_plane: None,
                 id: DrawIdentity {
                     component: ProjectedComponentId::Prefab {
                         instance,

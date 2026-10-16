@@ -1,6 +1,64 @@
 use super::*;
 
 impl ProjectBrowser {
+    /// A host supplies the platform label and session epoch, never a path.
+    /// The capability is transient, outside serialized browser preferences.
+    pub fn set_file_manager_host(
+        &mut self,
+        source_id: &str,
+        label: Option<&str>,
+        host_generation: u64,
+    ) {
+        let next = label.map(|label| (label.to_owned(), host_generation));
+        if self.file_manager_hosts.get(source_id) == next.as_ref() {
+            return;
+        }
+        if let Some(next) = next {
+            self.file_manager_hosts.insert(source_id.to_owned(), next);
+        } else {
+            self.file_manager_hosts.remove(source_id);
+        }
+        if self
+            .context_target
+            .as_ref()
+            .is_some_and(|target| target.source_id == source_id)
+        {
+            self.context_target = None;
+            self.context_entries.clear();
+            self.context_menu.set_visible(false);
+        }
+        self.dirty = true;
+    }
+
+    pub(super) fn file_manager_action(
+        &self,
+        target: &ProjectBrowserEntryRef,
+    ) -> Option<ProjectBrowserAction> {
+        let (_, host_generation) = self.file_manager_hosts.get(&target.source_id)?;
+        let source = self.sources.get(&target.source_id)?;
+        let item = source.items.get(&target.entry_key)?;
+        if !source.source.capabilities.browse
+            || !item.capabilities.select
+            || !item.capabilities.context_menu
+            || matches!(
+                item.kind,
+                ProjectExplorerItemKind::Loading | ProjectExplorerItemKind::Error
+            )
+        {
+            return None;
+        }
+        let root = source
+            .items
+            .values()
+            .find(|item| item.parent_key.is_none())?;
+        Some(ProjectBrowserAction::RevealInFileManager {
+            target: target.clone(),
+            source_root: root.key.clone(),
+            source_generation: source.generation,
+            host_generation: *host_generation,
+        })
+    }
+
     pub fn begin_rename(&mut self, entry: ProjectBrowserEntryRef) -> bool {
         if !self.entry_can_mutate(&entry, |item| item.capabilities.rename) {
             return false;
@@ -398,6 +456,12 @@ impl ProjectBrowser {
         }
         self.context_menu.add_item(package_import_item);
         self.context_menu.add_item(package_export_item);
+        if self.file_manager_action(&target).is_some() {
+            let (label, _) = &self.file_manager_hosts[&target.source_id];
+            let mut reveal = ContextMenuItem::new(label.clone());
+            reveal.id = self.context_reveal;
+            self.context_menu.add_item(reveal);
+        }
         self.context_menu.add_item(rename_item);
         self.context_menu.add_item(delete_item);
         for item in self.context_menu.items_mut() {

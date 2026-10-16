@@ -47,6 +47,8 @@ pub(super) struct UiControllerState {
     error: Option<String>,
     generation: Arc<AtomicU64>,
     pub(super) refresh_requested: bool,
+    #[cfg(feature = "memory-authoring-test")]
+    deferred_projection: Option<UiDeferredProjection>,
     pending: Option<UiRequestKey>,
     select_created: Option<UiCreatedSelection>,
     font_receipt: Option<UiFontReceipt>,
@@ -65,6 +67,13 @@ pub(super) struct UiRequestKey {
     asset: AssetId,
     generation: u64,
 }
+#[cfg(feature = "memory-authoring-test")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UiDeferredProjection {
+    AwaitingActivation(UiRequestKey),
+    Reading(UiRequestKey),
+}
+
 pub(super) enum UiTaskEvent {
     ResourceEdited {
         source: Box<UiResourceSubmitSource>,
@@ -74,6 +83,7 @@ pub(super) enum UiTaskEvent {
     },
     Loaded {
         key: UiRequestKey,
+        session: ProjectSessionHandle,
         result: Result<Arc<UiAuthorSnapshot>, ProjectSessionPortError>,
     },
     Edited {
@@ -289,7 +299,29 @@ impl ProjectController {
         {
             self.invalidate_ui_snapshot();
             self.ui_author.refresh_requested = false;
+            self.ui_author.deferred_projection = self
+                .ui_request_key()
+                .map(UiDeferredProjection::AwaitingActivation);
+            self.ui_author.error = Some("界面待更新".into());
         }
+    }
+
+    /// Resume only the retired lease of this active owner. A scalar receipt keeps
+    /// its old host body for display, never as a current author/save authority.
+    pub(crate) fn resume_deferred_ui_projection(&mut self) -> Option<ProjectControllerOutcome> {
+        #[cfg(feature = "memory-authoring-test")]
+        if let Some(UiDeferredProjection::AwaitingActivation(key)) =
+            self.ui_author.deferred_projection
+            && Some(key) == self.ui_request_key()
+            && !self.ui_author.refresh_requested
+            && self.ui_author.pending.is_none()
+        {
+            self.ui_author.deferred_projection = Some(UiDeferredProjection::Reading(key));
+            self.ui_author.refresh_requested = true;
+            self.ui_author.error = Some("正在读取 UI…".into());
+            return self.start_ui_refresh();
+        }
+        None
     }
 
     #[cfg(feature = "memory-authoring-test")]
@@ -1506,6 +1538,32 @@ impl ProjectController {
         self.execute_ui_command(command, "编辑 UI")
     }
     pub fn ui_save(&mut self) -> ProjectControllerOutcome {
+        #[cfg(feature = "memory-authoring-test")]
+        if let Some(UiDeferredProjection::AwaitingActivation(key)) =
+            self.ui_author.deferred_projection
+            && Some(key) == self.ui_request_key()
+        {
+            if let Err(error) = self.ensure_bound_authoring() {
+                return scene_port_outcome(error);
+            }
+            let owner = self.ui_request_key();
+            if self.ui_author.session_edits
+                && owner.is_some_and(|key| {
+                    self.blueprint_snapshot().is_some_and(|snapshot| {
+                        snapshot.project == key.project && snapshot.asset == key.asset
+                    })
+                })
+            {
+                // The accepted graph receipt has the complete current owner lease.
+                // Its existing document-save lane publishes that UI asset once;
+                // the retained Layout body must not supply an old save cursor.
+                return self.save_blueprint_session_edits("保存 UI");
+            }
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "请切回布局更新界面后保存",
+            );
+        }
         let s = match self.current_ui_snapshot() {
             Ok(s) => s,
             Err(e) => return e,
@@ -1763,6 +1821,10 @@ impl ProjectController {
     }
     pub(super) fn invalidate_ui_snapshot(&mut self) {
         self.ui_author.font_receipt = None;
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            self.ui_author.deferred_projection = None;
+        }
         self.ui_author.generation.fetch_add(1, Ordering::AcqRel);
         self.ui_author.refresh_requested =
             self.active_ui_asset().is_some() && self.session.is_some();
@@ -1899,7 +1961,11 @@ impl ProjectController {
                     )
                 }
                 .await;
-                ProjectTaskEvent::Ui(UiTaskEvent::Loaded { key, result })
+                ProjectTaskEvent::Ui(UiTaskEvent::Loaded {
+                    key,
+                    session,
+                    result,
+                })
             },
             "正在读取 UI…".into(),
         );
@@ -1917,12 +1983,25 @@ impl ProjectController {
                 delivery,
                 apply_started,
             } => self.apply_ui_resource_submit_result(*source, result, delivery, apply_started),
-            UiTaskEvent::Loaded { key, result } => {
+            UiTaskEvent::Loaded {
+                key,
+                session,
+                result,
+            } => {
+                if !self
+                    .session
+                    .as_ref()
+                    .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session))
+                {
+                    return outcome("已忽略退役来源的 UI 读取回执");
+                }
+                // A same-source receipt still completes its own retired read.
+                // It cannot install an old generation or clear another read key.
                 if self.ui_author.pending == Some(key) {
                     self.ui_author.pending = None;
                 }
                 if self.ui_request_key() != Some(key) {
-                    return outcome(self.ui_status());
+                    return outcome("已忽略退役来源的 UI 读取回执");
                 }
                 match result {
                     Ok(s) => {
@@ -1941,6 +2020,20 @@ impl ProjectController {
                         {
                             self.invalidate_ui_snapshot();
                             return outcome("UI 版本已变化，正在重新读取…");
+                        }
+                        #[cfg(feature = "memory-authoring-test")]
+                        if let Some(cursor) = s.edit_cursor {
+                            match session.author_cursor() {
+                                Ok(Some(current)) if current == cursor => {}
+                                Ok(_) => {
+                                    self.invalidate_ui_snapshot();
+                                    return outcome("UI 作者游标已变化，正在重新读取…");
+                                }
+                                Err(error) => {
+                                    self.ui_author.error = Some(error.to_string());
+                                    return scene_port_outcome(error);
+                                }
+                            }
                         }
                         if self.ui_author.selected.is_some_and(|id| {
                             !s.document
@@ -1986,6 +2079,10 @@ impl ProjectController {
                         self.ui_author.font_receipt = None;
                         self.ui_author.snapshot = Some(s);
                         self.ui_author.error = None;
+                        #[cfg(feature = "memory-authoring-test")]
+                        {
+                            self.ui_author.deferred_projection = None;
+                        }
                         outcome(self.ui_status())
                     }
                     Err(e) => {
@@ -2035,7 +2132,7 @@ impl ProjectController {
                     .session
                     .as_ref()
                     .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session));
-                self.record_session_accepted(key.project, session, &accepted);
+                self.record_session_accepted(key.project, session.clone(), &accepted);
                 if !same_binding || self.current_project_id() != Some(key.project) {
                     return outcome("原项目 UI 编辑已被会话接受");
                 }
@@ -2084,6 +2181,7 @@ impl ProjectController {
                         self.ui_author.refresh_requested = false;
                         self.apply_ui_event(UiTaskEvent::Loaded {
                             key,
+                            session: session.clone(),
                             result: Ok(snapshot),
                         });
                         if self.ui_author.snapshot.as_ref().is_some_and(|installed| {
@@ -2300,5 +2398,154 @@ impl ProjectController {
         if self.ui_author.pending.take().is_some() {
             self.invalidate_ui_snapshot();
         }
+    }
+}
+
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+mod deferred_delivery_tests {
+    use super::*;
+    use crate::project_controller::tests::{
+        controller_fixture, create_asset_for_test, drain_scene_tasks, fixture_author_reads,
+    };
+
+    fn fixture(name: &str) -> (tempfile::TempDir, ProjectController) {
+        let (temporary, mut controller) = controller_fixture(name);
+        let asset = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        let opened = controller.open_document(controller.current_project_id().unwrap(), asset);
+        assert!(
+            drain_scene_tasks(&mut controller, opened)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        let saved = controller.save_project();
+        assert!(
+            drain_scene_tasks(&mut controller, saved)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        (temporary, controller)
+    }
+
+    #[test]
+    fn retired_session_loaded_cannot_clear_deferred_or_another_pending_owner_read() {
+        let (_temporary, mut controller) = fixture("UiRetiredDelivery");
+        let key = controller.ui_request_key().unwrap();
+        let source = controller.session.as_ref().unwrap().clone();
+        let snapshot = controller.ui_author.snapshot.as_ref().unwrap().clone();
+        let before = source.history_state().unwrap();
+        fixture_author_reads::install_observed(&mut controller);
+        controller.ui_author.pending = Some(key);
+        controller.ui_author.deferred_projection =
+            Some(UiDeferredProjection::AwaitingActivation(key));
+        controller.ui_author.error = Some("Deferred owner".into());
+        let result = controller.apply_ui_event(UiTaskEvent::Loaded {
+            key,
+            session: source.clone(),
+            result: Ok(snapshot.clone()),
+        });
+        assert!(result.error_code.is_none());
+        assert_eq!(controller.ui_author.pending, Some(key));
+        assert_eq!(
+            controller.ui_author.deferred_projection,
+            Some(UiDeferredProjection::AwaitingActivation(key))
+        );
+        assert_eq!(controller.ui_error(), Some("Deferred owner"));
+        assert!(Arc::ptr_eq(
+            controller.ui_author.snapshot.as_ref().unwrap(),
+            &snapshot
+        ));
+        assert_eq!(source.history_state().unwrap(), before);
+    }
+
+    #[test]
+    fn same_session_retired_generation_completes_its_read_and_resumes_new_deferred_owner() {
+        let (_temporary, mut controller) = fixture("UiRetiredGenerationDelivery");
+        let old_key = controller.ui_request_key().unwrap();
+        let source = controller.session.as_ref().unwrap().clone();
+        let old = controller.ui_author.snapshot.as_ref().unwrap().clone();
+        let history = source.history_state().unwrap();
+        let cursor = source.author_cursor().unwrap();
+        // This real complete image was acquired before the scalar-deferral
+        // generation retired its reader; retain the original pending key.
+        controller.ui_author.pending = Some(old_key);
+        controller.defer_session_ui_projection(old.asset);
+        let current_key = controller.ui_request_key().unwrap();
+        assert_ne!(old_key, current_key);
+        let result = controller.apply_ui_event(UiTaskEvent::Loaded {
+            key: old_key,
+            session: source.clone(),
+            result: Ok(old.clone()),
+        });
+        assert!(result.error_code.is_none());
+        assert!(controller.ui_author.pending.is_none());
+        assert_eq!(
+            controller.ui_author.deferred_projection,
+            Some(UiDeferredProjection::AwaitingActivation(current_key))
+        );
+        assert!(Arc::ptr_eq(
+            controller.ui_author.snapshot.as_ref().unwrap(),
+            &old
+        ));
+        let resumed = controller
+            .resume_deferred_ui_projection()
+            .expect("retired same-source read must unblock current activation");
+        assert!(
+            controller.resume_deferred_ui_projection().is_none(),
+            "resumption is scheduled once"
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, resumed)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        assert!(controller.ui_author.deferred_projection.is_none());
+        assert!(controller.ui_error().is_none());
+        assert_eq!(controller.ui_snapshot().unwrap().document, old.document);
+        assert_eq!(source.history_state().unwrap(), history);
+        assert_eq!(source.author_cursor().unwrap(), cursor);
+    }
+
+    #[test]
+    fn old_cursor_loaded_cannot_replace_a_newer_accepted_ui_projection() {
+        let (_temporary, mut controller) = fixture("UiOldCursorDelivery");
+        let key = controller.ui_request_key().unwrap();
+        let source = controller.session.as_ref().unwrap().clone();
+        let old = controller.ui_author.snapshot.as_ref().unwrap().clone();
+        let edited = controller.ui_create_widget("Label", None);
+        assert!(
+            drain_scene_tasks(&mut controller, edited)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        let current = controller.ui_author.snapshot.as_ref().unwrap().clone();
+        assert_ne!(old.edit_cursor, current.edit_cursor);
+        assert!(current.document_revision > old.document_revision);
+        let history = source.history_state().unwrap();
+        let cursor = source.author_cursor().unwrap();
+        let result = controller.apply_ui_event(UiTaskEvent::Loaded {
+            key,
+            session: source.clone(),
+            result: Ok(old),
+        });
+        assert!(result.error_code.is_none());
+        assert!(Arc::ptr_eq(
+            controller.ui_author.snapshot.as_ref().unwrap(),
+            &current
+        ));
+        assert_eq!(source.history_state().unwrap(), history);
+        assert_eq!(source.author_cursor().unwrap(), cursor);
+        assert!(
+            drain_scene_tasks(&mut controller, result)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        let installed = controller.ui_snapshot().unwrap();
+        assert_eq!(installed.document_revision, current.document_revision);
+        assert_eq!(installed.edit_cursor, current.edit_cursor);
+        assert_eq!(installed.document, current.document);
+        assert_eq!(source.history_state().unwrap(), history);
+        assert_eq!(source.author_cursor().unwrap(), cursor);
     }
 }

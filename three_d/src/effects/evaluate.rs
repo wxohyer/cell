@@ -47,6 +47,7 @@ pub struct AtlasFrame {
 pub struct EffectFrame {
     pub particles: Vec<ParticleDraw>,
     pub surfaces: Vec<SurfaceDraw>,
+    pub volumes: Vec<VolumeDraw>,
 }
 #[derive(Clone, Debug)]
 pub struct EffectInstance {
@@ -248,6 +249,18 @@ impl EffectProgram {
                 output: output(&s.output, elapsed / 120., u, instance.intensity),
             });
         }
+        for volume in &self.asset.volumes {
+            if phase >= f64::from(volume.window[0]) && phase < f64::from(volume.window[1]) {
+                frame.volumes.push(super::volume_evaluate::evaluate_volume(
+                    volume,
+                    &self.asset,
+                    phase,
+                    seed,
+                    instance,
+                    |id| self.anchor(id, instance),
+                )?);
+            }
+        }
         if frame.particles.len() > MAX_PARTICLES {
             return Err(AssetError::Budget);
         }
@@ -365,11 +378,11 @@ fn bracket<T>(keys: &[CurveKey<T>], u: f64) -> (usize, f64) {
         ((u - keys[i].u) / (keys[i + 1].u - keys[i].u)).clamp(0., 1.),
     )
 }
-fn sample_scalar(keys: &[CurveKey<f64>], u: f64) -> f64 {
+pub(super) fn sample_scalar(keys: &[CurveKey<f64>], u: f64) -> f64 {
     let (i, t) = bracket(keys, u);
     keys[i].value * (1. - t) + keys[i + 1].value * t
 }
-fn sample_array<const N: usize>(keys: &[CurveKey<[f64; N]>], u: f64) -> [f64; N] {
+pub(super) fn sample_array<const N: usize>(keys: &[CurveKey<[f64; N]>], u: f64) -> [f64; N] {
     let (i, t) = bracket(keys, u);
     std::array::from_fn(|c| keys[i].value[c] * (1. - t) + keys[i + 1].value[c] * t)
 }
@@ -417,7 +430,7 @@ fn normalize(a: [f64; 3]) -> [f64; 3] {
     let len = dot(a, a).sqrt();
     a.map(|v| v / len)
 }
-fn bezier(s: &[[f64; 3]; 4], t: f64) -> [f64; 3] {
+pub(super) fn bezier(s: &[[f64; 3]; 4], t: f64) -> [f64; 3] {
     let q = 1. - t;
     std::array::from_fn(|i| {
         q * q * q * s[0][i]

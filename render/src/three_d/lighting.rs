@@ -221,6 +221,24 @@ pub(super) struct Instance {
     pub normal: [[f32; 4]; 3],
 }
 impl Instance {
+    /// The unused affine fourth row carries one camera-relative clipping half-space without
+    /// exceeding WebGPU's 16 vertex attributes. The shader restores the affine row explicitly.
+    pub fn set_section_plane(
+        &mut self,
+        plane: Option<[f64; 4]>,
+        origin: [f64; 3],
+    ) -> Result<(), StaticRenderError> {
+        let mut packed = plane.unwrap_or([0., 0., 0., 1.]);
+        packed[3] += (0..3).map(|i| packed[i] * origin[i]).sum::<f64>();
+        let packed = packed.map(|v| v as f32);
+        if !packed.iter().all(|v| v.is_finite()) {
+            return Err(StaticRenderError::NonFinite);
+        }
+        for (column, value) in self.world.iter_mut().zip(packed) {
+            column[3] = value;
+        }
+        Ok(())
+    }
     pub fn new(world: math::core::Affine3d, origin: [f64; 3]) -> Result<Self, StaticRenderError> {
         let matrix = world
             .relative_columns_f32(origin)

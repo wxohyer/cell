@@ -30,6 +30,7 @@ impl PrefabDocument {
                 children: vec![],
                 components: vec![transform],
                 prefab_source: None,
+                section_plane: None,
             },
         );
         scene.components.insert(

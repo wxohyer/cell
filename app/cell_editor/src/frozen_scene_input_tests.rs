@@ -1,4 +1,8 @@
 //! Frozen Scene preparation through the real Project authority and production adapters.
+#[path = "frozen_scene_busy_tests.rs"]
+mod busy_tests;
+#[path = "frozen_scene_effect_pin_tests.rs"]
+mod effect_pin_tests;
 use super::*;
 use crate::run_input::{RunInputLimits, RunReadPolicy, resolve_asset};
 use crate::test_session::TestSessionCell;
@@ -109,7 +113,12 @@ impl ProjectSessionQueryPort for Port {
             token.cancel();
         }
         if self.authorization_busy.get() > 0
-            && (!self.busy_after_payload.get() || !self.reads.borrow().is_empty())
+            && (!self.busy_after_payload.get()
+                || self
+                    .reads
+                    .borrow()
+                    .iter()
+                    .any(|request| request.role != "content"))
         {
             self.authorization_busy
                 .set(self.authorization_busy.get() - 1);

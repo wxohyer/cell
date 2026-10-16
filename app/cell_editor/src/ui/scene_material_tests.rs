@@ -33,6 +33,27 @@ fn fixture(name: &str) -> Fixture {
         .project_controller
         .scene_selected_entity()
         .unwrap();
+    // Importing and placing the two instances adds real setup edits after the
+    // parent fixture's publication. Save and drain them before capturing controls.
+    let saved = fixture.app.project_controller.save_project();
+    settle(&mut fixture.app, Some(saved));
+    assert!(!fixture.app.project_controller.has_pending_publication());
+    #[cfg(feature = "memory-first-authoring")]
+    {
+        let (source, _) = fixture
+            .app
+            .project_controller
+            .project_settings_source()
+            .unwrap();
+        assert!(
+            source
+                .session_is_fully_published(
+                    source.manifest().project_id,
+                    source.edit_cursor().unwrap()
+                )
+                .unwrap()
+        );
+    }
     let selected = fixture
         .app
         .project_controller

@@ -7,6 +7,40 @@ use db::AssetId;
 use std::sync::Arc;
 
 pub trait PreviewProjectPort {
+    fn retry_effect_author(&mut self, _asset: AssetId) -> Result<(), String> {
+        Err("当前 Host 未提供 Effect 作者读取".into())
+    }
+    fn verify_effect_write(&mut self) -> Result<(), String> {
+        Err("当前 Host 未提供命令结果核实".into())
+    }
+    fn request_effect_author(
+        &mut self,
+        _asset: Option<AssetId>,
+        _lease: crate::effect_author_inspector::EffectViewLease,
+    ) {
+    }
+    fn effect_author_frame(
+        &self,
+        _asset: AssetId,
+    ) -> Option<crate::effect_author_inspector::EffectAuthorFrame<'_>> {
+        None
+    }
+    fn apply_effect_author(
+        &mut self,
+        _request: crate::effect_author_inspector::EffectApplyRequest,
+    ) -> Result<(), String> {
+        Err("当前 Host 未提供 Effect 作者命令".into())
+    }
+    fn take_effect_author_receipt(
+        &mut self,
+    ) -> Option<(
+        crate::effect_author_inspector::EffectAuthorVersion,
+        crate::effect_author_inspector::EffectViewLease,
+        crate::effect_author_inspector::EffectSubmissionResult,
+    )> {
+        None
+    }
+
     /// Default unsupported keeps old Hosts compiling while they add one authorized read task.
     fn request_render_recipe_author(
         &mut self,

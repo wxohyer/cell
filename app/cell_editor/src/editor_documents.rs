@@ -2280,6 +2280,16 @@ impl EditorDocuments {
             preview.fit_requested = true;
         }
     }
+    /// Effect forms retain the original author baseline while open/edited. Keep ordinary
+    /// autosave from advancing that baseline mid-interaction; recovery still runs normally.
+    pub(crate) fn effect_author_interaction_active(&self) -> bool {
+        self.effect_bindings.as_ref().is_some_and(|dialog| dialog.is_open())
+            || self.active.as_ref().and_then(|key| self.records.get(key)).is_some_and(|record| {
+                matches!(&record.surface, Surface::Preview(document)
+                    if matches!(document.as_ref(), asset_preview::document::PreviewDocument::Effect(view)
+                        if view.has_unconfirmed_author_draft()))
+            })
+    }
     pub fn open_effect_bindings(
         &mut self,
         ui: &mut DeclarativeUi,

@@ -476,6 +476,9 @@ impl RuntimeSceneHost {
             let mut instances = 0usize;
             let mut particles = 0usize;
             let mut surfaces = 0usize;
+            let mut volumes = 0usize;
+            let mut volume_bytes = 0usize;
+            let mut volume_ray_steps = 0usize;
             for (_, part) in self.records.iter().filter(|(part, record)| {
                 record.mounted
                     && record.state.is_some()
@@ -495,9 +498,31 @@ impl RuntimeSceneHost {
                     surfaces = surfaces
                         .checked_add(input.frame.surfaces.len())
                         .ok_or(RuntimeSceneHostError::Budget)?;
+                    volumes = volumes
+                        .checked_add(input.frame.volumes.len())
+                        .ok_or(RuntimeSceneHostError::Budget)?;
+                    for volume in &input.frame.volumes {
+                        volume_bytes = volume_bytes
+                            .checked_add(std::mem::size_of::<cell_3d::effects::VolumeDraw>())
+                            .and_then(|bytes| bytes.checked_add(volume.direct_heap_bytes()?))
+                            .ok_or(RuntimeSceneHostError::Budget)?;
+                        volume_ray_steps = volume_ray_steps
+                            .checked_add(volume.ray_steps as usize)
+                            .ok_or(RuntimeSceneHostError::Budget)?;
+                    }
                 }
             }
-            check_effect_totals(instances, particles, surfaces, limits)?;
+            check_effect_totals(
+                instances,
+                particles,
+                surfaces,
+                VolumeFrameUsage {
+                    count: volumes,
+                    bytes: volume_bytes,
+                    ray_steps: volume_ray_steps,
+                },
+                limits,
+            )?;
             merged.insert(*owner, projection);
         }
         let mut effect_ids = self.effect_ids.clone();
@@ -1598,6 +1623,8 @@ impl HostDispatcher for RuntimeSceneHost {
                 | HostOperation::AudioPause
                 | HostOperation::AudioResume
                 | HostOperation::AudioStop
+                | HostOperation::AudioSeek
+                | HostOperation::AudioGetPosition
                 | HostOperation::AudioSetVolume
                 | HostOperation::AudioSetPitch
                 | HostOperation::AudioFade
@@ -1709,8 +1736,11 @@ impl HostDispatcher for RuntimeSceneHost {
                 .operation_spec(operation)
                 .ok_or(RuntimeSceneHostError::Unsupported)?;
             check_args(&spec, &args)?;
-            if operation == HostOperation::AudioIsPlaying {
-                return self.audio_query(scope, &args);
+            if matches!(
+                operation,
+                HostOperation::AudioIsPlaying | HostOperation::AudioGetPosition
+            ) {
+                return self.audio_query(scope, operation, &args);
             }
             if operation == HostOperation::AnimatorGetPhase {
                 let (model, target) =
@@ -1845,6 +1875,7 @@ impl HostDispatcher for RuntimeSceneHost {
                     | HostOperation::AudioPause
                     | HostOperation::AudioResume
                     | HostOperation::AudioStop
+                    | HostOperation::AudioSeek
                     | HostOperation::AudioSetVolume
                     | HostOperation::AudioSetPitch
                     | HostOperation::AudioFade
@@ -2237,6 +2268,9 @@ fn append_prefab_projection_candidate(
         let mut draw = draw.clone();
         draw.id.component = component(draw.id.component)?;
         draw.entity = entity(draw.entity)?;
+        if let Some(section) = &mut draw.section_plane {
+            section.owner = entity(section.owner)?;
+        }
         output.draws.push(draw);
     }
     for line in &source.lines {
@@ -2271,6 +2305,13 @@ fn append_prefab_projection_candidate(
             } => ProjectedLightId::AreaSample {
                 component: component(id)?,
                 index,
+            },
+            ProjectedLightId::Effect {
+                component: id,
+                layer,
+            } => ProjectedLightId::Effect {
+                component: component(id)?,
+                layer,
             },
             ProjectedLightId::Model {
                 component: id,
@@ -2391,10 +2432,18 @@ fn matches_provenance(
 #[path = "runtime_scene_host/tests.rs"]
 mod tests;
 
+#[derive(Clone, Copy, Default)]
+struct VolumeFrameUsage {
+    count: usize,
+    bytes: usize,
+    ray_steps: usize,
+}
+
 fn check_effect_totals(
     instances: usize,
     particles: usize,
     surfaces: usize,
+    volumes: VolumeFrameUsage,
     limits: render::effects::EffectRenderLimits,
 ) -> Result<()> {
     let frame_bytes = particles
@@ -2404,10 +2453,13 @@ fn check_effect_totals(
                 .checked_mul(std::mem::size_of::<cell_3d::effects::SurfaceDraw>())
                 .and_then(|other| bytes.checked_add(other))
         })
+        .and_then(|bytes| bytes.checked_add(volumes.bytes))
         .ok_or(RuntimeSceneHostError::Budget)?;
     if instances > limits.max_instances
         || particles > limits.max_particles
         || surfaces > limits.max_surfaces
+        || volumes.count > limits.max_volumes
+        || volumes.ray_steps > limits.max_volume_ray_steps as usize
         || frame_bytes as u64 > limits.max_frame_bytes
     {
         Err(RuntimeSceneHostError::Budget)

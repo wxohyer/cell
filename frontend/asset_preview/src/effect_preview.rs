@@ -23,6 +23,7 @@ pub struct EffectPreview {
     bounds: Option<WorldBounds>,
     gpu: Option<PreviewGpu>,
     deferred: bool,
+    candidate_key: Option<(crate::effect_author_inspector::EffectAuthorVersion, u64)>,
 }
 struct PreviewGpu {
     device: Arc<wgpu::Device>,
@@ -47,18 +48,23 @@ impl Default for EffectPreview {
             bounds: None,
             gpu: None,
             deferred: false,
+            candidate_key: None,
         }
     }
 }
 impl EffectPreview {
     pub fn clear_resources(&mut self) {
         self.source = None;
+        self.candidate_key = None;
         self.program = None;
         self.resources = Default::default();
         self.frame = Default::default();
         self.guide_frame = Default::default();
         self.guide_resources = Default::default();
         self.gpu = None;
+    }
+    pub fn volume_count(&self) -> usize {
+        self.frame.volumes.len()
     }
     pub fn surface_count(&self) -> usize {
         self.frame.surfaces.len()
@@ -124,6 +130,7 @@ impl EffectPreview {
         if self.source.as_ref().map(|s| s.root) != Some(snapshot.root) {
             self.fit_requested = true;
         }
+        self.candidate_key = None;
         self.source = Some(snapshot);
         self.program = Some(program);
         self.resources = resources;
@@ -131,6 +138,42 @@ impl EffectPreview {
         self.guide_frame = guide_frame;
         self.guide_resources = guide_resources;
         Ok(metadata)
+    }
+    /// Overlay authorized accepted author parameters or a disposable Draft on the same
+    /// resource closure. It never changes ResourceVersion or publishes a derived descriptor.
+    pub fn set_author_candidate(
+        &mut self,
+        version: crate::effect_author_inspector::EffectAuthorVersion,
+        generation: u64,
+        candidate: &EffectAsset,
+    ) -> Result<(), String> {
+        let key = (version, generation);
+        if self.candidate_key == Some(key) {
+            return Ok(());
+        }
+        let source = self.source.as_ref().ok_or("正在准备 Effect 预览资源")?;
+        if source.project != version.project
+            || source.root.asset != version.asset
+            || source.project_revision != version.project_revision
+        {
+            return Err("Effect 作者参数与预览资源基线不一致，等待刷新".into());
+        }
+        let saved = source
+            .effects
+            .get(&source.root)
+            .ok_or("Effect 预览缺少已授权来源")?;
+        if saved.resources != candidate.resources {
+            return Err("Effect 资源引用已改变，等待重新授权加载；未套用旧纹理".into());
+        }
+        let program = candidate.compile().map_err(|e| e.to_string())?;
+        let bounds = program_bounds(&program, &self.resources)?;
+        let (guide_frame, guide_resources) = path_guides(candidate, bounds);
+        self.program = Some(program);
+        self.bounds = bounds;
+        self.guide_frame = guide_frame;
+        self.guide_resources = guide_resources;
+        self.candidate_key = Some(key);
+        Ok(())
     }
     pub fn sample(&mut self, time: TimeSample) -> Result<usize, String> {
         let program = self.program.as_ref().ok_or("特效尚未就绪")?;
@@ -284,20 +327,38 @@ impl EffectPreview {
         };
         prepared.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
-        let result = gpu
-            .scene
-            .encode_with_linear_overlay(
+        let scene_frame = render::three_d::StaticSceneFrame {
+            target: &target,
+            camera,
+            clear,
+        };
+        let mut overlay_error = None;
+        let result = if prepared.has_volumes() {
+            gpu.scene.encode_with_linear_depth_overlay(
                 &mut gpu.view,
                 frame.encoder,
-                render::three_d::StaticSceneFrame {
-                    target: &target,
-                    camera,
-                    clear,
+                scene_frame,
+                environment.as_ref(),
+                |encoder, hdr, depth| {
+                    if let Err(error) = gpu
+                        .effects
+                        .encode_with_depth(&prepared, encoder, hdr, depth)
+                    {
+                        overlay_error = Some(error.to_string());
+                    }
                 },
+            )
+        } else {
+            gpu.scene.encode_with_linear_overlay(
+                &mut gpu.view,
+                frame.encoder,
+                scene_frame,
                 environment.as_ref(),
                 |pass| gpu.effects.encode(&prepared, pass),
             )
-            .map_err(|e| e.to_string());
+        }
+        .map_err(|e| e.to_string())
+        .and_then(|()| overlay_error.map_or(Ok(()), Err));
         gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         result

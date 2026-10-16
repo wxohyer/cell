@@ -165,3 +165,13 @@ Derived thumbnail indices and pixel-object headers require distinct
 The current storage namespace is `thumbnails/v1`, with separate `index` and `objects`
 directories. Generator/profile versions retain algorithm semantics. Invalid headers are read-only cache misses; warm-hit
 authorization, hash, dependency, capacity and reopen checks still apply.
+
+## Effect author form
+
+Effect documents include a transient volume parameter form with basic and advanced controls.
+The Host reads the authorized current author document and confirms `effect.replace_document`
+on the same ProjectSession with the original cursor, author revision, hash and view lease.
+Draft updates only recompile a disposable preview candidate on the same authorized resource
+closure; Apply confirms once and Save publishes. Unknown results retain their original command
+and can be explicitly verified without replay. See [Effect authoring](docs/effect-authoring.md)
+for the field scope, identity contract and regression entrypoints.

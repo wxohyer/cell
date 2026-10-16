@@ -282,6 +282,9 @@ impl ProjectDomainAdapter for EffectAdapter {
             .decode(candidate.as_bytes())?
             .encode()
             .map_err(invalid)?;
+        if self.decode(bytes)?.encode().map_err(invalid)? == after_bytes {
+            return Err(invalid("Effect definition unchanged"));
+        }
         let before = self.current_snapshot_base(asset, bytes, revision)?;
         let after = self.current_snapshot_base(asset, &after_bytes, revision + 1)?;
         Ok(ProjectDomainApplyResult {
@@ -323,4 +326,57 @@ pub fn effect_import_candidate(
         blobs: vec![],
         bindings,
     })
+}
+
+#[cfg(test)]
+mod author_tests {
+    use super::*;
+    use cell_id::IdGeneratorExt;
+    #[test]
+    fn effect_unchanged_definition_is_no_op_and_changed_definition_has_complete_reverse_diff() {
+        let mut ids = cell_id::SystemIdGenerator;
+        let asset = ids.generate();
+        let mut document = AssetDocument::decode(include_bytes!(
+            "../../../three_d/src/effects/fixtures/engine.celleffect"
+        ))
+        .unwrap();
+        let AssetData::Effect(effect) = &mut document.data else {
+            panic!()
+        };
+        for resource in &mut effect.resources {
+            resource.source =
+                cell_3d::effects::EffectResourceSource::Asset(cell_3d::asset::AssetRef {
+                    asset: ids.generate(),
+                    revision: Some(ids.generate()),
+                });
+        }
+        let bytes = document.encode().unwrap();
+        let mut request = |bytes: Vec<u8>| SemanticActionRequest {
+            request_id: ids.generate(),
+            target: effect_root_ref(asset),
+            operation: n("effect.replace_document"),
+            expected_revision: Some(6),
+            dry_run: false,
+            arguments: BTreeMap::from([(
+                n("effect.document"),
+                SemanticValue::Text(String::from_utf8(bytes).unwrap()),
+            )]),
+        };
+        let adapter = EffectAdapter::new();
+        let no_change = adapter
+            .apply_action(asset, &bytes, 6, &request(bytes.clone()))
+            .unwrap_err();
+        assert_eq!(no_change.code, ProjectErrorCode::InvalidRequest);
+        assert_eq!(no_change.message, "Effect definition unchanged");
+        let AssetData::Effect(effect) = &mut document.data else {
+            panic!()
+        };
+        effect.seed += 1;
+        let changed = adapter
+            .apply_action(asset, &bytes, 6, &request(document.encode().unwrap()))
+            .unwrap();
+        assert_ne!(changed.bytes, bytes);
+        assert!(!changed.diff.changes.is_empty());
+        assert!(!changed.reverse_diff.changes.is_empty());
+    }
 }

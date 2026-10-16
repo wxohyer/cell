@@ -168,6 +168,9 @@ async fn fixture() -> Fixture {
     fixture_impl(false).await
 }
 async fn fixture_impl(trial: bool) -> Fixture {
+    fixture_with_audio(trial, false).await
+}
+async fn fixture_with_audio(trial: bool, unbound_audio: bool) -> Fixture {
     let mut ids = SequenceIdGenerator::new(73_500_000);
     let project = ids.generate();
     let root = ids.generate();
@@ -213,6 +216,15 @@ async fn fixture_impl(trial: bool) -> Fixture {
     scene
         .instantiate_prefab(&mut ids, None, prefab, "Engine B")
         .unwrap();
+    if unbound_audio {
+        scene
+            .add_component(
+                &mut ids,
+                scene.roots[0],
+                SceneComponentKind::AudioSource(Default::default()),
+            )
+            .unwrap();
+    }
     let docs = [
         (
             root,
@@ -360,6 +372,176 @@ fn host(f: &Fixture) -> ApplicationRuntimeHost {
         eui::Theme::dark(),
     );
     ApplicationRuntimeHost::new(f.prepared.clone(), ui).unwrap()
+}
+#[test]
+fn audio_transport_host_registers_operations_and_rejects_wrong_or_retired_handles() {
+    pollster::block_on(async {
+        let f = fixture().await;
+        let mut host = host(&f);
+        let mut run = ApplicationRun::start(f.prepared.clone(), &mut host).unwrap();
+        let root = run.root_owner();
+        let caller = scope(&host.scene_host, root);
+        let entity = host.scene_host.records[&root]
+            .targets
+            .values()
+            .find(|target| matches!(target, Target::Entity(_)))
+            .copied()
+            .unwrap();
+        let wrong_kind = handle(&host.scene_host, root, entity);
+        for operation in [HostOperation::AudioSeek, HostOperation::AudioGetPosition] {
+            let spec = host.scene_host.operation_spec(operation).unwrap();
+            assert_eq!(spec.operation, operation);
+            assert_eq!(spec.inputs[0].object_kind, Some(ObjectKind::AudioSource));
+            let mut args = BTreeMap::from([("target".into(), wrong_kind.clone())]);
+            if operation == HostOperation::AudioSeek {
+                args.insert("time".into(), Value::Float(4.0));
+                assert_eq!(
+                    host.scene_host.command(&caller, &call(), operation, args),
+                    Err(RuntimeSceneHostError::InvalidHandle.to_string())
+                );
+            } else {
+                assert_eq!(
+                    host.scene_host.query(&caller, &call(), operation, args),
+                    Err(RuntimeSceneHostError::InvalidHandle.to_string())
+                );
+            }
+        }
+        assert!(
+            host.scene_host
+                .audio
+                .device
+                .borrow_mut()
+                .existing()
+                .is_none()
+        );
+        run.session_mut().close_owner(root, &mut host).unwrap();
+        assert!(
+            host.scene_host
+                .query(
+                    &caller,
+                    &call(),
+                    HostOperation::AudioGetPosition,
+                    BTreeMap::from([("target".into(), wrong_kind)])
+                )
+                .is_err()
+        );
+    });
+}
+#[test]
+fn audio_position_query_for_unbound_component_is_invalid_without_creating_device() {
+    pollster::block_on(async {
+        let f = fixture_with_audio(false, true).await;
+        let component = f.prepared.scenes[&f.prepared.frozen.root]
+            .source
+            .scene
+            .components
+            .values()
+            .find(|component| matches!(component.kind, SceneComponentKind::AudioSource(_)))
+            .unwrap()
+            .id;
+        let before = f.session.state().clone();
+        let mut host = host(&f);
+        let mut run = ApplicationRun::start(f.prepared.clone(), &mut host).unwrap();
+        let root = run.root_owner();
+        let caller = scope(&host.scene_host, root);
+        let target = handle(
+            &host.scene_host,
+            root,
+            Target::AudioSource(ProjectedComponentId::Author(component)),
+        );
+        let query = host
+            .scene_host
+            .query(
+                &caller,
+                &call(),
+                HostOperation::AudioGetPosition,
+                BTreeMap::from([("target".into(), target.clone())]),
+            )
+            .unwrap();
+        assert_eq!(
+            query,
+            BTreeMap::from([
+                ("seconds".into(), Value::Float(0.0)),
+                ("valid".into(), Value::Bool(false)),
+                ("playing".into(), Value::Bool(false))
+            ])
+        );
+        assert!(
+            host.scene_host
+                .command(
+                    &caller,
+                    &call(),
+                    HostOperation::AudioSeek,
+                    BTreeMap::from([
+                        ("target".into(), target.clone()),
+                        ("time".into(), Value::Float(4.0))
+                    ])
+                )
+                .is_err()
+        );
+        assert!(
+            host.scene_host
+                .audio
+                .device
+                .borrow_mut()
+                .existing()
+                .is_none()
+        );
+        // A real AudioSource handle cannot cross the private Owner boundary or
+        // remain usable after its owner retires, even when it has no clip.
+        let other_owner = child_owners(&host.scene_host, root)[0];
+        let foreign_caller = scope(&host.scene_host, other_owner);
+        assert_eq!(
+            host.scene_host.query(
+                &foreign_caller,
+                &call(),
+                HostOperation::AudioGetPosition,
+                BTreeMap::from([("target".into(), target.clone())])
+            ),
+            Err(RuntimeSceneHostError::InvalidHandle.to_string())
+        );
+        assert_eq!(
+            host.scene_host.command(
+                &foreign_caller,
+                &call(),
+                HostOperation::AudioSeek,
+                BTreeMap::from([
+                    ("target".into(), target.clone()),
+                    ("time".into(), Value::Float(4.0))
+                ])
+            ),
+            Err(RuntimeSceneHostError::InvalidHandle.to_string())
+        );
+        run.session_mut().close_owner(root, &mut host).unwrap();
+        assert_eq!(
+            host.scene_host.query(
+                &caller,
+                &call(),
+                HostOperation::AudioGetPosition,
+                BTreeMap::from([("target".into(), target.clone())])
+            ),
+            Err(RuntimeSceneHostError::InvalidHandle.to_string())
+        );
+        assert_eq!(
+            host.scene_host.command(
+                &caller,
+                &call(),
+                HostOperation::AudioSeek,
+                BTreeMap::from([
+                    ("target".into(), target),
+                    ("time".into(), Value::Float(4.0))
+                ])
+            ),
+            Err(RuntimeSceneHostError::InvalidHandle.to_string())
+        );
+        assert!(
+            host.scene_host.observe_audio()["sources"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(f.session.state(), &before);
+    });
 }
 fn scope(host: &RuntimeSceneHost, owner: OwnerHandle) -> InvocationScope {
     InvocationScope {
@@ -1126,13 +1308,42 @@ fn effect_identity_uses_full_owner_generation_and_never_reuses_retired_ids() {
 #[test]
 fn aggregate_effect_budget_applies_to_composed_scene_not_each_child() {
     let limits = render::effects::EffectRenderLimits::default();
-    assert!(check_effect_totals(8, 16_384, 32, limits).is_ok());
+    assert!(check_effect_totals(8, 16_384, 32, VolumeFrameUsage::default(), limits).is_ok());
     for (instances, particles, surfaces) in
         [(9, 1, 1), (2, 16_385, 0), (1, 1, 33), (1, usize::MAX, 0)]
     {
         assert_eq!(
-            check_effect_totals(instances, particles, surfaces, limits),
+            check_effect_totals(
+                instances,
+                particles,
+                surfaces,
+                VolumeFrameUsage::default(),
+                limits
+            ),
             Err(RuntimeSceneHostError::Budget)
+        );
+    }
+    for volumes in [
+        VolumeFrameUsage {
+            count: limits.max_volumes + 1,
+            ..Default::default()
+        },
+        VolumeFrameUsage {
+            ray_steps: limits.max_volume_ray_steps as usize + 1,
+            ..Default::default()
+        },
+        VolumeFrameUsage {
+            bytes: limits.max_frame_bytes as usize,
+            ..Default::default()
+        },
+        VolumeFrameUsage {
+            bytes: usize::MAX,
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            check_effect_totals(1, 1, 1, volumes, limits),
+            Err(RuntimeSceneHostError::Budget),
         );
     }
 }

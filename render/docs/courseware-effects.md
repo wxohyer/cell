@@ -66,11 +66,33 @@ UV scale/rotation/scroll 在帧单元内部执行，repeat/clamp 后映射到当
 源图已有的填充像素；非法网格、越界帧或内容区为空都会拒绝。
 
 此 overlay 位于既有透明 Mesh 之后。与不透明/遮罩场景遮挡正确；透明玻璃、交叉烟片、
-高斯 splat 与所有透明模型的全局交织排序不在本版承诺内。没有 OIT、体积或 soft particles。
+高斯 splat 与所有透明模型的全局交织排序不在本版承诺内。没有 OIT 或 soft particles。
+
+## 有限解析体积
+
+Effect 资源可包含有预算的 `ProceduralGasVolume`：腔体、曲管、移动平面/径向遮挡、
+遮罩 atlas、噪声与光学参数均来自项目作者数据；Renderer 不识别具体课件、机械节点名或阶段。
+同一冻结样本提供 `VolumeDraw`、实际锚点与光照，随机性来自保存的 seed 与采样时刻。
+生产绘制仅支持 `prepare_managed_with_budget`，兼容同步入口明确拒绝体积。
+
+静态遮罩是线性 `Rgba8Unorm` 单级 atlas，体素 bounds 表示外边界。
+每个切片 XY 使用 `clamp(uv * dimensions, 0.5, dimensions - 0.5)`，
+Z 使用 `clamp(uvw.z * depth - 0.5, 0, depth - 1)` 后显式插值，禁止跨片过滤。
+体积 shader 在有界投影矩形内积分解析密度，使用不透明/Mask 场景深度截短射线，
+输出线性 HDR 预乘 RGB并保留宿主 alpha。有限模型不包含 CFD、体积多次散射或体积阴影。
+
+含体积的宿主调用 `encode_with_linear_depth_overlay`（编辑视图使用对应 editor 入口），
+取得独立深度快照后调用 `EffectRenderer::encode_with_depth`。体积 pass 只采样深度，
+后续粒子 pass 才把快照用作只读附件，两者不在同一 pass 混用。
+新深度桥在已准入样本上建立有预算的深度绑定；旧粒子 `encode` 保持零分配。
+深度快照的复制、resize 重叠和提交保活由 Scene view 负责，Effect 资源仍由 prepared 租约保活。
+没有新增独立 queue submit。Bloom、体积与透明物体的全局交织排序尚不支持。
 
 ## 预算和释放
 
 默认同次准备最多 8 实例、16,384 粒子、32 表面，每实例另限 4,096 粒子、4 表面。
+每实例最多 2 个体积、场景最多 8 个；单体积 16–128 ray steps，场景总步数上限 512。
+体积 Uniform、深度绑定及线性 mask 使用相同设备/消费者与帧预算。
 每实例使用纹理最多 32 个、64 MiB；纹理最长边 2,048，每个 renderer 最多 256 个，GPU 逻辑驻留 128 MiB；代理几何 8 MiB，单个静态代理最多
 20,000 三角形；每个 PreparedEffects 的实例和相机 buffer 合计最多 4 MiB。
 managed路径在创建GPU对象前统一预留本批完整静态资源及相机/实例数据；纹理按完整

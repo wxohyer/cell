@@ -31,6 +31,7 @@ struct Source {
     manual_paused: bool,
     autoplay_started: bool,
     autoplay_pending: bool,
+    continuous_start_seconds: f64,
 }
 struct Voice {
     key: SourceKey,
@@ -66,6 +67,11 @@ pub struct AudioEngine {
 impl AudioEngine {
     pub fn new() -> Result<Self, String> {
         let mut settings = AudioManagerSettings::<AudioBackend>::default();
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        {
+            settings.backend_settings.sample_rate = 8_000;
+            settings.internal_buffer_size = 16;
+        }
         settings.capacities.sub_track_capacity = 4;
         settings.capacities.listener_capacity = 0;
         settings.capacities.clock_capacity = 0;
@@ -196,6 +202,7 @@ impl AudioEngine {
                 manual_paused: false,
                 autoplay_started: false,
                 autoplay_pending: false,
+                continuous_start_seconds: 0.0,
             },
         );
         // Installation never starts audio, including an already-mounted owner.
@@ -311,6 +318,11 @@ impl AudioEngine {
             &clip.stereo
         };
         let data = data
+            .start_position(if one_shot {
+                0.0
+            } else {
+                source.continuous_start_seconds
+            })
             .volume(db(config.volume))
             .playback_rate(config.pitch)
             .panning(panning as f32)
@@ -384,14 +396,51 @@ impl AudioEngine {
         Ok(())
     }
     pub fn stop(&mut self, key: SourceKey) -> Result<(), String> {
-        let fade = self
-            .sources
-            .get(&key)
-            .ok_or("audio source missing")?
-            .config
-            .fade_out_seconds;
+        let source = self.sources.get_mut(&key).ok_or("audio source missing")?;
+        source.continuous_start_seconds = 0.0;
+        let fade = source.config.fade_out_seconds;
         self.end_voices(key, EndReason::Stopped, fade);
         Ok(())
+    }
+    /// Positions only continuous playback. With no voice, remembers its next start.
+    /// Does not play, resume, or change one-shots. The clip endpoint is allowed;
+    /// a non-looping voice at the endpoint has no remaining samples.
+    pub fn seek(&mut self, key: SourceKey, seconds: f64) -> Result<(), String> {
+        let source = self.sources.get_mut(&key).ok_or("audio source missing")?;
+        bounded(
+            seconds,
+            0.0,
+            source.clip.stereo.num_frames() as f64 / f64::from(source.clip.stereo.sample_rate),
+            "audio time",
+        )?;
+        source.continuous_start_seconds = seconds;
+        for voice in self.voices.iter_mut().filter(|voice| {
+            voice.key == key
+                && !voice.one_shot
+                && voice.ending.is_none()
+                && voice.handle.state() != PlaybackState::Stopped
+        }) {
+            voice.handle.seek_to(seconds);
+        }
+        Ok(())
+    }
+    /// The last audio-thread observation; a playing seek appears after processing.
+    /// A paused seek can retain the last emitted cursor until playback resumes.
+    /// None means no live continuous voice, even when a next start is remembered.
+    pub fn continuous_position(&self, key: SourceKey) -> Option<(f64, bool)> {
+        let source = self.sources.get(&key)?;
+        let voice = self.voices.iter().find(|voice| {
+            voice.key == key
+                && !voice.one_shot
+                && voice.ending.is_none()
+                && voice.handle.state() != PlaybackState::Stopped
+        })?;
+        Some((
+            voice.handle.position(),
+            !self.run_paused
+                && !source.manual_paused
+                && voice.handle.state() == PlaybackState::Playing,
+        ))
     }
     fn end_voices(&mut self, key: SourceKey, reason: EndReason, fade: f64) {
         for voice in self
@@ -651,6 +700,172 @@ fn spatial(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn transport_engine() -> AudioEngine {
+        let mut engine = AudioEngine::new().unwrap();
+        let data = kira::sound::static_sound::StaticSoundData {
+            sample_rate: 8_000,
+            frames: vec![kira::Frame::from_mono(0.25); 64_000].into(),
+            settings: Default::default(),
+            slice: None,
+        };
+        let clip = Arc::new(AudioClip {
+            metadata: ClipMetadata {
+                sample_rate: 8_000,
+                channels: 1,
+                duration_seconds: 8.0,
+                decoded_bytes: 64_000 * std::mem::size_of::<kira::Frame>(),
+            },
+            mono: data.clone(),
+            stereo: data,
+        });
+        engine
+            .install_source(
+                SourceKey(1),
+                OwnerKey(1),
+                SourceConfig {
+                    looping: true,
+                    spatial_mode: AudioSpatialMode::TwoD,
+                    fade_in_seconds: 0.0,
+                    fade_out_seconds: 0.0,
+                    ..Default::default()
+                },
+                clip,
+                [0.; 3],
+            )
+            .unwrap();
+        engine.mount_owner(OwnerKey(1)).unwrap();
+        engine
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn render(engine: &mut AudioEngine, blocks: usize) {
+        for _ in 0..blocks {
+            engine.manager.backend_mut().0.on_start_processing();
+            engine.manager.backend_mut().0.process();
+        }
+        engine.manager.backend_mut().0.on_start_processing();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn seek_without_voice_sets_first_continuous_start_and_play_stays_idempotent() {
+        let mut engine = transport_engine();
+        engine.seek(SourceKey(1), 4.0).unwrap();
+        assert!(engine.voices.is_empty());
+        assert_eq!(engine.continuous_position(SourceKey(1)), None);
+        let serial = engine.play(SourceKey(1), false).unwrap();
+        assert_eq!(engine.continuous_position(SourceKey(1)), Some((4.0, true)));
+        render(&mut engine, 10);
+        assert!((engine.continuous_position(SourceKey(1)).unwrap().0 - 4.02).abs() < 0.001);
+        assert_eq!(engine.play(SourceKey(1), false).unwrap(), serial);
+        assert_eq!(engine.voices.len(), 1);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn seek_playing_and_paused_keeps_pause_and_resumes_at_new_cursor() {
+        let mut engine = transport_engine();
+        engine.play(SourceKey(1), false).unwrap();
+        render(&mut engine, 10);
+        engine.seek(SourceKey(1), 6.0).unwrap();
+        render(&mut engine, 10);
+        let position = engine.continuous_position(SourceKey(1)).unwrap();
+        assert!(
+            position.1 && (position.0 - 6.02).abs() < 0.001,
+            "{position:?}"
+        );
+        engine.pause(SourceKey(1)).unwrap();
+        render(&mut engine, 2);
+        let before_seek = engine.continuous_position(SourceKey(1)).unwrap();
+        engine.seek(SourceKey(1), 2.0).unwrap();
+        render(&mut engine, 2);
+        let paused = engine.continuous_position(SourceKey(1)).unwrap();
+        // Kira reports the last emitted sample while paused, not a requested cursor.
+        assert_eq!(paused, before_seek);
+        assert!(!paused.1);
+        render(&mut engine, 20);
+        assert_eq!(engine.continuous_position(SourceKey(1)), Some(paused));
+        engine.resume(SourceKey(1)).unwrap();
+        render(&mut engine, 10);
+        let resumed = engine.continuous_position(SourceKey(1)).unwrap();
+        assert!(resumed.1 && (resumed.0 - 2.02).abs() < 0.001, "{resumed:?}");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn seek_rejects_invalid_times_before_mutation_and_ignores_one_shots() {
+        let mut engine = transport_engine();
+        // Public display metadata must not expand the actual decoded PCM bound.
+        Arc::get_mut(&mut engine.sources.get_mut(&SourceKey(1)).unwrap().clip)
+            .unwrap()
+            .metadata
+            .duration_seconds = 1_000.0;
+        engine.seek(SourceKey(1), 4.0).unwrap();
+        for time in [-1.0, 8.001, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(engine.seek(SourceKey(1), time).is_err());
+            assert_eq!(engine.sources[&SourceKey(1)].continuous_start_seconds, 4.0);
+            assert!(engine.voices.is_empty());
+            assert_eq!(engine.next_serial, 1);
+        }
+        engine.play(SourceKey(1), true).unwrap();
+        assert_eq!(engine.voices[0].handle.position(), 0.0);
+        assert_eq!(engine.continuous_position(SourceKey(1)), None);
+        engine.seek(SourceKey(1), 6.0).unwrap();
+        render(&mut engine, 10);
+        assert!(engine.voices[0].handle.position() < 0.03);
+        engine.play(SourceKey(1), false).unwrap();
+        assert_eq!(engine.continuous_position(SourceKey(1)), Some((6.0, true)));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn stop_resets_next_start_and_retirement_cannot_revive_sought_source() {
+        let mut engine = transport_engine();
+        engine.seek(SourceKey(1), 4.0).unwrap();
+        engine.stop(SourceKey(1)).unwrap();
+        engine.play(SourceKey(1), false).unwrap();
+        assert_eq!(engine.continuous_position(SourceKey(1)), Some((0.0, true)));
+        engine.stop(SourceKey(1)).unwrap();
+        assert_eq!(engine.continuous_position(SourceKey(1)), None);
+        render(&mut engine, 2);
+        engine.poll_events();
+        engine.seek(SourceKey(1), 8.0).unwrap();
+        assert_eq!(engine.sources[&SourceKey(1)].continuous_start_seconds, 8.0);
+        engine.retire_owner(OwnerKey(1));
+        assert!(engine.seek(SourceKey(1), 0.0).is_err());
+        assert!(engine.play(SourceKey(1), false).is_err());
+        assert_eq!(engine.continuous_position(SourceKey(1)), None);
+        assert!(engine.voices.is_empty());
+        assert!(engine.poll_events().is_empty());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn positioned_loop_follows_requested_rates_and_run_pause_freezes_it() {
+        for pitch in [0.5, 1.0, 2.0] {
+            let mut engine = transport_engine();
+            engine.seek(SourceKey(1), 7.99).unwrap();
+            engine.set_pitch(SourceKey(1), pitch).unwrap();
+            engine.play(SourceKey(1), false).unwrap();
+            render(&mut engine, 20);
+            let position = engine.continuous_position(SourceKey(1)).unwrap();
+            let expected = (7.99 + 0.04 * pitch) % 8.0;
+            assert!(
+                position.1 && (position.0 - expected).abs() < 0.001,
+                "pitch={pitch}, observed={position:?}, expected={expected}"
+            );
+            engine.set_run_paused(true);
+            render(&mut engine, 2);
+            let held = engine.continuous_position(SourceKey(1)).unwrap();
+            assert!(!held.1);
+            render(&mut engine, 20);
+            assert_eq!(engine.continuous_position(SourceKey(1)), Some(held));
+            engine.set_run_paused(false);
+            render(&mut engine, 20);
+            assert!(engine.continuous_position(SourceKey(1)).unwrap().0 > held.0);
+        }
+    }
 
     #[test]
     fn missing_listener_mutes_only_spatial_sources_without_moving_them() {

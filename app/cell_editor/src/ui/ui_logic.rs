@@ -3,6 +3,17 @@ use super::*;
 use ui_editor_frontend::author_view::UiAuthorSurface;
 
 impl CellEditor {
+    // A previously submitted graph scalar can be accepted after Layout was
+    // activated. Use the same current-surface check for navigation and late
+    // receipts, so the deferred host image resumes once in either ordering.
+    pub(super) fn resume_active_ui_projection(&mut self) {
+        if self.ui_author_surface() == Some(UiAuthorSurface::Layout)
+            && let Some(outcome) = self.project_controller.resume_deferred_ui_projection()
+        {
+            self.apply_project_outcome(outcome);
+        }
+    }
+
     pub(super) fn ui_author_surface(&self) -> Option<UiAuthorSurface> {
         if self.project_controller.active_document()?.1 != EditorKind::Ui {
             return None;

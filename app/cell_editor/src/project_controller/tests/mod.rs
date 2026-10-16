@@ -5,6 +5,7 @@ use cell_id::IdGeneratorExt;
 mod automation_origin_receipt_tests;
 mod embedded_behavior_tests;
 mod entrypoints_tests;
+mod file_manager_tests;
 mod hdr_import_tests;
 pub(crate) mod material_author_tests;
 pub(crate) mod material_full_author_tests;
@@ -637,6 +638,7 @@ fn browser_state_controller(
         lifecycle: Default::default(),
         provider: Some(provider.clone()),
         tasks: ProjectTaskHost::new(),
+        recent_projects: Default::default(),
         #[cfg(feature = "memory-authoring-test")]
         session_recovery: SessionRecoveryHost::default(),
         images: ImageControllerState::default(),
@@ -646,6 +648,7 @@ fn browser_state_controller(
         material_draft_previews: Default::default(),
         material_author: Default::default(),
         render_recipe_author: Default::default(),
+        effect_author: Default::default(),
         recipe_previews: Default::default(),
         #[cfg(feature = "pathtrace")]
         recipe_traces: Default::default(),
@@ -1244,6 +1247,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         lifecycle: Default::default(),
         provider: Some(provider),
         tasks: ProjectTaskHost::new(),
+        recent_projects: Default::default(),
         #[cfg(feature = "memory-authoring-test")]
         session_recovery: SessionRecoveryHost::default(),
         images: ImageControllerState::default(),
@@ -1253,6 +1257,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         material_draft_previews: Default::default(),
         material_author: Default::default(),
         render_recipe_author: Default::default(),
+        effect_author: Default::default(),
         recipe_previews: Default::default(),
         #[cfg(feature = "pathtrace")]
         recipe_traces: Default::default(),
@@ -4271,28 +4276,59 @@ fn ui_author_clone_allocates_grid_cells_and_dock_regions_atomically() {
     }
 }
 
-mod fixture_author_reads {
+pub(crate) mod fixture_author_reads {
     use cell_project::*;
     use cell_storage::OperationContext;
     use std::collections::BTreeMap;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     // Count the real authorized reads, including failed or unpolled requests.
     // Every other capability delegates to the same Session authority.
     struct Probe {
         inner: ProjectSessionHandle,
         reads: Arc<Mutex<BTreeMap<db::AssetId, usize>>>,
+        observations: Observations,
+    }
+
+    #[derive(Clone, Default)]
+    pub(crate) struct Observations {
+        reads: Arc<Mutex<BTreeMap<db::AssetId, usize>>>,
+        images: Arc<Mutex<BTreeMap<db::AssetId, usize>>>,
+        document_saves: Arc<AtomicUsize>,
+        image_failure: Arc<Mutex<Option<ProjectSessionErrorCode>>>,
+    }
+    impl Observations {
+        pub(crate) fn document_reads(&self, asset: db::AssetId) -> usize {
+            count(&self.reads, asset)
+        }
+        pub(crate) fn image_requests(&self, asset: db::AssetId) -> usize {
+            count(&self.images, asset)
+        }
+        pub(crate) fn document_saves(&self) -> usize {
+            self.document_saves.load(Ordering::SeqCst)
+        }
+        pub(crate) fn fail_images(&self, error: Option<ProjectSessionErrorCode>) {
+            *self.image_failure.lock().unwrap() = error;
+        }
+    }
+
+    pub(crate) fn install_observed(controller: &mut super::ProjectController) -> Observations {
+        let observations = Observations::default();
+        controller.session = Some(Arc::new(Probe {
+            inner: controller.session.as_ref().unwrap().clone(),
+            reads: observations.reads.clone(),
+            observations: observations.clone(),
+        }));
+        observations
     }
 
     pub(super) fn install(
         controller: &mut super::ProjectController,
     ) -> Arc<Mutex<BTreeMap<db::AssetId, usize>>> {
-        let reads = Arc::new(Mutex::new(BTreeMap::new()));
-        controller.session = Some(Arc::new(Probe {
-            inner: controller.session.as_ref().unwrap().clone(),
-            reads: reads.clone(),
-        }));
-        reads
+        install_observed(controller).reads
     }
 
     pub(super) fn count(reads: &Mutex<BTreeMap<db::AssetId, usize>>, asset: db::AssetId) -> usize {
@@ -4326,8 +4362,6 @@ mod fixture_author_reads {
             #[cfg(feature = "memory-authoring-test")]
             fn session_is_fully_published(&self, project: db::ProjectId, cursor: ProjectEditCursor) -> Result<bool, ProjectSessionPortError>;
             #[cfg(feature = "memory-authoring-test")]
-            fn session_author_image(&self, project: db::ProjectId, asset: db::AssetId, revision: ProjectRevision, cursor: ProjectEditCursor, max_bytes: u64) -> Result<ProjectSessionAuthorImage, ProjectSessionPortError>;
-            #[cfg(feature = "memory-authoring-test")]
             fn recovery_candidates(&self) -> ProjectSessionFuture<'_, Vec<cell_project::session_recovery::RecoveryCandidate>>;
             #[cfg(feature = "memory-authoring-test")]
             fn reconcile_session_recovery(&self, request: cell_project::session_recovery::RecoveryReconciliationRequest) -> ProjectSessionFuture<'_, cell_project::session_recovery::RecoveryRestoreReport>;
@@ -4345,6 +4379,33 @@ mod fixture_author_reads {
             fn current_browser_snapshot(&self, location: Option<&ProjectEntryRef>) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError>;
             fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError>;
             fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError>;
+        }
+
+        #[cfg(feature = "memory-authoring-test")]
+        fn session_author_image(
+            &self,
+            project: db::ProjectId,
+            asset: db::AssetId,
+            revision: ProjectRevision,
+            cursor: ProjectEditCursor,
+            max_bytes: u64,
+        ) -> Result<ProjectSessionAuthorImage, ProjectSessionPortError> {
+            *self
+                .observations
+                .images
+                .lock()
+                .unwrap()
+                .entry(asset)
+                .or_default() += 1;
+            if let Some(code) = *self.observations.image_failure.lock().unwrap() {
+                return Err(ProjectSessionPortError::new(
+                    code,
+                    "UI projection read gate",
+                    "controlled author image failure",
+                ));
+            }
+            self.inner
+                .session_author_image(project, asset, revision, cursor, max_bytes)
         }
 
         fn read_author_document(
@@ -4370,6 +4431,21 @@ mod fixture_author_reads {
     }
 
     impl ProjectSessionCommandPort for Probe {
+        #[cfg(feature = "memory-authoring-test")]
+        fn save_document_session_edits(
+            &self,
+            id: ProjectCommandId,
+            asset: db::AssetId,
+            label: String,
+            revision: ProjectRevision,
+            cursor: ProjectEditCursor,
+        ) -> ProjectSessionFuture<'_, ProjectSessionSaveResult> {
+            self.observations
+                .document_saves
+                .fetch_add(1, Ordering::SeqCst);
+            self.inner
+                .save_document_session_edits(id, asset, label, revision, cursor)
+        }
         forward! {
             fn execute_command_at_revision(&self, command: ProjectCommand, label: String, revision: ProjectRevision) -> ProjectSessionFuture<'_, ProjectCommandResult>;
             #[cfg(feature = "memory-authoring-test")]
@@ -4378,8 +4454,6 @@ mod fixture_author_reads {
             fn accept_prepared_session_edit(&self, plan: ProjectPreparedCommand, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionEditResult>;
             #[cfg(feature = "memory-authoring-test")]
             fn save_all_session_edits(&self, id: ProjectCommandId, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionSaveResult>;
-            #[cfg(feature = "memory-authoring-test")]
-            fn save_document_session_edits(&self, id: ProjectCommandId, asset: db::AssetId, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionSaveResult>;
             #[cfg(feature = "memory-authoring-test")]
             fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64>;
             #[cfg(feature = "memory-authoring-test")]
@@ -4417,3 +4491,5 @@ pub(crate) fn install_query_transport_for_ui_test(
     );
     controller.session = Some(transport);
 }
+
+mod recent_projects_tests;

@@ -422,6 +422,12 @@ impl PickService {
             let entry = &index.entries[entry_index];
             let draw = &projection.draws[entry.draw_index];
             let primitive = &entry.primitive;
+            if draw.section_plane.is_some_and(|section| {
+                let p = section.plane;
+                !p.iter().all(|v| v.is_finite()) || (p[0].hypot(p[1]).hypot(p[2]) - 1.).abs() > 1e-6
+            }) {
+                return Err(PickError::InvalidGeometry);
+            }
             let inverse = draw.world.try_inverse().ok_or(PickError::InvalidGeometry)?;
             let local_origin = inverse.transform_point(ray.origin);
             let local_direction = inverse.transform_vector(ray.direction);
@@ -456,6 +462,17 @@ impl PickService {
                 }
                 let local_position = add3(add3(scale3(a, 1. - u - v), scale3(b, u)), scale3(c, v));
                 let world_position = draw.world.transform_point(local_position);
+                // Reject each hidden intersection before collecting/sorting, so a visible back
+                // intersection of the same mesh remains selectable through a section opening.
+                if draw.section_plane.is_some_and(|section| {
+                    (0..3)
+                        .map(|i| world_position[i] * section.plane[i])
+                        .sum::<f64>()
+                        + section.plane[3]
+                        < 0.
+                }) {
+                    continue;
+                }
                 let distance = dot(sub(world_position, ray.origin), ray.direction);
                 if !distance.is_finite() || distance < 0. {
                     continue;
@@ -1098,6 +1115,7 @@ mod tests {
             primitive,
         };
         let draw = StaticDraw {
+            section_plane: None,
             id: DrawIdentity {
                 component: ProjectedComponentId::Author(ids.generate()),
                 node: local("node"),
@@ -1120,6 +1138,86 @@ mod tests {
         assert_eq!(result.hits.len(), 1);
         assert_eq!(result.nearest().unwrap().triangle_index, 0);
         assert!((result.nearest().unwrap().distance - 0.5).abs() < 1e-9);
+    }
+    #[test]
+    fn section_hides_front_hit_without_losing_visible_back_of_same_draw_or_rebuilding_bvh() {
+        let primitive = Arc::new(
+            PickPrimitive::new(
+                Arc::from(vec![
+                    [-0.8, -0.8, 0.25],
+                    [0.8, -0.8, 0.25],
+                    [0., 0.8, 0.25],
+                    [-0.8, -0.8, 0.75],
+                    [0.8, -0.8, 0.75],
+                    [0., 0.8, 0.75],
+                ]),
+                Arc::from(vec![0, 1, 2, 3, 4, 5]),
+                None,
+                None,
+            )
+            .unwrap(),
+        );
+        let mut ids = SequenceIdGenerator::new(812_999);
+        let key: GeometrySourceKey = PrimitiveKey {
+            model: ResourceVersion {
+                asset: ids.generate(),
+                revision: ids.generate(),
+            },
+            primitive: local("shell"),
+        }
+        .into();
+        let source = Source {
+            key: key.clone(),
+            primitive,
+        };
+        let entity = ProjectedEntityId::Author(ids.generate());
+        let mut projection = SceneProjection {
+            draws: vec![StaticDraw {
+                section_plane: None,
+                id: DrawIdentity {
+                    component: ProjectedComponentId::Author(ids.generate()),
+                    node: local("node"),
+                    primitive: local("shell"),
+                },
+                entity,
+                geometry: key,
+                world: Affine3d::IDENTITY,
+                material: None,
+                cast_shadows: false,
+                receive_shadows: false,
+                skin_palette: None,
+            }],
+            ..Default::default()
+        };
+        let mut picker = PickService::default();
+        let mut query = request(50.);
+        query.max_hits = 1;
+        assert_eq!(
+            picker
+                .pick(&projection, &query, &source)
+                .unwrap()
+                .nearest()
+                .unwrap()
+                .triangle_index,
+            0
+        );
+        projection.draws[0].section_plane = Some(crate::projection::ProjectedSectionPlane {
+            owner: entity,
+            plane: [0., 0., 1., -0.5],
+        });
+        let clipped = picker.pick(&projection, &query, &source).unwrap();
+        assert_eq!(clipped.nearest().unwrap().triangle_index, 1);
+        assert!((clipped.nearest().unwrap().distance - 0.75).abs() < 1e-9);
+        projection.draws[0].section_plane = None;
+        assert_eq!(
+            picker
+                .pick(&projection, &query, &source)
+                .unwrap()
+                .nearest()
+                .unwrap()
+                .triangle_index,
+            0
+        );
     }
     #[test]
     fn nearest_hit_sorts_overlapping_objects_and_respects_backface() {
@@ -1146,6 +1244,7 @@ mod tests {
             primitive,
         };
         let first = StaticDraw {
+            section_plane: None,
             id: DrawIdentity {
                 component: ProjectedComponentId::Author(ids.generate()),
                 node: local("near"),
@@ -1231,6 +1330,7 @@ mod tests {
         };
         let draws = (0..16)
             .map(|index| StaticDraw {
+                section_plane: None,
                 id: DrawIdentity {
                     component: ProjectedComponentId::Author(ids.generate()),
                     node: local(&format!("node-{index}")),
@@ -1305,6 +1405,7 @@ mod tests {
             primitive: cache_primitive(0.),
         };
         let draw = StaticDraw {
+            section_plane: None,
             id: DrawIdentity {
                 component: ProjectedComponentId::Author(ids.generate()),
                 node: local("node"),

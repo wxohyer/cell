@@ -355,6 +355,7 @@ impl Fixture {
         };
         let draws = (0..count)
             .map(|_| StaticDraw {
+                section_plane: None,
                 id: DrawIdentity {
                     component: ProjectedComponentId::Author(ids.generate()),
                     node: local("node"),

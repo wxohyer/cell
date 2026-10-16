@@ -41,6 +41,23 @@ pub fn build_render_resources<'a>(
         };
         let v = version(reference).ok_or("特效依赖版本未解析")?;
         if resource.kind == ResourceKind::Texture {
+            // Volume mask slots are linear data. Their atlas has exactly one mip and no
+            // color-space conversion; the renderer binds the allocation's linear view.
+            for volume in asset
+                .volumes
+                .iter()
+                .filter(|v| v.mask.texture == resource.id)
+            {
+                let source = texture(v).ok_or("体积遮罩贴图缺失")?;
+                let base = source.mips.first().ok_or("体积遮罩没有像素")?;
+                if source.format != PixelFormat::Rgba8Unorm || source.mips.len() != 1 {
+                    return Err("体积遮罩必须为单级 RGBA8 线性切片图集".into());
+                }
+                volume
+                    .mask
+                    .validate_dimensions(base.width, base.height)
+                    .map_err(|e| e.to_string())?;
+            }
             let value = if let Some(value) = decoded.get(&v) {
                 value.clone()
             } else {
@@ -199,6 +216,19 @@ pub fn program_bounds_instance(
                 instance,
             )
             .map_err(|e| e.to_string())?;
+        for volume in &f.volumes {
+            for x in [volume.bounds_min[0], volume.bounds_max[0]] {
+                for y in [volume.bounds_min[1], volume.bounds_max[1]] {
+                    for z in [volume.bounds_min[2], volume.bounds_max[2]] {
+                        include(
+                            &mut bounds,
+                            transform_point(volume.local_to_world, [x, y, z]),
+                            0.,
+                        );
+                    }
+                }
+            }
+        }
         for p in f.particles {
             include(&mut bounds, p.position, p.size * 0.5);
         }

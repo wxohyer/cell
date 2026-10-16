@@ -56,6 +56,7 @@ pub struct CommandInput {
     auto_complete: AutoComplete,
     history: Vec<String>,
     history_cursor: Option<usize>,
+    history_draft: Option<String>,
     history_limit: usize,
 }
 
@@ -73,6 +74,7 @@ impl CommandInput {
             auto_complete,
             history: Vec::new(),
             history_cursor: None,
+            history_draft: None,
             history_limit: 100,
         }
     }
@@ -91,6 +93,7 @@ impl CommandInput {
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.auto_complete.set_text(text);
         self.history_cursor = None;
+        self.history_draft = None;
     }
 
     pub fn set_placeholder(&mut self, placeholder: impl Into<String>) {
@@ -116,6 +119,8 @@ impl CommandInput {
 
     pub fn accept_completion(&mut self) -> Option<String> {
         self.auto_complete.accept_highlighted()?;
+        self.history_cursor = None;
+        self.history_draft = None;
         Some(self.auto_complete.text().to_owned())
     }
 
@@ -123,6 +128,7 @@ impl CommandInput {
         let command = command.into();
         if command.trim().is_empty() || self.history.last() == Some(&command) {
             self.history_cursor = None;
+            self.history_draft = None;
             return;
         }
         self.history.push(command);
@@ -131,6 +137,7 @@ impl CommandInput {
             self.history.drain(..remove);
         }
         self.history_cursor = None;
+        self.history_draft = None;
     }
 
     pub fn set_history(&mut self, history: impl IntoIterator<Item = String>) {
@@ -140,6 +147,7 @@ impl CommandInput {
             self.history.drain(..remove);
         }
         self.history_cursor = None;
+        self.history_draft = None;
     }
 
     pub fn history(&self) -> &[String] {
@@ -151,6 +159,11 @@ impl CommandInput {
         if self.history.len() > self.history_limit {
             let remove = self.history.len() - self.history_limit;
             self.history.drain(..remove);
+            if let Some(cursor) = self.history_cursor {
+                let cursor = cursor.saturating_sub(remove);
+                self.history_cursor = Some(cursor);
+                self.auto_complete.set_text(self.history[cursor].clone());
+            }
         }
     }
 
@@ -166,6 +179,12 @@ impl CommandInput {
         if self.history.is_empty() || self.auto_complete.is_open() {
             return false;
         }
+        if self.history_cursor.is_none() {
+            if delta >= 0 {
+                return false;
+            }
+            self.history_draft = Some(self.text().to_owned());
+        }
         let current = self.history_cursor.unwrap_or(self.history.len());
         let next = if delta < 0 {
             current.saturating_sub(1)
@@ -174,7 +193,8 @@ impl CommandInput {
         };
         if next == self.history.len() {
             self.history_cursor = None;
-            self.auto_complete.set_text(String::new());
+            self.auto_complete
+                .set_text(self.history_draft.take().unwrap_or_default());
         } else {
             self.history_cursor = Some(next);
             self.auto_complete.set_text(self.history[next].clone());
@@ -189,6 +209,7 @@ impl Widget for CommandInput {
         let output = self.auto_complete.descendant_clipboard_edited(source);
         if !output.actions.is_empty() {
             self.history_cursor = None;
+            self.history_draft = None;
         }
         output
     }
@@ -289,6 +310,7 @@ impl Widget for CommandInput {
             UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {}
             UiEventKind::Text(_) | UiEventKind::Ime(_) => {
                 self.history_cursor = None;
+                self.history_draft = None;
             }
             UiEventKind::Key(key) => match key.key {
                 UiKey::ArrowUp => {
@@ -332,6 +354,86 @@ impl Widget for CommandInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audit_regression_shrinking_history_during_navigation_keeps_cursor_valid_and_restores_draft()
+    {
+        let mut input = CommandInput::new();
+        input.set_history((0..5).map(|index| format!("command {index}")));
+        input.set_text("draft 未提交");
+        assert!(input.move_history(-1));
+        assert_eq!(input.text(), "command 4");
+        input.set_history_limit(1);
+        assert!(input.move_history(-1));
+        assert_eq!(input.text(), "command 4");
+        assert!(input.move_history(1));
+        assert_eq!(input.text(), "draft 未提交");
+        assert!(input.move_history(-1));
+        input.set_text("edited draft");
+        assert!(input.move_history(-1));
+        assert!(input.move_history(1));
+        assert_eq!(input.text(), "edited draft");
+        assert!(!input.move_history(1));
+        assert_eq!(input.text(), "edited draft");
+
+        input.set_history_limit(5);
+        input.set_history((0..5).map(|index| format!("command {index}")));
+        for _ in 0..5 {
+            assert!(input.move_history(-1));
+        }
+        assert_eq!(input.text(), "command 0");
+        input.set_history_limit(2);
+        assert_eq!(input.text(), "command 3");
+        assert!(input.move_history(-1));
+        assert_eq!(input.text(), "command 3");
+        assert!(input.move_history(1));
+        assert_eq!(input.text(), "command 4");
+        assert!(input.move_history(1));
+        assert_eq!(input.text(), "edited draft");
+    }
+
+    #[test]
+    fn audit_regression_history_limit_change_preserves_real_keyboard_route_and_draft() {
+        let mut input = CommandInput::new();
+        input.set_history((0..5).map(|index| format!("command {index}")));
+        input.set_text("draft 未提交");
+        let id = input.id();
+        let editor = input.auto_complete().input_id();
+        let mut scene = eui::UiScene::new(input);
+        let size = Vec2::new(500., 160.);
+        scene.update(size, eui::UiInput::default());
+        scene.request_focus(editor);
+        scene.update(size, eui::UiInput::default());
+        let key = |scene: &mut eui::UiScene, key| {
+            scene.update_with_event(
+                size,
+                eui::UiInput::default(),
+                UiEventKind::Key(eui::UiKeyEvent {
+                    key,
+                    repeat_count: 1,
+                    modifiers: Default::default(),
+                }),
+            );
+        };
+        key(&mut scene, UiKey::ArrowUp);
+        scene
+            .with_widget_mut_preserving_structure(id, |widget| {
+                let input = widget.as_any_mut().downcast_mut::<CommandInput>().unwrap();
+                assert_eq!(input.text(), "command 4");
+                input.set_history_limit(1);
+            })
+            .unwrap();
+        key(&mut scene, UiKey::ArrowUp);
+        key(&mut scene, UiKey::ArrowDown);
+        scene
+            .with_widget(id, |widget| {
+                let input = widget.as_any().downcast_ref::<CommandInput>().unwrap();
+                assert_eq!(input.text(), "draft 未提交");
+                assert_eq!(input.auto_complete().input_id(), editor);
+            })
+            .unwrap();
+        assert_eq!(scene.duplicate_widget_ids().count(), 0);
+    }
 
     #[test]
     fn scene_sees_one_wrapper_identity_and_routes_one_submission() {

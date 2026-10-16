@@ -1359,7 +1359,7 @@ impl Widget for ProjectExplorer {
                 ctx.request_paint();
                 return;
             }
-            if pointer.kind == PointerEventKind::Down {
+            if pointer.kind == PointerEventKind::Down && ctx.target() == self.tree().id() {
                 hit = self.tree_key_at_pointer(pointer.position);
             }
             if self.drag.should_start(pointer) {
@@ -1450,6 +1450,7 @@ impl Widget for ProjectExplorer {
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
+        self.visit_children_mut(&mut |child| child.mark_clean());
     }
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
@@ -1749,6 +1750,126 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn explorer_scrollbar_drag_does_not_arm_resource_drag_or_relayout_rows() {
+        let mut model = ready_model();
+        for index in 0..300 {
+            let mut item = model.items[2].clone();
+            item.key = format!("asset:{index:04}");
+            item.label = format!("Resource {index:04}");
+            item.parent_key = Some("project".into());
+            model.items.push(item);
+        }
+        let mut explorer = ProjectExplorer::new();
+        explorer.set_model(model).unwrap();
+        explorer.restore_tree_state(&TreeViewState {
+            selected_key: None,
+            expanded_keys: vec!["project".into()],
+        });
+        let id = explorer.id();
+        let mut scene = eui::UiScene::new(explorer);
+        let size = Vec2::new(320., 360.);
+        scene.update(size, eui::UiInput::default());
+        scene.with_widget(id, |widget| {
+            let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
+            assert_eq!(
+                explorer.tree_scroll.invalidation(),
+                WidgetInvalidation::Clean
+            );
+            assert_eq!(explorer.tree().invalidation(), WidgetInvalidation::Clean);
+            assert_eq!(
+                explorer.context_menu.invalidation(),
+                WidgetInvalidation::Clean
+            );
+        });
+        let idle = scene.update(size, eui::UiInput::default());
+        assert_eq!(
+            idle.timings.layout_passes, 0,
+            "paint must consume active child invalidation"
+        );
+        let start = scene
+            .with_widget(id, |widget| {
+                let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
+                let viewport = explorer.tree_scroll.viewport_rect();
+                let scrollbar = explorer.tree_scroll.style().scrollbar;
+                assert!(explorer.tree_scroll.vertical_scroll_range() > 0.);
+                Vec2::new(
+                    viewport.max.x - scrollbar.padding - scrollbar.thickness * 0.5,
+                    viewport.min.y + scrollbar.padding + scrollbar.min_thumb_size * 0.5,
+                )
+            })
+            .unwrap();
+        // Hover reveals overlay scrollbar chrome before its thumb receives Down.
+        scene.update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: start,
+                    pressed: false,
+                    released: false,
+                }),
+                ..Default::default()
+            },
+        );
+        scene.update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: start,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..Default::default()
+            },
+        );
+        let mut last_offset = 0.;
+        for delta in [24., 72., 120., 180.] {
+            let frame = scene.update(
+                size,
+                eui::UiInput {
+                    pointer: Some(eui::PointerState {
+                        position: start + Vec2::new(0., delta),
+                        pressed: true,
+                        released: false,
+                    }),
+                    ..Default::default()
+                },
+            );
+            let offset = scene
+                .with_widget(id, |widget| {
+                    let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
+                    assert!(
+                        explorer.drag.candidate.is_none(),
+                        "scrollbar must not arm a resource drag (layout_passes={}, offset={})",
+                        frame.timings.layout_passes,
+                        explorer.tree_scroll.scroll_offset().y,
+                    );
+                    assert!(explorer.drag.entries.is_empty());
+                    explorer.tree_scroll.scroll_offset().y
+                })
+                .unwrap();
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(
+                offset > last_offset,
+                "every thumb Move must advance the viewport"
+            );
+            last_offset = offset;
+        }
+        scene.update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: start + Vec2::new(0., 180.),
+                    pressed: false,
+                    released: true,
+                }),
+                ..Default::default()
+            },
+        );
+        assert_drag_cleared(&scene, id);
     }
 
     #[test]

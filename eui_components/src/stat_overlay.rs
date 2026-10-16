@@ -94,11 +94,10 @@ impl StatOverlay {
     }
 
     pub fn set_stats(&mut self, active: ActiveStatGroups, snapshot: StatSnapshot) {
-        if self.active != active || self.snapshot != snapshot {
-            self.active = active;
-            self.snapshot = snapshot;
-            self.dirty = true;
-        }
+        let visible_change = self.active != active || (active.any() && self.snapshot != snapshot);
+        self.active = active;
+        self.snapshot = snapshot;
+        self.dirty |= visible_change;
     }
 
     pub fn active(&self) -> ActiveStatGroups {
@@ -312,6 +311,44 @@ fn compact_count(value: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_audit_hidden_snapshot_updates_remain_clean_until_reopened() {
+        let mut overlay = StatOverlay::new();
+        overlay.mark_clean();
+        let latest = StatSnapshot {
+            fps: 73.,
+            cpu_frame_ms: 2.5,
+            ..Default::default()
+        };
+        overlay.set_stats(ActiveStatGroups::default(), latest);
+        assert_eq!(overlay.snapshot(), latest);
+        assert_eq!(overlay.invalidation(), WidgetInvalidation::Clean);
+        assert!(overlay.overlay_descriptor().is_none());
+        overlay.set_stats(
+            ActiveStatGroups {
+                fps: true,
+                drawcalls: false,
+            },
+            latest,
+        );
+        assert_eq!(overlay.invalidation(), WidgetInvalidation::Paint);
+        assert!(overlay.overlay_descriptor().is_some());
+        overlay.layout(Vec2::ZERO, Vec2::new(260., 238.));
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        overlay.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        assert!(!mesh.glyphs.is_empty());
+        assert_eq!(overlay.snapshot().fps, 73.);
+        overlay.mark_clean();
+        overlay.set_stats(ActiveStatGroups::default(), latest);
+        assert_eq!(
+            overlay.invalidation(),
+            WidgetInvalidation::Paint,
+            "closing must retire the visible portal"
+        );
+    }
 
     #[test]
     fn hidden_overlay_has_no_visible_groups() {

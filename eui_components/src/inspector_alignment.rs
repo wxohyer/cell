@@ -410,6 +410,13 @@ impl Widget for AlignmentStripWidget {
     fn is_dirty(&self) -> bool {
         self.dirty
     }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.dirty {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
     fn mark_clean(&mut self) {
         self.dirty = false;
     }
@@ -424,6 +431,64 @@ impl Widget for AlignmentStripWidget {
 mod tests {
     use super::*;
     use eui::{PointerState, UiInput, UiScene};
+    #[test]
+    fn refresh_audit_controlled_selection_only_paints_and_keeps_choice_routing() {
+        let mut widget = AlignmentStripWidget::new(AlignmentAxis::Horizontal);
+        widget.set_selected(Some(AlignmentChoice::Start));
+        let id = widget.id();
+        let size = Vec2::new(144., 24.);
+        let mut scene = UiScene::new(widget);
+        scene.update(size, UiInput::default());
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<AlignmentStripWidget>()
+                .unwrap()
+                .set_selected(Some(AlignmentChoice::End));
+        });
+        let changed = scene.update(size, UiInput::default());
+        assert_eq!(changed.timings.layout_passes, 0);
+        assert!(changed.mesh_changed);
+        for down in [true, false] {
+            let frame = scene.update(
+                size,
+                UiInput {
+                    pointer: Some(PointerState {
+                        position: Vec2::new(54., 12.),
+                        pressed: down,
+                        released: !down,
+                    }),
+                    pointer_pressed: down,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(frame.timings.layout_passes, 0);
+            if !down {
+                assert!(matches!(frame.actions.as_slice(), [action]
+                    if action.value == UiActionValue::Text("Center".into())));
+            }
+        }
+        assert_eq!(
+            scene.with_widget(id, |widget| widget
+                .as_any()
+                .downcast_ref::<AlignmentStripWidget>()
+                .unwrap()
+                .selected()),
+            Some(Some(AlignmentChoice::End))
+        );
+        let resized = Vec2::new(240., 24.);
+        assert_eq!(
+            scene
+                .update(resized, UiInput::default())
+                .timings
+                .layout_passes,
+            1
+        );
+        assert_eq!(
+            scene.with_widget(id, Widget::bounds).unwrap().size(),
+            resized
+        );
+    }
     #[test]
     fn icon_bars_share_the_requested_edge_or_center_and_stretch_both_edges() {
         for choice in AlignmentChoice::ALL {

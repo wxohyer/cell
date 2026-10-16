@@ -19,7 +19,7 @@ pub(crate) struct WorkbenchTitleBarControl {
     pub visible: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorkbenchTitleBarStyle {
     pub background: Color32,
     pub text: Color32,
@@ -155,10 +155,16 @@ impl WorkbenchTitleBar {
     }
 
     pub fn set_style(&mut self, style: WorkbenchTitleBarStyle) {
-        self.style = style;
         self.theme_managed = false;
-        self.layout_dirty = true;
-        self.dirty = true;
+        if self.style != style {
+            self.layout_dirty |= self.style.leading_inset != style.leading_inset
+                || self.style.activity_bar_width != style.activity_bar_width
+                || self.style.control_width != style.control_width
+                || self.style.control_gap != style.control_gap
+                || self.style.control_inset != style.control_inset;
+            self.style = style;
+            self.dirty = true;
+        }
     }
 
     pub(crate) fn set_presentation(
@@ -533,7 +539,7 @@ impl Widget for WorkbenchTitleBar {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorkbenchBottomBarStyle {
     pub background: Color32,
     pub text: Color32,
@@ -626,10 +632,11 @@ impl WorkbenchBottomBar {
     }
 
     pub fn set_style(&mut self, style: WorkbenchBottomBarStyle) {
-        self.style = style;
         self.theme_managed = false;
-        self.layout_dirty = true;
-        self.dirty = true;
+        if self.style != style {
+            self.style = style;
+            self.dirty = true;
+        }
     }
 
     pub(crate) fn set_presentation(
@@ -977,6 +984,37 @@ mod tests {
     use eui::Label;
 
     use super::*;
+
+    #[test]
+    fn refresh_audit_bar_styles_skip_equal_values_and_preserve_geometry_changes() {
+        let mut title = WorkbenchTitleBar::new();
+        title.set_leading(Some(Box::new(eui::Button::new("Menu"))));
+        title.layout(Vec2::ZERO, Vec2::new(1000., 35.));
+        title.mark_clean();
+        title.set_style(*title.style());
+        assert_eq!(title.invalidation(), WidgetInvalidation::Clean);
+        let before = title.leading().unwrap().bounds();
+        let mut style = *title.style();
+        style.background = Color32::from_rgb(77, 13, 24);
+        title.set_style(style);
+        assert_eq!(title.invalidation(), WidgetInvalidation::Paint);
+        title.mark_clean();
+        style.leading_inset += 20.;
+        title.set_style(style);
+        assert_eq!(title.invalidation(), WidgetInvalidation::Layout);
+        title.layout(Vec2::ZERO, Vec2::new(1000., 35.));
+        assert!(title.leading().unwrap().bounds().min.x > before.min.x);
+
+        let mut bottom = WorkbenchBottomBar::new();
+        bottom.layout(Vec2::ZERO, Vec2::new(1000., 22.));
+        bottom.mark_clean();
+        bottom.set_style(*bottom.style());
+        assert_eq!(bottom.invalidation(), WidgetInvalidation::Clean);
+        let mut style = *bottom.style();
+        style.text = Color32::from_rgb(1, 201, 35);
+        bottom.set_style(style);
+        assert_eq!(bottom.invalidation(), WidgetInvalidation::Paint);
+    }
 
     struct SlotProbe {
         id: WidgetId,

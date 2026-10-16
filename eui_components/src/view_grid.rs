@@ -241,6 +241,10 @@ impl WorkbenchSplitView {
     pub fn set_split_visible(&mut self, visible: bool) {
         if self.split_visible != visible {
             self.split_visible = visible;
+            if !visible {
+                self.splitter_dragging = false;
+                self.splitter_hovered = false;
+            }
             self.layout_dirty = true;
             self.dirty = true;
         }
@@ -277,12 +281,16 @@ impl WorkbenchSplitView {
 
     fn children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(self.primary.as_ref());
-        visitor(self.secondary.as_ref());
+        if self.split_visible {
+            visitor(self.secondary.as_ref());
+        }
     }
 
     fn children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(self.primary.as_mut());
-        visitor(self.secondary.as_mut());
+        if self.split_visible {
+            visitor(self.secondary.as_mut());
+        }
     }
 }
 
@@ -365,13 +373,16 @@ impl Widget for WorkbenchSplitView {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if !self.split_visible {
-            return;
-        }
         let UiEventKind::Pointer(pointer) = &event.kind else {
             return;
         };
         if pointer.button != PointerButton::Primary {
+            return;
+        }
+        if !self.split_visible {
+            if ctx.phase() == UiEventPhase::Target {
+                ctx.release_pointer();
+            }
             return;
         }
         let hit = !matches!(
@@ -388,6 +399,11 @@ impl Widget for WorkbenchSplitView {
         }
         if ctx.phase() != UiEventPhase::Target {
             return;
+        }
+        // A host may hide and show the split between input transactions. Retire
+        // capture from the cancelled sash instead of consuming a new gesture.
+        if pointer.kind == PointerEventKind::Move && !self.splitter_dragging {
+            ctx.release_pointer();
         }
         self.splitter_hovered = hit;
         match pointer.kind {
@@ -438,7 +454,7 @@ impl Widget for WorkbenchSplitView {
     }
 
     fn is_dirty(&self) -> bool {
-        self.dirty || self.primary.is_dirty() || self.secondary.is_dirty()
+        self.dirty || self.primary.is_dirty() || (self.split_visible && self.secondary.is_dirty())
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
@@ -463,6 +479,16 @@ impl Widget for WorkbenchSplitView {
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         self.children_mut(visitor);
+    }
+
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(self.primary.as_ref());
+        visitor(self.secondary.as_ref());
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(self.primary.as_mut());
+        visitor(self.secondary.as_mut());
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
@@ -833,6 +859,11 @@ impl WorkbenchViewGrid {
         let Some(index) = self.group_index(group) else {
             return false;
         };
+        if self.groups[index].tabs.active_key() == Some(view)
+            && self.active_group.as_deref() == Some(group)
+        {
+            return true;
+        }
         if !self.groups[index].tabs.set_active_key(view) {
             return false;
         }
@@ -845,6 +876,14 @@ impl WorkbenchViewGrid {
         let Some((group_index, tab_id)) = self.view_location(view) else {
             return false;
         };
+        if self.groups[group_index]
+            .tabs
+            .pages()
+            .iter()
+            .any(|page| page.id() == tab_id && page.is_pinned() == pinned)
+        {
+            return true;
+        }
         let Some(mut page) = self.groups[group_index].tabs.take_page(tab_id) else {
             return false;
         };
@@ -870,6 +909,11 @@ impl WorkbenchViewGrid {
     }
 
     pub fn set_split_in_group(&mut self, view: &str, visible: bool) -> bool {
+        match self.split_in_group_state(view) {
+            None => return false,
+            Some(state) if state.visible == visible => return true,
+            Some(_) => {}
+        }
         let Some(split) = self.split_view_mut(view) else {
             return false;
         };
@@ -2370,6 +2414,228 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn refresh_audit_hiding_a_dragged_split_cancels_its_sash_before_reshowing() {
+        let mut split = WorkbenchSplitView::new(
+            Box::new(Label::new("primary")),
+            Box::new(Label::new("secondary")),
+            ViewSplitAxis::Horizontal,
+        );
+        split.set_split_visible(true);
+        let id = split.id();
+        let mut scene = UiScene::new(split);
+        let size = Vec2::new(640., 300.);
+        scene.update(size, UiInput::default());
+        let start = scene
+            .with_widget(id, |widget| {
+                let split = widget
+                    .as_any()
+                    .downcast_ref::<WorkbenchSplitView>()
+                    .unwrap();
+                (split.splitter.min + split.splitter.max) * 0.5
+            })
+            .unwrap();
+        let pointer = |position, pressed, released| UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed,
+                released,
+            }),
+            ..Default::default()
+        };
+        scene.update(
+            size,
+            UiInput {
+                pointer_pressed: true,
+                ..pointer(start, true, false)
+            },
+        );
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<WorkbenchSplitView>()
+                .unwrap()
+                .set_split_visible(false);
+        });
+        scene.update(size, pointer(start + Vec2::new(10., 0.), true, false));
+        scene.update(size, pointer(start + Vec2::new(10., 0.), false, true));
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<WorkbenchSplitView>()
+                .unwrap()
+                .set_split_visible(true);
+        });
+        let shown = scene.update(size, pointer(Vec2::new(120., 100.), false, false));
+        assert!(
+            !shown
+                .actions
+                .iter()
+                .any(|action| action.kind == UiActionKind::Resized)
+        );
+        assert_eq!(
+            scene.with_widget(id, |widget| widget
+                .as_any()
+                .downcast_ref::<WorkbenchSplitView>()
+                .unwrap()
+                .ratio()),
+            Some(0.5)
+        );
+        let start = scene
+            .with_widget(id, |widget| {
+                let split = widget
+                    .as_any()
+                    .downcast_ref::<WorkbenchSplitView>()
+                    .unwrap();
+                assert!(!split.splitter_dragging);
+                (split.splitter.min + split.splitter.max) * 0.5
+            })
+            .unwrap();
+        scene.update(
+            size,
+            UiInput {
+                pointer_pressed: true,
+                ..pointer(start, true, false)
+            },
+        );
+        let moved = scene.update(size, pointer(start + Vec2::new(80., 0.), true, false));
+        assert!(
+            moved
+                .actions
+                .iter()
+                .any(|action| action.kind == UiActionKind::Resized)
+        );
+    }
+
+    #[test]
+    fn refresh_audit_repeated_pin_and_activation_preserve_order_and_clean_state() {
+        let mut grid = WorkbenchViewGrid::new();
+        grid.add_group("main");
+        grid.add_view("main", view("a").pinned(true));
+        grid.add_view("main", view("b").pinned(true));
+        grid.set_active_view("main", "a");
+        grid.layout(Vec2::ZERO, Vec2::new(640., 300.));
+        grid.mark_clean();
+        let before = grid.snapshot();
+        assert!(grid.pin_view("a", true));
+        assert_eq!(
+            grid.snapshot(),
+            before,
+            "same pinned value must not reorder pages"
+        );
+        assert_eq!(grid.invalidation(), WidgetInvalidation::Clean);
+        assert!(grid.set_active_view("main", "a"));
+        assert_eq!(grid.invalidation(), WidgetInvalidation::Clean);
+        assert!(grid.pin_view("a", false));
+        assert_eq!(grid.invalidation(), WidgetInvalidation::Layout);
+    }
+
+    #[test]
+    fn refresh_audit_repeated_split_projection_preserves_layout_and_mesh() {
+        let mut grid = WorkbenchViewGrid::new();
+        grid.add_group("main");
+        grid.add_view(
+            "main",
+            view("split").split_with(Box::new(Label::new("secondary")), ViewSplitAxis::Horizontal),
+        );
+        let id = grid.id();
+        let mut scene = UiScene::new(grid);
+        let size = Vec2::new(640., 300.);
+        scene.update(size, UiInput::default());
+        for (visible, expected_layouts) in [(false, 0), (true, 1), (true, 0)] {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                assert!(
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<WorkbenchViewGrid>()
+                        .unwrap()
+                        .set_split_in_group("split", visible)
+                );
+            });
+            let frame = scene.update(size, UiInput::default());
+            assert_eq!(frame.timings.layout_passes, expected_layouts);
+            if expected_layouts == 0 {
+                assert!(frame.timings.base_mesh_reused);
+            }
+        }
+    }
+
+    #[test]
+    fn refresh_audit_hidden_split_suspends_frames_and_restores_current_content() {
+        let content = eui::Button::new("before");
+        let content_id = content.id();
+        let mut secondary = eui::widgets::RetainerPanel::new(Box::new(content));
+        secondary.set_update_mode(eui::widgets::RetainerUpdateMode::Always);
+        let split = WorkbenchSplitView::new(
+            Box::new(Label::new("primary")),
+            Box::new(secondary),
+            ViewSplitAxis::Horizontal,
+        );
+        let id = split.id();
+        let mut scene = UiScene::new(split);
+        let size = Vec2::new(640., 300.);
+        scene.update(size, UiInput::default());
+        assert!(
+            !scene.needs_frame(),
+            "unpainted secondary must not drive visible frames"
+        );
+        assert!(
+            scene.with_widget(content_id, Widget::bounds).is_some(),
+            "hidden identity remains addressable"
+        );
+        scene.with_widget_mut_preserving_structure(content_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::Button>()
+                .unwrap()
+                .set_label("latest");
+        });
+        for _ in 0..3 {
+            let frame = scene.update(size, UiInput::default());
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert!(!frame.animations_active);
+        }
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<WorkbenchSplitView>()
+                .unwrap()
+                .set_split_visible(true);
+        });
+        let shown = scene.update(size, UiInput::default());
+        assert_eq!(shown.timings.layout_passes, 1);
+        assert!(shown.animations_active);
+        assert!(
+            scene
+                .with_widget(content_id, Widget::bounds)
+                .unwrap()
+                .width()
+                > 0.
+        );
+        assert_eq!(
+            scene.with_widget(content_id, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::Button>()
+                .unwrap()
+                .label()
+                .to_owned()),
+            Some("latest".into())
+        );
+        scene.request_focus(content_id);
+        scene.update(size, UiInput::default());
+        assert_eq!(scene.focused_widget(), Some(content_id));
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<WorkbenchSplitView>()
+                .unwrap()
+                .set_split_visible(false);
+        });
+        scene.update(size, UiInput::default());
+        assert_ne!(scene.focused_widget(), Some(content_id));
+        assert!(!scene.needs_frame());
+    }
 
     #[test]
     fn active_view_relayout_preserves_captured_tool_drag_but_hidden_group_cancels() {

@@ -25,6 +25,8 @@
 - `CommandInput`：基于 EUI `AutoComplete` 的命令输入，提供应用受控候选、Tab 接受补全和
   有界本地历史导航；不拥有命令注册表或执行服务。它作为 AutoComplete 的透明包装，
   对 Scene 只注册一个外层 ID，子节点从内部文本编辑器开始，避免重复路由；
+  历史浏览保留进入前的输入草稿，Down 退出后恢复；缩小历史上限会同步调整游标，
+  当前历史项被淘汰时移到最早保留项，不越界或丢失草稿。
 - `StatOverlay`：FPS、CPU 帧耗时和 EUI Draw Call/Mesh 快照展示；
 - `ConsoleDrawer`：从状态栏向上展开的 Console portal，包含日志搜索、虚拟化输出和命令
   输入；只接收展示模型，不执行命令；
@@ -54,6 +56,7 @@
   Asset View 空白处使用当前目录。只读来源禁用创建，执行前重新验证来源与目录；资源正文由宿主的正式项目命令创建。
 - `ProjectExplorer`：独立项目树组件，与 Project Browser 共用项目展示模型；它不能在应用中
   与 Project Browser 并列成为第二份项目状态所有者；
+  资源拖拽只由真实树行目标启动，覆盖在树行上的滚动条保持 ScrollView 捕获，不建立资源拖拽候选。
   宿主可配置有界外部投放区域与允许资源 key，释放时重新命中并输出 `DropOnTarget`；
   坐标为 Scene 全局逻辑像素，实际写入仍由应用重新验证和执行。模型刷新清除外部区域配置。
 - `SideBarHost`：由稳定 key 驱动的可折叠页面宿主，默认隐藏 `TabView` 并保留页面状态；
@@ -95,6 +98,7 @@
 
 `StatOverlay` 激活后使用 `PassThrough` Portal，不参与指针阻断；高频统计刷新只更新浮层
 mesh，保留基础场景 checkpoint。
+全部统计组关闭后只保留最新快照，数据更新不产生可见 Paint；重新打开显示最新数据。
 
 依赖方向固定为：
 
@@ -112,6 +116,10 @@ app/* 或 arena/* -> eui_components -> eui
 侧栏折叠子视图或隐藏容器后，正文退出活动帧、浮层与焦点路径，原控件 ID 和内容仍保留；
 重新显示恢复当前内容。工具条及浮动工具面板区分自身几何变化与子控件 Paint，
 滚动和纯绘制变化不升级成窗口布局。同值宽度、锚点和展开状态先只读比较再修改。
+`AlignmentStripWidget` 与 `AnchorPresetPickerWidget` 的受控值和交互反馈只更新 Paint，
+固定外部尺寸由父布局管理。Activity Bar 相同标题与图标源不重复失效；
+`EditorWorkspaceShell` 状态文字、分隔线 hover 只更新 Paint，实际栏宽和结构变化才布局。
+标题栏、状态栏的同值样式不重复失效，颜色只 Paint，标题栏槽位尺寸变化仍布局。
 
 `ActivityBar` 只维护工作区入口状态，不拥有业务服务或持久化。应用消费
 `SelectionChanged`、`Expanded`、`Collapsed` 和 `ViewChanged`，或将它与
@@ -231,7 +239,7 @@ Asset View 的 Tiles/List 共享虚拟 ListItem 语义与真实 item bounds，Fo
 通过同一 `ProjectSession` 执行领域事务与 Undo；组件不解释目标 ID 的权限含义。
 外部操作系统文件拖入仍未接入。
 
-Asset View 用索引计算条目几何，只绘制 viewport 与 overscan 内的条目；键盘选择会滚动到目标。
+Asset View 用索引计算条目几何，只绘制与 viewport 严格相交的内容；overscan 仅用于资源预取，键盘选择会滚动到目标。
 Source 更新比较目录骨架和当前目录子项，避免无关变化重建可见视图。实现拆分为 model、projection、
 navigation、commands、intents/reducer、layout/render 和 asset_view。`UiAction` 先被只读地解释为
 带 source 身份的 Intent，再由 Reducer 校验目标、更新状态并输出应用副作用；10k/100k 基准位于
@@ -414,6 +422,9 @@ log.append(LogEntry::new(3, LogKind::Info, "incremental row"));
 文本、序号标签和稳定 sequence 索引只在数据变化时更新；绘制阶段根据 Renderer 当前裁剪
 直接计算可见范围，不再扫描全部日志。`set_rows` 替换完整行集，实时输出使用 `append`、
 `extend`、`upsert`、`truncate` 和 `clear`。
+同一行仅更新 progress 时复用文本缓存和过滤索引；内容改变时只在过滤成员改变后重建索引。
+固定行高下，可见行数改变才更新布局，其余可见内容变化只 Paint。绘制严格按行与裁剪区域
+相交判断，完全屏外文字不进入排版；键盘滚动只改变偏移，不重新排列窗口。
 
 默认启用智能追尾：用户仍在底部时，新日志自动保持到底部；用户向上滚动后不会抢回视口。
 可通过 `set_follow_tail`、`scroll_to_end`、`is_at_tail` 和 `scroll_by` 控制。选择以
@@ -463,6 +474,9 @@ Project Browser 的多选项与栏宽偏好同样可省略，默认无多选和�
 
 分割比例必须为有限的 0.1—0.9，恢复不会静默修正非法值；展开前布局同样验证。
 已有分组容器尽量复用，已删除分组会获得新的容器 ID。
+Split in Group 隐藏的第二视图保留身份和内容，但退出活动帧、焦点及浮层路径，
+再次显示时按当前内容重新排列。重复固定、激活或显隐投影不重排；同值固定不会改变页签顺序。
+拖动 Split 自身分隔线时隐藏会终止当前手势，重显后不会继续用旧捕获修改比例。
 
 `LogView::apply_style_patch(LogViewStylePatch)` 只覆盖指定字段，未覆盖的颜色继续跟随主题。
 声明式 LogView 的尺寸属性使用同一字段覆盖路径；`style_mut` 仍表示显式接管完整样式。

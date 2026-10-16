@@ -109,6 +109,10 @@ app/* 或 arena/* -> eui_components -> eui
 
 ## Activity Bar 与 Side Bar
 
+侧栏折叠子视图或隐藏容器后，正文退出活动帧、浮层与焦点路径，原控件 ID 和内容仍保留；
+重新显示恢复当前内容。工具条及浮动工具面板区分自身几何变化与子控件 Paint，
+滚动和纯绘制变化不升级成窗口布局。同值宽度、锚点和展开状态先只读比较再修改。
+
 `ActivityBar` 只维护工作区入口状态，不拥有业务服务或持久化。应用消费
 `SelectionChanged`、`Expanded`、`Collapsed` 和 `ViewChanged`，或将它与
 `EditorWorkspaceShell + SideBarHost` 组合。再次点击 active 项会折叠 Side Bar；空间不足时

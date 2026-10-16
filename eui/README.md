@@ -17,6 +17,9 @@
 - 控件无关的 `UiAction` 应用输出流；`UiFrame` 不再复制控件专用 typed event 数组；
 - 由 `animation` 提供的可反向 Hover/Pressed 缓动，以及动画完成后自动休眠的帧需求；
 - 区分 Paint/Layout 的失效协议和统一子节点遍历，避免纯视觉动画重复布局；
+- 活动子树用于帧推进、浮层与输入；隐藏／折叠内容通过完整子树保留身份和取消路径，
+  不持续请求绘制。`Visibility::Hidden` 仍保留尺寸占位和必要的尺寸更新，
+  `Collapse` 重复设置相同展开集合不再请求布局；
 - 可运行时切换的深色/浅色 Theme、语义令牌和 reduced-motion 配置；
 - 通过 `FontManager`/`FontDatabase` 统一注册应用字体、Desktop 系统字体与 Cell 内置
   fallback，并按设备像素倍率生成 glyph atlas；应用字体加载与匹配使用可恢复错误；

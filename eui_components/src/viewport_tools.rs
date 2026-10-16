@@ -128,6 +128,10 @@ impl ViewportTools {
             .filter(|bounds| bounds.width() > 0. && bounds.height() > 0.)
             .collect()
     }
+    /// Read an anchored tool placement without invalidating its retained layer.
+    pub fn tool_slot(&self, id: WidgetId) -> Option<&AnchorSlot> {
+        self.layer().slot(id)
+    }
     pub fn set_tool_slot(&mut self, id: WidgetId, slot: AnchorSlot) -> Result<bool, LayoutError> {
         if id == self.panel_id {
             return Err(LayoutError::new(

@@ -1,6 +1,8 @@
 //! Structural visibility wrapper. The child keeps its identity and its exact slot.
 use super::{LayoutSupport, MeasureInput};
-use crate::{LayoutConstraints, Renderer, Widget, WidgetId, WidgetRef, WidgetVisibility};
+use crate::{
+    LayoutConstraints, Renderer, Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetVisibility,
+};
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
@@ -30,6 +32,21 @@ impl Visibility {
             self.state = state;
             self.dirty = true;
         }
+    }
+    // Hidden content still reserves its current measured size. Its layout
+    // changes remain relevant, but paint and animation do not need visible frames.
+    fn hidden_content_needs_layout(&self) -> bool {
+        fn needs_layout(widget: &dyn Widget) -> bool {
+            if widget.invalidation().needs_layout() {
+                return true;
+            }
+            let mut changed = false;
+            widget.visit_children(&mut |child| changed |= needs_layout(child));
+            changed
+        }
+        self.child
+            .as_ref()
+            .is_some_and(|child| needs_layout(child.as_ref()))
     }
 }
 impl Widget for Visibility {
@@ -98,7 +115,18 @@ impl Widget for Visibility {
         }
     }
     fn is_dirty(&self) -> bool {
-        self.dirty || self.child.as_ref().is_some_and(|c| c.is_dirty())
+        self.dirty
+            || (self.state.is_visible() && self.child.as_ref().is_some_and(|c| c.is_dirty()))
+            || (self.state == WidgetVisibility::Hidden && self.hidden_content_needs_layout())
+    }
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.dirty
+            || (self.state == WidgetVisibility::Hidden && self.hidden_content_needs_layout())
+        {
+            WidgetInvalidation::Layout
+        } else {
+            WidgetInvalidation::Clean
+        }
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
@@ -107,11 +135,25 @@ impl Widget for Visibility {
         }
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        if let Some(child) = &self.child {
+        if self.state.is_visible()
+            && let Some(child) = &self.child
+        {
             visitor(child.as_ref());
         }
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.state.is_visible()
+            && let Some(child) = &mut self.child
+        {
+            visitor(child.as_mut());
+        }
+    }
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if let Some(child) = &self.child {
+            visitor(child.as_ref());
+        }
+    }
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         if let Some(child) = &mut self.child {
             visitor(child.as_mut());
         }
@@ -127,6 +169,238 @@ impl Widget for Visibility {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_retainer_updates_survive_unpainted_frames_and_show_fresh_mesh() {
+        let before = math::Color32::from_rgb(231, 17, 19);
+        let after = math::Color32::from_rgb(13, 227, 23);
+        for state in [WidgetVisibility::Hidden, WidgetVisibility::Collapsed] {
+            let mut label = crate::Label::new("AAAA");
+            label.style_mut().text_color = before;
+            label.style_mut().min_size = Some(Vec2::new(120., 28.));
+            let label_id = label.id();
+            let retainer = crate::RetainerPanel::new(Box::new(label));
+            let mut wrapper = Visibility::new(WidgetVisibility::Visible);
+            wrapper.set_child(Box::new(retainer));
+            let wrapper_id = wrapper.id();
+            let wake = crate::Button::new("visible sibling");
+            let wake_id = wake.id();
+            let mut rows = crate::VBox::new();
+            rows.push(wrapper);
+            rows.push(wake);
+            let mut scene = crate::UiScene::new(rows);
+            let size = Vec2::new(240., 160.);
+            let original = scene.update(size, crate::UiInput::default());
+            assert!(
+                original
+                    .mesh
+                    .glyphs
+                    .iter()
+                    .any(|glyph| glyph.color == before)
+            );
+            let bounds = scene.with_widget(label_id, Widget::bounds).unwrap();
+            scene.with_widget_mut_preserving_structure(wrapper_id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Visibility>()
+                    .unwrap()
+                    .set_visibility(state);
+            });
+            scene.update(size, crate::UiInput::default());
+            scene.with_widget_mut_preserving_structure(label_id, |widget| {
+                let label = widget.as_any_mut().downcast_mut::<crate::Label>().unwrap();
+                label.set_text("BBBB");
+                label.style_mut().text_color = after;
+            });
+            // Other visible work may clean the retained tree without painting
+            // the hidden cache. That must not acknowledge the old cache pixels.
+            scene.with_widget_mut_preserving_structure(wake_id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<crate::Button>()
+                    .unwrap()
+                    .set_enabled(false);
+            });
+            scene.update(size, crate::UiInput::default());
+            for enabled in [true, false, true, false] {
+                scene.with_widget_mut_preserving_structure(wake_id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::Button>()
+                        .unwrap()
+                        .set_enabled(enabled);
+                });
+                let hidden = scene.update(size, crate::UiInput::default());
+                assert_eq!(hidden.timings.layout_passes, 0);
+                assert!(!hidden.animations_active);
+                assert!(!hidden.mesh.glyphs.iter().any(|glyph| glyph.color == after));
+            }
+            scene.with_widget_mut_preserving_structure(wrapper_id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Visibility>()
+                    .unwrap()
+                    .set_visibility(WidgetVisibility::Visible);
+            });
+            let shown = scene.update(size, crate::UiInput::default());
+            assert!(
+                shown.mesh.glyphs.iter().any(|glyph| glyph.color == after),
+                "{state:?} must regenerate the changed label, not replay old mesh"
+            );
+            assert!(!shown.mesh.glyphs.iter().any(|glyph| glyph.color == before));
+            assert_eq!(scene.with_widget(label_id, Widget::bounds), Some(bounds));
+            assert_eq!(
+                scene.with_widget(label_id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<crate::Label>()
+                        .unwrap()
+                        .text()
+                        .to_owned()
+                }),
+                Some("BBBB".into())
+            );
+        }
+    }
+
+    #[test]
+    fn invisible_content_suspends_animation_but_preserves_identity_and_resumes_on_show() {
+        for state in [WidgetVisibility::Hidden, WidgetVisibility::Collapsed] {
+            let mut input = crate::TextInput::new();
+            input.set_text("unconfirmed text");
+            let input_id = input.id();
+            let mut animation = crate::RetainerPanel::new(Box::new(input));
+            animation.set_update_mode(crate::RetainerUpdateMode::Always);
+            let mut wrapper = Visibility::new(WidgetVisibility::Visible);
+            wrapper.set_child(Box::new(animation));
+            let wrapper_id = wrapper.id();
+            let mut scene = crate::UiScene::new(wrapper);
+            let size = Vec2::new(200., 80.);
+            assert!(
+                scene
+                    .update(size, crate::UiInput::default())
+                    .animations_active
+            );
+            scene.with_widget_mut_preserving_structure(wrapper_id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Visibility>()
+                    .unwrap()
+                    .set_visibility(state);
+            });
+            assert!(
+                !scene
+                    .update(size, crate::UiInput::default())
+                    .animations_active
+            );
+            scene.request_focus(input_id);
+            scene.update(size, crate::UiInput::default());
+            assert_eq!(scene.focused_widget(), None);
+            for _ in 0..8 {
+                scene.with_widget_mut_preserving_structure(wrapper_id, |_| {});
+                let frame = scene.update(size, crate::UiInput::default());
+                assert!(
+                    !frame.animations_active,
+                    "{state:?} must not keep frames alive"
+                );
+                assert_eq!(frame.timings.layout_passes, 0);
+            }
+            assert_eq!(
+                scene.with_widget(input_id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<crate::TextInput>()
+                        .unwrap()
+                        .text()
+                        .to_owned()
+                }),
+                Some("unconfirmed text".into())
+            );
+            scene.with_widget_mut_preserving_structure(wrapper_id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Visibility>()
+                    .unwrap()
+                    .set_visibility(WidgetVisibility::Visible);
+            });
+            let shown = scene.update(size, crate::UiInput::default());
+            assert!(shown.animations_active);
+            assert_eq!(shown.timings.layout_passes, 1);
+            assert!(
+                scene
+                    .with_widget(input_id, |widget| widget.bounds().width() > 0.)
+                    .unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn visible_child_scroll_is_paint_only_and_hidden_size_changes_still_reflow() {
+        let mut tall = crate::SizeBox::new();
+        tall.set_height(Some(1000.));
+        let scroll = crate::widgets::ScrollView::with_content(Box::new(tall));
+        let scroll_id = scroll.id();
+        let mut wrapper = Visibility::new(WidgetVisibility::Visible);
+        wrapper.set_child(Box::new(scroll));
+        let wrapper_id = wrapper.id();
+        let mut scene = crate::UiScene::new(wrapper);
+        let size = Vec2::new(240., 120.);
+        scene.update(size, crate::UiInput::default());
+        scene.with_widget_mut_preserving_structure(scroll_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<crate::widgets::ScrollView>()
+                .unwrap()
+                .set_scroll_offset(Vec2::new(0., 100.));
+        });
+        assert_eq!(
+            scene.with_widget(wrapper_id, Widget::invalidation),
+            Some(WidgetInvalidation::Clean)
+        );
+        assert_eq!(
+            scene
+                .update(size, crate::UiInput::default())
+                .timings
+                .layout_passes,
+            0
+        );
+
+        let label = crate::Label::new("before");
+        let label_id = label.id();
+        let mut rows = crate::VBox::new();
+        rows.push(label);
+        scene.with_widget_mut(wrapper_id, |widget| {
+            let wrapper = widget.as_any_mut().downcast_mut::<Visibility>().unwrap();
+            wrapper.set_child(Box::new(rows));
+            wrapper.set_visibility(WidgetVisibility::Hidden);
+        });
+        scene.update(size, crate::UiInput::default());
+        scene.with_widget_mut_preserving_structure(label_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<crate::Label>()
+                .unwrap()
+                .set_text("changed while hidden");
+        });
+        assert_eq!(
+            scene.with_widget(wrapper_id, Widget::invalidation),
+            Some(WidgetInvalidation::Layout)
+        );
+        assert_eq!(
+            scene
+                .update(size, crate::UiInput::default())
+                .timings
+                .layout_passes,
+            1
+        );
+        assert_eq!(
+            scene
+                .update(size, crate::UiInput::default())
+                .timings
+                .layout_passes,
+            0
+        );
+    }
     #[test]
     fn hidden_ancestor_suppresses_semantics_and_focus_but_keeps_lookup() {
         let child = crate::Button::new("Action");
@@ -151,7 +425,7 @@ mod tests {
         wrapper.set_child(Box::new(child));
         let rect = Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(130.0, 60.0));
         wrapper.arrange_in_slot(rect);
-        wrapper.visit_children(&mut |child| {
+        wrapper.visit_all_children(&mut |child| {
             assert_eq!(child.id(), id);
             assert_eq!(child.bounds(), rect);
         });

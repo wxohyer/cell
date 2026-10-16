@@ -16,6 +16,10 @@ impl EditToolbar {
             dirty: true,
         }
     }
+    /// Current width constraint used to pack the toolbar body.
+    pub fn width(&self) -> f32 {
+        self.width
+    }
     pub fn set_width(&mut self, width: f32) -> bool {
         let width = width.max(0.);
         if (self.width - width).abs() < 0.5 {
@@ -53,6 +57,13 @@ impl Widget for EditToolbar {
     }
     fn is_dirty(&self) -> bool {
         self.dirty || self.body.is_dirty()
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.dirty {
+            eui::WidgetInvalidation::Layout
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
     }
     fn mark_clean(&mut self) {
         self.dirty = false;

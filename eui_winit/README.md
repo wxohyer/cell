@@ -57,6 +57,9 @@ CPU ledger 回归与显式 ignored 的真实 GPU encoder／callback 回归位于
 
 可用 `RUST_LOG=cell_host_trace=debug` 观察窗口事件类型、调度器状态、AX 唤醒、待处理输入数、
 网格变更和上传字节数以及 surface 提交结果。诊断不记录键盘文本或剪贴板正文，默认关闭。
+`update_ui` 同时报告 App 更新／处理总 CPU 毫秒和 UiFrame 的布局次数、基础网格复用、
+布局／交互／网格阶段耗时；分阶段数据来自 App update，处理阶段追加的工作包含在总耗时中。
+这些数值不包含 GPU 执行时间，`mesh_changed` 也不等同于实际 GPU 上传字节数。
 
 每次 surface 成功提交后，Host 通过 `EuiApplication::observe_host_frame` 提供
 `HostFrameStats`。其中包含相邻重绘间隔、CPU 侧本帧耗时和 EUI Renderer 的真实提交

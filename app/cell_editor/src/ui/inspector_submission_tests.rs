@@ -84,7 +84,15 @@ fn same_frame_continuous_fields_report_busy_preserve_candidate_and_save_reopen()
         submit(name, "Login Heading"),
     ]);
     editor.process_frame(frame, SIZE);
-    assert!(editor.project_controller.has_pending_operation());
+    // process_frame also consumes ready author receipts. The same single
+    // submission can therefore still be pending or already accepted here.
+    if !editor.project_controller.has_pending_operation() {
+        let snapshot = editor.project_controller.ui_snapshot().unwrap();
+        assert_eq!(snapshot.document_revision, before + 1);
+        let accepted = &snapshot.document.as_ref().unwrap().nodes[&node];
+        assert_eq!(accepted.name, "Login Heading");
+        assert_eq!(accepted.text, original_text);
+    }
     assert_eq!(candidate(&editor, name).0, "Login Heading");
     assert_eq!(candidate(&editor, text).0, "欢迎登录");
     assert!(candidate(&editor, text).1.unwrap().contains("尚未接受"));

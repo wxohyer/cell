@@ -3630,6 +3630,12 @@ impl ProjectController {
         self.current_catalog()
     }
 
+    #[cfg(all(test, feature = "memory-authoring-test"))]
+    pub(crate) fn hold_background_publication_for_test(&mut self, hold: bool) {
+        self.session_recovery
+            .hold_background_publication_for_test(hold);
+    }
+
     /// A deterministic first-writer barrier for real host interaction regressions.
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn pause_writer_for_test(&mut self) -> std::sync::mpsc::Sender<()> {

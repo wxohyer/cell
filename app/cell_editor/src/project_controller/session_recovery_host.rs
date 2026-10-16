@@ -338,9 +338,18 @@ impl std::fmt::Debug for RecoveryDrainObservation {
 pub(super) struct SessionRecoveryHost {
     projects: Vec<RecoveryProject>,
     bindings: Vec<RecoveryBinding>,
+    #[cfg(test)]
+    background_publication_held: bool,
 }
 
 impl SessionRecoveryHost {
+    /// Isolate tests of unsaved author state from independent autosave timing.
+    /// Recovery work and explicit saves still use their original paths.
+    #[cfg(test)]
+    pub(super) fn hold_background_publication_for_test(&mut self, hold: bool) {
+        self.background_publication_held = hold;
+    }
+
     /// Controller-owned recovery tasks can contend with a newly wrapped provider.
     /// This only delays admission; it does not equate their Session identities.
     pub(super) fn has_pending_io(&self) -> bool {
@@ -421,6 +430,10 @@ impl SessionRecoveryHost {
         project: ProjectId,
         interaction_active: bool,
     ) -> Option<(ProjectSessionHandle, ProjectEditCursor)> {
+        #[cfg(test)]
+        if self.background_publication_held {
+            return None;
+        }
         let state = self
             .projects
             .iter_mut()
@@ -781,6 +794,35 @@ mod accepted_ordering_tests {
         flush(&mut host, &source);
         assert_eq!(host.synced_seq(project, tail.to.session), Some(tail.to.seq));
         assert_eq!(host.projects[0].scheduler.saved_through_seq(), 0);
+    }
+
+    #[test]
+    fn publication_hold_keeps_real_recovery_flush_and_save_ticket_intact() {
+        let (_temporary, source, mut host) = fixture();
+        let project = source.manifest().project_id;
+        let receipt = accept(&source);
+        host.accepted(project, source.clone(), &receipt);
+        let published = source.current_explorer_snapshot().unwrap().generation;
+        let cursor = source.edit_cursor().unwrap();
+        let history = source.history_state().unwrap();
+        host.hold_background_publication_for_test(true);
+        // Advance only this test's scheduler so publication is definitely due.
+        // The hold must leave the real recovery task and its receipt untouched.
+        host.projects[0].started = Instant::now() - Duration::from_secs(60);
+        assert!(host.take_save_due(project, false).is_none());
+        flush(&mut host, &source);
+        assert_eq!(source.edit_cursor().unwrap(), cursor);
+        assert_eq!(source.history_state().unwrap(), history);
+        assert_eq!(
+            source.current_explorer_snapshot().unwrap().generation,
+            published
+        );
+        assert_eq!(host.projects[0].scheduler.saved_through_seq(), 0);
+        host.hold_background_publication_for_test(false);
+        let (actual_source, through) = host.take_save_due(project, false).unwrap();
+        assert!(ProjectSessionHandle::ptr_eq(&actual_source, &source));
+        assert_eq!(through, receipt.to);
+        assert!(host.take_save_due(project, false).is_none());
     }
 
     #[test]

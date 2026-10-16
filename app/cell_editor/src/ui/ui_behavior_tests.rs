@@ -403,6 +403,13 @@ fn controls(app: &mut CellEditor, ui: db::AssetId) -> Controls {
 #[test]
 fn current_ui_test_without_main_or_event_selection_keeps_events_alive_across_author_pages() {
     let (_temporary, mut app, ui) = empty_ui();
+    // This test compares the confirmed, unsaved author snapshot throughout the
+    // run. An unrelated wall-clock autosave can legitimately publish it during
+    // a slow parallel suite; hold only that scheduler's publication admission.
+    // Recovery flushing, real author commands and runtime input remain active.
+    #[cfg(feature = "memory-authoring-test")]
+    app.project_controller
+        .hold_background_publication_for_test(true);
     let _controls = controls(&mut app, ui);
     let session = session(&app);
     let before = author(&app, ui);

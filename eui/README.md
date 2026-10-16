@@ -46,6 +46,9 @@
   支持运行时增删子节点，并用 `LayoutParticipation` 区分正常布局流与覆盖层；
 - `VBox::reorder_children` 可按完整 WidgetId 集合移动保留式行，保留输入框对象、
   子 Slot 与焦点；无效顺序在修改前拒绝，供动态 Inspector 局部协调使用；
+- `VBox::set_viewport_culling` 可显式启用有界表单行的可见区域绘制：使用当前 source-space
+  clip，并为焦点环／阴影保留 32 px 外扩。屏外 flow 行不生成绘制内容，布局与输入树仍保留；
+  Overlay 子项和 Widget mesh 导出沿原路径。默认关闭，超出该外扩的自定义 overflow 不应启用；
 - 由 `math` 提供几何、颜色，`cell_graphics` 提供 UI 网格数据。
 - 显式生成控件级 Mesh 快照并导出带层级、UV 与贴图的 glTF 诊断场景；常规帧仍保持合批。
 - Frame 默认保持 analytic SDF；复杂皮肤可选命名 atlas 资源驱动的 16 顶点 NineSlice Brush。

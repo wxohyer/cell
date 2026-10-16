@@ -1478,6 +1478,131 @@ fn idle_material_frames_do_not_reinvalidate_all_texture_and_pbr_select_layouts()
 }
 
 #[test]
+fn viewport_paint_preserves_focused_draft_across_scroll_and_popup_overlay() {
+    fn scroll_id(widget: &dyn eui::Widget) -> Option<WidgetId> {
+        if widget.as_any().is::<eui::widgets::ScrollView>() {
+            return Some(widget.id());
+        }
+        let mut found = None;
+        widget.visit_children(&mut |child| {
+            if found.is_none() {
+                found = scroll_id(child);
+            }
+        });
+        found
+    }
+    let mut f = Fixture::new();
+    let size = math::Vec2::new(360., 320.);
+    let author = f.author.clone();
+    let visible =
+        f.ui.runtime_mut()
+            .scene_mut()
+            .update(size, eui::UiInput::default());
+    fn cull(widget: &mut dyn eui::Widget, enabled: bool) -> bool {
+        if let Some(rows) = widget.as_any_mut().downcast_mut::<eui::VBox>() {
+            rows.set_viewport_culling(enabled);
+            return true;
+        }
+        let mut found = false;
+        widget.visit_children_mut(&mut |child| {
+            if !found {
+                found = cull(child, enabled);
+            }
+        });
+        found
+    }
+    for enabled in [false, true] {
+        f.ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(f.view.container, |widget| {
+                let mut configured = false;
+                widget.visit_children_mut(&mut |child| {
+                    if !configured {
+                        configured = cull(child, enabled);
+                    }
+                });
+                assert!(configured);
+            });
+        let frame =
+            f.ui.runtime_mut()
+                .scene_mut()
+                .update(size, eui::UiInput::default());
+        assert_eq!(
+            frame.timings.layout_passes, 0,
+            "paint policy cannot trigger layout"
+        );
+        if !enabled {
+            assert!(
+                visible.mesh.glyphs.len() * 5 < frame.mesh.glyphs.len(),
+                "offscreen text must skip shaping/mesh work"
+            );
+            assert!(
+                visible.mesh.indices.len() * 5 < frame.mesh.indices.len(),
+                "offscreen field shapes must skip mesh work"
+            );
+        }
+    }
+    let scroll = scroll_id(f.ui.runtime().scene().root()).unwrap();
+    let editor = f.view.control_id("ma-author-roughness").unwrap();
+    f.change("ma-author-roughness", 0.314159265358979);
+    f.ui.runtime_mut().scene_mut().request_focus(editor);
+    f.ui.runtime_mut()
+        .scene_mut()
+        .update(size, eui::UiInput::default());
+    let draft = f.view.definition_preview_candidate().unwrap();
+    for offset in [10000., 0.] {
+        f.ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(scroll, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::widgets::ScrollView>()
+                    .unwrap()
+                    .set_scroll_offset(math::Vec2::new(0., offset));
+            });
+        let frame =
+            f.ui.runtime_mut()
+                .scene_mut()
+                .update(size, eui::UiInput::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert_eq!(f.ui.runtime().scene().focused_widget(), Some(editor));
+        assert_eq!(f.view.control_id("ma-author-roughness"), Some(editor));
+        assert_eq!(f.view.definition_preview_candidate(), Some(draft.clone()));
+        assert_eq!(f.author, author, "scroll never confirms the Draft");
+    }
+    // An open Select remains a separately collected portal when its flow row
+    // is outside the viewport; culling cannot remove its overlay owner.
+    let select = f.view.control_id("ma-author-alpha").unwrap();
+    f.ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(select, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::Select>()
+                .unwrap()
+                .set_open(true);
+        });
+    f.ui.runtime_mut()
+        .scene_mut()
+        .update(size, eui::UiInput::default());
+    assert!(
+        f.ui.runtime()
+            .scene()
+            .overlay_manager()
+            .entries()
+            .iter()
+            .any(|entry| entry.owner == select)
+    );
+    assert_eq!(f.author, author);
+    f.action(
+        "ma-author-cancel",
+        UiActionKind::Activated,
+        UiActionValue::None,
+    );
+    assert!(f.view.draft.is_none());
+}
+
+#[test]
 fn read_error_before_author_frame_retires_old_controls_without_author_baseline() {
     let mut f = Fixture::new();
     let old = f.view.control_id("ma-author-roughness").unwrap();

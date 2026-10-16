@@ -532,7 +532,7 @@ impl MaterialDefinitionInspector {
         if let Err(error) = self.rows.reconcile(
             ui.runtime_mut().scene_mut(),
             &key.iter().cloned().collect::<Vec<_>>(),
-            |_| form::PARSED.with(|p| p.instantiate(&eui::WidgetFactoryRegistry::new(), &theme)),
+            |_| form::instantiate(&theme),
         ) {
             self.blocked = true;
             self.message = "材质表单安装失败，作者输入已禁用".into();

@@ -166,6 +166,34 @@ fn form() -> String {
     out
 }
 thread_local! {pub(super) static PARSED:ParsedTemplate=ParsedTemplate::parse("asset-preview","material-definition-form",1,&form(),INSPECTOR_STYLES).expect("valid complete Material form");}
+
+pub(super) fn instantiate(
+    theme: &eui::Theme,
+) -> Result<editor_ui_shared::TemplateInstance, DeclarativeError> {
+    let mut template = PARSED.with(|p| p.instantiate(&eui::WidgetFactoryRegistry::new(), theme))?;
+    template
+        .with_unmounted_root_mut(|root| {
+            fn configure(widget: &mut dyn eui::Widget) -> bool {
+                if let Some(rows) = widget.as_any_mut().downcast_mut::<eui::VBox>() {
+                    rows.set_viewport_culling(true);
+                    return true;
+                }
+                let mut found = false;
+                widget.visit_children_mut(&mut |child| {
+                    if !found {
+                        found = configure(child);
+                    }
+                });
+                found
+            }
+            assert!(
+                configure(root),
+                "complete Material form must have a retained VBox root"
+            );
+        })
+        .expect("new template has an unmounted root");
+    Ok(template)
+}
 pub(super) fn same_nonbase(a: &MaterialDefinitionEdit, b: &MaterialDefinitionEdit) -> bool {
     a.extensions == b.extensions
         && a.alpha == b.alpha

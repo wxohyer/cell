@@ -96,6 +96,12 @@ defines strict numeric ranges, the independent headless command and the initial 
 rendering admission limits. Authoring support does not establish GPU or GUI acceptance.
 CPU/wasm form checks do not prove actual Host, Native/Web input or new Texture Draft pixels.
 
+The complete Material form opts its retained root VBox into viewport paint culling. Only flow rows
+intersecting the current scroll clip plus 32 logical pixels generate shapes, text and glyph quads;
+initial measurement, full geometry, Widget IDs, focus, edit leases and Draft values remain retained.
+Scrolling reuses that geometry. Detached Select popups and complete Widget mesh exports keep their
+existing paths; this is bounded visible-row painting, not unmounting or recycling author controls.
+
 ## Material parameter Inspector
 
 `material_inspector` contributes the `material` Workbench Inspector tab. The Host creates

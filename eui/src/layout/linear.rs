@@ -859,12 +859,28 @@ impl LinearPanel {
     }
 
     pub(crate) fn render(&self, renderer: &mut Renderer) {
+        self.render_with_viewport_culling(renderer, false);
+    }
+
+    pub(crate) fn render_with_viewport_culling(&self, renderer: &mut Renderer, cull: bool) {
+        // Export/capture retains the full paint tree. Ordinary paint can skip
+        // bounded flow rows before text shaping and mesh generation.
+        let cull = cull && !renderer.is_recording_widgets();
         for child in self.children.iter().filter(|child| {
             child.visibility().is_visible()
                 && child.layout_participation() == LayoutParticipation::Flow
         }) {
-            renderer.render_widget(child.as_ref());
+            let bounds = child.bounds();
+            let margin = Vec2::splat(32.0);
+            if !cull
+                || renderer
+                    .is_rect_visible(Rect::from_min_max(bounds.min - margin, bounds.max + margin))
+            {
+                renderer.render_widget(child.as_ref());
+            }
         }
+        // Overlay children may paint beyond their layout bounds; their owners
+        // and the global overlay pass retain their existing clipping policy.
         for child in self.children.iter().filter(|child| {
             child.visibility().is_visible()
                 && child.layout_participation() == LayoutParticipation::Overlay

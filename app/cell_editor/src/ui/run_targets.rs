@@ -107,28 +107,31 @@ impl CellEditor {
         }
     }
     pub(super) fn explicit_run_command_enabled(&self, command: CellEditorCommand) -> Option<bool> {
-        let ready = self.explicit_run_start_guard().is_ok();
-        match command {
-            CellEditorCommand::TestCurrentUi => Some(
-                ready
-                    && self
-                        .project_controller
-                        .active_document()
-                        .is_some_and(|(_, kind)| kind == EditorKind::Ui),
+        self.explicit_run_command_enabled_with_gate(command, &std::cell::OnceCell::new())
+    }
+
+    /// A menu projection may share this read-only gate for one synchronous pass.
+    /// Actual execution still rechecks `explicit_run_start_guard` at action time.
+    pub(super) fn explicit_run_command_enabled_with_gate(
+        &self,
+        command: CellEditorCommand,
+        ready: &std::cell::OnceCell<bool>,
+    ) -> Option<bool> {
+        let applicable = match command {
+            CellEditorCommand::TestCurrentUi => self
+                .project_controller
+                .active_document()
+                .is_some_and(|(_, kind)| kind == EditorKind::Ui),
+            CellEditorCommand::PreviewCurrentResource => matches!(
+                self.project_controller.active_document(),
+                Some((_, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab))
             ),
-            CellEditorCommand::PreviewCurrentResource => Some(
-                ready
-                    && matches!(
-                        self.project_controller.active_document(),
-                        Some((_, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab))
-                    ),
-            ),
-            CellEditorCommand::TryCurrentGraph => Some(
-                ready
-                    && self.author_surface_is_blueprint()
-                    && self.project_controller.blueprint_edit_context().is_some(),
-            ),
-            _ => None,
-        }
+            CellEditorCommand::TryCurrentGraph => {
+                self.author_surface_is_blueprint()
+                    && self.project_controller.blueprint_edit_context().is_some()
+            }
+            _ => return None,
+        };
+        Some(applicable && *ready.get_or_init(|| self.explicit_run_start_guard().is_ok()))
     }
 }

@@ -1879,7 +1879,7 @@ impl CellEditor {
             .project_controller
             .scene_drop_target_id()
             .zip(self.scene_drop_bounds());
-        if configuration.is_some() && configuration == self.scene_drop_configuration {
+        if configuration == self.scene_drop_configuration {
             return;
         }
         let geometry_changed = self
@@ -1914,9 +1914,11 @@ impl CellEditor {
                 .take(65_537)
                 .collect(),
         });
-        self.declarative.runtime_mut().scene_mut().with_widget_mut(
-            self.ids.project_browser,
-            |widget| {
+        // Drop targets contain presentation data, never Widget identities or children.
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.ids.project_browser, |widget| {
                 let browser = widget
                     .as_any_mut()
                     .downcast_mut::<ProjectBrowser>()
@@ -1933,8 +1935,7 @@ impl CellEditor {
                     // An oversized or invalid target never leaves a prior scene target active.
                     let _ = browser.set_drop_targets(Vec::new());
                 }
-            },
-        );
+            });
     }
 
     fn handle_scene_drop(
@@ -2766,6 +2767,15 @@ impl CellEditor {
         command: CellEditorCommand,
         context: &CellEditorCommandContext,
     ) -> bool {
+        self.command_enabled_with_run_gate(command, context, &std::cell::OnceCell::new())
+    }
+
+    fn command_enabled_with_run_gate(
+        &self,
+        command: CellEditorCommand,
+        context: &CellEditorCommandContext,
+        run_gate: &std::cell::OnceCell<bool>,
+    ) -> bool {
         if self.ui_behavior_test_active()
             && !matches!(
                 command,
@@ -2781,7 +2791,7 @@ impl CellEditor {
             return self.project_settings.save_available()
                 && self.project_controller.can_modify_project();
         }
-        if let Some(enabled) = self.explicit_run_command_enabled(command) {
+        if let Some(enabled) = self.explicit_run_command_enabled_with_gate(command, run_gate) {
             return enabled;
         }
         #[cfg(target_arch = "wasm32")]
@@ -3465,11 +3475,12 @@ impl EuiApplication for CellEditor {
 
     fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
         if self.platform.supports_native_menu() {
+            let context = self.command_context();
+            let run_gate = std::cell::OnceCell::new();
             self.commands
                 .groups()
                 .iter()
                 .map(|group| {
-                    let context = self.command_context();
                     NativeMenuGroup::new(
                         group.title,
                         group
@@ -3477,7 +3488,8 @@ impl EuiApplication for CellEditor {
                             .iter()
                             .filter(|command| **command != CellEditorCommand::ImportProject)
                             .flat_map(|command| {
-                                let enabled = self.command_enabled(*command, &context);
+                                let enabled = self
+                                    .command_enabled_with_run_gate(*command, &context, &run_gate);
                                 let title = if *command == CellEditorCommand::Duplicate && !enabled
                                 {
                                     self.basic_command_disabled_reason(*command)

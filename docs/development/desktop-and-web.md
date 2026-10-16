@@ -35,6 +35,38 @@ VS Code 的 “macOS: Debug Cell Editor (.app)” 配置先运行对应打包任
 已有裸进程调试配置仍可使用；外部工具识别应用时优先使用开发包的完整路径或 Bundle ID。
 脚本始终使用 Cargo `--locked`；`--offline` 要求依赖已在本机缓存，`--release` 选择 Release。
 
+面向体积与正常运行的候选包显式使用 `--release`，例如：
+
+```bash
+CARGO_TARGET_DIR=/Volumes/App/codex/cell-release/native-target \
+python3 scripts/package_macos_app.py cell_editor --release --offline \
+  --output /Volumes/App/codex/cell-release/app-bundles
+```
+
+Native Release 打包默认关闭调试信息、剥离符号，使用 Thin LTO 和单个代码生成单元；
+这些参数只传给本次打包的 Cargo 子进程，不修改 workspace 的 Debug／perf 或 Web 配置。
+显式的 `CARGO_PROFILE_RELEASE_DEBUG`、`CARGO_PROFILE_RELEASE_STRIP`、
+`CARGO_PROFILE_RELEASE_LTO`、`CARGO_PROFILE_RELEASE_CODEGEN_UNITS` 环境覆盖仍被保留，
+实际值记录在包的 `cargo_release_overrides` 中。开发调试入口继续使用默认 Debug。
+Release 的首次构建时间通常更长，包体大小以实际文件统计为准，不承诺固定大小。
+本入口保留完整 Editor 功能和内嵌字体；课件项目仍由 Startup 指定位置加载，不自动嵌入包中。
+
+VS Code 的 **macOS: Release Cell Editor (.app)** 配置通过同名 Release 打包任务构建后，
+启动 `/Volumes/App/codex/cell-release/app-bundles/Cell Editor.app` 内的主程序。
+构建缓存集中在 `/Volumes/App/codex/cell-release/native-target`。此优化且剥离符号的配置用于
+Release 运行与体积验收；源码断点调试使用原 Debug 配置。当前路径是本机工作区约定，
+其他 checkout／机器需使用各自的输出位置，受管包来源校验仍会拒绝不同 checkout 覆盖。
+
+2026-10-16在arm64 Mac上的本轮实测：旧课件验收Debug包304,768,787字节；以
+`3c82fa83`的Rust源码和上述四个profile覆盖生成的完整Editor Release包64,023,915字节，
+约缩小79%。这是保留编辑器与全部内置字体的结果，尚未达到20–30MB。
+Native实际打开EngineLesson、运行Main.eui、显示中文与模型、点击播放推进曲轴角度和宿主
+暂停均已观察；没有把此冒烟检查扩写为全部功能或音画同步重验。正式工程PR51的HEAD保持。
+证据在`/Volumes/App/codex/cell-app-size-audit-20261016/`，包本身不包含课件模型与音频。
+
+
+
+
 `--update` 仅接受本 checkout 生成、有开发身份记录且 Bundle ID／Executable 相同的包。
 无身份记录的旧脚本产物和其它应用会拒绝更新，应选择新的 `--output` 目录。
 Bundle 本身及内部的 symlink／特殊文件也会拒绝。脚本暂存并签名验证后通过 macOS 原子目录

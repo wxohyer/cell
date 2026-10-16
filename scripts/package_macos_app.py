@@ -19,6 +19,21 @@ ROOT = Path(__file__).resolve().parents[1]
 APPS = {'cell_editor': ('Cell Editor', 'cell_editor_desktop')}
 MANAGER = 'cell.package_macos_app'
 BUILD_METADATA = Path('Contents/Resources/cell-dev-build.json')
+# Native app packaging only: leave workspace Debug/perf and Web builds unchanged.
+RELEASE_PROFILE_DEFAULTS = {
+    'CARGO_PROFILE_RELEASE_DEBUG': '0',
+    'CARGO_PROFILE_RELEASE_STRIP': 'symbols',
+    'CARGO_PROFILE_RELEASE_LTO': 'thin',
+    'CARGO_PROFILE_RELEASE_CODEGEN_UNITS': '1',
+}
+
+
+def build_environment(release, inherited=None):
+    environment = dict(os.environ if inherited is None else inherited)
+    if release:
+        for key, value in RELEASE_PROFILE_DEFAULTS.items():
+            environment.setdefault(key, value)
+    return environment
 
 
 class PackagingError(ValueError):
@@ -259,7 +274,8 @@ def main(argv=None):
             command.append('--offline')
         if args.release:
             command.append('--release')
-        metadata = json.loads(subprocess.check_output(metadata_command, cwd=ROOT))
+        cargo_environment = build_environment(args.release)
+        metadata = json.loads(subprocess.check_output(metadata_command, cwd=ROOT, env=cargo_environment))
         target = Path(metadata['target_directory'])
         name, binary = APPS[args.package]
         output = args.output.expanduser() if args.output else target / 'app-bundles'
@@ -270,7 +286,7 @@ def main(argv=None):
             if not args.update:
                 raise PackagingError(f'{bundle} already exists; use --update for a managed bundle')
             validate_bundle(bundle, bundle_id, binary, ROOT)
-        subprocess.run(command, cwd=ROOT, check=True)
+        subprocess.run(command, cwd=ROOT, check=True, env=cargo_environment)
         version = next(item['version'] for item in metadata['packages'] if item['name'] == args.package)
         info = {'CFBundleName': name, 'CFBundleDisplayName': name,
                 'CFBundleIdentifier': bundle_id, 'CFBundleExecutable': binary,
@@ -286,6 +302,9 @@ def main(argv=None):
                  'profile': 'release' if args.release else 'debug',
                  'built_at_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
                  'startup_environment': environment}
+        if args.release:
+            build['cargo_release_overrides'] = {
+                key: cargo_environment[key] for key in RELEASE_PROFILE_DEFAULTS}
         bundle = publish_bundle(bundle, binary_source=target / build['profile'] / binary,
                                 icon_source=ROOT / f'icons/assets/app/generated/cell-icon-app-{args.theme}.icns',
                                 info=info, build=build, update=args.update)

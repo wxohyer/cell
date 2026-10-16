@@ -16,6 +16,30 @@
             "options": { "cwd": "${workspaceFolder}" },
             "problemMatcher": ["$rustc"],
             "group": "build"
+        },
+        {
+            "label": "macOS: Package Cell Editor release app",
+            "type": "process",
+            "command": "python3",
+            "args": [
+                "${workspaceFolder}/scripts/package_macos_app.py",
+                "cell_editor",
+                "--release",
+                "--update",
+                "--offline",
+                "--output",
+                "/Volumes/App/codex/cell-release/app-bundles"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "CARGO_TARGET_DIR": "/Volumes/App/codex/cell-release/native-target"
+                }
+            },
+            "problemMatcher": [
+                "$rustc"
+            ],
+            "group": "build"
         }
     ]
 }

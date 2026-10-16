@@ -61,6 +61,46 @@ class OptionsTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             package.parser().parse_args(['--access', 'readonly'])
 
+    def test_release_defaults_are_native_packaging_only_and_preserve_explicit_overrides(self):
+        inherited = {'CARGO_TARGET_DIR': '/cache', 'CARGO_PROFILE_RELEASE_LTO': 'off',
+                     'CARGO_PROFILE_RELEASE_DEBUG': '2'}
+        self.assertEqual(package.build_environment(False, inherited), inherited)
+        release = package.build_environment(True, inherited)
+        self.assertEqual(release['CARGO_TARGET_DIR'], '/cache')
+        self.assertEqual(release['CARGO_PROFILE_RELEASE_LTO'], 'off')
+        self.assertEqual(release['CARGO_PROFILE_RELEASE_DEBUG'], '2')
+        self.assertEqual(release['CARGO_PROFILE_RELEASE_STRIP'], 'symbols')
+        self.assertEqual(release['CARGO_PROFILE_RELEASE_CODEGEN_UNITS'], '1')
+        self.assertNotIn('CARGO_PROFILE_RELEASE_STRIP', inherited)
+
+    def test_release_cli_applies_and_records_the_effective_profile(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            metadata = {'target_directory': temporary,
+                        'packages': [{'name': 'cell_editor', 'version': '0.1.0'}]}
+            with mock.patch.object(sys, 'platform', 'darwin'), \
+                 mock.patch.dict(os.environ, {'CARGO_TARGET_DIR': temporary}, clear=True), \
+                 mock.patch.object(package.subprocess, 'check_output', side_effect=[
+                     json.dumps(metadata).encode(), 'b' * 40, b'']) as query, \
+                 mock.patch.object(package.subprocess, 'run') as build, \
+                 mock.patch.object(package, 'publish_bundle', return_value=Path(temporary) / 'Cell Editor.app') as publish, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(package.main(['--release', '--offline', '--output', temporary]), 0)
+                command = build.call_args.args[0]
+                self.assertIn('--release', command)
+                self.assertIn('--locked', command)
+                self.assertIn('--offline', command)
+                actual = build.call_args.kwargs['env']
+                self.assertEqual(query.call_args_list[0].kwargs['env'], actual)
+                for key, value in package.RELEASE_PROFILE_DEFAULTS.items():
+                    self.assertEqual(actual[key], value)
+                receipt = publish.call_args.kwargs['build']
+                self.assertEqual(receipt['profile'], 'release')
+                self.assertEqual(receipt['cargo_release_overrides'], package.RELEASE_PROFILE_DEFAULTS)
+                self.assertEqual(publish.call_args.kwargs['binary_source'],
+                                 Path(temporary) / 'release/cell_editor_desktop')
+                self.assertNotIn('CARGO_PROFILE_RELEASE_STRIP',
+                                 publish.call_args.kwargs['info'].get('LSEnvironment', {}))
+
     def test_cli_build_and_metadata_keep_locked_and_offline(self):
         with tempfile.TemporaryDirectory() as temporary:
             metadata = {'target_directory': temporary,

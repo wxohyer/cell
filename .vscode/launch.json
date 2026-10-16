@@ -18,6 +18,16 @@
             // }
         },
         {
+            "name": "macOS: Release Cell Editor (.app)",
+            "type": "lldb",
+            "request": "launch",
+            "preLaunchTask": "macOS: Package Cell Editor release app",
+            "program": "/Volumes/App/codex/cell-release/app-bundles/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+            "cwd": "${workspaceFolder}",
+            "args": [],
+            "stopOnEntry": false
+        },
+        {
             "name": "Debug executable 'cell_editor_desktop'",
             "type": "lldb",
             "request": "launch",

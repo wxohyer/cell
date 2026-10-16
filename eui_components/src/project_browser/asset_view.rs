@@ -810,8 +810,14 @@ impl Widget for ProjectAssetView {
                             10.5,
                             (bounds.width() - 12.0).max(0.0),
                         );
+                        let text_bounds =
+                            renderer.layout_text(&label, 10.5, Vec2::ZERO, None).bounds;
                         renderer.draw_text(
-                            Vec2::new(bounds.min.x + 6.0, bounds.max.y - 19.0),
+                            Vec2::new(
+                                bounds.min.x + (bounds.width() - text_bounds.width()) * 0.5
+                                    - text_bounds.min.x,
+                                bounds.max.y - 19.0,
+                            ),
                             &label,
                             self.style.text,
                             10.5,

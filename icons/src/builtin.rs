@@ -111,6 +111,7 @@ pub mod navigation {
 pub mod resources {
     use super::IconRef;
     pub const ANIMATION: IconRef = IconRef::from_static("cell/resources/animation");
+    pub const AUDIO: IconRef = IconRef::from_static("cell/resources/audio");
     pub const BLUEPRINT_SCENE: IconRef = IconRef::from_static("cell/resources/blueprint-scene");
     pub const CAMERA: IconRef = IconRef::from_static("cell/resources/camera");
     pub const CAMERA_FLY: IconRef = IconRef::from_static("cell/resources/camera-fly");
@@ -889,6 +890,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 0f0de8ad3b2cbce3a76f8dae6fbf3ea9885b96900b5cc747a5d40da6112aaaca
             "assets/resources/animation.svg" => {
                 include_bytes!("../packs/cell/assets/resources/animation.svg")
+            }
+            // sha256: 9f2f46df7b98cdcd8463e54b27b82bccd4638755b2fa679696bb96fbc50d1b13
+            "assets/resources/audio.svg" => {
+                include_bytes!("../packs/cell/assets/resources/audio.svg")
             }
             // sha256: 8213c1cb7512eb28c5a7d8301a6fdb1b25b991f2b43060dfec022741098b2cc5
             "assets/resources/blueprint-scene-16.svg" => {

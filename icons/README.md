@@ -11,7 +11,7 @@ EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调�
 Orbit、PlanarMove、Fly 三个 Camera Controller 使用自有 SVG，均包含 24 与 16 逻辑像素版本。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 155 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 156 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -33,6 +33,7 @@ let pixels = registry.prepare_raster(&icon, 32, 32, 16)?;
 | --- | --- | --- |
 | 收起文件夹 | `cell/navigation/folder` | `navigation::FOLDER` |
 | 展开文件夹 | `cell/navigation/folder-open` | `navigation::FOLDER_OPEN` |
+| 音频资源 | `cell/resources/audio` | `resources::AUDIO` |
 | 蓝图场景 | `cell/resources/blueprint-scene` | `resources::BLUEPRINT_SCENE` |
 | UI 场景 | `cell/resources/ui-scene` | `resources::UI_SCENE` |
 | 3D 场景 | `cell/resources/scene-3d` | `resources::SCENE_3D` |

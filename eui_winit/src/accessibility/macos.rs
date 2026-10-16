@@ -193,7 +193,10 @@ struct NodeMapping {
 impl NodeMapping {
     fn id(&mut self, widget: WidgetId) -> NodeId {
         *self.ids.entry(widget).or_insert_with(|| {
-            self.next += 1;
+            self.next = self
+                .next
+                .checked_add(1)
+                .expect("AX node identity space exhausted");
             let id = NodeId(self.next);
             self.reverse.insert(id, widget);
             id
@@ -215,6 +218,18 @@ impl NodeMapping {
         root.set_transform(accesskit::Affine::scale(scale));
         root.set_children(vec![child]);
         nodes.insert(ROOT, root);
+        // Keep all nodes in the complete semantic tree, including scrollable offscreen nodes.
+        // Removed widgets must release their mappings and reject late native actions. Platform
+        // IDs remain monotonic so a stale action can never address a different new widget.
+        self.ids.retain(|_, id| nodes.contains_key(id));
+        self.reverse.retain(|id, _| nodes.contains_key(id));
+        // A large temporary document should not permanently retain its peak hash table capacity.
+        if self.ids.capacity() > 256 && self.ids.len() < self.ids.capacity() / 4 {
+            self.ids.shrink_to(self.ids.len().saturating_mul(2));
+        }
+        if self.reverse.capacity() > 256 && self.reverse.len() < self.reverse.capacity() / 4 {
+            self.reverse.shrink_to(self.reverse.len().saturating_mul(2));
+        }
         (nodes, focus)
     }
     fn node(
@@ -434,6 +449,52 @@ mod tests {
         assert!(requested.load(Ordering::Acquire));
         *activation.initial_tree.lock().unwrap() = None;
         assert!(activation.request_initial_tree().is_none());
+    }
+    #[test]
+    fn removed_nodes_release_mapping_and_reject_stale_actions_without_reusing_ids() {
+        let root_id = WidgetId::new_v4();
+        let mut root = source(root_id);
+        root.semantics = WidgetSemantics::with_role(SemanticsRole::Group);
+        let mut mapping = NodeMapping::default();
+        let mut removed_ids = Vec::new();
+        let mut stable_root = None;
+        for _ in 0..128 {
+            let child = source(WidgetId::new_v4());
+            root.children = vec![child];
+            let (nodes, _) = mapping.convert(&root, "Mapping lifetime", 1.0);
+            let current_root = mapping.ids[&root_id];
+            assert_eq!(*stable_root.get_or_insert(current_root), current_root);
+            // One root, one input and its virtual TextRun; the window has a fixed ID.
+            assert_eq!(mapping.ids.len(), nodes.len() - 1);
+            assert_eq!(mapping.reverse.len(), nodes.len() - 1);
+            for &old in &removed_ids {
+                assert!(
+                    mapping
+                        .action(ActionRequest {
+                            action: Action::Focus,
+                            target_tree: TreeId::ROOT,
+                            target_node: old,
+                            data: None,
+                        })
+                        .is_none()
+                );
+            }
+            let id = mapping.ids[&root.children[0].id];
+            assert!(!removed_ids.contains(&id));
+            removed_ids.push(id);
+        }
+        root.children = (0..1024).map(|_| source(WidgetId::new_v4())).collect();
+        mapping.convert(&root, "Temporary large document", 1.0);
+        assert!(mapping.ids.capacity() > 1024);
+        root.children.clear();
+        let (nodes, _) = mapping.convert(&root, "Mapping lifetime", 1.0);
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(mapping.ids.len(), 1);
+        assert_eq!(mapping.reverse.len(), 1);
+        assert!(mapping.ids.capacity() <= 256);
+        assert!(mapping.reverse.capacity() <= 256);
+        assert!(mapping.text_runs.is_empty());
+        assert!(mapping.text_offsets.is_empty());
     }
     #[test]
     fn sensitive_input_uses_native_secure_role_without_value_selection_or_text_runs() {

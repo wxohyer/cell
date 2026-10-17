@@ -14,6 +14,8 @@ pub const PUBLIC_NUMBER_TASK_PROFILE: &str =
     blueprint_definition::function_library::PUBLIC_NUMBER_TASK_WASM_PROFILE;
 pub const ANIMATOR_TASK_PROFILE: &str =
     blueprint_definition::function_library::ANIMATOR_TASK_WASM_PROFILE;
+pub const SYNC_NUMBER_PROFILE: &str =
+    blueprint_definition::function_library::SYNC_NUMBER_WASM_PROFILE;
 pub fn supported_profile(profile: &str) -> bool {
     matches!(
         profile,
@@ -23,6 +25,7 @@ pub fn supported_profile(profile: &str) -> bool {
             | HOST_TASK_PROFILE
             | PUBLIC_NUMBER_TASK_PROFILE
             | ANIMATOR_TASK_PROFILE
+            | SYNC_NUMBER_PROFILE
     )
 }
 pub const SECTION_NAME: &str = "cell.blueprint.functions.v1";
@@ -145,21 +148,22 @@ impl ModuleSection {
                 .iter()
                 .find(|function| function.id == entry.function_id)
                 .ok_or_else(|| invalid("entry names an absent function".into()))?;
-            if function.call_kind != CallableKind::Task
-                || function.effect
-                    != if matches!(
+            if self.profile != SYNC_NUMBER_PROFILE
+                && (function.call_kind != CallableKind::Task
+                    || function.effect
+                        != if matches!(
+                            self.profile.as_str(),
+                            PUBLIC_NUMBER_TASK_PROFILE | ANIMATOR_TASK_PROFILE
+                        ) {
+                            CallableEffect::Write
+                        } else {
+                            CallableEffect::Compute
+                        }
+                    || function.state_model != CallableStateModel::Invocation
+                    || (!matches!(
                         self.profile.as_str(),
-                        PUBLIC_NUMBER_TASK_PROFILE | ANIMATOR_TASK_PROFILE
-                    ) {
-                        CallableEffect::Write
-                    } else {
-                        CallableEffect::Compute
-                    }
-                || function.state_model != CallableStateModel::Invocation
-                || (!matches!(
-                    self.profile.as_str(),
-                    HOST_TASK_PROFILE | PUBLIC_NUMBER_TASK_PROFILE | ANIMATOR_TASK_PROFILE
-                ) && !function.capabilities.is_empty())
+                        HOST_TASK_PROFILE | PUBLIC_NUMBER_TASK_PROFILE | ANIMATOR_TASK_PROFILE
+                    ) && !function.capabilities.is_empty()))
             {
                 return Err(invalid(
                     "guest profile requires host-free compute Tasks with invocation state".into(),

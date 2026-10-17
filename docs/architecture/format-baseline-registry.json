@@ -4757,6 +4757,38 @@
       "families": [
         "cell.buffer_wire"
       ]
+    },
+    {
+      "owner": "blueprint_function_wasm/src/sync_policy.rs",
+      "function": "canonical",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "review": "internal_derived_code_identity; canonical recursive key ordering and scalar JSON escaping for the validator-built bounded original package/module/entry/contract/policy/transform/budget binding; used for SHA-256, not a document or guest execution grant; original sealed section decoding remains the owned codec",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/application_runtime_host/function_tasks/web.rs",
+      "function": "host_request",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "internal_task_only_transport; 128-byte deny_unknown_fields nested Worker request receipt; canonical u64 identity and shared HostTask GuestRequest decode; existing C3 task-only callback, no author publication or new persistent format family; exact live Run/Owner/grant authority remains in the original dispatcher",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/application_runtime_host/function_tasks/web.rs",
+      "function": "number_request",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "internal_task_only_transport; 128-byte deny_unknown_fields nested Worker request receipt; exact shared public Number SDK decode; existing C3 task-only callback, no author publication or new persistent format family; exact live Run/Owner/grant authority remains in the original dispatcher",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/application_runtime_host/function_tasks/web.rs",
+      "function": "animator_request",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "internal_task_only_transport; 128-byte deny_unknown_fields nested Worker request receipt; exact shared Animator SDK decode; existing C3 task-only callback, no author publication or new persistent format family; exact live Run/Owner/grant authority remains in the original dispatcher",
+      "families": []
     }
   ]
 }

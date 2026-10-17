@@ -5,6 +5,8 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 pub mod bytes;
 pub use bytes::*;
 pub mod library;
+mod library_sync;
+pub use library_sync::LibrarySyncMeter;
 mod library_projection;
 #[cfg(test)]
 mod library_projection_tests;
@@ -34,7 +36,7 @@ pub use value::{Value, ValueType};
 mod prepared_program;
 pub use prepared_program::MAX_PREPARED_SCRATCH_BYTES;
 mod run_support;
-pub use run_support::MAX_BYTES_PROCESSING;
+pub use run_support::{MAX_BYTES_PROCESSING, MAX_SYNC_INITIALIZATION_WORK};
 mod value_compute;
 pub use prepared_program::{MAX_PREPARED_INDEX_BYTES, PreparedProgram, PreparedProgramCost};
 

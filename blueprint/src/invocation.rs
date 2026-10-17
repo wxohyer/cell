@@ -236,6 +236,8 @@ pub struct ProgramInvocation {
     scope: InvocationScope,
     limits: ExecutionLimits,
     budget: RunBudget,
+    sync_tick_remaining: u32,
+    sync_tick_used: u32,
     frames: Vec<Frame>,
     state: InvocationState,
     host_epoch: Option<u64>,
@@ -341,6 +343,8 @@ impl ProgramInvocation {
             scope,
             limits,
             budget,
+            sync_tick_remaining: 0,
+            sync_tick_used: 0,
             frames: vec![frame],
             state: InvocationState::Ready,
             host_epoch: None,
@@ -1374,7 +1378,11 @@ impl ProgramInvocation {
                 };
                 break;
             }
-            if let Err(error) = self.tick(host) {
+            self.sync_tick_remaining = slice_steps - consumed;
+            self.sync_tick_used = 0;
+            let result = self.tick(host);
+            consumed = consumed.saturating_add(self.sync_tick_used);
+            if let Err(error) = result {
                 self.state = InvocationState::Faulted(error);
                 break;
             }
@@ -2036,11 +2044,66 @@ impl ProgramInvocation {
                     self.capture_debug_wait(host, &call)?;
                     return Ok(());
                 }
-                let outputs = match public_target {
-                    Some(target) => {
-                        host.library_public_function(&self.scope, &call, binding, target, args)
+                let outputs = if binding.is_sync_number_wasm() {
+                    let input = match args.values().next() {
+                        Some(Value::Float(input)) if args.len() == 1 => *input,
+                        _ => {
+                            return Err(self.record_library_error(
+                                binding,
+                                crate::LibraryCallError::new(
+                                    crate::LibraryCallErrorKind::Input,
+                                    "cell.library.sync_input",
+                                    "direct Number input is absent",
+                                ),
+                            ));
+                        }
+                    };
+                    let meter = crate::LibrarySyncMeter::new_with_slice(
+                        self.budget.clone(),
+                        self.sync_tick_remaining,
+                    )
+                    .map_err(|e| self.record_library_error(binding, e))?;
+                    let result =
+                        host.library_sync_number(&self.scope, &call, binding, input, meter.clone());
+                    self.sync_tick_used =
+                        self.sync_tick_used.saturating_add(meter.slice_steps_used());
+                    self.sync_tick_remaining = self
+                        .sync_tick_remaining
+                        .saturating_sub(meter.slice_steps_used());
+                    let result = match result {
+                        Ok(value) => meter.complete().map(|_| value),
+                        Err(error) => {
+                            meter.close();
+                            Err(error)
+                        }
+                    };
+                    result.and_then(|value| {
+                        if !value.is_finite() {
+                            return Err(crate::LibraryCallError::new(
+                                crate::LibraryCallErrorKind::Output,
+                                "cell.library.sync_output",
+                                "direct Number result must be finite",
+                            ));
+                        }
+                        Ok([(
+                            binding
+                                .outputs()
+                                .keys()
+                                .next()
+                                .expect("validated sync output")
+                                .to_owned(),
+                            Value::Float(if value == 0.0 { 0.0 } else { value }),
+                        )]
+                        .into_iter()
+                        .collect())
+                    })
+                } else {
+                    match public_target {
+                        Some(target) => {
+                            host.library_public_function(&self.scope, &call, binding, target, args)
+                        }
+                        None => host.library_function(&self.scope, &call, binding, args),
                     }
-                    None => host.library_function(&self.scope, &call, binding, args),
                 }
                 .map_err(|e| self.record_library_error(binding, e))?;
                 let outputs = binding

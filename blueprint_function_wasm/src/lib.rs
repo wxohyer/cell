@@ -12,6 +12,8 @@ pub mod pack;
 pub mod package;
 pub mod profile;
 pub mod section;
+pub mod sync_guest;
+pub mod sync_policy;
 
 pub use profile::{ModuleError, ModuleErrorKind, ValidatedModule, scalar_features};
 pub use section::{ModuleEntry, ModuleSection};

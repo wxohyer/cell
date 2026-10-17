@@ -1062,3 +1062,17 @@ reload+正式Open完整project验证。每轮只有一runtime帧，不claim时�
 Root两Native首轮/新进程cold均complete、监督exit0、五Console采样及每轮8完整Query/Stop/validated空Save/会话history-cursor保持；cold独立机器empty-state未提供，单runtime帧不称时序运动。controls返回70不是失败71，Python父limit读数不是GUI App RLIMIT。硬内存、FD/子孙/文件网络完整沙箱、Linux及GUI failure71仍不claim。Web9059有效输入与同14fixed产品不变，沿C3d新字节first/cold继承，不做无变化Trunk/Chrome重跑。
 
 当前仅本阶段源码/证据待Root复核提交，不把组件或正常业务运行扩写为全部M6/DE完成。见[C4证据](../evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)。
+
+
+## 2026-10-17 M6D2 正式同步 Number 合同（Main 组件16与共享wasm检查通过）
+
+在正式 C4 提交 c3f5876d 上仅接入 D2 的独立 cell.sync-number.v1、闭集SDK源语言、原包
+证书/派生政策和 Core/Runtime 真同步接口；旧三 Task profile 与已接受 C3/C4 保留。
+Main 实际 SDK4、IEEE1、宏1、certificate4、原meter5、VM直接同步求值1，共16/0/0，
+每门 source/index/lock 保持；首-vv编译来源为09ff。静态包与cell_runtime的共享wasm32 lib
+检查exit0，无EUI/App依赖或编译。
+
+这是已批准的底层合同/组件阶段，没有新增Editor作者、Native/Web执行器或实例池；
+不将共享wasm检查记成Chrome运行，也不把既有C3/C4 GUI改称新D2运行。同步作者与双端
+实际运行由D3/E3接续；E1/E2及D4/D5/E4尚未提前接入。原证据与范围见
+[D2精选组件记录](../evidence/blueprint-sync-number-d2-2026-10-17/README.md)。

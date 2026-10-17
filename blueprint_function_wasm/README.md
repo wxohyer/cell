@@ -10,6 +10,12 @@ WASM 函数库的静态包校验、打包工具与有界 Native/Web 执行器。
 [标量契约](../docs/architecture/blueprint-function-library-contract-v1.md)、
 [阶段进展](../docs/development/blueprint-function-library-progress.md)。
 
+M6D2 的正式独立 Number Function profile、SDK 源语言、精确原包证书与 VM 累计计费入口见
+[同步 Number Function 合同](docs/sync-number-function-d2.md)。Main 本阶段 Native 组件16项与
+共享 wasm 静态检查已通过；Native/Web 执行器和 Editor 作者接入仍属后续 E2/D3/E3，
+既有 C3/C4 双端 GUI 证据保留原来源，详见
+[D2 组件证据](../docs/evidence/blueprint-sync-number-d2-2026-10-17/README.md)。
+
 ## 静态入口
 
 - `ValidatedModule::validate` 先限制原始字节和解析预算，再执行 Core WASM/profile 验证，

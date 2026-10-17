@@ -331,6 +331,25 @@ impl Host for RuntimeHost<'_> {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+    fn library_sync_number(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        input: f64,
+        meter: LibrarySyncMeter,
+    ) -> Result<f64, LibraryCallError> {
+        self.library_preflight(scope, call, binding)?;
+        if !binding.is_sync_number_wasm() || !input.is_finite() {
+            return Err(library_protocol("invalid direct Number profile/input"));
+        }
+        let result = self
+            .dispatcher
+            .library_sync_number(scope, call, binding, input, meter);
+        // Recheck current exact authorization before accepting a synchronous result.
+        self.library_preflight(scope, call, binding)?;
+        result
+    }
     fn library_function(
         &mut self,
         scope: &InvocationScope,

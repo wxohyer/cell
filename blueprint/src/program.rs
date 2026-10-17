@@ -1904,6 +1904,18 @@ pub trait Host {
     ) -> Result<(), String> {
         Err("event dispatcher unavailable".into())
     }
+    /// True synchronous direct Number profile. The short-lived meter is backed
+    /// by this invocation's original shared budget, including nested evaluations.
+    fn library_sync_number(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &crate::CompiledLibraryCall,
+        _input: f64,
+        _meter: crate::LibrarySyncMeter,
+    ) -> Result<f64, crate::LibraryCallError> {
+        Err(crate::LibraryCallError::unavailable())
+    }
     fn library_function(
         &mut self,
         _scope: &InvocationScope,

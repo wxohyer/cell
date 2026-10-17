@@ -6,6 +6,7 @@ mod args;
 mod data;
 mod expand;
 mod signature;
+mod sync_number;
 mod typed_expand;
 #[proc_macro_derive(BlueprintData, attributes(blueprint))]
 pub fn blueprint_data(input: TokenStream) -> TokenStream {
@@ -37,3 +38,13 @@ pub fn blueprint_library(input: TokenStream) -> TokenStream {
 
 #[cfg(test)]
 mod tests;
+
+/// Compile a closed Number expression to portable source IR. This macro does not
+/// compile arbitrary Rust, grant execution permission, or create a certificate.
+#[proc_macro]
+pub fn blueprint_sync_number(input: TokenStream) -> TokenStream {
+    syn::parse::<syn::ExprClosure>(input)
+        .and_then(sync_number::expand)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}

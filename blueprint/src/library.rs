@@ -577,6 +577,9 @@ impl CompiledLibraryCall {
     pub fn is_write(&self) -> bool {
         self.spec.effect == CallableEffect::Write
     }
+    pub fn is_sync_number_wasm(&self) -> bool {
+        matches!(&self.reference.implementation,ImplementationRef::Wasm {profile,..} if profile==SYNC_NUMBER_WASM_PROFILE)
+    }
     pub fn is_task(&self) -> bool {
         self.spec.call_kind == CallableKind::Task
     }

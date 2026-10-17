@@ -13,6 +13,7 @@ mod native;
 pub mod public_number_host;
 mod scalar;
 mod static_author;
+pub mod sync_number;
 pub use static_author::StaticAuthorValue;
 pub mod task;
 pub mod typed;
@@ -40,4 +41,6 @@ pub use native::{
 pub use scalar::{BlueprintOutputs, BlueprintScalar};
 
 #[cfg(feature = "macros")]
-pub use cell_blueprint_function_macros::{BlueprintData, blueprint_function, blueprint_library};
+pub use cell_blueprint_function_macros::{
+    BlueprintData, blueprint_function, blueprint_library, blueprint_sync_number,
+};

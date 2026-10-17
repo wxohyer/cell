@@ -110,6 +110,16 @@ pub trait HostDispatcher {
     ) -> Result<(), LibraryCallError> {
         Err(crate::library_observations::observation_permission())
     }
+    fn library_sync_number(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &CompiledLibraryCall,
+        _input: f64,
+        _meter: blueprint::LibrarySyncMeter,
+    ) -> Result<f64, LibraryCallError> {
+        Err(LibraryCallError::unavailable())
+    }
     fn library_function(
         &mut self,
         _scope: &InvocationScope,

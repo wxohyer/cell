@@ -84,7 +84,23 @@ pub struct ValidatedModule {
 }
 impl ValidatedModule {
     pub fn validate(bytes: Arc<[u8]>) -> Result<Self, ModuleError> {
-        let section = validate_binary(&bytes)?;
+        // Sync Number has a separate, strictly smaller stateless binary ABI.
+        let mut sync_profile = false;
+        if bytes.len() <= MAX_MODULE_BYTES {
+            for payload in Parser::new(0).parse_all(&bytes) {
+                if let Payload::CustomSection(custom) = payload? {
+                    if custom.name() == SECTION_NAME {
+                        sync_profile = ModuleSection::decode(custom.data())?.profile
+                            == crate::section::SYNC_NUMBER_PROFILE;
+                    }
+                }
+            }
+        }
+        let section = if sync_profile {
+            crate::sync_policy::validate_profile(&bytes)?
+        } else {
+            validate_binary(&bytes)?
+        };
         let digest = sha256(&bytes);
         Ok(Self {
             bytes,

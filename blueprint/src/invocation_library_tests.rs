@@ -105,6 +105,7 @@ struct LibraryHost {
     boundary: bool,
     cancelled: usize,
     public_calls: usize,
+    sync_unmetered: bool,
 }
 impl Host for LibraryHost {
     fn variable_get(&mut self, _: &InvocationScope, _: VariableId) -> Result<Value, String> {
@@ -154,6 +155,24 @@ impl Host for LibraryHost {
     }
     fn safe_point_required(&self) -> bool {
         self.boundary && self.calls > 0
+    }
+    fn library_sync_number(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        _: &CompiledLibraryCall,
+        input: f64,
+        meter: crate::LibrarySyncMeter,
+    ) -> Result<f64, LibraryCallError> {
+        self.calls += 1;
+        if !self.sync_unmetered {
+            meter.initialize(100)?;
+            meter.reserve_output(8)?;
+            for _ in 0..6 {
+                meter.charge(1)?;
+            }
+        }
+        Ok(input * 2.0 + 1.0)
     }
     fn library_function(
         &mut self,
@@ -973,5 +992,132 @@ fn public_library_writer_uses_distinct_task_hook_and_waits_for_typed_resume() {
     assert_eq!(
         complete(&mut invocation, &mut host, 3),
         InvocationState::Completed(Default::default())
+    );
+}
+
+#[test]
+fn sync_number_direct_entry_caches_aliases_and_requires_actual_vm_meter_accounting() {
+    let mut library: LibrarySpec = serde_json::from_str(include_str!(
+        "../../blueprint_definition/fixtures/function_library/scalar-library.json"
+    ))
+    .unwrap();
+    library.functions[0].inputs.truncate(1);
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let reference = ExactCallableRef {
+        identity: CallableIdentity {
+            library: library.identity(),
+            function_id: "lerp".into(),
+            contract_version: "1.0.0".into(),
+            contract_digest: digest.clone(),
+        },
+        implementation: ImplementationRef::Wasm {
+            package_digest: format!("sha256:{}", "b".repeat(64)),
+            module_digest: format!("sha256:{}", "c".repeat(64)),
+            abi_version: 1,
+            profile: SYNC_NUMBER_WASM_PROFILE.into(),
+            entry_key: 0,
+        },
+    };
+    let call = Arc::new(
+        CompiledLibraryCall::new(reference, &library, &digest, Default::default()).unwrap(),
+    );
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("start", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "call",
+        NodeKind::LibraryFunction { call: call.clone() },
+    ));
+    constant(&mut graph, "input", Value::Float(3.0));
+    graph
+        .connect("input", "out", "call", &port(&call, "a"))
+        .unwrap();
+    graph.add_node(Node::new("sum", NodeKind::Add));
+    graph
+        .connect("call", &port(&call, "result"), "sum", "lhs")
+        .unwrap();
+    graph
+        .connect("call", &port(&call, "result"), "sum", "rhs")
+        .unwrap();
+    let output: PortId = cell_id::SystemIdGenerator.generate();
+    graph.add_node(Node::new(
+        "return",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(output.to_string(), ValueType::Float)]),
+        },
+    ));
+    graph
+        .connect("sum", "sum", "return", &output.to_string())
+        .unwrap();
+    graph.connect_execution("start", "then", "return").unwrap();
+    let (mut program, key) = program(
+        graph,
+        "start",
+        vec![EntryPort {
+            id: output,
+            name: "result".into(),
+            ty: ValueType::Float,
+        }],
+    );
+    program.required_library_calls.push(call);
+    let mut invocation = vm(program.clone(), key.clone());
+    let mut host = LibraryHost::default();
+    let mut reported = 0u64;
+    for _ in 0..100 {
+        if invocation.is_terminal() {
+            break;
+        }
+        let result = invocation.step(&mut host, 1000);
+        assert!(result.steps_consumed <= 1000);
+        reported += u64::from(result.steps_consumed);
+    }
+    assert_eq!(
+        reported,
+        invocation.steps_used(),
+        "scheduler report includes actual sync dispatch/output/gas instructions"
+    );
+    assert_eq!(
+        host.calls, 1,
+        "two aliases must use the original Pure frame cache"
+    );
+    assert_eq!(
+        invocation.state(),
+        &InvocationState::Completed(BTreeMap::from([(output, Value::Float(14.0))]))
+    );
+    assert!(invocation.steps_used() >= 8);
+    let mut tiny = vm(program.clone(), key.clone());
+    let mut tiny_host = LibraryHost::default();
+    for _ in 0..100 {
+        if tiny.is_terminal() {
+            break;
+        }
+        let result = tiny.step(&mut tiny_host, 2);
+        assert!(result.steps_consumed <= 2);
+    }
+    assert_eq!(
+        tiny.library_error().unwrap().kind,
+        LibraryCallErrorKind::Budget
+    );
+    assert_eq!(
+        tiny.library_error().unwrap().code,
+        "cell.library.sync_slice_budget"
+    );
+    assert_eq!(
+        tiny_host.calls, 1,
+        "slice refusal must not restart or complete the guest"
+    );
+    let mut invocation = vm(program, key);
+    let mut host = LibraryHost {
+        sync_unmetered: true,
+        ..Default::default()
+    };
+    for _ in 0..100 {
+        if invocation.is_terminal() {
+            break;
+        }
+        invocation.step(&mut host, 1000);
+    }
+    assert_eq!(
+        invocation.library_error().unwrap().code,
+        "cell.library.sync_meter"
     );
 }

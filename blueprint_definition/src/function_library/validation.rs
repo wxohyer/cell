@@ -776,6 +776,7 @@ impl ExactCallableRef {
                             | HOST_TASK_WASM_PROFILE
                             | PUBLIC_NUMBER_TASK_WASM_PROFILE
                             | ANIMATOR_TASK_WASM_PROFILE
+                            | SYNC_NUMBER_WASM_PROFILE
                     )
                 {
                     return Err(reject(
@@ -850,6 +851,30 @@ pub fn validate_wasm_library_profile(library: &LibrarySpec, profile: &str) -> Re
 }
 /// Author snapshots and exact resolved calls share the same profile semantics.
 pub(crate) fn validate_wasm_callable(function: &CallableSpec, profile: &str) -> Result {
+    if profile == SYNC_NUMBER_WASM_PROFILE {
+        let number = |ports: &[CallablePortSpec]| {
+            ports.len() == 1 && ports[0].value_type == ScalarType::Number
+        };
+        if function.call_kind != CallableKind::Function
+            || function.effect != CallableEffect::Compute
+            || function.state_model != CallableStateModel::Invocation
+            || function.determinism != CallableDeterminism::InputDeterministic
+            || function.query_epoch != QueryEpoch::None
+            || function.host_context.is_some()
+            || !function.capabilities.is_empty()
+            || !function.errors.is_empty()
+            || !function.parameters.is_empty()
+            || !number(&function.inputs)
+            || !number(&function.outputs)
+        {
+            return Err(reject(
+                LibraryErrorCode::InvalidImplementation,
+                "implementation.profile",
+                "sync Number requires one Number input/output, deterministic invocation compute Function, no Host/parameters/errors",
+            ));
+        }
+        return Ok(());
+    }
     if profile != TYPED_WASM_PROFILE
         && (function
             .inputs

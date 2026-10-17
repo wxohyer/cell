@@ -37,6 +37,8 @@ pub const SCALAR_WASM_PROFILE: &str = "cell.scalar.v1";
 /// A distinct host-free Task ABI for call-scoped buffer transport.
 pub const BUFFER_WASM_PROFILE: &str = "cell.buffer.v1";
 pub const TYPED_WASM_PROFILE: &str = "cell.typed.v1";
+/// Explicit direct Number Function ABI; no memory, Host, or retained guest state.
+pub const SYNC_NUMBER_WASM_PROFILE: &str = "cell.sync-number.v1";
 
 strict_map_struct! {
 #[derive(Clone, Debug, PartialEq, Serialize)]

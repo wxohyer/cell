@@ -189,3 +189,6 @@ M6C3d 显式 `guest:true,profile:"cell.host.animator.task.v1"` 只接受原
 `host_context="animator"` owned read/seek Tasks，真实ctx.animator_read/animator_seek
 等待原typed回执后恢复。new raw/ABI与旧profile分离；详
 [SDK合同](../blueprint_function/docs-animator-host-task.md)。
+`blueprint_sync_number!(|value| value*2.0+1.0)` 单独编译受限 Number 表达式 IR，拒绝任意调用、
+状态、await 和转换；实际 WASM 生成、正式包验证及预算入口见
+[同步 Number Function](../blueprint_function_wasm/docs/sync-number-function-d2.md)。源码未验收。

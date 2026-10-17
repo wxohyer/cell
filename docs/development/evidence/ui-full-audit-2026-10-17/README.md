@@ -1,7 +1,10 @@
 # UI 全链路走查与分阶段修复（2026-10-17）
 
-基线为 `c4a89552` 加上一轮已验证、待 Native 验收的工作树补修。此次修复独立分阶段提交，
-前次补修仍保留在工作树；不把它们混为已经完成 Native 验收的交付。
+本轮基线为 `c4a89552` 加前一轮工作树补修，后续修复按阶段独立提交。
+当前已恢复真实 Native 走查，组件库清理、屏外普通图元、活动表面与状态栏补修分别
+提交为 `51c8554b`、`5fafb2ae`、`b1eb941c`。冷图片/磁盘缩略图完成仍触发全局布局、
+连续材质切换出现持久 Busy 的问题在追加修复，整轮验收尚未结束。
+下文锁屏与磁盘授权等待段落保留当时状态，不能视为当前已通过或当前仍阻塞的结论。
 原始生成物位于 `/Volumes/App/codex/cell-ui-full-audit-2026-10-17`，
 原始日志/测量数据的大小与 SHA-256 见 [artifact-hashes.json](artifact-hashes.json)。
 
@@ -203,3 +206,20 @@ Scene空闲19.646秒、调试暂停空闲21.569秒均0帧/0上传/0present。
 保留表面回归覆盖隐藏债/捕获焦点、titlebar Draft取消与已派发写入保留，
 真实Input Collector回归检查UI/Scene各6滚轮帧0Layout且作品权威不变。
 冷图片/磁盘缩略图完成触发的另一路全局刷新仍在修正，材质Busy仍待独立验收。
+
+## 九宫格、一般路径与内层阴影裁剪补齐
+
+进一步确认完全屏外九宫格仍发16顶点；一般polygon/AA/open stroke仍追加屏外mesh。
+保持原几何算法及输入验证，仅按实际外缘决定是否追加，保留急角miter、Round cap、
+部分相交、无clip捕获与异常坐标原路径。
+
+还确认polygon与混合圆角阴影丢失Renderer当前clip。ScrollView最后补外层viewport
+会掩盖普通案例，更窄的内容clip仍被突破；现把当前clip传递到阴影填充与blur环。
+真实ScrollView内层clip、offset0/10、部分/完全屏外共8组回归通过，
+完全屏外不输出mesh，部分相交的原几何与顺序保留并使用正确clip。
+
+graphics完整68通过，EUI完整650通过/1既有忽略；实际Apple M4/Metal原5项加新阴影
+像素回读共6通过。新回读确认clip内白、clip外黑，完全屏外mesh、提交三角形、
+mesh上传字节均0。此为库正式Renderer路径的运行验收；整合Cell新包仍正在构建，
+不将它等同全部面板实际交互通过。
+[详细审计与内存权衡](clip-followup-audit.md)、[计数、门禁与原始日志哈希](clip-followup-report.json)。

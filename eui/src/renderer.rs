@@ -557,12 +557,13 @@ impl<'a> Renderer<'a> {
                     || shadow.spread.abs() > f32::EPSILON
                     || shadow.offset.length_squared() > f32::EPSILON)
         }) {
-            self.builder.add_polygon_shadow(
+            self.builder.add_polygon_shadow_with_clip(
                 points,
                 shadow.offset,
                 shadow.spread,
                 shadow.blur,
                 shadow.color,
+                self.current_clip(),
             );
         }
 
@@ -623,13 +624,14 @@ impl<'a> Renderer<'a> {
                     self.current_clip(),
                 );
             } else {
-                self.builder.add_rounded_rect_shadow(
+                self.builder.add_rounded_rect_shadow_with_clip(
                     rounded,
                     ROUNDED_RECT_SEGMENTS_PER_CORNER,
                     shadow.offset,
                     shadow.spread,
                     shadow.blur,
                     shadow.color,
+                    self.current_clip(),
                 );
             }
         }
@@ -1369,6 +1371,10 @@ fn clip_bounds(clip: Option<Rect>) -> (Vec2, Vec2) {
 }
 
 const IMAGE_MODE: f32 = 5.0;
+
+#[cfg(test)]
+#[path = "renderer/shadow_clip_tests.rs"]
+mod shadow_clip_tests;
 
 #[cfg(test)]
 mod tests {

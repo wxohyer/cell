@@ -219,3 +219,169 @@ fn glyph_clipping_keeps_partial_ink_and_unbounded_source_captures() {
     assert_eq!(mesh.glyphs[0].min, Vec2::new(99.5, 20.));
     assert_eq!(mesh.glyphs[1].min, Vec2::new(200., 20.));
 }
+
+#[test]
+fn completely_clipped_nine_slice_does_not_generate_the_shared_grid() {
+    let mut empty = true;
+    for fill_center in [false, true] {
+        let mut builder = UiMeshBuilder::new();
+        builder.add_nine_slice_grid(
+            [200., 204., 216., 220.],
+            [200., 204., 216., 220.],
+            [0., 0.1, 0.9, 1.],
+            [0., 0.1, 0.9, 1.],
+            Color32::white(),
+            5.,
+            [0.; 4],
+            fill_center,
+            Some(rect(0., 0., 100., 100.)),
+        );
+        let mesh = builder.finish();
+        eprintln!(
+            "nine-slice-count fill_center={fill_center} vertices={} indices={}",
+            mesh.vertices.len(),
+            mesh.indices.len()
+        );
+        empty &= mesh.is_empty();
+    }
+    assert!(
+        empty,
+        "a fully clipped nine-slice grid must not enter the mesh"
+    );
+}
+
+#[test]
+fn nine_slice_clipping_keeps_nonmonotonic_visible_geometry_and_unbounded_captures() {
+    for clip in [None, Some(rect(0., 0., 100., 100.))] {
+        let mut builder = UiMeshBuilder::new();
+        // Both endpoint columns lie outside; an interior column still enters the clip.
+        builder.add_nine_slice_grid(
+            [200., 50., 220., 230.],
+            [20., 24., 36., 40.],
+            [0., 0.1, 0.9, 1.],
+            [0., 0.1, 0.9, 1.],
+            Color32::white(),
+            5.,
+            [0.; 4],
+            true,
+            clip,
+        );
+        let mesh = builder.finish();
+        assert_eq!(mesh.vertices.len(), 16);
+        assert_eq!(mesh.indices.len(), 54);
+        assert_eq!(mesh.vertices[1].pos, Vec2::new(50., 20.));
+    }
+}
+
+#[test]
+fn completely_clipped_polygon_open_stroke_and_path_do_not_generate_mesh() {
+    let points = [
+        Vec2::new(200., 200.),
+        Vec2::new(220., 210.),
+        Vec2::new(230., 200.),
+    ];
+    let clip = Some(rect(0., 0., 100., 100.));
+    let mut empty = true;
+    for case in 0..10 {
+        let mut builder = UiMeshBuilder::new();
+        match case {
+            0 => {
+                builder.add_polygon_with_clip(&points, Some(Color32::white()), None, clip);
+            }
+            1 => {
+                builder.add_polygon_aa_with_clip(&points, 2., Some(Color32::white()), None, clip);
+            }
+            2..=4 => {
+                builder.add_polyline_with_clip(
+                    &points,
+                    Stroke::new(4., Color32::white())
+                        .with_line_cap([LineCap::Flat, LineCap::Round, LineCap::Square][case - 2]),
+                    false,
+                    clip,
+                );
+            }
+            5..=7 => {
+                builder.add_polyline_aa_with_clip(
+                    &points,
+                    Stroke::new(4., Color32::white())
+                        .with_line_cap([LineCap::Flat, LineCap::Round, LineCap::Square][case - 5]),
+                    1.,
+                    clip,
+                );
+            }
+            8 => {
+                let path = math::path::PathBuilder::new()
+                    .move_to(points[0])
+                    .line_to(points[1])
+                    .line_to(points[2])
+                    .close()
+                    .build();
+                builder
+                    .add_path_with_clip(
+                        &path,
+                        Some(Color32::white()),
+                        Some(Stroke::new(4., Color32::white())),
+                        clip,
+                    )
+                    .unwrap();
+            }
+            _ => {
+                let path = math::path::PathBuilder::new()
+                    .move_to(points[0])
+                    .cubic_to(points[1], points[2], Vec2::new(240., 220.))
+                    .build();
+                builder
+                    .add_path_with_clip(
+                        &path,
+                        None,
+                        Some(Stroke::new(4., Color32::white()).with_line_cap(LineCap::Round)),
+                        clip,
+                    )
+                    .unwrap();
+            }
+        }
+        let mesh = builder.finish();
+        eprintln!(
+            "generic-clip-count case={case} vertices={} indices={}",
+            mesh.vertices.len(),
+            mesh.indices.len()
+        );
+        empty &= mesh.is_empty();
+    }
+    assert!(
+        empty,
+        "fully clipped generic primitive outlines must not enter the mesh"
+    );
+}
+
+#[test]
+fn clipping_keeps_actual_acute_miter_and_round_or_square_cap_ink() {
+    let points = [
+        Vec2::new(110., 20.),
+        Vec2::new(120., 20.),
+        Vec2::new(110.1, 20.1),
+    ];
+    assert_partial_geometry_is_preserved(|builder, clip| {
+        builder.add_polyline_aa_with_clip(&points, Stroke::new(10., Color32::white()), 1., clip);
+    });
+    for cap in [LineCap::Round, LineCap::Square] {
+        let mut builder = UiMeshBuilder::new();
+        builder.add_polyline_with_clip(
+            &[Vec2::new(101.5, 20.), Vec2::new(121.5, 20.)],
+            Stroke::new(4., Color32::white()).with_line_cap(cap),
+            false,
+            Some(rect(0., 0., 100., 100.)),
+        );
+        let mesh = builder.finish();
+        assert!(!mesh.is_empty());
+        assert!(
+            mesh.vertices.iter().any(|v| v.pos.x < 100.),
+            "only the actual {cap:?} cap reaches the clip"
+        );
+        assert!(
+            mesh.indices
+                .iter()
+                .all(|&index| (index as usize) < mesh.vertices.len())
+        );
+    }
+}

@@ -217,6 +217,94 @@ fn identical_geometry_returns_after_an_empty_frame_without_reupload_native() {
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn polygon_and_mixed_corner_shadow_pixels_obey_the_current_ancestor_clip() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut gpu = renderer(&ctx);
+    for mixed_corners in [false, true] {
+        for outside in [false, true] {
+            let mut font = FontAtlas::default();
+            let mut paint = Renderer::new(&mut font, None);
+            let clip = rect([64., 64.], [104., 104.]);
+            paint.push_clip(clip);
+            let origin = if outside {
+                Vec2::splat(200.)
+            } else {
+                Vec2::splat(84.)
+            };
+            let shadow = Some(eui::Shadow {
+                offset: Vec2::ZERO,
+                spread: 2.,
+                blur: 6.,
+                color: Color32::white(),
+            });
+            if mixed_corners {
+                paint.draw_rounded_rect_with_shadow(
+                    Rect::from_min_max(origin, origin + Vec2::splat(40.)),
+                    math::CornerRadii {
+                        top_left: 1.,
+                        top_right: 3.,
+                        bottom_right: 5.,
+                        bottom_left: 7.,
+                    },
+                    None,
+                    None,
+                    shadow,
+                );
+            } else {
+                paint.draw_polygon_with_shadow(
+                    &[
+                        origin,
+                        origin + Vec2::new(40., 0.),
+                        origin + Vec2::new(20., 40.),
+                    ],
+                    None,
+                    None,
+                    shadow,
+                );
+            }
+            paint.pop_clip();
+            assert_eq!(paint.clip_rect(), None);
+            let mesh = paint.into_mesh();
+            assert_eq!(
+                mesh.is_empty(),
+                outside,
+                "fully clipped shadow has no mesh; a partial shadow still renders"
+            );
+            assert!(
+                mesh.vertices
+                    .iter()
+                    .all(|vertex| (vertex.clip_min, vertex.clip_max) == (clip.min, clip.max))
+            );
+            gpu.try_upload_mesh(&ctx, &mesh).unwrap();
+            let pixels = compose(&ctx, &gpu).await;
+            near(
+                at(&pixels, 92, 92),
+                if outside {
+                    [0, 0, 0, 255]
+                } else {
+                    [255, 255, 255, 255]
+                },
+            );
+            // This point is inside the shadow silhouette but outside the ancestor clip.
+            near(at(&pixels, 120, 90), [0, 0, 0, 255]);
+            near(at(&pixels, 208, 208), [0, 0, 0, 255]);
+            if outside {
+                assert_eq!(gpu.current_frame_stats(false).submitted_triangles, 0);
+                assert_eq!(gpu.current_frame_stats(false).mesh_upload_bytes, 0);
+            }
+        }
+    }
+    no_validation_errors(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn polygon_and_mixed_corner_shadow_pixels_obey_the_current_ancestor_clip_native() {
+    pollster::block_on(polygon_and_mixed_corner_shadow_pixels_obey_the_current_ancestor_clip());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 async fn large_preview_and_24_thumbnails_render_with_alpha_rotation_clip_and_reuse() {
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);

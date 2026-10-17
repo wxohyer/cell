@@ -170,6 +170,10 @@ impl CallAdmission {
     pub(crate) fn deadline_ms(&self, wall: Duration) -> Result<f64, SyncError> {
         web_deadline_from_admission(self.at_ms, wall)
     }
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn web_window(&self, wall: Duration) -> Result<WebCallWindow, SyncError> {
+        WebCallWindow::new(self.at_ms, wall)
+    }
     pub fn elapsed(&self) -> Duration {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -352,6 +356,137 @@ fn web_deadline_from_admission(at_ms: f64, wall: Duration) -> Result<f64, SyncEr
         ));
     }
     Ok(deadline)
+}
+
+/// A fixed original-admission window. No per-instruction Duration conversion,
+/// timer renewal, or guest state is retained here.
+#[cfg(any(test, target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub(crate) struct WebCallWindow {
+    start_ms: f64,
+    end_ms: f64,
+}
+#[cfg(any(test, target_arch = "wasm32"))]
+impl WebCallWindow {
+    fn new(start_ms: f64, wall: Duration) -> Result<Self, SyncError> {
+        let original_end = web_deadline_from_admission(start_ms, wall)?;
+        // elapsed() rounded to nanoseconds before comparing with wall. Reserve
+        // one nanosecond, then round every f64 operation downward, so direct
+        // clock comparisons cannot admit work that the old predicate rejected.
+        // Unrepresentable short windows fail closed instead of extending time.
+        let conservative_wall = wall
+            .checked_sub(Duration::from_nanos(1))
+            .filter(|wall| !wall.is_zero())
+            .ok_or_else(|| error(FailureKind::Deadline, "original call window is too short"))?;
+        let seconds = conservative_wall.as_secs_f64().next_down();
+        let span_ms = (seconds * 1000.0).next_down();
+        let end_ms = (start_ms + span_ms).next_down().min(original_end);
+        if !end_ms.is_finite() || end_ms <= start_ms {
+            return Err(error(
+                FailureKind::Deadline,
+                "original call window is not representable",
+            ));
+        }
+        Ok(Self { start_ms, end_ms })
+    }
+    fn contains(&self, now_ms: f64) -> bool {
+        now_ms.is_finite() && self.start_ms <= now_ms && now_ms < self.end_ms
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn is_live(&self) -> bool {
+        self.contains(web_clock_ms())
+    }
+}
+
+#[cfg(test)]
+mod web_call_window_tests {
+    use super::*;
+
+    #[test]
+    fn sync_web_window_checks_never_renew_original_admission() {
+        let window = WebCallWindow::new(100.0, Duration::from_millis(2)).unwrap();
+        assert!(window.contains(100.0));
+        assert!(window.contains(101.8));
+        assert!(window.end_ms < 102.0);
+        assert!(!window.contains(window.end_ms));
+        // Repeated setup/charge/acceptance checks use this same frozen endpoint.
+        for now in [102.0, 102.1, 1000.0] {
+            assert!(!window.contains(now));
+            assert_eq!(
+                window.end_ms,
+                WebCallWindow::new(100.0, Duration::from_millis(2))
+                    .unwrap()
+                    .end_ms
+            );
+        }
+    }
+
+    #[test]
+    fn sync_web_window_rejects_invalid_clock_and_unrepresentable_wall() {
+        for start in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            -1.0,
+            f64::MAX,
+            1e30,
+        ] {
+            assert!(WebCallWindow::new(start, Duration::from_millis(2)).is_err());
+        }
+        for wall in [
+            Duration::ZERO,
+            Duration::from_nanos(1),
+            MAX_WALL + Duration::from_nanos(1),
+        ] {
+            assert!(WebCallWindow::new(100.0, wall).is_err());
+        }
+        let window = WebCallWindow::new(100.0, Duration::from_millis(2)).unwrap();
+        for now in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 99.999] {
+            assert!(!window.contains(now));
+        }
+    }
+
+    #[test]
+    fn sync_web_window_admission_implies_old_duration_predicate() {
+        for start in [0.0, 100.0, 1e6, 1e9, 1e12] {
+            for wall in [Duration::from_micros(1), Duration::from_millis(2), MAX_WALL] {
+                let window = WebCallWindow::new(start, wall).unwrap();
+                let old_end = start + wall.as_secs_f64() * 1000.0;
+                let probes = [
+                    start.next_down(),
+                    start,
+                    start.next_up(),
+                    window.end_ms.next_down(),
+                    window.end_ms,
+                    window.end_ms.next_up(),
+                    old_end.next_down(),
+                    old_end,
+                    old_end.next_up(),
+                    old_end - 0.000_000_25,
+                    old_end - 0.000_000_75,
+                ];
+                for now in probes {
+                    if window.contains(now) {
+                        let old_elapsed = Duration::try_from_secs_f64((now - start) / 1000.0)
+                            .unwrap_or(Duration::MAX);
+                        assert!(
+                            old_elapsed < wall,
+                            "start={start:?}, wall={wall:?}, now={now:?}"
+                        );
+                    }
+                }
+            }
+        }
+        // The old conversion already rejects the last quarter nanosecond.
+        let wall = Duration::from_millis(2);
+        let near_old_end = 102.0 - 0.000_000_25;
+        assert!(Duration::try_from_secs_f64((near_old_end - 100.0) / 1000.0).unwrap() >= wall);
+        assert!(
+            !WebCallWindow::new(100.0, wall)
+                .unwrap()
+                .contains(near_old_end)
+        );
+    }
 }
 
 #[cfg(test)]

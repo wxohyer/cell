@@ -1119,3 +1119,17 @@ saved0首Run e14032fec76f得到charge检查点Deadline拒绝，唯一新Run55550
 prepare_override_noop两次临时序列化登记，Root仅补registry count2后75families/78headers通过，
 不改Rust/API或重建产品。用法见[同步Number](../../app/cell_editor/docs/sync-number-functions.md)，
 范围和原件见[本阶段证据](../evidence/blueprint-sync-number-d3-2026-10-17/README.md)。
+
+
+## 2026-10-17 M6E3 Web同步实例池（组件与本阶段实际闭合）
+
+在D3正式提交c83e2bc0后仅接E3八源码路径，与b47fb2f9新Web产品源逐路径相等，
+保留数学/first-work修复与原registry，默认Fresh。早期Native12 rows、实际Chrome5与
+三类篡改拒绝保留原组件来源；Debug并发时间不作release收益结论。Native有效cfg沿
+D3r3产品身份。E3r3两次quiet实际Deadline拒绝已保留原始收据，不写成通过；
+现接入Web-only一次性保守调用窗口，保持原2ms、Core deadline和Fresh。r4 clock3/0、新ChromePool5/0/0通过；
+新Web先有一次同步browser trap Deadline拒绝，唯一同saved3独立Run输出7，Save冷开再Run7并Stop；
+原红保留；原digest撤权后prepare拒绝，可见saved3/3nodes2wires及原包保持。
+loaded a2349f44d66ca9f2模块与新产品/HTTP14匹配，Native沿D3r3原产品身份。Web未提供完整
+authorQuery/history/cursor，不声称任意机器2ms必成功，也不宣称App复用收益。见
+[E3本版证据](../evidence/blueprint-web-instance-pool-e3-2026-10-17/README.md)。

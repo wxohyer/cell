@@ -29,6 +29,9 @@ pub mod sync_reuse;
 #[cfg(all(target_arch = "wasm32", feature = "web-backend"))]
 pub mod web;
 
+#[cfg(all(target_arch = "wasm32", feature = "web-backend"))]
+pub mod sync_web_pool;
+
 #[cfg(all(unix, not(target_arch = "wasm32"), feature = "native-process"))]
 pub mod process;
 /// C1 framing is shared and carries no execution/authorization authority.

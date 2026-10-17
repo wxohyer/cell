@@ -60,6 +60,14 @@ M6E2 的正式无状态证书消费、默认 Fresh / 显式 Native 单槽复用�
 [实例资格与 Native 复用](docs/instance-qualification-e2.md)。本版仅增加 Native 后端资格，Main 实际 15 项与共享 wasm 静态检查通过；
 Web 同步执行器、作者与 App 选择仍由 D3/E3/E4 接续。
 
+
+M6E3 的 Web 同步单槽池、完整身份/预算复核和同发布双端 oracle 见
+[Web 实例池与双端基线](docs/web-instance-pool-e3.md)。默认 Fresh，显式资格才复用。
+早期组件 Native12 rows、真实 Chrome5 及三类篡改拒绝已验证；Debug并发时间不作收益依据。
+Native 沿 D3 r3 原产品身份；E3 r3 两次实际 Deadline 拒绝保留，Web-only 调用时钟优化已接入，
+r4 clock3、新 ChromePool5 通过，新 Web 实际输出7、保存冷开输出7及撤权拒绝已闭合；
+首Run Deadline 保留，详情见[本版证据](../docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/README.md)。
+
 ## 执行与所有权
 
 Native 使用锁定的 Wasmtime 49.0.2 与 Cranelift，禁用 WASI、组件、线程与全局磁盘缓存。

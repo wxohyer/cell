@@ -1,0 +1,136 @@
+{
+  "scope": "E3r4 HTTP14 fixed product binding only, no actual Editor success claimed; old products/receipts preserved",
+  "utc": "2026-10-17T07:13:40.379314+00:00",
+  "server_pid": 50049,
+  "server_command": "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python /Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e3-web-clock-window-r04/serve-web.py",
+  "origin": "http://127.0.0.1:18205/",
+  "product_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e3-web-clock-window-r04/web-product-receipt.json",
+  "product_receipt_sha256": "76f1e8237de333fb6eb13f9ba82742ad72e21ba9c1008741af96403ce06d77ce",
+  "assets": [
+    {
+      "relative": "app-icons/apple-touch-icon.png",
+      "url": "http://127.0.0.1:18205/app-icons/apple-touch-icon.png",
+      "status": 200,
+      "size": 37195,
+      "sha256": "ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780",
+      "content_type": "image/png"
+    },
+    {
+      "relative": "app-icons/favicon.png",
+      "url": "http://127.0.0.1:18205/app-icons/favicon.png",
+      "status": 200,
+      "size": 1442,
+      "sha256": "fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab",
+      "content_type": "image/png"
+    },
+    {
+      "relative": "app-icons/favicon.svg",
+      "url": "http://127.0.0.1:18205/app-icons/favicon.svg",
+      "status": 200,
+      "size": 715,
+      "sha256": "924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761",
+      "content_type": "image/svg+xml"
+    },
+    {
+      "relative": "cell-function-wasm/animator-task.js",
+      "url": "http://127.0.0.1:18205/cell-function-wasm/animator-task.js",
+      "status": 200,
+      "size": 1338,
+      "sha256": "cbe36851a1aa7041d7dc5cc698586f61b859ccb1e9a9c50abdb6f3b9d05504be",
+      "content_type": "text/javascript"
+    },
+    {
+      "relative": "cell-function-wasm/host-task.js",
+      "url": "http://127.0.0.1:18205/cell-function-wasm/host-task.js",
+      "status": 200,
+      "size": 1390,
+      "sha256": "90139dec30c10b90a7aba121cafaca4e9db55631a56f246edc339d927c468d4c",
+      "content_type": "text/javascript"
+    },
+    {
+      "relative": "cell-function-wasm/number-task.js",
+      "url": "http://127.0.0.1:18205/cell-function-wasm/number-task.js",
+      "status": 200,
+      "size": 1333,
+      "sha256": "f4a2390617ec4182f86f80824cef86173e2f747dea0dc60097a417cf5d787a7a",
+      "content_type": "text/javascript"
+    },
+    {
+      "relative": "cell-function-wasm/runner.js",
+      "url": "http://127.0.0.1:18205/cell-function-wasm/runner.js",
+      "status": 200,
+      "size": 68146,
+      "sha256": "afe2b4ad8b73bc447ec9ca1dbf6e2c432fc7fe2c3ddffacbaa1b9074e8bc8e53",
+      "content_type": "text/javascript"
+    },
+    {
+      "relative": "cell-function-wasm/worker.js",
+      "url": "http://127.0.0.1:18205/cell-function-wasm/worker.js",
+      "status": 200,
+      "size": 23137,
+      "sha256": "d4d0052e68d1ef5c0974910671a8c5e54302c2b1918cf2068cb376ac2da4fc16",
+      "content_type": "text/javascript"
+    },
+    {
+      "relative": "cell_editor-a2349f44d66ca9f2.js",
+      "url": "http://127.0.0.1:18205/cell_editor-a2349f44d66ca9f2.js",
+      "status": 200,
+      "size": 235056,
+      "sha256": "bc4d37dd8465596f0874c61c79860e85a5612fbad68af5925511b3482b0673da",
+      "content_type": "text/javascript"
+    },
+    {
+      "relative": "cell_editor-a2349f44d66ca9f2_bg.wasm",
+      "url": "http://127.0.0.1:18205/cell_editor-a2349f44d66ca9f2_bg.wasm",
+      "status": 200,
+      "size": 233161277,
+      "sha256": "75842dd220fa9b6b30d7e4eaf9ab71ae357e16f658ee3eb2275dd6db6be21be9",
+      "content_type": "application/wasm"
+    },
+    {
+      "relative": "index.html",
+      "url": "http://127.0.0.1:18205/index.html",
+      "status": 200,
+      "size": 13015,
+      "sha256": "12fe3e8843f65f8e88db2a792579ef79064bab3d36a817dee82a862174c004cd",
+      "content_type": "text/html"
+    },
+    {
+      "relative": "snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "url": "http://127.0.0.1:18205/snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "status": 200,
+      "size": 557,
+      "sha256": "e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59",
+      "content_type": "text/javascript"
+    },
+    {
+      "relative": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "url": "http://127.0.0.1:18205/snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "status": 200,
+      "size": 22482,
+      "sha256": "65118c348b52a2d8f5aca3d9cb81dd0af7b1afcd6ce2a0169292df6b4fc97496",
+      "content_type": "text/javascript"
+    },
+    {
+      "relative": "web-splash-cosmic-ark-v7.png",
+      "url": "http://127.0.0.1:18205/web-splash-cosmic-ark-v7.png",
+      "status": 200,
+      "size": 2077087,
+      "sha256": "2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903",
+      "content_type": "image/png"
+    }
+  ],
+  "module_inventory": [
+    {
+      "relative": "cell_editor-a2349f44d66ca9f2_bg.wasm",
+      "url": "http://127.0.0.1:18205/cell_editor-a2349f44d66ca9f2_bg.wasm",
+      "status": 200,
+      "size": 233161277,
+      "sha256": "75842dd220fa9b6b30d7e4eaf9ab71ae357e16f658ee3eb2275dd6db6be21be9",
+      "content_type": "application/wasm"
+    }
+  ],
+  "all_http_hashes_equal": true,
+  "actual_ChromePool5": "pending acceptance",
+  "actual_Editor7_cold7": "pending acceptance"
+}

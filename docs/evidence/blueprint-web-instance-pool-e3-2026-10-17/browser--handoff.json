@@ -1,0 +1,26 @@
+{
+  "scope": "early E3 exact source and artifacts before D4; actual Chrome pending",
+  "source_manifest_sha256": "9ca554089aeeeb8960e1df1f64e0ad141288ad5822f0501aec89c53fe0b3f3d9",
+  "native_rows": 12,
+  "native_complete_oracle_and_ledgers_checked": true,
+  "native_report_sha256": "5c412902b35c706ecb1fffcec44fade05a8c371f357204fb5032e504cd34d767",
+  "archive_sha256": "05451171a48fc64095d433e3b245f7afd50e0b3bf5092604eb9e29c8c9a9d130",
+  "identity": {
+    "archive_sha256": "sha256:05451171a48fc64095d433e3b245f7afd50e0b3bf5092604eb9e29c8c9a9d130",
+    "certificate_binding": "sha256:db185f6d5d288bfc6e53075cc6df995eb082a189969a15cf0d0afa17f5bad397",
+    "module_digest": "sha256:3a59d85f9a3529b0424a8e4c2f6459a5a36f93ac4fb8cfd1c99612a229e10575",
+    "oracle": "independent Rust finite identity / canonical zero; compare complete f64 IEEE754 bits",
+    "package_digest": "sha256:04b6a693e7476135b389b9eaf0e20850cb89a9957921038b4ee06e321456110b",
+    "profile": "cell.sync-number.v1",
+    "work_unit": "one synchronous numeric call",
+    "work_units": 1
+  },
+  "wasm_original": "/Volumes/App/codex/cell/blueprint-function-library/build-main/wasm32-unknown-unknown/debug/deps/sync_web_pool-de5fdf5928142f57.wasm",
+  "wasm_frozen": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/e3-early-component-r01/browser/sync_web_pool-de5fdf5928142f57.wasm",
+  "wasm_sha256": "b47d15e61d765105e70c6191a208f4b6c39ce427dea807aaba93b3333d93177e",
+  "runner": "/Volumes/App/codex/cell/blueprint-function-library/m6/bridge-inspector/tools/wasm-bindgen-test-runner",
+  "runner_version": "wasm-bindgen-test-runner 0.2.128",
+  "url": "http://127.0.0.1:8872",
+  "expected_tests": 5,
+  "required_report_marker": "M6E3_BROWSER_REPORT="
+}

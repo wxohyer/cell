@@ -60,6 +60,10 @@ required-features = ["native-backend"]
 name = "native_instance_baseline"
 required-features = ["native-process-profiles"]
 
+[[example]]
+name = "sync_instance_compare"
+required-features = ["native-backend"]
+
 [[bin]]
 name = "cell-function-fault-peer"
 path = "src/bin/cell-function-fault-peer.rs"

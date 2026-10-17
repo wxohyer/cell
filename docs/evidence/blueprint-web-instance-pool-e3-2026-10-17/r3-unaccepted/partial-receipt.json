@@ -1,0 +1,42 @@
+{
+  "phase": "E3 r3",
+  "status": "runtime acceptance incomplete; two real quiet deadline refusals",
+  "product_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e3-work-window-fix-r03/web-product-receipt.json",
+  "http_binding": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/e3-work-window-fix-r03/server-change-http14.json",
+  "origin": "http://127.0.0.1:18205/",
+  "project": "project:01a14752-cc38-73d3-9d3e-bef59e7825db",
+  "prepared": [
+    "independent exact30file originalQA copy",
+    "official directory import successful",
+    "same saved input3/no author edits",
+    "exact6d1333 package grant"
+  ],
+  "actual": [
+    {
+      "run_visible_prefix": "01a1489b-e5dc-7e63-92f3-be",
+      "short_run": "bea21aefcaf7",
+      "author": "P4/D5",
+      "error": "Deadline: original admission expired",
+      "stopped": true
+    },
+    {
+      "run_visible_prefix": "01a1489d-2a1f-7e53-825e-e7",
+      "author": "P4/D5",
+      "error": "Deadline: invocation expired during instance setup",
+      "single_authorized_control": true,
+      "stopped": false
+    }
+  ],
+  "not_claimed": [
+    "Console7",
+    "coldRun7",
+    "E3Web accepted",
+    "cost/backend12or5 new execution"
+  ],
+  "native_inheritance": "/Volumes/App/codex/cell/blueprint-function-library/m6/d3/acceptance-r03/native-receipt.json",
+  "screenshots": {
+    "first-run-admission-expired.png": "22afee7e787a64bfce6223368c3a64d4a68c56372e406e97485bc058cba96509",
+    "single-control-instance-setup-expired.png": "435fa49a71e13f8bab46408271391e350a52c5fdeceaab555723ee5164408685",
+    "first-run-stopped-console.png": "a038d5cb50bf278712bc814c7866388ad7921ef915f00d75a73dcb093c6edcdd"
+  }
+}

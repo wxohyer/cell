@@ -1,0 +1,102 @@
+{
+  "scope": "D5 final Web with inherited D4 r10 diagnostic SDK/profile; own Editor acceptance pending; old failed products preserved",
+  "source": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/source.json",
+  "source_sha256": "18245c7ea52a5a15ccf7215d296184edb31f0328b34fec4e2d2e792b4efe3440",
+  "gate": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/logs/Web-Editor-product.json",
+  "gate_sha256": "b0cc153aa350433342e87d8b96d311200d18d9a159231a890eada76a424fc67c",
+  "dist": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist",
+  "assets": [
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist/app-icons/apple-touch-icon.png",
+      "relative": "app-icons/apple-touch-icon.png",
+      "size": 37195,
+      "sha256": "ffd0915d78c65142c8fdebce3d4cddbca1df9163ed52d6a77df1a7c4194fa780"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist/app-icons/favicon.png",
+      "relative": "app-icons/favicon.png",
+      "size": 1442,
+      "sha256": "fe2caeb751812b5999bb5a24314e4a4ed28d282f606f30d8a457e0a82b53e4ab"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist/app-icons/favicon.svg",
+      "relative": "app-icons/favicon.svg",
+      "size": 715,
+      "sha256": "924604a2f4204e860f1ca94f08e22095046b4837ad43f13d94a65abece7f5761"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist/cell-function-wasm/animator-task.js",
+      "relative": "cell-function-wasm/animator-task.js",
+      "size": 1338,
+      "sha256": "cbe36851a1aa7041d7dc5cc698586f61b859ccb1e9a9c50abdb6f3b9d05504be"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist/cell-function-wasm/host-task.js",
+      "relative": "cell-function-wasm/host-task.js",
+      "size": 1390,
+      "sha256": "90139dec30c10b90a7aba121cafaca4e9db55631a56f246edc339d927c468d4c"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist/cell-function-wasm/number-task.js",
+      "relative": "cell-function-wasm/number-task.js",
+      "size": 1333,
+      "sha256": "f4a2390617ec4182f86f80824cef86173e2f747dea0dc60097a417cf5d787a7a"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist/cell-function-wasm/runner.js",
+      "relative": "cell-function-wasm/runner.js",
+      "size": 68146,
+      "sha256": "afe2b4ad8b73bc447ec9ca1dbf6e2c432fc7fe2c3ddffacbaa1b9074e8bc8e53"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist/cell-function-wasm/worker.js",
+      "relative": "cell-function-wasm/worker.js",
+      "size": 23137,
+      "sha256": "d4d0052e68d1ef5c0974910671a8c5e54302c2b1918cf2068cb376ac2da4fc16"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist/cell_editor-738be8317ae730fa.js",
+      "relative": "cell_editor-738be8317ae730fa.js",
+      "size": 223580,
+      "sha256": "64daaeccaad47faecc836070a4dd206e533cf23bae0892b92130a0d779dcbd57"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist/cell_editor-738be8317ae730fa_bg.wasm",
+      "relative": "cell_editor-738be8317ae730fa_bg.wasm",
+      "size": 101500463,
+      "sha256": "4a22f9061e2eefc6e6c94914ceb1c155ab541b68b2c41aaa9a922f375fe11abd"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist/index.html",
+      "relative": "index.html",
+      "size": 13015,
+      "sha256": "d2fa528ec32cf59879ddb778c03227e5adcc1c3acaf48f98b5a7724f3149bbe9"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist/snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "relative": "snippets/cell_blueprint_function_wasm-2ccdb43e1028f055/inline0.js",
+      "size": 557,
+      "sha256": "e287929de74b44acba82fc5d9885522afe30982fc73a4d6321eb6c75e72e2b59"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist/snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "relative": "snippets/cell_editor-e2ae8cef4fd19c77/web/function-tasks.js",
+      "size": 22482,
+      "sha256": "65118c348b52a2d8f5aca3d9cb81dd0af7b1afcd6ce2a0169292df6b4fc97496"
+    },
+    {
+      "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/products/web-dist/web-splash-cosmic-ark-v7.png",
+      "relative": "web-splash-cosmic-ark-v7.png",
+      "size": 2077087,
+      "sha256": "2d010f09268bf53cd3b2d7ecaef10fc85f9e331ec1bff8a6bfacbb510b6e9903"
+    }
+  ],
+  "serve_url": "http://127.0.0.1:18210/",
+  "serve_argv": [
+    "python3",
+    "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/serve-web.py"
+  ],
+  "qa": "formal saved D3 Number30-file QA copy for D5 debug/runtime; no author/IDB modification",
+  "acceptance": "own phase full functional and Save/cold/revoke matrix; D4 cold2ms limitation preserved; no repeated D4 component matrix",
+  "profile": "unchanged r08/r09 web-dev global2 SDK3 Core3, assertions and overflow true; Native products unchanged"
+}

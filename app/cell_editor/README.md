@@ -1176,3 +1176,10 @@ Inspector、Undo/Redo、保存和本次执行授权。r3受影响17项及Native/
 M6D4 新增独立 `cell.sync-number-errors.v1` 与显式同步错误捕获；普通传播仍为纯数据，
 只有用户选择 Capture Business 才出现同步成功/失败流。trap/预算/权限/取消不可捕获，
 规则与本阶段验收状态见[同步业务错误](docs/sync-number-business-errors.md)。
+
+
+M6D5 [同步Function调试](docs/sync-debug-budget.md)沿用现有暂停/步入/继续/停止，
+同driver epoch共享原预算和完整调用身份，不因同帧两次normal推进或每Function续费。
+旧Native r03完整Debug/13项与新r06普通7/父2项分别留源；Webr10规范高层4步单7/手动Stop、
+独立Continue Run7、Save冷开普通7已取得实际证据。原Deadline与unknown3不改绿、不猜因果；
+Web无机器clock/完整作者查询，原空白Runtime图不称可见7。见[本阶段证据](../../docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/README.md)。

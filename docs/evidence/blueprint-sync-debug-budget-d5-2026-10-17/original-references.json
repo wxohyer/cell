@@ -1,0 +1,293 @@
+{
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-budget9.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-budget9.json",
+    "sha256": "4c9ccf511ed6db01cfe8febff202d9269b2f04a11b7c084d9f3af887973cca06",
+    "bytes": 2581360,
+    "role": "originalgate compactmeta; no largeSourceMapcopy"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-budget9.log": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-budget9.log",
+    "sha256": "8f3d4c8abef78ce03934564198c5ea34f3639494317ec007c3702e0550e3209e",
+    "bytes": 1013,
+    "role": "originalr03rawlog exactgzip, parentcountonly"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-empty1.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-empty1.json",
+    "sha256": "978f1a32c767765880520a2d063342de6bd11bad5da7e36e19144ad71c05f798",
+    "bytes": 2581404,
+    "role": "originalgate compactmeta; no largeSourceMapcopy"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-empty1.log": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-empty1.log",
+    "sha256": "a5182377deb197ac791831cee4a638e2924dd7d465a88815a4084ca4f094bd0a",
+    "bytes": 247,
+    "role": "originalr03rawlog exactgzip, parentcountonly"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-real-factory1.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-real-factory1.json",
+    "sha256": "6e3cfec8ab1d06a58a17c8eb5c5c1ad39965aba7e522ae5d50677d8922d6b043",
+    "bytes": 2581461,
+    "role": "originalgate compactmeta; no largeSourceMapcopy"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-real-factory1.log": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-real-factory1.log",
+    "sha256": "77d7b23c471423f53ff65aac770fed73cd485cf1ed4478fc5abdb250806c2cfe",
+    "bytes": 303,
+    "role": "originalr03rawlog exactgzip, parentcountonly"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-controlled2.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-controlled2.json",
+    "sha256": "73e59c089e6718adc8b868a87b4fe4285148ad3a7fd393fab55a576c6efe4722",
+    "bytes": 2581381,
+    "role": "originalgate compactmeta; no largeSourceMapcopy"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-controlled2.log": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-controlled2.log",
+    "sha256": "6c2f587152c4b4bfad2a7e01a2688b916c0775c1980e23dd633f824888f81c74",
+    "bytes": 642,
+    "role": "originalr03rawlog exactgzip, parentcountonly"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/handoff.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/handoff.json",
+    "sha256": "918f37e269ec3f9f699e042ee80c6c2357a3c25b5a82c2fa7f378b173d6329b9",
+    "bytes": 5188,
+    "role": "originalNative13source d2f6 not currentnewsource"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r03/native-receipt.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r03/native-receipt.json",
+    "sha256": "9e7b3b4de56d2aab7fe29c898915ce741a02cd684e37ff8a0774723c9845d214",
+    "bytes": 2044,
+    "role": "originalfullDebugsource: firstDeadline+uniquecontrol4steps/7/lease/cold"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-native-prelink-opt3-r06/handoff.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-native-prelink-opt3-r06/handoff.json",
+    "sha256": "a7ff1c834c346f8f9eb55cffc3c434e718e93328a9e583243b2914d6fb64c169",
+    "bytes": 4844,
+    "role": "newab9product,parent2source separate"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r06/native-receipt.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r06/native-receipt.json",
+    "sha256": "2e3525fa8c5b5f720acae490ec03b54b4302505d7f649ae94b8b0e45e929ebb1",
+    "bytes": 1061,
+    "role": "newr06ordinary3to7/Stop/baseline only"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/ready.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/ready.json",
+    "sha256": "04c8e03b29d287b9ae408818e07d5f81c948b1e1cfcf461ccb0153e32c728d2c",
+    "bytes": 1086,
+    "role": "Webr10ready originalproductidentity, actualpending"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/web-product-receipt.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/web-product-receipt.json",
+    "sha256": "837f78c7c2998c88ed90154320ba937919b640499f93c387ad5a62a666936027",
+    "bytes": 6060,
+    "role": "Webr10source9f2 snapshot1824/module738be product receipt"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/delivery.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/delivery.json",
+    "sha256": "918b7ad85af1014cdc3f6aa96ea7bb245ff6d2ef5734c2ae4ea4015c68b827d3",
+    "bytes": 2343,
+    "role": "serve/HTTP handoff originalrole, not GUIproof"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-native-prelink-opt3-r06/logs/App-controlled2.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-native-prelink-opt3-r06/logs/App-controlled2.json",
+    "sha256": "6e61fed38a6c47c51af0f6ccf5bb57c8496ccf0df1b396dd9ee1e946b0567406",
+    "bytes": 2852302,
+    "role": "originalgate compactmeta; no largeSourceMapcopy"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-native-prelink-opt3-r06/logs/App-controlled2.log": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-native-prelink-opt3-r06/logs/App-controlled2.log",
+    "sha256": "b7fd6672549eab1af2b744a46f545627a6914a4786ebe9f639ff436617a035d7",
+    "bytes": 641,
+    "role": "r06normalcontrolledparent2 no child doublecount"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r03/cold3-output7.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r03/cold3-output7.png",
+    "sha256": "266aa26b2be00cf55f453aa83b6f409c511df5f821f9ceae59a530997501211a",
+    "bytes": 496500,
+    "role": "actualr03firstDeadline,uniqueDebugcontrol7,cold7 visible scope"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r03/debug-third-step-deadline.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r03/debug-third-step-deadline.png",
+    "sha256": "683c7431a18660aaa1657055fc67545ea31c9b626a39f941c07ff9edd5283b10",
+    "bytes": 275165,
+    "role": "actualr03firstDeadline,uniqueDebugcontrol7,cold7 visible scope"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r03/control-debug-output7.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r03/control-debug-output7.png",
+    "sha256": "ef43c2c05a17ebbcc236b3ebca155014f7018a80c0e137764e17521230e5cae5",
+    "bytes": 642061,
+    "role": "actualr03firstDeadline,uniqueDebugcontrol7,cold7 visible scope"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r06/input3-output7.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r06/input3-output7.png",
+    "sha256": "e26e28438526516aa736cc713b6a9478614bc78f197a1a670aaaa8b170b7cbb3",
+    "bytes": 496370,
+    "role": "actualnewr06ordinary7 only"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/author-driver-r01/runs/d5-r3-native-first/journal.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/author-driver-r01/runs/d5-r3-native-first/journal.json",
+    "sha256": "5514b083c7c64cad9a47ebb7aa56bd04a00837e40b155b12ca4a2d921a773fb2",
+    "role": "ownerfinalreceipt largejournal only referenced, not reaudited/copied"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/author-driver-r01/runs/d5-r3-native-cold/journal.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/author-driver-r01/runs/d5-r3-native-cold/journal.json",
+    "sha256": "b7ae35e10a076ee8d7512aeaefb3aa15ee8b3b0aaa85a4ceaa94c0a863882f45",
+    "role": "ownerfinalreceipt largejournal only referenced, not reaudited/copied"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/author-driver-r01/runs/d5-r6-native-first/journal.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/de-formal-execution-prep-r01/author-driver-r01/runs/d5-r6-native-first/journal.json",
+    "sha256": "d8c8a27570fc6be8e9e17422051d1e718a47728522b6c9455c5efff9c9d5043a",
+    "role": "owner r06ordinaryactual journal onlyreferenced"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d5-main-closeout-r01/integration.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d5-main-closeout-r01/integration.json",
+    "sha256": "b2a263182bfcdfd137aa483cde69b93b9e1943f7be5472083230c4fffbaa1a19",
+    "bytes": 1828,
+    "role": "7preimages exact,7aftercode equalbothNativeab9/Web9f2; D4code preserved,no newMain tests"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/source.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/source.json",
+    "sha256": "d2f6bffedc5388f5ac65f00766b6dc590da9002fb25d6ac5f7424828a8224df0",
+    "bytes": 1272440,
+    "role": "originalsource/delta externalonly, no treecopy"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-native-prelink-opt3-r06/source.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-native-prelink-opt3-r06/source.json",
+    "sha256": "05b67d1af8c85050173f9a6f8708be6b7465bb20bffd510706150d86e6e5c907",
+    "bytes": 1406499,
+    "role": "originalsource/delta externalonly, no treecopy"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/source.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/source.json",
+    "sha256": "18245c7ea52a5a15ccf7215d296184edb31f0328b34fec4e2d2e792b4efe3440",
+    "bytes": 145105,
+    "role": "originalsource/delta externalonly, no treecopy"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/D4-to-D5-input-delta.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/D4-to-D5-input-delta.json",
+    "sha256": "636a19c0f20d2958db68c2f533dd13b219a1b1182cbc51378fa2e1feee60680a",
+    "bytes": 3143,
+    "role": "originalsource/delta externalonly, no treecopy"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/final-receipt.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/final-receipt.json",
+    "sha256": "836517d66b0014eb424e114cd48c3d8ef4dded3d2b402a3b3be77d87e3fcc4dd",
+    "bytes": 5372,
+    "role": "D5ownWebfinal; acceptedhighlevel cases separate from oldhelper/unknown"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/ordinary-first-deadline.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/ordinary-first-deadline.png",
+    "sha256": "e5e1c795f573135cc561bdf80e844d5ac612a7876ca602bdd97b94afcf99fa98",
+    "bytes": 137618,
+    "role": "actualscreen outcome/boundary, no Webclock/fullQuery claim"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/ordinary-control.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/ordinary-control.png",
+    "sha256": "bba9143c2daf83b62e7ef37229206c7215e87cb686550a2faecd8cadc1c2a04a",
+    "bytes": 157633,
+    "role": "actualscreen outcome/boundary, no Webclock/fullQuery claim"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-four-step1.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-four-step1.png",
+    "sha256": "9ab0f8cda7e19b2a4c4bc437fa9e8e3001aa260268610ab7bdacd9e23d633813",
+    "bytes": 49281,
+    "role": "actualscreen outcome/boundary, no Webclock/fullQuery claim"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-four-step2.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-four-step2.png",
+    "sha256": "5acda2287a0f0d57ec7217006b3a487511f8fc9780ac03e0c4c9d69af12743ac",
+    "bytes": 49283,
+    "role": "actualscreen outcome/boundary, no Webclock/fullQuery claim"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-four-step3.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-four-step3.png",
+    "sha256": "759a26974d337a120342fd60911de1127fbfe9214d0c8881fba9185fc3a375a4",
+    "bytes": 49260,
+    "role": "actualscreen outcome/boundary, no Webclock/fullQuery claim"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-four-complete-paused.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-four-complete-paused.png",
+    "sha256": "5e0787b4f74192b6c5dbd91f45a09afc6fc0c56c52b9320d968e0fc8b37196fe",
+    "bytes": 44149,
+    "role": "actualscreen outcome/boundary, no Webclock/fullQuery claim"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-four-output7-visible.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-four-output7-visible.png",
+    "sha256": "891dce3f5dcd7e813b1e22cad885f5532ed3fcf9ba9d62ea09e6dc4354a2dea4",
+    "bytes": 146578,
+    "role": "actualscreen outcome/boundary, no Webclock/fullQuery claim"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-level-single-debug-paused.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-level-single-debug-paused.png",
+    "sha256": "e089a52760164f0757fad93a9ee06e73d89ae2bb99363ac2502abc3ea985004e",
+    "bytes": 81743,
+    "role": "actualscreen outcome/boundary, no Webclock/fullQuery claim"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/cold-first-output7.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/cold-first-output7.png",
+    "sha256": "b1374b3ede8891d7ea6c4672267a86bde4a14557281000662b6e19e03650eb3c",
+    "bytes": 109439,
+    "role": "actualscreen outcome/boundary, no Webclock/fullQuery claim"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/final-author3.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/final-author3.png",
+    "sha256": "4c15faabeffeecdd792bd48a5260642db7145f252fdf620553b4b2e2576e1e9f",
+    "bytes": 135286,
+    "role": "actualscreen outcome/boundary, no Webclock/fullQuery claim"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/ordinary-raw.txt": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/ordinary-raw.txt",
+    "sha256": "d33b1a68a719d3af5bc2933765d37cbfd02ab1db9f7e74bc1ee63e8c3837eb08",
+    "bytes": 905,
+    "role": "originalreadableOutput/unknownRunraw retained, no cause attributed"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-level-control-raw.txt": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-level-control-raw.txt",
+    "sha256": "586489cb4e1f78c33e91e63804aa4e1b62afc965f7751fe8d14a2742902586af",
+    "bytes": 2685,
+    "role": "originalreadableOutput/unknownRunraw retained, no cause attributed"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/cold-high-four-raw.txt": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/cold-high-four-raw.txt",
+    "sha256": "ad154d82da8273fb6142b24fb23f456fb27b398745e67c94eec1e12c35b55017",
+    "bytes": 711,
+    "role": "originalreadableOutput/unknownRunraw retained, no cause attributed"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/debug-unexpected-extra-runs-raw.txt": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/debug-unexpected-extra-runs-raw.txt",
+    "sha256": "9fc2a2ca13a924ede8328a580fcd5fc7b7956405f76f8b1a15e127d9b476efd0",
+    "bytes": 2329,
+    "role": "originalreadableOutput/unknownRunraw retained, no cause attributed"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/unexpected-extra-runs-handoff.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/unexpected-extra-runs-handoff.json",
+    "sha256": "1c2d18b6f104938cb9a5475005cebe86f6fb8d68af45d1aaf88d1ac6856a71ab",
+    "bytes": 2337,
+    "role": "originalreadableOutput/unknownRunraw retained, no cause attributed"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/debug-four-step-output7.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/debug-four-step-output7.png",
+    "sha256": "15b35c0d0e7942bd1f8ad51968a50ecdf44adc7ad0f148aefd3a737abcfc6e82",
+    "bytes": 15107,
+    "role": "originalonly: blankRuntime surface/unknown not acceptedvisible7proof"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-level-continue-output7.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/high-level-continue-output7.png",
+    "sha256": "83a30fe24637aa1585c0368eab967126ae43beb2fcb9a1e07d838da952bb1ecf",
+    "bytes": 44022,
+    "role": "originalonly: blankRuntime surface/unknown not acceptedvisible7proof"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/debug-unexpected-extra-runs.png": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/d5/acceptance-r10/web/debug-unexpected-extra-runs.png",
+    "sha256": "db09af1cfb93542571713286834bd94642392db4df97fe8c79effa32945daf56",
+    "bytes": 167695,
+    "role": "originalonly: blankRuntime surface/unknown not acceptedvisible7proof"
+  },
+  "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/server-change-http14.json": {
+    "path": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-web-core-timeout-diagnostic-r10/server-change-http14.json",
+    "sha256": "957d2feb5d7dea690fd5642810f5466472543c60876c2dc6482d5436ba3f413a",
+    "bytes": 5496,
+    "role": "actual14HTTP source/productbinding, separate from GUI"
+  }
+}

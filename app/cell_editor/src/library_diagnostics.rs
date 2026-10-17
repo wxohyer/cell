@@ -156,21 +156,90 @@ impl DiagnosticState {
 
 /// One shared allowance for the pre/post drains of a single App advance.
 /// Time is a soft stop before another trusted slice, never Rust preemption.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LibraryAdvanceEpoch {
+    sequence: u64,
+}
+
+/// Disposable identity of the original UI/Host driver turn. A service-time
+/// control can reserve the next frame's epoch; observing or authorizing cannot.
+#[derive(Default)]
+pub(crate) struct LibraryAdvanceDriver {
+    sequence: u64,
+    current: Option<LibraryAdvanceEpoch>,
+    in_frame: bool,
+}
+impl LibraryAdvanceDriver {
+    #[cfg(test)]
+    pub(crate) fn sequence_for_test(&self) -> u64 {
+        self.sequence
+    }
+    pub(crate) fn begin_frame(&mut self) {
+        if self.in_frame {
+            // A new update also retires an unprocessed previous frame.
+            self.current = None;
+        }
+        self.in_frame = true;
+    }
+    pub(crate) fn end_frame(&mut self) {
+        self.current = None;
+        self.in_frame = false;
+    }
+    pub(crate) fn in_frame(&self) -> bool {
+        self.in_frame
+    }
+    pub(crate) fn work_epoch(&mut self) -> Option<LibraryAdvanceEpoch> {
+        if self.current.is_none() {
+            self.sequence = self.sequence.checked_add(1)?;
+            self.current = Some(LibraryAdvanceEpoch {
+                sequence: self.sequence,
+            });
+        }
+        self.current
+    }
+}
+
 pub(crate) struct BuiltinAdvanceBudget {
     remaining: usize,
     work_deadline: Option<web_time::Instant>,
+    epoch: Option<LibraryAdvanceEpoch>,
 }
 impl Default for BuiltinAdvanceBudget {
     fn default() -> Self {
         Self {
             remaining: 0,
             work_deadline: None,
+            epoch: None,
         }
     }
 }
 impl BuiltinAdvanceBudget {
     /// The original driver arms one advance, without timing unrelated setup.
+    #[cfg(test)]
     pub(crate) fn begin(&mut self) {
+        self.remaining = 8192;
+        self.work_deadline = None;
+        self.epoch = None;
+    }
+    #[cfg(test)]
+    pub(crate) fn snapshot_for_test(&self) -> (Option<u64>, usize, Option<web_time::Instant>) {
+        (
+            self.epoch.map(|epoch| epoch.sequence),
+            self.remaining,
+            self.work_deadline,
+        )
+    }
+    pub(crate) fn begin_for_epoch(&mut self, epoch: LibraryAdvanceEpoch) {
+        if self.epoch == Some(epoch) {
+            return;
+        }
+        if self.epoch.is_some_and(|old| old.sequence >= epoch.sequence) {
+            // Poison credit without forgetting the newest accepted identity.
+            // Passing it again cannot re-arm after a stale token was rejected.
+            self.remaining = 0;
+            return;
+        }
+        self.epoch = Some(epoch);
         self.remaining = 8192;
         self.work_deadline = None;
     }
@@ -218,6 +287,99 @@ impl BuiltinAdvanceBudget {
 mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    #[test]
+    fn service_debug_and_two_normal_advances_share_one_original_epoch() {
+        let mut driver = LibraryAdvanceDriver::default();
+        let mut budget = BuiltinAdvanceBudget::default();
+        let service = driver.work_epoch().unwrap();
+        budget.begin_for_epoch(service);
+        assert!(
+            budget.work_deadline.is_none(),
+            "reserving an epoch is not work"
+        );
+        let service_at = web_time::Instant::now();
+        let original_deadline = budget.work_deadline_at(service_at).unwrap();
+        assert_eq!(
+            original_deadline.duration_since(service_at),
+            std::time::Duration::from_millis(2)
+        );
+        assert!(budget.consume(256));
+        let consumed = budget.snapshot_for_test();
+        driver.begin_frame();
+        for _ in 0..2 {
+            let normal = driver.work_epoch().unwrap();
+            assert_eq!(normal, service);
+            budget.begin_for_epoch(normal);
+            assert_eq!(budget.snapshot_for_test(), consumed);
+        }
+        driver.end_frame();
+        driver.begin_frame();
+        let next = driver.work_epoch().unwrap();
+        assert!(next.sequence > service.sequence);
+        budget.begin_for_epoch(next);
+        assert_eq!(budget.remaining, 8192);
+        assert!(
+            budget.work_deadline.is_none(),
+            "new identity only arms credit"
+        );
+        let next_work = original_deadline + std::time::Duration::from_secs(30);
+        let deadline = budget.work_deadline_at(next_work).unwrap();
+        assert_eq!(
+            deadline.duration_since(next_work),
+            std::time::Duration::from_millis(2)
+        );
+        assert!(deadline > original_deadline);
+        driver.end_frame();
+    }
+
+    #[test]
+    fn idle_frames_and_metadata_do_not_mint_or_renew_work() {
+        let mut driver = LibraryAdvanceDriver::default();
+        for _ in 0..3 {
+            driver.begin_frame();
+            driver.end_frame();
+        }
+        assert_eq!(driver.sequence, 0);
+        assert!(driver.current.is_none());
+        let epoch = driver.work_epoch().unwrap();
+        let mut budget = BuiltinAdvanceBudget::default();
+        budget.begin_for_epoch(epoch);
+        let first_work = web_time::Instant::now() - std::time::Duration::from_secs(1);
+        let expired = budget.work_deadline_at(first_work).unwrap();
+        assert_eq!(
+            expired.duration_since(first_work),
+            std::time::Duration::from_millis(2)
+        );
+        budget.begin_for_epoch(epoch);
+        assert_eq!(budget.work_deadline, Some(expired));
+        assert_eq!(budget.work_allowance(), 0);
+        assert_eq!(budget.remaining, 8192);
+        driver.end_frame();
+        driver.sequence = u64::MAX;
+        assert!(driver.work_epoch().is_none());
+        assert!(driver.current.is_none());
+    }
+
+    #[test]
+    fn old_epoch_cannot_consume_a_later_window() {
+        let mut driver = LibraryAdvanceDriver::default();
+        let old = driver.work_epoch().unwrap();
+        driver.end_frame();
+        let current = driver.work_epoch().unwrap();
+        let mut budget = BuiltinAdvanceBudget::default();
+        budget.begin_for_epoch(current);
+        budget.begin_for_epoch(old);
+        assert_eq!(budget.remaining, 0);
+        assert_eq!(budget.work_allowance(), 0);
+        budget.begin_for_epoch(current);
+        assert_eq!(
+            budget.remaining, 0,
+            "same epoch cannot clear stale-token rejection"
+        );
+        assert_eq!(budget.work_allowance(), 0);
+        assert!(budget.work_deadline.is_none());
+    }
 
     #[test]
     fn cancellation_finishes_only_the_original_nonterminal_call() {

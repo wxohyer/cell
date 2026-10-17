@@ -1,0 +1,30 @@
+{
+  "utc": "2026-10-17T11:31:10.531946+00:00",
+  "Main_base": "1ecf815b41b6c49bfef59f96196791021b525b92",
+  "patch": "/Volumes/App/codex/cell/blueprint-function-library/m6/parallel/d5-main-closeout-prep-r01/integration-patch-r01/d5-only-production-tests.patch",
+  "patch_sha256": "070b7e64adbb778e61b0bdb27cf42af17f04e4ca1134adc416915bfb0dcb24c5",
+  "file_count": 7,
+  "files": [
+    "app/cell_editor/src/application_run_control.rs",
+    "app/cell_editor/src/application_runtime_host/library_diagnostics_host.rs",
+    "app/cell_editor/src/library_diagnostics.rs",
+    "app/cell_editor/src/ui.rs",
+    "app/cell_editor/src/ui/application_run.rs",
+    "app/cell_editor/src/ui/debugger.rs",
+    "app/cell_editor/src/ui/sync_debug_budget_tests.rs"
+  ],
+  "preimage_exact": true,
+  "after_SHA": {
+    "app/cell_editor/src/application_run_control.rs": "71ad95db1e48800859a5a09bc09118dcaed9f82419f9e1db28cca164a33e7fc0",
+    "app/cell_editor/src/application_runtime_host/library_diagnostics_host.rs": "cfd4f29db391735ce4d0c6e98093b7ca9c55a1eca87039e91157d729156bf43d",
+    "app/cell_editor/src/library_diagnostics.rs": "b4153b698f5bfe44a8d90fcf46b2afd3c31ae7779ea04ef100c867b3d97067fa",
+    "app/cell_editor/src/ui.rs": "bcf73e60ebc0f1320a4d02bf8897a3d035853369009b91676b9de39258bccb92",
+    "app/cell_editor/src/ui/application_run.rs": "98265c6fd4efeacebebfbeab9b3ba1246f1989c4a61d8fce8f6eb8065ab01479",
+    "app/cell_editor/src/ui/debugger.rs": "d14fadae8cbb00a358914786b80eb37f1f6ca4e178677cf162230d83d122bf8c",
+    "app/cell_editor/src/ui/sync_debug_budget_tests.rs": "b995de4c0ba843bce3a658a78aa4428ac287080aef72e7d58ce6d05574eae17f"
+  },
+  "after_matches_Native_ab9_and_Web9f2_each7": true,
+  "other_Main_code_profile_diagnostics_testlease_unchanged": true,
+  "stage_commit_Cargo_GUI": false,
+  "new_Main_runtime_tests": false
+}

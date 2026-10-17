@@ -1149,3 +1149,22 @@ Web无full作者Query/history/cursor；Native edited_runs也不扩成完整paire
 无权威Host imports最多1份一次性移取，GuestInstance/收费/原2ms仍invoke；不是预热或新复用模式。
 旧Native/Web红、Audio INFO、QA37来源和ignored打包guard限制见
 [D4最终精选证据](../evidence/blueprint-sync-business-d4-2026-10-17/README.md)。未重新测成本、不称根治超时。
+
+
+## M6D5 同步Function受控调试（Main接入与必要实际收口）
+
+D4正式提交1ecf815b后只接D5七Rust文件，preimage准确，after分别等Nativeab9和Web9f2
+对应代码；保D4prelink/profile/testlease/r10诊断/preparedbindings。原13项保r03 source，
+新r06父2项单列、nested child不重复计；未重跑整套或伪Main新15项。
+旧r03首次Deadline保留，唯一新DebugRun四步单Print7/ContinueStop/paused0/完整作者historycursor/
+旧lease拒绝及cold普通7是其原实际范围；新r06只普通7/Stop/baseline，不换挂旧矩阵。
+Webr10 served18210的本阶段必要实际已完成：规范高层4Step866353b602b4各步一次，
+第四步后无active调用但Runtime仍Paused，手动Stop后展开Output可见同Run唯一7；
+独立高层Continue Run880592f9a7bf从首暂停一次Continue得到7/Stop。Save/cold标准Open/重授
+确切包后的首普通Run4e1e82971ee5输出7/Stop，最终可见input3/3nodes2wires/P5D9保持。
+原普通首Deadline及唯一独立control7保留；旧CDP4step与来源unknown的3额外Run不当规范Continue，
+不归因用户/产品/工具，也不宣高层未复现就根因已定。旧步进/Continue截图为空表面，
+7只由原同RunOutput文字证明；新高层4步Stop后图才可见7。Web无数值clock/完整authorQuery/
+history/cursor，不借Native补填；2ms/8192不变，无硬实时或全部Run成功保证。
+用法见[同步调试](../../app/cell_editor/docs/sync-debug-budget.md)，
+范围见[本阶段证据](../evidence/blueprint-sync-debug-budget-d5-2026-10-17/README.md)。

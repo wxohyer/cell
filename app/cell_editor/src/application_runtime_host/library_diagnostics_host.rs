@@ -90,8 +90,21 @@ impl ApplicationRuntimeHost {
             }));
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn begin_library_advance(&mut self) {
         self.builtin_advance.begin();
+    }
+    pub(crate) fn begin_library_advance_for_epoch(
+        &mut self,
+        epoch: crate::library_diagnostics::LibraryAdvanceEpoch,
+    ) {
+        self.builtin_advance.begin_for_epoch(epoch);
+    }
+    #[cfg(test)]
+    pub(crate) fn library_advance_snapshot_for_test(
+        &self,
+    ) -> (Option<u64>, usize, Option<web_time::Instant>) {
+        self.builtin_advance.snapshot_for_test()
     }
     pub(crate) fn builtin_work_ready(&self) -> bool {
         self.function_tasks.builtin_work_ready()

@@ -1,0 +1,113 @@
+{
+  "scope": "D5 r3 first-work/identity-only epoch Native candidate; actual debugger UI and Main phase acceptance pending",
+  "source_head": "dea676876680840a93c063a4eca041e0699b58b0",
+  "source_snapshot": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/source.json",
+  "source_sha256": "d2f6bffedc5388f5ac65f00766b6dc590da9002fb25d6ac5f7424828a8224df0",
+  "source_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/source/receipt.json",
+  "bundle": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/products/native-app/Cell Editor.app",
+  "bundle_id": "dev.cell.blueprint.sync.d5fixv3",
+  "exe": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/products/native-app/Cell Editor.app/Contents/MacOS/cell_editor_desktop",
+  "exe_sha256": "a6926be42c176a21c93aaa7adc4de202adbfb353a5a5c3212b2a8a30093440f8",
+  "helper_archive": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d4-r01/pinned-helper/cell-function-runner",
+  "helper_sha256": "8f655aef1d6a955b341273f6f0a1b361bde649cee3060bbbb0ac1b782c07bd0d",
+  "original_8f_signature_reuse_limited_scope": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/helper-pin.json",
+  "strict_bundle_helper_and_manifest_verified": true,
+  "App_once_no_run_same_binary": true,
+  "actual_parent_total": [
+    13,
+    0,
+    0
+  ],
+  "actual_groups": [
+    {
+      "label": "App-budget9",
+      "parent_count": 9,
+      "all_raw_counts": [
+        [
+          9,
+          0,
+          0
+        ]
+      ],
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-budget9.json",
+      "meta_sha256": "4c9ccf511ed6db01cfe8febff202d9269b2f04a11b7c084d9f3af887973cca06",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-budget9.log",
+      "raw_sha256": "8f3d4c8abef78ce03934564198c5ea34f3639494317ec007c3702e0550e3209e",
+      "source_equal": true
+    },
+    {
+      "label": "App-empty1",
+      "parent_count": 1,
+      "all_raw_counts": [
+        [
+          1,
+          0,
+          0
+        ]
+      ],
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-empty1.json",
+      "meta_sha256": "978f1a32c767765880520a2d063342de6bd11bad5da7e36e19144ad71c05f798",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-empty1.log",
+      "raw_sha256": "a5182377deb197ac791831cee4a638e2924dd7d465a88815a4084ca4f094bd0a",
+      "source_equal": true
+    },
+    {
+      "label": "App-real-factory1",
+      "parent_count": 1,
+      "all_raw_counts": [
+        [
+          1,
+          0,
+          0
+        ]
+      ],
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-real-factory1.json",
+      "meta_sha256": "6e3cfec8ab1d06a58a17c8eb5c5c1ad39965aba7e522ae5d50677d8922d6b043",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-real-factory1.log",
+      "raw_sha256": "77d7b23c471423f53ff65aac770fed73cd485cf1ed4478fc5abdb250806c2cfe",
+      "source_equal": true
+    },
+    {
+      "label": "App-controlled2",
+      "parent_count": 2,
+      "all_raw_counts": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          2,
+          0,
+          0
+        ]
+      ],
+      "meta": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-controlled2.json",
+      "meta_sha256": "73e59c089e6718adc8b868a87b4fe4285148ad3a7fd393fab55a576c6efe4722",
+      "raw": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/logs/App-controlled2.log",
+      "raw_sha256": "6c2f587152c4b4bfad2a7e01a2688b916c0775c1980e23dd633f824888f81c74",
+      "source_equal": true
+    }
+  ],
+  "controlled_nested_child1_not_double_counted": true,
+  "source_equal_all_gates": true,
+  "QA_copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/qa/NativeSyncNumberQA.cell",
+  "QA_copy_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/qa/copy-receipt.json",
+  "QA_source": "newest frozen actual D3r3 formal NumberQA export, copied30files exactly; not D5 new export",
+  "QA_files": 30,
+  "product_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/de-products/d5-work-window-fix-r03/native-product-receipt.json",
+  "product_receipt_sha256": "4e1fe059e9d63bd7df72a9ab62112003ec9ee5aafabc8028dbad9bbf61142fd4",
+  "old_products_timeout_diag_receipts_preserved": true,
+  "not_run": [
+    "Backend54",
+    "math4 repeats",
+    "cost",
+    "BridgeCLI",
+    "Web",
+    "UI",
+    "Main writes",
+    "E4"
+  ],
+  "state": "Native pipeline completed, all products/source frozen; now idle/hold with no Cargo or source edits pending; wait Root before E4",
+  "created_utc": "2026-10-17T06:42:50.903756+00:00"
+}

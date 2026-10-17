@@ -1,0 +1,49 @@
+[
+  {
+    "argv": [
+      "git",
+      "--no-optional-locks",
+      "diff",
+      "--check",
+      "--",
+      "app/cell_editor/src/application_run_control.rs",
+      "app/cell_editor/src/application_runtime_host/library_diagnostics_host.rs",
+      "app/cell_editor/src/library_diagnostics.rs",
+      "app/cell_editor/src/ui.rs",
+      "app/cell_editor/src/ui/application_run.rs",
+      "app/cell_editor/src/ui/debugger.rs",
+      "app/cell_editor/src/ui/sync_debug_budget_tests.rs",
+      "app/cell_editor/README.md",
+      "app/cell_editor/docs/sync-debug-budget.md",
+      "docs/development/blueprint-function-library-progress.md",
+      "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "git",
+      "--no-optional-locks",
+      "diff",
+      "--cached",
+      "--check",
+      "--",
+      "app/cell_editor/src/application_run_control.rs",
+      "app/cell_editor/src/application_runtime_host/library_diagnostics_host.rs",
+      "app/cell_editor/src/library_diagnostics.rs",
+      "app/cell_editor/src/ui.rs",
+      "app/cell_editor/src/ui/application_run.rs",
+      "app/cell_editor/src/ui/debugger.rs",
+      "app/cell_editor/src/ui/sync_debug_budget_tests.rs",
+      "app/cell_editor/README.md",
+      "app/cell_editor/docs/sync-debug-budget.md",
+      "docs/development/blueprint-function-library-progress.md",
+      "docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17"
+    ],
+    "exit": 0,
+    "stdout": "",
+    "stderr": ""
+  }
+]

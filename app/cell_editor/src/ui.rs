@@ -3605,6 +3605,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        self.application_run_ui.library_advance.begin_frame();
         self.tick_audio_preview();
         self.publish_audio_device_warnings();
         self.poll_project_settings();
@@ -4776,6 +4777,7 @@ impl EuiApplication for CellEditor {
         }
         self.sync_blueprint_palette();
         self.sync_basic_clipboard_offer();
+        self.application_run_ui.library_advance.end_frame();
         FrameOutput::new(mesh, mesh_changed)
     }
 

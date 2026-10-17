@@ -911,7 +911,16 @@ impl CellEditor {
     }
 
     pub(super) fn update_application_run(&mut self, delta: f32) {
+        // The normal UI update owns a frame spanning both advances and its
+        // actions. Direct driver callers retain one explicit standalone turn.
+        let standalone = !self.application_run_ui.library_advance.in_frame();
+        if standalone {
+            self.application_run_ui.library_advance.begin_frame();
+        }
         self.advance_application_runtime(delta, true);
+        if standalone {
+            self.application_run_ui.library_advance.end_frame();
+        }
     }
     pub(super) fn service_application_runtime_progress(&mut self) {
         self.advance_application_runtime(0., false);
@@ -1098,7 +1107,26 @@ impl CellEditor {
             // Unrelated project authorization must not consume the algorithm's
             // soft time allowance. Both completion drains still share this one
             // budget, including trusted factory setup and subsequent slices.
-            live.host.begin_library_advance();
+            if live.authorized
+                && ((may_advance && live.run.observe().state == RunState::Running)
+                    || (matches!(
+                        live.run.observe().state,
+                        RunState::Running | RunState::Paused
+                    ) && live.host.builtin_work_ready()))
+            {
+                if let Some(epoch) = self.application_run_ui.library_advance.work_epoch() {
+                    live.host.begin_library_advance_for_epoch(epoch);
+                } else {
+                    retain_application_failure(
+                        &mut self.run_output,
+                        &mut visible_diagnostic,
+                        Some(live.run.observe().run),
+                        "运行驱动预算已耗尽",
+                        "运行驱动预算代次耗尽",
+                    );
+                    live.run.stop(&mut live.host);
+                }
+            }
             if live.authorized
                 && matches!(
                     live.run.observe().state,
@@ -1526,6 +1554,12 @@ impl CellEditor {
             breakpoint_bindings,
         );
         let debug_lease = if debug_on_start {
+            let epoch = self
+                .application_run_ui
+                .library_advance
+                .work_epoch()
+                .ok_or("运行驱动预算代次耗尽")?;
+            host.begin_library_advance_for_epoch(epoch);
             match run.debug_on_start(self.application_run_ui.next_sequence, &mut host) {
                 Ok(lease) => {
                     if let Err(error) = host.synchronize_gate(RunState::Paused) {
@@ -1762,6 +1796,10 @@ impl CellEditor {
         }
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "sync_debug_budget_tests.rs"]
+mod sync_debug_budget_tests;
 
 impl CellEditor {
     pub(super) fn application_clipboard_context(

@@ -71,6 +71,7 @@ pub(crate) struct DeferredRunInput {
     pub retry_at: web_time::Instant,
 }
 pub(crate) struct ApplicationRunUi {
+    pub library_advance: crate::library_diagnostics::LibraryAdvanceDriver,
     #[cfg(test)]
     pub test_run_limits: Option<cell_runtime::RunLimits>,
     runtime_progress: Arc<AtomicBool>,
@@ -117,6 +118,7 @@ pub(crate) struct ApplicationRunUi {
 impl Default for ApplicationRunUi {
     fn default() -> Self {
         Self {
+            library_advance: Default::default(),
             #[cfg(test)]
             test_run_limits: None,
             runtime_progress: Arc::new(AtomicBool::new(false)),
